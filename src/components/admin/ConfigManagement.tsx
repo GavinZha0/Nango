@@ -56,7 +56,10 @@ import { cn } from "@/lib/utils";
 declare global {
   interface Window {
     nangoDesktop?: {
-      selectFolder?: () => Promise<string | null>;
+      selectFolder?: (options?: {
+        title?: string;
+        defaultPath?: string;
+      }) => Promise<string | null>;
     };
   }
 }

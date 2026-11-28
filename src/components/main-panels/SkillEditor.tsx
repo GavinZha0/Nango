@@ -28,6 +28,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useCopilotDraft } from "@/hooks/useCopilotDraft";
+import { useDisplayTimezone } from "@/hooks/useDisplayTimezone";
 import { extractTargetSkillDraft } from "@/components/main-panels/common";
 import { parseSkillMd } from "@/lib/skills/parser";
 import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog";
@@ -120,6 +121,24 @@ function encodePath(path: string): string {
   return encodeURI(path);
 }
 
+function formatUpdatedDate(iso: string | null, timeZone: string): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(date);
+  } catch {
+    return date.toISOString().slice(0, 16).replace("T", " ");
+  }
+}
+
 export interface SkillEditorProps {
   /** Existing id when editing; null when creating. */
   skillId: string | null;
@@ -143,10 +162,18 @@ export function SkillEditor({
   onDeleted,
 }: SkillEditorProps): ReactNode {
   const isCreating = skillId === null;
+  const displayTimezone = useDisplayTimezone();
 
   // Delete state — destructive action, gated by a confirm dialog.
   const [deleteOpen, setDeleteOpen] = useState<boolean>(false);
   const [deleting, setDeleting] = useState<boolean>(false);
+  const [updatedAt, setUpdatedAt] = useState<string | null>(
+    () => initialDetail?.updatedAt ?? null,
+  );
+  const formattedUpdatedAt = useMemo(
+    () => formatUpdatedDate(updatedAt, displayTimezone),
+    [updatedAt, displayTimezone],
+  );
 
   // Form state — single object for all editable fields.
   const [form, setForm] = useState<FormState>(() => ({
@@ -327,7 +354,11 @@ export function SkillEditor({
           | null;
         throw new Error(body?.message ?? body?.error ?? `HTTP ${res.status}`);
       }
+      const savedRow = (await res.json().catch(() => null)) as
+        | { updatedAt?: string }
+        | null;
       setSavedForm(form);
+      setUpdatedAt(savedRow?.updatedAt ?? new Date().toISOString());
       clearDraftState();
       if (navigate) startTransition(() => onSaved());
       return true;
@@ -364,6 +395,7 @@ export function SkillEditor({
         warning?: string;
       };
       setSavedFileContent(fileDraft);
+      setUpdatedAt(new Date().toISOString());
       setFileCache((prev) => {
         const existing = prev.get(selected);
         if (!existing) return prev;
@@ -454,6 +486,7 @@ export function SkillEditor({
     setMissingDbScripts(detail.missingDbScripts ?? []);
     setForm({ source: detail.source ?? "", skillMd: detail.skillMd });
     setSavedForm({ source: detail.source ?? "", skillMd: detail.skillMd });
+    setUpdatedAt(detail.updatedAt ?? null);
     return detail;
   }
 
@@ -625,10 +658,6 @@ export function SkillEditor({
       }
 
       const modified: string[] = [];
-      if (typeof target.source === "string" && target.source !== form.source) {
-        setForm((prev) => ({ ...prev, source: target.source as string }));
-        modified.push("source");
-      }
       if (wantsSkillMdChange) {
         setForm((prev) => ({ ...prev, skillMd: target.skillMd as string }));
         modified.push("skillMd");
@@ -650,7 +679,7 @@ export function SkillEditor({
       }
       return modified;
     },
-    [form.source, form.skillMd, selected, isFileDirty, fileLoading, isTextFile, fileDraft],
+    [form.skillMd, selected, isFileDirty, fileLoading, isTextFile, fileDraft],
   );
 
   const { draftApplied, clearDraftState } = useCopilotDraft({
@@ -827,21 +856,6 @@ export function SkillEditor({
               </p>
             )}
 
-            {/* Source — free-form origin label, independent of the selected
-                file. The skill's name is owned by the SKILL.md frontmatter. */}
-            <div className="flex shrink-0 items-center gap-3">
-              <Label htmlFor="skill-source" className="w-12">
-                Source
-              </Label>
-              <Input
-                id="skill-source"
-                placeholder="e.g. anthropic, skills.sh"
-                value={form.source}
-                onChange={(e) => update("source", e.target.value)}
-                className="flex-1"
-              />
-            </div>
-
             {selected === SKILL_MD_PATH ? (
               <div className="flex min-h-0 flex-1 flex-col">
                 <Textarea
@@ -896,6 +910,33 @@ export function SkillEditor({
                 )}
               </div>
             )}
+
+            {/* Source — original local folder path (auto-filled on desktop import,
+                editable in both desktop and Docker) alongside the last-updated date. */}
+            <div className="flex shrink-0 items-center gap-3 pt-1">
+              <Label
+                htmlFor="skill-source"
+                className="shrink-0 text-xs font-normal text-muted-foreground"
+              >
+                Source
+              </Label>
+              <Input
+                id="skill-source"
+                placeholder="Original folder path"
+                maxLength={512}
+                value={form.source}
+                onChange={(e) => update("source", e.target.value)}
+                className="h-7 flex-1 text-xs text-muted-foreground"
+              />
+              {formattedUpdatedAt && (
+                <span
+                  className="shrink-0 whitespace-nowrap text-[11px] text-muted-foreground/80"
+                  title={updatedAt ?? undefined}
+                >
+                  Updated: {formattedUpdatedAt}
+                </span>
+              )}
+            </div>
           </div>
         </div>
       </div>

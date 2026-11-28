@@ -35,6 +35,7 @@
     "docker:up:build": "docker compose up -d --build",
     "docker:down": "docker compose down",
     "docker:logs": "docker compose logs -f nango-app",
+    "desktop:dev": "node desktop/scripts/dev.mjs",
     "desktop:fetch-binaries": "node desktop/scripts/fetch-binaries.mjs",
     "desktop:build-standalone": "node scripts/build-standalone.mjs",
     "desktop:compile": "tsc -p desktop/tsconfig.json && node desktop/scripts/stage-updater-runtime.mjs",

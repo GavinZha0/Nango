@@ -200,8 +200,8 @@ Implemented in [`desktop/postgres-manager.ts`](file:///d:/AI/nango/desktop/postg
    - Resolves `<app.getPath("documents")>/nango_space` dynamically, accommodating Windows OneDrive folder redirection.
    - Creates the directory on startup and seeds `host.file.root` into `system_config` if not already set.
 2. **Native Folder Picker IPC**:
-   - Securely exposed via `preload.ts` (`contextBridge.exposeInMainWorld("nangoDesktop", { selectFolder: ... })`).
-   - Invokes Electron's `dialog.showOpenDialog({ properties: ["openDirectory"] })` from the Admin settings interface.
+   - Securely exposed via `preload.ts` (`contextBridge.exposeInMainWorld("nangoDesktop", { selectFolder: (opts?) => ... })`).
+   - Invokes Electron's `dialog.showOpenDialog({ properties: ["openDirectory"] })` with optional `title` and `defaultPath` (walking up to the nearest existing ancestor when `defaultPath` no longer exists), consumed by both Admin settings (`host.file.root`) and the Skills panel (`POST /api/skills/import-local`).
 
 ### 4.7 System Tray & Window Presentation
 
@@ -246,9 +246,14 @@ Implemented in [`desktop/tray.ts`](file:///d:/AI/nango/desktop/tray.ts) and [`de
 - pnpm >= 10 (`pnpm@12.21.0`)
 - Operating System: Windows 10/11 x64 or macOS 13+
 
-### 6.2 Packaging Commands
+### 6.2 Development & Packaging Commands
 
 ```bash
+# Fast local development (compiles desktop/*.ts, starts next dev with NANGO_DESKTOP=1, opens Electron window)
+pnpm desktop:dev
+# Or attach Electron to an already-running dev server:
+pnpm desktop:dev -- --attach
+
 # 1. Fetch precompiled external binaries (PostgreSQL 18 & Node.js 24 LTS)
 pnpm desktop:fetch-binaries
 

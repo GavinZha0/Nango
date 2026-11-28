@@ -113,8 +113,8 @@ export const GET = withSession<{ id: string }>(
 const updateSchema = z
   .object({
     skillMd: z.string().min(1).optional(),
-    /** Free-form origin label (e.g. "anthropic", "skills.sh"); "" = unlabeled. */
-    source: z.string().max(200).optional(),
+    /** Original folder path or user-entered source (<= 512 chars); "" = unset. */
+    source: z.string().max(512).optional(),
     enabled: z.boolean().optional(),
     visibility: z.enum(["private", "public"]).optional(),
   })

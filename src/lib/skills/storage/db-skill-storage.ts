@@ -169,6 +169,7 @@ export class DbSkillStorage implements SkillStorage {
           description: parsed.frontmatter.description,
           version: parsed.frontmatter.version,
           skillMd: input.skillMd,
+          ...(input.source !== undefined ? { source: input.source } : {}),
           updatedBy: input.updatedBy,
           updatedAt: new Date(),
         })

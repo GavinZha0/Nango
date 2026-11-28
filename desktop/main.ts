@@ -11,6 +11,7 @@
  * See docs/desktop-architecture.md.
  */
 
+import fs from "node:fs";
 import path from "node:path";
 import type {
   ElectronBrowserWindow,
@@ -33,6 +34,33 @@ import {
   type AutoUpdaterLike,
   DesktopUpdateController,
 } from "./updater";
+
+/**
+ * Resolve the starting directory for an OS folder picker.
+ * If `candidatePath` does not exist, walks up to the nearest existing ancestor
+ * directory before falling back to `fallbackDir`.
+ */
+export function resolveExistingDialogPath(
+  candidatePath: string | undefined,
+  fallbackDir: string,
+): string {
+  const trimmed = candidatePath?.trim();
+  if (!trimmed) return fallbackDir;
+
+  let current = path.resolve(trimmed);
+  for (let depth = 0; depth < 64; depth++) {
+    try {
+      const stat = fs.statSync(current);
+      if (stat.isDirectory()) return current;
+    } catch {
+      // Missing or inaccessible — walk up to parent.
+    }
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return fallbackDir;
+}
 
 export interface BundledResourcePaths {
   pgBinDir: string;
@@ -78,6 +106,8 @@ export interface DesktopCoordinatorDeps {
   resourcesPath: string;
   preloadPath?: string;
   autoUpdater?: AutoUpdaterLike;
+  /** When set (`pnpm desktop:dev`), attach directly to an external Next.js dev server. */
+  devServerUrl?: string;
 }
 
 function buildSplashDataUrl(version: string): string {
@@ -185,6 +215,7 @@ export class DesktopAppCoordinator {
   private readonly resourcesPath: string;
   private readonly preloadPath: string;
   private readonly autoUpdater?: AutoUpdaterLike;
+  private readonly devServerUrl?: string;
 
   private mainWindow: ElectronBrowserWindow | null = null;
   private tray: ElectronTray | null = null;
@@ -200,6 +231,7 @@ export class DesktopAppCoordinator {
     this.preloadPath =
       deps.preloadPath ?? path.join(__dirname, "preload.js");
     this.autoUpdater = deps.autoUpdater;
+    this.devServerUrl = deps.devServerUrl?.trim() || undefined;
   }
 
   getUpdateController(): DesktopUpdateController | null {
@@ -215,11 +247,14 @@ export class DesktopAppCoordinator {
 
     // SECURITY / CONTRACT: Acquire the single-instance lock before touching
     // `<userData>/pgdata` so a second launch can never race or corrupt the
-    // embedded PostgreSQL data directory.
-    const gotLock = app.requestSingleInstanceLock();
-    if (!gotLock) {
-      app.quit();
-      return false;
+    // embedded PostgreSQL data directory. Dev mode skips the lock because it
+    // does not start embedded Postgres and should coexist with an installed app.
+    if (!this.devServerUrl) {
+      const gotLock = app.requestSingleInstanceLock();
+      if (!gotLock) {
+        app.quit();
+        return false;
+      }
     }
 
     app.on("second-instance", () => {
@@ -246,7 +281,11 @@ export class DesktopAppCoordinator {
 
     await app.whenReady();
     try {
-      await this.startServicesAndCreateWindow();
+      if (this.devServerUrl) {
+        await this.createDevWindow(this.devServerUrl);
+      } else {
+        await this.startServicesAndCreateWindow();
+      }
       return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -258,6 +297,64 @@ export class DesktopAppCoordinator {
       );
       await this.shutdownAndQuit();
       return false;
+    }
+  }
+
+  private async createDevWindow(devUrl: string): Promise<void> {
+    const { app, BrowserWindow, shell } = this.electron;
+    const documentsDir = app.getPath("documents");
+    const workspaceDir =
+      process.env.NANGO_DEFAULT_HOST_FILE_ROOT?.trim() ||
+      path.join(documentsDir, "nango_space");
+
+    this.registerIpcHandlers(workspaceDir);
+
+    const win = new BrowserWindow({
+      width: 1440,
+      height: 900,
+      minWidth: 1024,
+      minHeight: 680,
+      title: "Nango (Dev)",
+      show: true,
+      webPreferences: {
+        preload: this.preloadPath,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    });
+    win.removeMenu?.();
+    bindReloadShortcuts(win, { allowDevTools: true });
+
+    const devOrigin = new URL(devUrl).origin;
+    const isHttpUrl = (url: string): boolean =>
+      url.startsWith("http://") || url.startsWith("https://");
+    win.webContents?.setWindowOpenHandler?.(({ url }) => {
+      if (isHttpUrl(url)) {
+        void shell.openExternal?.(url);
+      }
+      return { action: "deny" };
+    });
+    win.webContents?.on("will-navigate", (event, url) => {
+      if (!url.startsWith(devOrigin)) {
+        event.preventDefault();
+        if (isHttpUrl(url)) {
+          void shell.openExternal?.(url);
+        }
+      }
+    });
+    win.on("closed", () => {
+      this.mainWindow = null;
+      this.isQuitting = true;
+      app.quit();
+    });
+
+    this.mainWindow = win;
+    console.log(`[desktop] Opening window at ${devUrl}`);
+    await win.loadURL(devUrl);
+    if (!win.isDestroyed()) {
+      win.show();
+      win.focus();
     }
   }
 
@@ -433,17 +530,32 @@ export class DesktopAppCoordinator {
   private registerIpcHandlers(defaultWorkspaceDir: string): void {
     const { app, dialog, ipcMain } = this.electron;
 
-    ipcMain.handle(IPC_CHANNELS.SELECT_FOLDER, async () => {
-      const result = await dialog.showOpenDialog(this.mainWindow, {
-        title: "Select Local Shared Folder (host.file.root)",
-        defaultPath: defaultWorkspaceDir,
-        properties: ["openDirectory", "createDirectory", "dontAddToRecent"],
-      });
-      if (result.canceled || result.filePaths.length === 0) {
-        return null;
-      }
-      return result.filePaths[0] ?? null;
-    });
+    ipcMain.handle(
+      IPC_CHANNELS.SELECT_FOLDER,
+      async (_event: unknown, rawArg?: unknown) => {
+        const rawOpts =
+          rawArg && typeof rawArg === "object"
+            ? (rawArg as { title?: unknown; defaultPath?: unknown })
+            : undefined;
+        const title =
+          typeof rawOpts?.title === "string" && rawOpts.title.trim().length > 0
+            ? rawOpts.title.trim()
+            : "Select Local Shared Folder (host.file.root)";
+        const defaultPath = resolveExistingDialogPath(
+          typeof rawOpts?.defaultPath === "string" ? rawOpts.defaultPath : undefined,
+          defaultWorkspaceDir,
+        );
+        const result = await dialog.showOpenDialog(this.mainWindow, {
+          title,
+          defaultPath,
+          properties: ["openDirectory", "createDirectory", "dontAddToRecent"],
+        });
+        if (result.canceled || result.filePaths.length === 0) {
+          return null;
+        }
+        return result.filePaths[0] ?? null;
+      },
+    );
 
     ipcMain.handle(IPC_CHANNELS.GET_APP_VERSION, () => {
       return app.getVersion();
@@ -507,7 +619,10 @@ export class DesktopAppCoordinator {
  * Restore standard browser reload shortcuts (`F5`, `Ctrl+F5`, `Ctrl/Cmd+R`,
  * `Ctrl/Cmd+Shift+R`) after `win.removeMenu()` strips the default Electron menu.
  */
-export function bindReloadShortcuts(win: ElectronBrowserWindow): void {
+export function bindReloadShortcuts(
+  win: ElectronBrowserWindow,
+  opts?: { allowDevTools?: boolean },
+): void {
   const wc = win.webContents;
   if (!wc) return;
 
@@ -516,6 +631,15 @@ export function bindReloadShortcuts(win: ElectronBrowserWindow): void {
 
     const key = input.key.toLowerCase();
     const hasPrimaryModifier = Boolean(input.control || input.meta);
+
+    if (
+      opts?.allowDevTools &&
+      (key === "f12" || (key === "i" && hasPrimaryModifier && input.shift && !input.alt))
+    ) {
+      event.preventDefault();
+      wc.toggleDevTools?.();
+      return;
+    }
 
     // Hard reload (ignore cache): Ctrl+F5 or Ctrl/Cmd+Shift+R
     if (

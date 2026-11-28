@@ -451,15 +451,16 @@ describe("POST /api/skills/import — name conflict resolution", () => {
     storageMock.overwriteCustom.mockResolvedValue(undefined);
   });
 
-  it("returns 409 with existingId, existingName, and boundAgentCount by default", async () => {
+  it("returns 409 with existingId, existingName, versions, and boundAgentCount by default", async () => {
     dbMock.$enqueue(
-      [{ id: "skill-existing" }],
+      [{ id: "skill-existing", version: "2.1.0" }],
       [{ id: "tool-row-1" }, { id: "tool-row-2" }],
     );
 
     const res = await upload(
       [{ path: "references/guide.md", content: "# Guide\n" }],
       null,
+      "---\nname: probe-skill\ndescription: A skill used by the import boundary tests.\nversion: 2.2.0\n---\n\nbody\n",
     );
 
     expect(res.status).toBe(409);
@@ -467,6 +468,8 @@ describe("POST /api/skills/import — name conflict resolution", () => {
     expect(body.details).toEqual({
       existingId: "skill-existing",
       existingName: "probe-skill",
+      existingVersion: "2.1.0",
+      incomingVersion: "2.2.0",
       boundAgentCount: 2,
     });
     expect(storageMock.createCustom).not.toHaveBeenCalled();

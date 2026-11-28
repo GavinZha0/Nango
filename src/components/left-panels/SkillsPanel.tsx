@@ -188,14 +188,24 @@ function SkillItem({
 
 // Main component
 
-interface PendingImportConflict {
-  entries: Array<{ path: string; contentBase64: string }>;
-  clientSkipped: string[];
+type PendingImportConflict = (
+  | {
+      kind: "manifest";
+      entries: Array<{ path: string; contentBase64: string }>;
+      clientSkipped: string[];
+    }
+  | {
+      kind: "local";
+      dirPath: string;
+    }
+) & {
   existingName: string;
+  existingVersion?: string;
+  incomingVersion?: string;
   boundAgentCount: number;
   renameValue: string;
   submitting: boolean;
-}
+};
 
 function suggestRenamedSkill(baseName: string): string {
   const digits = String(100 + Math.floor(Math.random() * 900));
@@ -271,30 +281,33 @@ export function SkillsPanel(): ReactNode {
     return patchSkill(row, { visibility });
   }
 
-  async function submitSkillImport(
-    entries: Array<{ path: string; contentBase64: string }>,
+  async function handleImportResponse(
+    res: Response,
     clientSkipped: string[],
-    opts?: { conflictStrategy: "overwrite" | "rename"; customName?: string },
+    conflictSource:
+      | {
+          kind: "manifest";
+          entries: Array<{ path: string; contentBase64: string }>;
+          clientSkipped: string[];
+        }
+      | { kind: "local"; dirPath: string },
+    hasExplicitStrategy: boolean,
   ): Promise<boolean> {
-    const res = await fetch("/api/skills/import", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        entries,
-        ...(opts ? { conflictStrategy: opts.conflictStrategy } : {}),
-        ...(opts?.customName ? { customName: opts.customName } : {}),
-      }),
-    });
-
-    if (res.status === 409 && !opts) {
+    if (res.status === 409 && !hasExplicitStrategy) {
       const body = (await res.json().catch(() => ({}))) as {
-        details?: { existingName?: string; boundAgentCount?: number };
+        details?: {
+          existingName?: string;
+          existingVersion?: string;
+          incomingVersion?: string;
+          boundAgentCount?: number;
+        };
       };
       const existingName = body.details?.existingName ?? "skill";
       setPendingConflict({
-        entries,
-        clientSkipped,
+        ...conflictSource,
         existingName,
+        existingVersion: body.details?.existingVersion,
+        incomingVersion: body.details?.incomingVersion,
         boundAgentCount: body.details?.boundAgentCount ?? 0,
         renameValue: suggestRenamedSkill(existingName),
         submitting: false,
@@ -333,9 +346,90 @@ export function SkillsPanel(): ReactNode {
       });
     }
     await mutate();
+    if (created.overwritten && typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("nango:skill-overwritten", { detail: { id: created.id } }),
+      );
+    }
     router.push(`/skills/${created.id}`);
     router.refresh();
     return true;
+  }
+
+  async function submitSkillImport(
+    entries: Array<{ path: string; contentBase64: string }>,
+    clientSkipped: string[],
+    opts?: { conflictStrategy: "overwrite" | "rename"; customName?: string },
+  ): Promise<boolean> {
+    const res = await fetch("/api/skills/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        entries,
+        ...(opts ? { conflictStrategy: opts.conflictStrategy } : {}),
+        ...(opts?.customName ? { customName: opts.customName } : {}),
+      }),
+    });
+
+    return handleImportResponse(
+      res,
+      clientSkipped,
+      { kind: "manifest", entries, clientSkipped },
+      Boolean(opts),
+    );
+  }
+
+  async function submitLocalSkillImport(
+    dirPath: string,
+    opts?: { conflictStrategy: "overwrite" | "rename"; customName?: string },
+  ): Promise<boolean> {
+    const res = await fetch("/api/skills/import-local", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        dirPath,
+        ...(opts ? { conflictStrategy: opts.conflictStrategy } : {}),
+        ...(opts?.customName ? { customName: opts.customName } : {}),
+      }),
+    });
+
+    return handleImportResponse(
+      res,
+      [],
+      { kind: "local", dirPath },
+      Boolean(opts),
+    );
+  }
+
+  async function handleImportButtonClick(): Promise<void> {
+    const desktopPicker =
+      typeof window !== "undefined" ? window.nangoDesktop?.selectFolder : undefined;
+    if (typeof desktopPicker !== "function") {
+      importInputRef.current?.click();
+      return;
+    }
+
+    const activeSkill = activeSkillId
+      ? skills.find((s) => s.id === activeSkillId)
+      : undefined;
+    const defaultPath = activeSkill?.source?.trim() || undefined;
+
+    setImporting(true);
+    try {
+      const dirPath = await desktopPicker({
+        title: "Select Skill Folder",
+        ...(defaultPath ? { defaultPath } : {}),
+      });
+      if (!dirPath) return;
+      await submitLocalSkillImport(dirPath);
+    } catch (err) {
+      toast.error("Import failed", {
+        description: err instanceof Error ? err.message : "Import failed",
+        duration: 10_000,
+      });
+    } finally {
+      setImporting(false);
+    }
   }
 
   async function handleImportFiles(files: File[]): Promise<void> {
@@ -371,12 +465,20 @@ export function SkillsPanel(): ReactNode {
     if (!pendingConflict || pendingConflict.submitting) return;
     setPendingConflict((prev) => (prev ? { ...prev, submitting: true } : null));
     try {
-      const ok = await submitSkillImport(pendingConflict.entries, pendingConflict.clientSkipped, {
+      const conflictOpts = {
         conflictStrategy: strategy,
         ...(strategy === "rename" && pendingConflict.renameValue.trim()
           ? { customName: pendingConflict.renameValue.trim() }
           : {}),
-      });
+      };
+      const ok =
+        pendingConflict.kind === "local"
+          ? await submitLocalSkillImport(pendingConflict.dirPath, conflictOpts)
+          : await submitSkillImport(
+              pendingConflict.entries,
+              pendingConflict.clientSkipped,
+              conflictOpts,
+            );
       if (ok) {
         setPendingConflict(null);
       } else {
@@ -414,7 +516,7 @@ export function SkillsPanel(): ReactNode {
             variant="ghost"
             size="icon"
             className="h-6 w-6"
-            onClick={() => importInputRef.current?.click()}
+            onClick={() => void handleImportButtonClick()}
             disabled={importing}
             aria-label="Import skill folder"
           >
@@ -483,18 +585,34 @@ export function SkillsPanel(): ReactNode {
           <DialogHeader>
             <DialogTitle>Skill already exists</DialogTitle>
             <DialogDescription>
-              A skill named{" "}
+              Skill named: {" "}
               <span className="font-mono font-medium text-foreground">
                 {pendingConflict?.existingName}
               </span>{" "}
-              already exists.
-              {(pendingConflict?.boundAgentCount ?? 0) > 0
-                ? ` Currently bound to ${pendingConflict?.boundAgentCount} agent(s).`
-                : ""}{" "}
-              Overwriting updates its content and files while keeping the same skill ID and agent
-              bindings.
             </DialogDescription>
           </DialogHeader>
+
+          {(pendingConflict?.existingVersion || pendingConflict?.incomingVersion) && (() => {
+            return (
+              <div className="space-y-1.5 rounded-md border bg-muted/40 px-3 py-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-muted-foreground">Current:</span>
+                    <span className="font-mono font-medium text-foreground">
+                      {pendingConflict.existingVersion ?? "—"}
+                    </span>
+                  </div>
+                  <span className="text-muted-foreground">→</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-muted-foreground">Incoming:</span>
+                    <span className="font-mono font-medium text-foreground">
+                      {pendingConflict.incomingVersion ?? "—"}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           <div className="space-y-2 py-2">
             <Label htmlFor="skill-import-rename">New name (if renaming)</Label>

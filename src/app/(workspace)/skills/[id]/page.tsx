@@ -22,6 +22,19 @@ export default function SkillEditorPage() {
   const [detail, setDetail] = useState<SkillDetail | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(!isNew);
+  const [reloadTick, setReloadTick] = useState<number>(0);
+
+  useEffect(() => {
+    if (isNew) return;
+    const onOverwritten = (event: Event) => {
+      const targetId = (event as CustomEvent<{ id?: string }>).detail?.id;
+      if (targetId === id) {
+        setReloadTick((n) => n + 1);
+      }
+    };
+    window.addEventListener("nango:skill-overwritten", onOverwritten);
+    return () => window.removeEventListener("nango:skill-overwritten", onOverwritten);
+  }, [id, isNew]);
 
   useEffect(() => {
     if (isNew) return;
@@ -51,7 +64,7 @@ export default function SkillEditorPage() {
     return () => {
       cancelled = true;
     };
-  }, [id, isNew]);
+  }, [id, isNew, reloadTick]);
 
   if (!isNew && loading) {
     return (
@@ -64,7 +77,7 @@ export default function SkillEditorPage() {
 
   return (
     <SkillEditor
-      key={detail?.id ?? (isNew ? "new" : `pending-${id}`)}
+      key={detail ? `${detail.id}-${reloadTick}` : (isNew ? "new" : `pending-${id}`)}
       skillId={isNew ? null : id}
       initialDetail={detail}
       onBack={() => router.push("/skills")}

@@ -64,6 +64,8 @@ export interface OverwriteCustomSkillInput {
   skillId: string;
   /** Verbatim SKILL.md text. */
   skillMd: string;
+  /** Origin path label; omit to leave unchanged. */
+  source?: string;
   /** Caller's user id; persisted as `updatedBy`. */
   updatedBy: string;
   /** Full replacement helper-file set (existing helper files are removed). */

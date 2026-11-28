@@ -76,7 +76,7 @@ agent has at least one bound data source.
 | `description` | text | Parsed from frontmatter |
 | `version` | text | Parsed from frontmatter; default `1.0.0`; informational |
 | `skill_md` | text | Full SKILL.md text (frontmatter + body) |
-| `source` | text | Free-form user-set origin label (≤ 200 chars at the API edge); `""` = unlabeled. Carries no semantics. |
+| `source` | text | Original folder path (auto-filled on Nango Desktop import, editable up to 512 chars on both Desktop and Docker); `""` = unset. Used to pre-locate the native folder picker on subsequent Desktop imports. |
 | `enabled` | boolean | UI on/off toggle |
 | `visibility` | `'private' \| 'public'` | RBAC scope |
 | `created_by` | uuid → user | FK SET NULL on user purge |
@@ -346,16 +346,14 @@ outside `scripts/`, but they are not executable.
 ### 4.3 Folder import
 
 ```
-POST /api/skills/import    application/json { entries: [{ path, contentBase64 }] }
-                           withEditor
+POST /api/skills/import        application/json { entries: [{ path, contentBase64 }], conflictStrategy?, customName? }
+POST /api/skills/import-local  application/json { dirPath, conflictStrategy?, customName? }   (Nango Desktop only)
+                               withEditor
 ```
 
-The Skills panel's import button opens a directory picker (`<input type="file"
-webkitdirectory multiple>`). The browser enumerates the picked folder, strips
-the leading folder name from each `webkitRelativePath`, base64-encodes the
-bytes, and POSTs the manifest. **There is no archive format**: the server
-receives already-materialised file bytes, so there is no decompression step and
-no symlink entry to forge.
+- **Browser / Docker**: the Skills panel's import button opens a directory picker (`<input type="file" webkitdirectory multiple>`). The browser enumerates the picked folder, strips the leading folder name from each `webkitRelativePath`, base64-encodes the bytes, and POSTs the manifest to `/api/skills/import`. **There is no archive format**: the server receives already-materialised file bytes, so there is no decompression step and no symlink entry to forge.
+- **Nango Desktop**: when `window.nangoDesktop.selectFolder` is present, clicking the same import button opens the native OS folder picker. If a skill is currently open in the editor and has a non-empty `source`, the picker opens directly at `source` (falling back silently to the nearest existing ancestor directory if moved/deleted). The chosen `dirPath` is sent to `/api/skills/import-local` (`NANGO_DESKTOP === "1"` only), which walks the directory under the same allowlist, size caps, and symlink-refusal rules, and writes `dirPath` into `skill.source` on create or overwrite.
+- **Conflict dialog**: when a skill with the same name already exists for the creator, both endpoints return `409 CONFLICT` with `{ existingId, existingName, existingVersion, incomingVersion, boundAgentCount }`. The dialog shows the current vs. incoming version side by side so the author can verify before choosing **Overwrite** or **Rename & Import**.
 
 The manifest shape, the path-legality rules, the OS/tool noise tables, the
 text/image/blocked classification and the byte budgets are shared with every
@@ -399,9 +397,11 @@ everything authoritatively and never trusts the client.
 9. Return the new row's id plus `filesImported` and `skipped`.
 ```
 
-Import does not auto-fill `source`; the new row starts unlabeled and the
-user can set a label in the editor. The resulting row is a normal skill:
-listed in `/skills`, editable, and deletable like any other row.
+Browser/Docker import does not auto-fill `source` (browsers hide host paths);
+Nango Desktop import records the chosen folder path in `source`, and editors
+can view or edit it in the subtle footer row alongside the last-updated date.
+The resulting row is a normal skill: listed in `/skills`, editable, and
+deletable like any other row.
 
 Nothing touches the host filesystem: the entries live as Buffers and strings
 until they become rows. That is a security property (no fs target to traverse),

@@ -54,6 +54,7 @@ export interface ElectronInputEvent {
 export interface ElectronWebContents {
   reload(): void;
   reloadIgnoringCache(): void;
+  toggleDevTools?: () => void;
   executeJavaScript?: (code: string) => Promise<unknown>;
   setWindowOpenHandler?: (
     handler: (details: { url: string }) => { action: "allow" | "deny" },

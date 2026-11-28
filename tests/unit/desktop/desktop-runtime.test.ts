@@ -13,6 +13,7 @@ import {
 import {
   DesktopAppCoordinator,
   resolveBundledResourcePaths,
+  resolveExistingDialogPath,
 } from "../../../desktop/main";
 import {
   findAvailablePort,
@@ -312,7 +313,41 @@ describe("desktop/preload, tray & main coordinator", () => {
 
     expect(exposed.nangoDesktop).toBeDefined();
     expect(await bridge.selectFolder()).toBe("D:\\nango_space");
+    expect(
+      await bridge.selectFolder({
+        title: "Select Skill Folder",
+        defaultPath: "D:\\skills\\demo",
+      }),
+    ).toBe("D:\\nango_space");
+    expect(invokeMock).toHaveBeenCalledWith(IPC_CHANNELS.SELECT_FOLDER, {
+      title: "Select Skill Folder",
+      defaultPath: "D:\\skills\\demo",
+    });
     expect(await bridge.getAppVersion()).toBe("1.0.0");
+  });
+
+  it("resolves existing folder or walks up to nearest existing parent in resolveExistingDialogPath", () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "nango-dialog-path-"));
+    const childDir = path.join(baseDir, "skills", "alpha");
+    fs.mkdirSync(childDir, { recursive: true });
+    const fallbackDir = path.join(baseDir, "fallback");
+
+    try {
+      // Exact existing directory
+      expect(resolveExistingDialogPath(childDir, fallbackDir)).toBe(childDir);
+
+      // Missing leaf -> falls back to nearest existing ancestor
+      const missingLeaf = path.join(baseDir, "skills", "deleted-skill", "nested");
+      expect(resolveExistingDialogPath(missingLeaf, fallbackDir)).toBe(
+        path.join(baseDir, "skills"),
+      );
+
+      // Empty input -> fallbackDir
+      expect(resolveExistingDialogPath("", fallbackDir)).toBe(fallbackDir);
+      expect(resolveExistingDialogPath(undefined, fallbackDir)).toBe(fallbackDir);
+    } finally {
+      fs.rmSync(baseDir, { recursive: true, force: true });
+    }
   });
 
   it("intercepts window close to hide to tray while not quitting", () => {
@@ -520,5 +555,83 @@ describe("desktop/preload, tray & main coordinator", () => {
       }
       fs.rmSync(tmpUserData, { recursive: true, force: true });
     }
+  });
+
+  it("attaches directly to devServerUrl in desktop:dev mode without embedded PG or standalone.tar", async () => {
+    const quitMock = vi.fn();
+    const lockMock = vi.fn(() => true);
+    const loadURLMock = vi.fn(async () => {});
+    const showMock = vi.fn();
+    const focusMock = vi.fn();
+    const ipcHandlers = new Map<string, (...args: unknown[]) => unknown>();
+    const closedListeners: Array<() => void> = [];
+
+    class FakeBrowserWindow {
+      webContents = {
+        reload: vi.fn(),
+        reloadIgnoringCache: vi.fn(),
+        toggleDevTools: vi.fn(),
+        setWindowOpenHandler: vi.fn(),
+        on: vi.fn(),
+      };
+      loadURL = loadURLMock;
+      show = showMock;
+      hide = vi.fn();
+      focus = focusMock;
+      isMinimized = () => false;
+      restore = vi.fn();
+      isDestroyed = () => false;
+      removeMenu = vi.fn();
+      on = (event: string, listener: () => void) => {
+        if (event === "closed") closedListeners.push(listener);
+      };
+    }
+
+    const coordinator = new DesktopAppCoordinator({
+      resourcesPath: "/nonexistent-resources",
+      devServerUrl: "http://localhost:9300",
+      electron: {
+        app: {
+          requestSingleInstanceLock: lockMock,
+          quit: quitMock,
+          getVersion: () => "0.39.1",
+          getPath: () => os.tmpdir(),
+          whenReady: async () => {},
+          on: vi.fn(),
+        },
+        BrowserWindow: FakeBrowserWindow as unknown as never,
+        Tray: vi.fn() as unknown as never,
+        Menu: { buildFromTemplate: vi.fn() },
+        dialog: {
+          showOpenDialog: vi.fn(async () => ({ canceled: false, filePaths: ["D:\\skills\\demo"] })),
+          showErrorBox: vi.fn(),
+        },
+        shell: { openPath: vi.fn(async () => "") },
+        ipcMain: {
+          handle: (channel: string, listener: (...args: unknown[]) => unknown) => {
+            ipcHandlers.set(channel, listener);
+          },
+        },
+        safeStorage: {
+          isEncryptionAvailable: () => false,
+          encryptString: () => Buffer.alloc(0),
+          decryptString: () => "",
+        },
+      },
+    });
+
+    const started = await coordinator.bootstrap();
+    expect(started).toBe(true);
+    expect(lockMock).not.toHaveBeenCalled();
+    expect(loadURLMock).toHaveBeenCalledWith("http://localhost:9300");
+    expect(showMock).toHaveBeenCalledTimes(1);
+    expect(focusMock).toHaveBeenCalledTimes(1);
+    expect(ipcHandlers.has(IPC_CHANNELS.SELECT_FOLDER)).toBe(true);
+    expect(ipcHandlers.has(IPC_CHANNELS.GET_APP_VERSION)).toBe(true);
+
+    // Closing the dev window exits immediately instead of hiding to tray.
+    expect(closedListeners).toHaveLength(1);
+    closedListeners[0]!();
+    expect(quitMock).toHaveBeenCalledTimes(1);
   });
 });

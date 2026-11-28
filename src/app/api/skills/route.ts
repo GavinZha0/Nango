@@ -54,8 +54,8 @@ const createSchema = z
     /** Verbatim SKILL.md including frontmatter. Name + description parsed from it. */
     skillMd: z.string().min(1, "must not be empty"),
     visibility: z.enum(["private", "public"]).optional(),
-    /** Free-form origin label (e.g. "anthropic", "skills.sh"); "" = unlabeled. */
-    source: z.string().max(200).optional(),
+    /** Original folder path or user-entered source (<= 512 chars); "" = unset. */
+    source: z.string().max(512).optional(),
   })
   .strict();
 

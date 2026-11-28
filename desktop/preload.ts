@@ -18,9 +18,14 @@ export const IPC_CHANNELS = {
   GET_APP_VERSION: "app:getVersion",
 } as const;
 
+export interface SelectFolderOptions {
+  title?: string;
+  defaultPath?: string;
+}
+
 export interface NangoDesktopBridge {
   /** Open the native OS folder picker and resolve to the chosen path (or null if cancelled). */
-  selectFolder: () => Promise<string | null>;
+  selectFolder: (options?: SelectFolderOptions) => Promise<string | null>;
   /** Return the Nango Desktop application version string. */
   getAppVersion: () => Promise<string>;
 }
@@ -32,8 +37,22 @@ export function createPreloadBridge(
   ipcRenderer: ElectronIpcRenderer,
 ): NangoDesktopBridge {
   return {
-    selectFolder: async (): Promise<string | null> => {
-      const result = await ipcRenderer.invoke(IPC_CHANNELS.SELECT_FOLDER);
+    selectFolder: async (options?: SelectFolderOptions): Promise<string | null> => {
+      const payload =
+        options && (options.title || options.defaultPath)
+          ? {
+              ...(typeof options.title === "string" && options.title.trim().length > 0
+                ? { title: options.title.trim() }
+                : {}),
+              ...(typeof options.defaultPath === "string" &&
+              options.defaultPath.trim().length > 0
+                ? { defaultPath: options.defaultPath.trim() }
+                : {}),
+            }
+          : undefined;
+      const result = payload
+        ? await ipcRenderer.invoke(IPC_CHANNELS.SELECT_FOLDER, payload)
+        : await ipcRenderer.invoke(IPC_CHANNELS.SELECT_FOLDER);
       return typeof result === "string" && result.trim().length > 0
         ? result
         : null;

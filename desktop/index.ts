@@ -28,16 +28,29 @@ export function launchDesktopApp(): Promise<boolean> {
     (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath ??
     path.resolve(__dirname, "..", "resources");
 
+  const devServerUrl = process.env.NANGO_DESKTOP_DEV_URL?.trim() || undefined;
+  if (devServerUrl) {
+    console.log(`[desktop] Bootstrapping in dev mode (${devServerUrl})…`);
+  }
+
   const coordinator = new DesktopAppCoordinator({
     electron,
     resourcesPath,
     preloadPath: path.join(__dirname, "preload.js"),
-    autoUpdater: loadOptionalAutoUpdater(),
+    autoUpdater: devServerUrl ? undefined : loadOptionalAutoUpdater(),
+    devServerUrl,
   });
 
   return coordinator.bootstrap();
 }
 
-if (require.main === module) {
-  void launchDesktopApp();
+// QUIRK: Electron's internal `browser_init` does not always set
+// `require.main === module` across Electron versions when loading the app
+// entry. Checking `process.versions.electron` ensures the main process always
+// boots while keeping this module safely importable in Node/Vitest unit tests.
+if (require.main === module || Boolean(process.versions.electron)) {
+  launchDesktopApp().catch((err) => {
+    console.error("[desktop] Fatal launch error:", err);
+    process.exit(1);
+  });
 }
