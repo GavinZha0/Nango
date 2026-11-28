@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode, type FormEvent } from "react";
+import { useMemo, useState, type ReactNode, type FormEvent } from "react";
+import { Check, Copy, Eye, EyeOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -43,12 +44,16 @@ export interface CredentialRow {
     keyPreview?: string;
     expiresAt?: string;
     headerName?: string;
+    username?: string;
+    clientId?: string;
+    tokenUrl?: string;
+    publicKey?: string;
     agentIds?: string[];
   } | null;
   enabled: boolean;
   createdAt: string | Date;
   updatedAt: string | Date;
-  /** Number of builtin agents referencing this credential. */
+  /** Number of resources referencing this credential. */
   usageCount: number;
 }
 
@@ -58,6 +63,8 @@ interface CredentialFormDialogProps {
   onSuccess: () => void;
   /** When provided, the dialog is in edit mode. */
   editing?: CredentialRow;
+  /** Decrypted payload for `editing` when the admin reveal window is unlocked. */
+  decryptedPayload?: Record<string, unknown>;
   /** Service type passed from the active filter in management page. */
   serviceType?: CredentialServiceType;
 }
@@ -94,9 +101,9 @@ const PAYLOAD_FIELDS: Record<CredentialType, PayloadField[]> = {
     { key: "clientSecret", label: "Client Secret", type: "password" },
     { key: "tokenUrl", label: "Token URL", placeholder: "https://…/oauth/token", type: "url" },
   ],
-  // Two-key authentication. Both fields are encrypted.
+  // Two-key authentication. publicKey is mirrored to metadata for edit-form display.
   keypair: [
-    { key: "publicKey", label: "Public Key", placeholder: "pk-…", type: "password" },
+    { key: "publicKey", label: "Public Key", placeholder: "pk-…", type: "text" },
     { key: "secretKey", label: "Secret Key", placeholder: "sk-…", type: "password" },
   ],
   // SSH key auth. Username travels alongside the secret. Passphrase is optional.
@@ -125,16 +132,50 @@ const CREDENTIAL_TYPES: { value: CredentialType; label: string }[] = [
 
 const DEFAULT_API_KEY_HEADER = "X-API-Key";
 
+const PUBLIC_FIELD_KEYS: ReadonlySet<string> = new Set([
+  "headerName",
+  "username",
+  "clientId",
+  "tokenUrl",
+  "publicKey",
+]);
+
+function readStringField(
+  source: Record<string, unknown> | null | undefined,
+  key: string,
+): string {
+  const val = source?.[key];
+  return typeof val === "string" ? val : "";
+}
+
 function getInitialPayloadForType(
   type: CredentialType,
   editing?: CredentialRow,
+  decryptedPayload?: Record<string, unknown>,
 ): Record<string, string> {
-  if (type === "api_key") {
-    return {
-      headerName: editing?.metadata?.headerName || DEFAULT_API_KEY_HEADER,
-    };
+  const fields = PAYLOAD_FIELDS[type] ?? [];
+  const meta = editing?.metadata as Record<string, unknown> | null | undefined;
+  const out: Record<string, string> = {};
+
+  for (const f of fields) {
+    if (f.key === "headerName") {
+      out.headerName =
+        readStringField(decryptedPayload, "headerName") ||
+        readStringField(meta, "headerName") ||
+        DEFAULT_API_KEY_HEADER;
+      continue;
+    }
+    if (PUBLIC_FIELD_KEYS.has(f.key)) {
+      const val = readStringField(decryptedPayload, f.key) || readStringField(meta, f.key);
+      if (val) out[f.key] = val;
+      continue;
+    }
+    if (decryptedPayload) {
+      const secretVal = readStringField(decryptedPayload, f.key);
+      if (secretVal) out[f.key] = secretVal;
+    }
   }
-  return {};
+  return out;
 }
 
 interface FormState {
@@ -159,7 +200,10 @@ function parseAgentIds(raw: string): string[] {
   );
 }
 
-function initialFormState(editing?: CredentialRow): FormState {
+function initialFormState(
+  editing?: CredentialRow,
+  decryptedPayload?: Record<string, unknown>,
+): FormState {
   const type = (editing?.type as CredentialType) ?? "bearer_token";
   return {
     name: editing?.name ?? "",
@@ -168,7 +212,7 @@ function initialFormState(editing?: CredentialRow): FormState {
     restUrl: editing?.restUrl ?? "",
     aguiUrl: editing?.aguiUrl ?? "",
     agentIdsText: editing?.metadata?.agentIds?.join(", ") ?? "",
-    payload: getInitialPayloadForType(type, editing),
+    payload: getInitialPayloadForType(type, editing, decryptedPayload),
     error: "",
   };
 }
@@ -178,24 +222,38 @@ export function CredentialFormDialog({
   onOpenChange,
   onSuccess,
   editing,
+  decryptedPayload,
   serviceType,
 }: CredentialFormDialogProps): ReactNode {
   const isEdit = Boolean(editing);
+  const isUnlocked = Boolean(decryptedPayload);
   const currentServiceType: CredentialServiceType =
     (editing?.serviceType as CredentialServiceType) || serviceType || "llm";
 
-  const [form, setForm] = useState<FormState>(() => initialFormState(editing));
+  const [form, setForm] = useState<FormState>(() => initialFormState(editing, decryptedPayload));
   const [showAguiUrl, setShowAguiUrl] = useState(() => Boolean(editing?.aguiUrl));
+  const [revealedFields, setRevealedFields] = useState<Record<string, boolean>>({});
+  const [copiedField, setCopiedField] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // Reset form whenever the dialog opens or the editing target changes
-  useEffect(() => {
-    function reset() {
-      setForm(initialFormState(editing));
-      setShowAguiUrl(Boolean(editing?.aguiUrl));
-    }
-    reset();
-  }, [editing, open]);
+  const baselinePayload = useMemo(
+    () => (editing ? getInitialPayloadForType(editing.type as CredentialType, editing, decryptedPayload) : {}),
+    [editing, decryptedPayload],
+  );
+
+  // Reset form whenever the dialog opens, target changes, or unlock state flips
+  const [prevInputs, setPrevInputs] = useState({ open, editingId: editing?.id, isUnlocked });
+  if (
+    prevInputs.open !== open ||
+    prevInputs.editingId !== editing?.id ||
+    prevInputs.isUnlocked !== isUnlocked
+  ) {
+    setPrevInputs({ open, editingId: editing?.id, isUnlocked });
+    setForm(initialFormState(editing, decryptedPayload));
+    setShowAguiUrl(Boolean(editing?.aguiUrl));
+    setRevealedFields({});
+    setCopiedField(null);
+  }
 
   function setField<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((f) => ({ ...f, [key]: value }));
@@ -203,6 +261,19 @@ export function CredentialFormDialog({
 
   function setPayloadField(key: string, value: string) {
     setForm((f) => ({ ...f, payload: { ...f.payload, [key]: value } }));
+  }
+
+  async function handleCopyField(key: string, value: string) {
+    if (!value || !navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedField(key);
+      setTimeout(() => {
+        setCopiedField((prev) => (prev === key ? null : prev));
+      }, 1500);
+    } catch {
+      // Clipboard API may reject in insecure HTTP contexts or without permission.
+    }
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -221,21 +292,36 @@ export function CredentialFormDialog({
       currentPayload.headerName = trimmedHeader || DEFAULT_API_KEY_HEADER;
     }
 
-    // In edit mode, payload is optional (only re-encrypt if user filled or changed anything)
     const fields = PAYLOAD_FIELDS[form.type];
-    const hasPayloadInput = isEdit
-      ? fields.some((f) => {
-          if (f.key === "headerName") {
-            const oldHeader = editing?.metadata?.headerName || DEFAULT_API_KEY_HEADER;
-            return currentPayload.headerName !== oldHeader;
-          }
-          return Boolean(currentPayload[f.key]?.trim());
-        })
-      : fields
-          .filter((f) => f.key !== "headerName")
-          .some((f) => Boolean(currentPayload[f.key]?.trim()));
+    const changedPayload: Record<string, string> = {};
 
-    if (!isEdit && !hasPayloadInput) {
+    if (isEdit) {
+      for (const f of fields) {
+        const nextVal = currentPayload[f.key]?.trim() ?? "";
+        const prevVal = baselinePayload[f.key]?.trim() ?? "";
+        const isPrefilled = PUBLIC_FIELD_KEYS.has(f.key) || isUnlocked;
+        if (isPrefilled) {
+          if (nextVal !== prevVal && (nextVal !== "" || f.key === "passphrase")) {
+            changedPayload[f.key] = nextVal;
+          }
+        } else if (nextVal !== "") {
+          changedPayload[f.key] = nextVal;
+        }
+      }
+    } else {
+      for (const f of fields) {
+        const val = currentPayload[f.key]?.trim() ?? "";
+        if (f.key === "headerName" || val !== "") {
+          changedPayload[f.key] = val;
+        }
+      }
+    }
+
+    const hasSecretOnCreate = fields
+      .filter((f) => !PUBLIC_FIELD_KEYS.has(f.key))
+      .some((f) => Boolean(changedPayload[f.key]));
+
+    if (!isEdit && !hasSecretOnCreate) {
       setField(
         "error",
         form.type === "api_key"
@@ -263,16 +349,8 @@ export function CredentialFormDialog({
         body.agentIds = parseAgentIds(form.agentIdsText);
       }
       if (!isEdit) body.type = form.type;
-      if (hasPayloadInput) {
-        const builtPayload: Record<string, string> = {};
-        for (const f of fields) {
-          if (f.key === "headerName") {
-            builtPayload.headerName = currentPayload.headerName;
-          } else if (currentPayload[f.key]?.trim()) {
-            builtPayload[f.key] = currentPayload[f.key].trim();
-          }
-        }
-        body.payload = builtPayload;
+      if (Object.keys(changedPayload).length > 0) {
+        body.payload = changedPayload;
       }
 
       const url = isEdit
@@ -486,17 +564,40 @@ export function CredentialFormDialog({
             )}
             {fields.map((f) => {
               const isSecret = f.type === "password" || f.type === "textarea";
-              const placeholder = isEdit && isSecret
+              const fieldVal = form.payload[f.key] ?? "";
+              const placeholder = isEdit && isSecret && !isUnlocked
                 ? "••••••••  (saved, leave blank to keep)"
                 : f.placeholder;
+              const canRevealOrCopy = isEdit && isUnlocked && isSecret;
+
               if (f.type === "textarea") {
                 return (
                   <div key={f.key} className="space-y-1.5">
-                    <Label htmlFor={`cred-${f.key}`}>{f.label}</Label>
+                    <div className="flex items-center justify-between">
+                      <Label htmlFor={`cred-${f.key}`}>{f.label}</Label>
+                      {canRevealOrCopy && fieldVal && (
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyField(f.key, fieldVal)}
+                          className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground cursor-pointer"
+                          aria-label={`Copy ${f.label}`}
+                        >
+                          {copiedField === f.key ? (
+                            <Check className="h-3.5 w-3.5 text-emerald-500" />
+                          ) : (
+                            <Copy className="h-3.5 w-3.5" />
+                          )}
+                          {copiedField === f.key ? "Copied" : "Copy"}
+                        </button>
+                      )}
+                    </div>
                     <textarea
                       id={`cred-${f.key}`}
-                      className={cn("w-full min-h-[120px] rounded-md border bg-background px-3 py-2 text-sm font-mono", isEdit && isSecret && "placeholder:text-yellow-400")}
-                      value={form.payload[f.key] ?? ""}
+                      className={cn(
+                        "w-full min-h-[120px] rounded-md border bg-background px-3 py-2 text-sm font-mono",
+                        isEdit && isSecret && !isUnlocked && "placeholder:text-yellow-400",
+                      )}
+                      value={fieldVal}
                       onChange={(e) => setPayloadField(f.key, e.target.value)}
                       placeholder={placeholder}
                       autoComplete="off"
@@ -505,6 +606,10 @@ export function CredentialFormDialog({
                   </div>
                 );
               }
+
+              const inputType =
+                f.type === "password" && revealedFields[f.key] ? "text" : (f.type ?? "text");
+
               return (
                 <div key={f.key} className="flex items-center gap-3">
                   <Label
@@ -513,20 +618,57 @@ export function CredentialFormDialog({
                   >
                     {f.label}
                   </Label>
-                  <Input
-                    id={`cred-${f.key}`}
-                    type={f.type ?? "text"}
-                    value={form.payload[f.key] ?? ""}
-                    onChange={(e) => setPayloadField(f.key, e.target.value)}
-                    onBlur={(e) => {
-                      if (f.key === "headerName" && !e.target.value.trim()) {
-                        setPayloadField(f.key, DEFAULT_API_KEY_HEADER);
-                      }
-                    }}
-                    placeholder={placeholder}
-                    autoComplete="off"
-                    className={cn("flex-1", isEdit && isSecret && "placeholder:text-yellow-400")}
-                  />
+                  <div className="relative flex-1">
+                    <Input
+                      id={`cred-${f.key}`}
+                      type={inputType}
+                      value={fieldVal}
+                      onChange={(e) => setPayloadField(f.key, e.target.value)}
+                      onBlur={(e) => {
+                        if (f.key === "headerName" && !e.target.value.trim()) {
+                          setPayloadField(f.key, DEFAULT_API_KEY_HEADER);
+                        }
+                      }}
+                      placeholder={placeholder}
+                      autoComplete="off"
+                      className={cn(
+                        canRevealOrCopy && "pr-16",
+                        isEdit && isSecret && !isUnlocked && "placeholder:text-yellow-400",
+                      )}
+                    />
+                    {canRevealOrCopy && (
+                      <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRevealedFields((prev) => ({ ...prev, [f.key]: !prev[f.key] }))
+                          }
+                          className="inline-flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:text-foreground cursor-pointer"
+                          aria-label={revealedFields[f.key] ? `Hide ${f.label}` : `Show ${f.label}`}
+                        >
+                          {revealedFields[f.key] ? (
+                            <EyeOff className="h-3.5 w-3.5" />
+                          ) : (
+                            <Eye className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                        {fieldVal && (
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyField(f.key, fieldVal)}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:text-foreground cursor-pointer"
+                            aria-label={`Copy ${f.label}`}
+                          >
+                            {copiedField === f.key ? (
+                              <Check className="h-3.5 w-3.5 text-emerald-500" />
+                            ) : (
+                              <Copy className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
               );
             })}

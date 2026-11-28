@@ -26,16 +26,23 @@ const level = enabled
 const REDACT_PATHS = [
   // Generic credential fields
   "token",
+  "payload.key",
   "secretKey",
   "publicKey",
   "password",
   "apiKey",
+  "privateKey",
+  "passphrase",
+  "clientSecret",
   "encryptedPayload",
   "*.token",
   "*.secretKey",
   "*.publicKey",
   "*.password",
   "*.apiKey",
+  "*.privateKey",
+  "*.passphrase",
+  "*.clientSecret",
   "*.encryptedPayload",
   // HTTP headers (case-insensitive — pino normalises)
   "headers.authorization",

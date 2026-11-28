@@ -92,6 +92,13 @@
       "when": 1795837257478,
       "tag": "0012_mcp_server_note",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1795891291476,
+      "tag": "0013_credential_fk_set_null",
+      "breakpoints": true
     }
   ]
 }

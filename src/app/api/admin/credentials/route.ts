@@ -1,17 +1,22 @@
 import "server-only";
 
 import { NextResponse } from "next/server";
-import { asc, desc, eq, sql } from "drizzle-orm";
+import { asc, desc, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import { db } from "@/lib/db";
 import {
-  BuiltinAgentTable,
   CREDENTIAL_SERVICE_TYPES,
   CREDENTIAL_TYPES,
   CredentialTable,
 } from "@/lib/db/schema";
-import { encrypt, extractKeyPreview } from "@/lib/credentials/crypto";
+import {
+  encrypt,
+  extractKeyPreview,
+  extractPublicMetadata,
+  isPublicPayloadField,
+} from "@/lib/credentials/crypto";
+import { getCredentialUsageCounts } from "@/lib/credentials/usage";
 import { ApiError, withAdmin } from "@/lib/http/route-handlers";
 import {
   nonEmptyString,
@@ -24,35 +29,32 @@ const ROUTE = "/api/admin/credentials";
 // GET /api/admin/credentials
 
 export const GET = withAdmin(ROUTE, async () => {
-  const usageCount = db
-    .select({
-      credentialId: BuiltinAgentTable.credentialId,
-      count: sql<number>`count(*)`.as("count"),
-    })
-    .from(BuiltinAgentTable)
-    .groupBy(BuiltinAgentTable.credentialId)
-    .as("usage");
+  const [rows, usageCounts] = await Promise.all([
+    db
+      .select({
+        id: CredentialTable.id,
+        name: CredentialTable.name,
+        type: CredentialTable.type,
+        serviceType: CredentialTable.serviceType,
+        provider: CredentialTable.provider,
+        restUrl: CredentialTable.restUrl,
+        aguiUrl: CredentialTable.aguiUrl,
+        metadata: CredentialTable.metadata,
+        enabled: CredentialTable.enabled,
+        createdAt: CredentialTable.createdAt,
+        updatedAt: CredentialTable.updatedAt,
+      })
+      .from(CredentialTable)
+      .orderBy(asc(sql`lower(${CredentialTable.name})`), desc(CredentialTable.createdAt)),
+    getCredentialUsageCounts(),
+  ]);
 
-  const rows = await db
-    .select({
-      id: CredentialTable.id,
-      name: CredentialTable.name,
-      type: CredentialTable.type,
-      serviceType: CredentialTable.serviceType,
-      provider: CredentialTable.provider,
-      restUrl: CredentialTable.restUrl,
-      aguiUrl: CredentialTable.aguiUrl,
-      metadata: CredentialTable.metadata,
-      enabled: CredentialTable.enabled,
-      createdAt: CredentialTable.createdAt,
-      updatedAt: CredentialTable.updatedAt,
-      usageCount: sql<number>`coalesce(${usageCount.count}, 0)`.mapWith(Number),
-    })
-    .from(CredentialTable)
-    .leftJoin(usageCount, eq(CredentialTable.id, usageCount.credentialId))
-    .orderBy(asc(sql`lower(${CredentialTable.name})`), desc(CredentialTable.createdAt));
-
-  return NextResponse.json(rows);
+  return NextResponse.json(
+    rows.map((row) => ({
+      ...row,
+      usageCount: usageCounts.get(row.id) ?? 0,
+    })),
+  );
 });
 
 // POST /api/admin/credentials
@@ -84,9 +86,9 @@ const createSchema = z.object({
 export const POST = withAdmin(ROUTE, async ({ req, session }) => {
   const body = await parseBody(req, createSchema);
 
-  // SECURITY: Require at least one non-empty secret field in the payload (excluding config fields like headerName)
+  // SECURITY: Require at least one non-empty secret field in the payload (excluding public display fields)
   const hasSecret = Object.entries(body.payload).some(
-    ([k, v]) => k !== "headerName" && typeof v === "string" && v.trim() !== "",
+    ([k, v]) => !isPublicPayloadField(k) && typeof v === "string" && v.trim() !== "",
   );
   if (!hasSecret) {
     throw new ApiError(
@@ -98,10 +100,7 @@ export const POST = withAdmin(ROUTE, async ({ req, session }) => {
 
   const encryptedPayload = encrypt(body.payload);
   const keyPreview = extractKeyPreview(body.payload);
-  const headerName =
-    typeof body.payload.headerName === "string" && body.payload.headerName.trim()
-      ? body.payload.headerName.trim()
-      : undefined;
+  const publicMetadata = extractPublicMetadata(body.payload);
   const agentIds = normalizeAgentIds(body.agentIds);
 
   const [row] = await db
@@ -116,7 +115,7 @@ export const POST = withAdmin(ROUTE, async ({ req, session }) => {
       encryptedPayload,
       metadata: {
         keyPreview,
-        ...(headerName ? { headerName } : {}),
+        ...publicMetadata,
         ...(agentIds ? { agentIds } : {}),
       },
       enabled: true,

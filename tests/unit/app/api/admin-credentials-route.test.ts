@@ -147,6 +147,49 @@ describe("Admin Credentials API — Security & Data Protection", () => {
       expect(insertValuesArg.metadata?.headerName).toBe("X-Custom-Auth");
     });
 
+    it("mirrors non-sensitive payload fields into metadata on creation", async () => {
+      getSessionMock.mockResolvedValue(createMockSession(ADMIN_USER));
+
+      const { encryptedPayload: _omit, ...savedCred } = createMockCredential({
+        id: TEST_CRED_ID,
+        name: "OAuth Service",
+        type: "oauth_client",
+        serviceType: "integration",
+        provider: "mcp",
+        metadata: {
+          keyPreview: "secr…-9999",
+          clientId: "svc-client",
+          tokenUrl: "https://auth.example.com/oauth/token",
+        },
+        enabled: true,
+      });
+
+      dbMock._chain.returning.mockResolvedValueOnce([savedCred]);
+
+      const req = createMockRequest("/api/admin/credentials", {
+        method: "POST",
+        body: {
+          name: "OAuth Service",
+          type: "oauth_client",
+          serviceType: "integration",
+          provider: "mcp",
+          payload: {
+            clientId: "svc-client",
+            clientSecret: "secret-value-9999",
+            tokenUrl: "https://auth.example.com/oauth/token",
+          },
+        },
+      });
+
+      const res = await createCredential(req, { params: Promise.resolve({}) });
+      expect(res.status).toBe(201);
+
+      const insertValuesArg = dbMock._chain.values.mock.calls[0]?.[0];
+      expect(insertValuesArg.metadata?.clientId).toBe("svc-client");
+      expect(insertValuesArg.metadata?.tokenUrl).toBe("https://auth.example.com/oauth/token");
+      expect(insertValuesArg.metadata?.clientSecret).toBeUndefined();
+    });
+
     it("rejects creation with 400 when payload contains only config fields (no actual secret)", async () => {
       getSessionMock.mockResolvedValue(createMockSession(ADMIN_USER));
 
@@ -172,13 +215,22 @@ describe("Admin Credentials API — Security & Data Protection", () => {
   });
 
   describe("Dependency Protection & Deletion Safety", () => {
-    it("blocks deleting credential with 409 CONFLICT if in use by agents or MCP servers", async () => {
+    it("blocks deleting credential with 409 CONFLICT across all active consumer types", async () => {
       getSessionMock.mockResolvedValue(createMockSession(ADMIN_USER));
 
-      // Mock agentUsage = 2, mcpUsage = 1 via $enqueue
+      // 7 count queries (agent, mcp, dataSource, ssh, schedule, evalSuite, calendar)
+      // + 3 row queries (voiceUsers, safetyPolicies, webAutoSuites)
       dbMock.$enqueue(
         [{ count: 2 }],
         [{ count: 1 }],
+        [{ count: 1 }],
+        [{ count: 0 }],
+        [{ count: 1 }],
+        [{ count: 0 }],
+        [{ count: 0 }],
+        [{ stt: TEST_CRED_ID, tts: null }],
+        [{ policyConfig: { credentialId: TEST_CRED_ID } }],
+        [{ variables: { pw: { type: "credential", credentialId: TEST_CRED_ID, field: "password" } } }],
       );
 
       const req = createMockRequest(`/api/admin/credentials/${TEST_CRED_ID}`, {
@@ -193,17 +245,24 @@ describe("Admin Credentials API — Security & Data Protection", () => {
       const json = await res.json();
       expect(json.code).toBe("CONFLICT");
       expect(json.message).toContain("This credential is in use");
-      expect(json.details?.usages).toHaveLength(2);
+      expect(json.details?.usages).toHaveLength(7);
       expect(dbMock.delete).not.toHaveBeenCalled();
     });
 
     it("allows deletion when no dependencies exist and invalidates cache", async () => {
       getSessionMock.mockResolvedValue(createMockSession(ADMIN_USER));
 
-      // Mock agentUsage = 0, mcpUsage = 0 via $enqueue
       dbMock.$enqueue(
         [{ count: 0 }],
         [{ count: 0 }],
+        [{ count: 0 }],
+        [{ count: 0 }],
+        [{ count: 0 }],
+        [{ count: 0 }],
+        [{ count: 0 }],
+        [],
+        [],
+        [],
       );
 
       dbMock._chain.returning.mockResolvedValueOnce([{ id: TEST_CRED_ID }]);

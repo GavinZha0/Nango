@@ -4,7 +4,7 @@
  * See docs/key-rotation.md.
  */
 
-import { createCipheriv, createDecipheriv, randomBytes } from "crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "crypto";
 
 const ALGORITHM = "aes-256-gcm" as const;
 const SCHEMA_VERSION = "v1" as const;
@@ -213,18 +213,46 @@ export function isAnonymousPlaceholder(token: string | null | undefined): boolea
   return ANONYMOUS_PLACEHOLDERS.has(token.trim().toLowerCase());
 }
 
+/** Non-sensitive payload keys mirrored into `credential.metadata` for edit-form display. */
+export const PUBLIC_PAYLOAD_FIELDS = [
+  "headerName",
+  "username",
+  "clientId",
+  "tokenUrl",
+  "publicKey",
+] as const;
+
+export type PublicPayloadField = (typeof PUBLIC_PAYLOAD_FIELDS)[number];
+
+const PUBLIC_PAYLOAD_FIELD_SET: ReadonlySet<string> = new Set(PUBLIC_PAYLOAD_FIELDS);
+
+export function isPublicPayloadField(key: string): boolean {
+  return PUBLIC_PAYLOAD_FIELD_SET.has(key);
+}
+
+/** Extract non-sensitive display fields from a credential payload for `metadata`. */
+export function extractPublicMetadata(
+  payload: Record<string, unknown>,
+): Partial<Record<PublicPayloadField, string>> {
+  const result: Partial<Record<PublicPayloadField, string>> = {};
+  for (const field of PUBLIC_PAYLOAD_FIELDS) {
+    const value = payload[field];
+    if (typeof value === "string" && value.trim() !== "") {
+      result[field] = value.trim();
+    }
+  }
+  return result;
+}
+
 /**
- * Non-sensitive preview of the primary secret value (e.g. "sk-ab…x8Qzt").
+ * Non-sensitive preview of the primary secret value (e.g. "sk-ab…x8Qzt",
+ * or "SHA256:<12-hex>" for SSH private keys).
  *
  * Lookup order (most identifying first):
- *   token → key → password → clientSecret → secretKey → publicKey
- *
- * The secret half of a `keypair` is preferred over the public half
- * because it is what users recognise in their vault.
+ *   token → key → password → clientSecret → secretKey → privateKey → publicKey
  *
  * CONTRACT: Anonymous placeholder tokens (e.g. "empty", "none", "null")
- * are not confidential secrets and are returned in full so admins immediately
- * recognize an unauthenticated / anonymous credential in management views.
+ * are returned in full so admins immediately recognize keyless credentials.
  */
 export function extractKeyPreview(payload: Record<string, unknown>): string {
   const raw =
@@ -232,10 +260,24 @@ export function extractKeyPreview(payload: Record<string, unknown>): string {
     payload.key ??
     payload.password ??
     payload.clientSecret ??
-    payload.secretKey ??
-    payload.publicKey;
-  if (typeof raw !== "string") return "…????";
+    payload.secretKey;
 
+  if (typeof raw !== "string") {
+    if (typeof payload.privateKey === "string" && payload.privateKey.trim() !== "") {
+      const digest = createHash("sha256")
+        .update(payload.privateKey.trim())
+        .digest("hex")
+        .slice(0, 12);
+      return `SHA256:${digest}`;
+    }
+    if (typeof payload.publicKey !== "string") return "…????";
+    return formatPreview(payload.publicKey);
+  }
+
+  return formatPreview(raw);
+}
+
+function formatPreview(raw: string): string {
   const trimmed = raw.trim();
   if (isAnonymousPlaceholder(trimmed) && trimmed !== "") {
     return trimmed;

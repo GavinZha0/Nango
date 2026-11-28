@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   Table,
   TableBody,
@@ -10,7 +10,17 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -26,7 +36,8 @@ import { formatTimestamp } from "@/components/admin/format";
 import { useDisplayTimezone } from "@/hooks/useDisplayTimezone";
 import { alphabeticCompare } from "@/lib/utils/sort";
 import { SortableHeader, useTableSort } from "@/components/admin/SortableHeader";
-import { Plus, Trash2, KeyRound } from "lucide-react";
+import { readApiError } from "@/lib/http/error-envelope";
+import { Check, Copy, KeyRound, Lock, LockOpen, Plus, Trash2 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import type { CredentialServiceType } from "@/lib/db/schema";
@@ -36,11 +47,42 @@ import type { CredentialServiceType } from "@/lib/db/schema";
 const TYPE_LABELS: Record<string, string> = {
   api_key: "API Key",
   bearer_token: "Bearer Token",
-  certificate: "Certificate",
   basic_auth: "Basic Auth",
   oauth_client: "OAuth Client",
   keypair: "Key Pair",
+  private_key: "Private Key",
 };
+
+function extractPrimarySecret(
+  type: string,
+  payload: Record<string, unknown> | undefined,
+): string | null {
+  if (!payload) return null;
+  const byType: Record<string, unknown> = {
+    api_key: payload.key,
+    bearer_token: payload.token,
+    basic_auth: payload.password,
+    oauth_client: payload.clientSecret,
+    keypair: payload.secretKey,
+    private_key: payload.privateKey,
+  };
+  const candidate =
+    byType[type] ??
+    payload.token ??
+    payload.key ??
+    payload.password ??
+    payload.clientSecret ??
+    payload.secretKey ??
+    payload.privateKey;
+  return typeof candidate === "string" && candidate.length > 0 ? candidate : null;
+}
+
+function formatCountdown(seconds: number): string {
+  const safe = Math.max(0, seconds);
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
 
 interface ServiceCategory {
   service: CredentialServiceType;
@@ -219,6 +261,132 @@ export function CredentialManagement(): ReactNode {
   const [revision, setRevision] = useState(0);
   const [activeServiceType, setActiveServiceType] = useState<CredentialServiceType>("llm");
 
+  // 3-minute admin reveal window state (kept strictly in component memory)
+  const [secretsById, setSecretsById] = useState<Record<string, Record<string, unknown>> | null>(
+    null,
+  );
+  const [unlockExpiresAt, setUnlockExpiresAt] = useState<number | null>(null);
+  const [remainingSec, setRemainingSec] = useState(0);
+  const [unlockOpen, setUnlockOpen] = useState(false);
+  const [unlockPassword, setUnlockPassword] = useState("");
+  const [unlocking, setUnlocking] = useState(false);
+  const [unlockError, setUnlockError] = useState("");
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const isUnlockedRef = useRef(false);
+  useEffect(() => {
+    isUnlockedRef.current = secretsById !== null;
+  }, [secretsById]);
+
+  const lockNow = useCallback((notifyServer = true) => {
+    setSecretsById(null);
+    setUnlockExpiresAt(null);
+    setRemainingSec(0);
+    if (notifyServer) {
+      void fetch("/api/admin/credentials/lock", {
+        method: "POST",
+        keepalive: true,
+      }).catch(() => {});
+    }
+  }, []);
+
+  // Auto-lock on leaving the page or closing the tab.
+  useEffect(() => {
+    function handleBeforeUnload() {
+      if (isUnlockedRef.current) {
+        void fetch("/api/admin/credentials/lock", {
+          method: "POST",
+          keepalive: true,
+        }).catch(() => {});
+      }
+    }
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+      if (isUnlockedRef.current) {
+        void fetch("/api/admin/credentials/lock", {
+          method: "POST",
+          keepalive: true,
+        }).catch(() => {});
+      }
+    };
+  }, []);
+
+  // Countdown tick while unlocked.
+  useEffect(() => {
+    if (unlockExpiresAt === null) return;
+    const expiresAt = unlockExpiresAt;
+    function updateRemaining() {
+      const left = Math.ceil((expiresAt - Date.now()) / 1000);
+      if (left <= 0) {
+        lockNow(true);
+      } else {
+        setRemainingSec(left);
+      }
+    }
+    updateRemaining();
+    const timer = window.setInterval(updateRemaining, 1000);
+    return () => window.clearInterval(timer);
+  }, [unlockExpiresAt, lockNow]);
+
+  const fetchSecrets = useCallback(async () => {
+    const res = await fetch("/api/admin/credentials/secrets", { cache: "no-store" });
+    if (!res.ok) {
+      lockNow(false);
+      return false;
+    }
+    const data = (await res.json()) as {
+      expiresAt: number;
+      secrets: Record<string, Record<string, unknown>>;
+    };
+    setSecretsById(data.secrets);
+    setUnlockExpiresAt(data.expiresAt);
+    setRemainingSec(Math.max(0, Math.ceil((data.expiresAt - Date.now()) / 1000)));
+    return true;
+  }, [lockNow]);
+
+  async function handleUnlockSubmit(e: FormEvent) {
+    e.preventDefault();
+    setUnlockError("");
+    setUnlocking(true);
+    try {
+      const res = await fetch("/api/admin/credentials/unlock", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: unlockPassword }),
+      });
+      if (!res.ok) {
+        setUnlockError(await readApiError(res));
+        return;
+      }
+      const ok = await fetchSecrets();
+      if (!ok) {
+        setUnlockError("Failed to load secrets — please try again.");
+        return;
+      }
+      setUnlockPassword("");
+      setUnlockOpen(false);
+    } catch {
+      setUnlockError("Unexpected error — please try again.");
+    } finally {
+      setUnlocking(false);
+    }
+  }
+
+  async function handleCopyRowSecret(row: CredentialRow) {
+    const secret = extractPrimarySecret(row.type, secretsById?.[row.id]);
+    if (!secret || !navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(secret);
+      setCopiedId(row.id);
+      window.setTimeout(() => {
+        setCopiedId((prev) => (prev === row.id ? null : prev));
+      }, 1500);
+    } catch {
+      // Clipboard API may reject in insecure HTTP contexts or without permission.
+    }
+  }
+
   const { sortColumn, sortDirection, handleSort } = useTableSort<CredentialSortColumn>("name");
 
   useEffect(() => {
@@ -256,7 +424,12 @@ export function CredentialManagement(): ReactNode {
     return () => { cancelled = true; };
   }, [revision]);
 
-  function refresh() { setRevision((r) => r + 1); }
+  function refresh() {
+    setRevision((r) => r + 1);
+    if (isUnlockedRef.current) {
+      void fetchSecrets();
+    }
+  }
 
   const countByService = useMemo(() => {
     const counts: Partial<Record<CredentialServiceType, number>> = {};
@@ -294,6 +467,32 @@ export function CredentialManagement(): ReactNode {
         <div className="flex-1">
           <h1 className="text-xl font-bold tracking-tight">Credentials</h1>
         </div>
+        {secretsById !== null ? (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => lockNow(true)}
+            data-testid="credential-lock-btn"
+          >
+            <LockOpen className="h-4 w-4 text-amber-500" />
+            <span className="font-mono tabular-nums">{formatCountdown(remainingSec)}</span>
+            <span className="text-muted-foreground">Lock</span>
+          </Button>
+        ) : (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setUnlockPassword("");
+              setUnlockError("");
+              setUnlockOpen(true);
+            }}
+            data-testid="credential-unlock-btn"
+          >
+            <Lock className="h-4 w-4" />
+            Unlock Secrets
+          </Button>
+        )}
         <Button size="sm" onClick={() => setCreateOpen(true)}>
           <Plus className="h-4 w-4" />
           New Credential
@@ -408,7 +607,24 @@ export function CredentialManagement(): ReactNode {
                   </TableCell>
 
                   <TableCell className="font-mono text-sm text-muted-foreground">
-                    {row.metadata?.keyPreview ?? "—"}
+                    <div className="flex items-center gap-1.5">
+                      <span>{row.metadata?.keyPreview ?? "—"}</span>
+                      {secretsById !== null && extractPrimarySecret(row.type, secretsById[row.id]) && (
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyRowSecret(row)}
+                          className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+                          aria-label={`Copy secret for ${row.name}`}
+                          title="Copy secret"
+                        >
+                          {copiedId === row.id ? (
+                            <Check className="h-3.5 w-3.5 text-emerald-500" />
+                          ) : (
+                            <Copy className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      )}
+                    </div>
                   </TableCell>
 
                   <TableCell className="max-w-xs">
@@ -475,7 +691,48 @@ export function CredentialManagement(): ReactNode {
         onOpenChange={(open) => { if (!open) setEditing(undefined); }}
         onSuccess={refresh}
         editing={editing}
+        decryptedPayload={editing && secretsById ? secretsById[editing.id] : undefined}
       />
+
+      {/* Step-up password dialog for 3-minute secret reveal window */}
+      <Dialog open={unlockOpen} onOpenChange={setUnlockOpen}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Unlock Credential Secrets</DialogTitle>
+            <DialogDescription>
+              Enter password to view secrets for 3 minutes.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleUnlockSubmit} className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="unlock-password">Password</Label>
+              <Input
+                id="unlock-password"
+                type="password"
+                value={unlockPassword}
+                onChange={(e) => setUnlockPassword(e.target.value)}
+                required
+                autoFocus
+                autoComplete="current-password"
+              />
+            </div>
+            {unlockError && <p className="text-sm text-destructive">{unlockError}</p>}
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setUnlockOpen(false)}
+                disabled={unlocking}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={unlocking} data-testid="credential-unlock-submit">
+                {unlocking ? "Verifying…" : "Unlock"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

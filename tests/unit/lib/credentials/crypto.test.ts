@@ -11,6 +11,7 @@ const {
   encrypt,
   decrypt,
   extractKeyPreview,
+  extractPublicMetadata,
   inspectCiphertextKeyId,
   resetKeyringCache,
 } = await import("@/lib/credentials/crypto");
@@ -236,5 +237,36 @@ describe("extractKeyPreview", () => {
     expect(extractKeyPreview({ token: "anonymous" })).toBe("anonymous");
     expect(extractKeyPreview({ token: "n/a" })).toBe("n/a");
     expect(extractKeyPreview({ token: "disabled" })).toBe("disabled");
+  });
+
+  it("returns SHA256 digest preview for SSH private keys", () => {
+    const preview = extractKeyPreview({
+      username: "ubuntu",
+      privateKey: "-----BEGIN OPENSSH PRIVATE KEY-----\nabc123\n-----END OPENSSH PRIVATE KEY-----",
+    });
+    expect(preview).toMatch(/^SHA256:[0-9a-f]{12}$/);
+  });
+});
+
+describe("extractPublicMetadata", () => {
+  it("extracts only non-sensitive trimmed display fields", () => {
+    expect(
+      extractPublicMetadata({
+        headerName: " X-API-Key ",
+        username: "db_reader",
+        clientId: "client-123",
+        tokenUrl: "https://idp.example.com/token",
+        publicKey: "pk-live-abc",
+        password: "secret-password",
+        secretKey: "sk-secret",
+        privateKey: "-----BEGIN OPENSSH PRIVATE KEY-----",
+      }),
+    ).toEqual({
+      headerName: "X-API-Key",
+      username: "db_reader",
+      clientId: "client-123",
+      tokenUrl: "https://idp.example.com/token",
+      publicKey: "pk-live-abc",
+    });
   });
 });

@@ -666,6 +666,14 @@ export interface CredentialMetadata {
   keyPreview?: string;
   /** Custom HTTP header name for api_key credentials (e.g. "X-API-Key", "Authorization"). */
   headerName?: string;
+  /** Non-sensitive username for basic_auth / private_key credentials. */
+  username?: string;
+  /** Non-sensitive OAuth client identifier. */
+  clientId?: string;
+  /** Non-sensitive OAuth token endpoint URL. */
+  tokenUrl?: string;
+  /** Non-sensitive public half of a keypair credential. */
+  publicKey?: string;
   /** ISO-8601 expiry date, if the credential has a known TTL. */
   expiresAt?: string;
   /** Multi-agent IDs for `{agentId}` URL templates (e.g. A2A endpoints). */
@@ -1381,7 +1389,7 @@ export const EntityRunTable = pgTable(
      *  on delete so an admin removing a credential doesn't cascade-
      *  destroy historical runs (we keep the forensic trail). */
     credentialId: uuid("credential_id").references(() => CredentialTable.id, {
-      onDelete: "cascade",
+      onDelete: "set null",
     }),
 
     /** Mode of dispatch — also drives how the consumer consumes events. */
@@ -1748,7 +1756,7 @@ export const ScheduleTable = pgTable(
      *  cascade-destroy historical schedule rows; the scheduler will
      *  refuse to fire a schedule whose credential is gone. */
     credentialId: uuid("credential_id").references(() => CredentialTable.id, {
-      onDelete: "cascade",
+      onDelete: "set null",
     }),
 
     /** Display label captured at create time (e.g.
@@ -2138,7 +2146,7 @@ export const EvalSuiteTable = pgTable(
     agentId: text("agent_id").notNull(),
     agentSource: text("agent_source").notNull().default("builtin"),
     credentialId: uuid("credential_id").references(() => CredentialTable.id, {
-      onDelete: "cascade",
+      onDelete: "set null",
     }),
     evaluatorAgentId: uuid("evaluator_agent_id").references(
       () => BuiltinAgentTable.id,

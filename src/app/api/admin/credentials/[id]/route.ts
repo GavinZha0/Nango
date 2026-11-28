@@ -1,17 +1,21 @@
 import "server-only";
 
 import { NextResponse } from "next/server";
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 
 import { db } from "@/lib/db";
 import {
   CredentialTable,
-  BuiltinAgentTable,
-  McpServerTable,
   CREDENTIAL_SERVICE_TYPES,
 } from "@/lib/db/schema";
-import { decrypt, encrypt, extractKeyPreview } from "@/lib/credentials/crypto";
+import {
+  decrypt,
+  encrypt,
+  extractKeyPreview,
+  extractPublicMetadata,
+} from "@/lib/credentials/crypto";
+import { getCredentialDeleteBlockers } from "@/lib/credentials/usage";
 import { invalidateForCredentialChange } from "@/lib/cache/invalidation";
 import { ApiError, withAdmin } from "@/lib/http/route-handlers";
 import {
@@ -95,15 +99,8 @@ export const PATCH = withAdmin<{ id: string }>(
           }
 
           updates.encryptedPayload = encrypt(mergedPayload);
-          const headerName =
-            typeof mergedPayload.headerName === "string" && mergedPayload.headerName.trim()
-              ? mergedPayload.headerName.trim()
-              : existing.metadata?.headerName;
-
           nextMetadata.keyPreview = extractKeyPreview(mergedPayload);
-          if (headerName) {
-            nextMetadata.headerName = headerName;
-          }
+          Object.assign(nextMetadata, extractPublicMetadata(mergedPayload));
         }
 
         if (body.agentIds !== undefined) {
@@ -161,36 +158,7 @@ export const DELETE = withAdmin<{ id: string }>(
   async ({ params }) => {
     const { id } = params;
 
-    // Check every table that references this credential. We surface a single
-    // 409 with a per-table breakdown so the admin can see exactly what depends
-    // on the credential before deleting.
-    //
-    // FK behaviour:
-    //   - builtin_agent.credential_id  : NOT NULL, no cascade  (deletion would
-    //                                    fail at the DB level — we block it
-    //                                    explicitly with a friendly message).
-    //   - mcp_server.credential_id     : SET NULL on delete    (would silently
-    //                                    detach auth — we block it explicitly).
-    const [agentUsage, mcpUsage] = await Promise.all([
-      db
-        .select({ count: sql<number>`count(*)`.mapWith(Number) })
-        .from(BuiltinAgentTable)
-        .where(eq(BuiltinAgentTable.credentialId, id))
-        .then((r) => r[0]?.count ?? 0),
-      db
-        .select({ count: sql<number>`count(*)`.mapWith(Number) })
-        .from(McpServerTable)
-        .where(eq(McpServerTable.credentialId, id))
-        .then((r) => r[0]?.count ?? 0),
-    ]);
-
-    const usages: Array<{ resource: string; count: number; label: string }> = [];
-    if (agentUsage > 0) {
-      usages.push({ resource: "builtin_agent", count: agentUsage, label: "built-in agent(s)" });
-    }
-    if (mcpUsage > 0) {
-      usages.push({ resource: "mcp_server", count: mcpUsage, label: "MCP server(s)" });
-    }
+    const usages = await getCredentialDeleteBlockers(id);
 
     if (usages.length > 0) {
       const summary = usages.map((u) => `${u.count} ${u.label}`).join(", ");
