@@ -50,10 +50,13 @@ const FORCE_KILL_AFTER_DELAY_MS = 5_000;
 
 /**
  * Returns whether local shell execution is enabled in the current runtime.
- * Defaults to true in Nango Desktop (`NANGO_DESKTOP=1`) and false in Docker.
+ * SECURITY: Desktop only. In Docker the shell runs as the same uid as the
+ * Nango server and could read its secrets via `/proc/<pid>/environ`, so no
+ * config value can turn it on there.
  */
 export function isLocalShellEnabled(): boolean {
-  return getConfigBoolean("host.shell.enabled", process.env.NANGO_DESKTOP === "1");
+  if (process.env.NANGO_DESKTOP !== "1") return false;
+  return getConfigBoolean("host.shell.enabled", true);
 }
 
 function resolveDefaultShellKind(): LocalShellKind {
@@ -88,8 +91,10 @@ export async function executeLocalCommand(
       ok: false,
       error: "LOCAL_SHELL_DISABLED",
       message:
-        "Local shell execution is disabled (`host.shell.enabled` is false). " +
-        "An administrator can enable it in Admin → Config.",
+        process.env.NANGO_DESKTOP === "1"
+          ? "Local shell execution is disabled (`host.shell.enabled` is false). " +
+            "An administrator can enable it in Admin → Config."
+          : "Local shell execution is only available in Nango Desktop.",
     };
   }
 

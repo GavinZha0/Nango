@@ -51,7 +51,6 @@ const MIME_MAP: Record<string, string> = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".gif": "image/gif",
-  ".svg": "image/svg+xml",
 };
 
 /**
@@ -162,10 +161,14 @@ export async function readPlaywrightScreenshot(
     return null;
   }
 
+  const foundExt = path.extname(foundPath).toLowerCase();
+  const mimeType = MIME_MAP[foundExt];
+  if (!mimeType) {
+    return null;
+  }
+
   try {
     const buffer = await fs.promises.readFile(/*turbopackIgnore: true*/ foundPath);
-    const foundExt = path.extname(foundPath).toLowerCase();
-    const mimeType = MIME_MAP[foundExt] || "image/png";
 
     return {
       buffer,

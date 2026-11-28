@@ -209,12 +209,22 @@ export async function runWithAgents(
                   "Connection": "keep-alive",
                 },
               });
-            } else if (
-              scanResult.action === "redact" &&
-              scanResult.result &&
-              typeof lastMsg?.content === "string"
-            ) {
-              messages[lastUserIdx].content = scanResult.result;
+            } else if (scanResult.action === "redact" && scanResult.result) {
+              if (typeof lastMsg?.content === "string") {
+                messages[lastUserIdx].content = scanResult.result;
+              } else if (Array.isArray(lastMsg?.content)) {
+                // Collapse text parts into one redacted part at the first text
+                // slot; images and other parts keep their positions.
+                let placed = false;
+                messages[lastUserIdx].content = lastMsg.content.flatMap((p: unknown) => {
+                  if (!p || typeof p !== "object" || (p as { type?: string }).type !== "text") {
+                    return [p];
+                  }
+                  if (placed) return [];
+                  placed = true;
+                  return [{ type: "text", text: scanResult.result }];
+                });
+              }
               bodyModified = true;
             }
           }

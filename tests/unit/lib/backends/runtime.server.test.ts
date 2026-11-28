@@ -353,6 +353,53 @@ describe("RuntimeServerTest", () => {
       expect(body.messages[0].content).toBe("prev");
     });
 
+    it("redacts text parts in multimodal messages while keeping image parts", async () => {
+      mocks.scanIncomingPromptMock.mockResolvedValueOnce({
+        action: "redact",
+        result: "check [REDACTED]\n[Attached file: a.txt]\n```text\nphone=[REDACTED]\n```",
+      });
+      const imagePart = {
+        type: "image",
+        source: { type: "data", value: "iVBORw0KGgo=", mimeType: "image/png" },
+        metadata: { filename: "shot.png" },
+      };
+      const req = makeRequest(makeRunUrl(), {
+        method: "POST",
+        body: {
+          messages: [
+            {
+              role: "user",
+              content: [
+                { type: "text", text: "check 13800138000" },
+                imagePart,
+                {
+                  type: "document",
+                  source: {
+                    type: "data",
+                    value: Buffer.from("phone=13800138000", "utf-8").toString("base64"),
+                    mimeType: "text/plain",
+                  },
+                  metadata: { filename: "a.txt" },
+                },
+              ],
+            },
+          ],
+        },
+      });
+      await runWithAgents(req, makeInput({ entitySource: "builtin" }));
+
+      const passedReq = mocks.handlerMock.mock.calls[0][0] as Request;
+      const body = (await passedReq.clone().json()) as {
+        messages: { content: Array<{ type: string; text?: string }> }[];
+      };
+      expect(body.messages[0].content).toHaveLength(2);
+      expect(body.messages[0].content[0]).toEqual({
+        type: "text",
+        text: "check [REDACTED]\n[Attached file: a.txt]\n```text\nphone=[REDACTED]\n```",
+      });
+      expect(body.messages[0].content[1]).toEqual(imagePart);
+    });
+
     it("logs warn and continues when request body JSON parse fails", async () => {
       const req = makeRequest(makeRunUrl(), {
         method: "POST",

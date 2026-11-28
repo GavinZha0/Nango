@@ -1,6 +1,7 @@
 import "server-only";
 
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
+import { withSession } from "@/lib/http/route-handlers";
 import {
   readPlaywrightScreenshot,
   resolvePlaywrightOutputDir,
@@ -8,7 +9,11 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export async function GET(req: NextRequest): Promise<NextResponse> {
+const ROUTE = "/api/media/playwright-files";
+
+// SECURITY: the directory is agent-writable (`<host.file.root>/playwright`),
+// so require a session and forbid MIME sniffing of served bytes.
+export const GET = withSession(ROUTE, async ({ req }) => {
   const file = req.nextUrl.searchParams.get("file");
 
   if (!file || file.trim().length === 0) {
@@ -52,8 +57,9 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     status: 200,
     headers: {
       "Content-Type": result.mimeType,
-      "Cache-Control": "public, max-age=86400, immutable",
+      "Cache-Control": "private, max-age=86400, immutable",
       "Content-Disposition": `inline; filename="${result.filename}"`,
+      "X-Content-Type-Options": "nosniff",
     },
   });
-}
+});

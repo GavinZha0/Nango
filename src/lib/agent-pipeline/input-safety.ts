@@ -25,7 +25,11 @@ function applyRegexRule(text: string, rule: SafetyPolicyRule): { matched: boolea
   if (!pattern) return { matched: false, result: text };
 
   try {
-    const safeText = text.length > 50000 ? text.slice(0, 50000) : text;
+    // QUIRK: redact must see the whole text — returning a 50k-truncated copy
+    // would silently drop the tail (e.g. inlined chat attachments). The vm
+    // timeout below is the ReDoS bound either way.
+    const safeText =
+      rule.action !== "redact" && text.length > 50000 ? text.slice(0, 50000) : text;
     const replacement = (rule.policyConfig.replacement as string) || "[REDACTED]";
     
     const context = vm.createContext({ text: safeText, replacement });

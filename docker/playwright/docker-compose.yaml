@@ -55,7 +55,7 @@ services:
     # Volumes & secret files
     volumes:
       # Mount shared output directory for screenshots, downloads and traces
-      - ../../.cache/playwright:/app/.output
+      - ../../nango_space/playwright:/app/.output:U
       # Mount credentials for websites under test (read-only, uncomment when secrets.env exists)
       # - ./secrets.env:/conf/secrets.env:ro
 

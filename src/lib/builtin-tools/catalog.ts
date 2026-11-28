@@ -228,7 +228,7 @@ export const BUILTIN_TOOLS: readonly BuiltinToolEntry[] = [
     // Mounting this also brings `read_local_command_output` and
     // `stop_local_command` for background tasks.
     description:
-      "Execute non-interactive shell commands on the local host (enabled by default in Nango Desktop; strict env allowlist blocks secrets and `.env` access).",
+      "Execute non-interactive shell commands on the local host (Nango Desktop only; strict env allowlist blocks secrets and `.env` access).",
     category: "files",
     input_schema: {
       type: "object",

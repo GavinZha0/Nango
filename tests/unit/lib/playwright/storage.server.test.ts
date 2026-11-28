@@ -3,6 +3,14 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
 
+const { getSessionMock } = vi.hoisted(() => ({
+  getSessionMock: vi.fn(),
+}));
+
+vi.mock("@/lib/auth/auth-instance", () => ({
+  getSession: getSessionMock,
+}));
+
 let mockHostFileRoot: string | null = null;
 
 vi.mock("@/lib/host-files/jail.server", () => ({
@@ -17,6 +25,7 @@ import {
 } from "@/lib/playwright/storage.server";
 import { GET } from "@/app/api/media/playwright-files/route";
 import { createMockRequest } from "tests/unit/helpers";
+import { createMockSession, REGULAR_USER } from "tests/unit/fixtures";
 
 describe("Playwright Storage Server", () => {
   let tmpRoot: string;
@@ -27,6 +36,7 @@ describe("Playwright Storage Server", () => {
     pwDir = path.join(tmpRoot, "playwright");
     fs.mkdirSync(pwDir, { recursive: true });
     mockHostFileRoot = tmpRoot;
+    getSessionMock.mockResolvedValue(createMockSession(REGULAR_USER));
   });
 
   afterEach(() => {
@@ -108,9 +118,20 @@ describe("Playwright Storage Server", () => {
   });
 
   describe("GET /api/media/playwright-files route", () => {
+    const routeCtx = { params: Promise.resolve({}) };
+
+    it("returns 401 when unauthenticated", async () => {
+      getSessionMock.mockResolvedValueOnce(null);
+      const req = createMockRequest("/api/media/playwright-files", {
+        searchParams: { file: "test.png" },
+      });
+      const res = await GET(req, routeCtx);
+      expect(res.status).toBe(401);
+    });
+
     it("returns 400 when file param is missing", async () => {
       const req = createMockRequest("/api/media/playwright-files");
-      const res = await GET(req);
+      const res = await GET(req, routeCtx);
       expect(res.status).toBe(400);
       const json = await res.json();
       expect(json.error).toBe("MISSING_PARAM");
@@ -121,7 +142,7 @@ describe("Playwright Storage Server", () => {
       const req = createMockRequest("/api/media/playwright-files", {
         searchParams: { file: "missing.png" },
       });
-      const res = await GET(req);
+      const res = await GET(req, routeCtx);
       expect(res.status).toBe(404);
       const json = await res.json();
       expect(json.error).toBe("ROOT_NOT_CONFIGURED");
@@ -131,11 +152,20 @@ describe("Playwright Storage Server", () => {
       const req = createMockRequest("/api/media/playwright-files", {
         searchParams: { file: "missing.png" },
       });
-      const res = await GET(req);
+      const res = await GET(req, routeCtx);
       expect(res.status).toBe(404);
       const json = await res.json();
       expect(json.error).toBe("FILE_NOT_FOUND");
       expect(json.message).not.toContain("docker-compose.yaml");
+    });
+
+    it("refuses SVG files to prevent stored XSS", async () => {
+      fs.writeFileSync(path.join(pwDir, "xss.svg"), "<svg onload=alert(1)/>");
+      const req = createMockRequest("/api/media/playwright-files", {
+        searchParams: { file: "xss.svg" },
+      });
+      const res = await GET(req, routeCtx);
+      expect(res.status).toBe(404);
     });
 
     it("returns 200 with image stream and caching headers for valid file", async () => {
@@ -145,10 +175,12 @@ describe("Playwright Storage Server", () => {
       const req = createMockRequest("/api/media/playwright-files", {
         searchParams: { file: "test.png" },
       });
-      const res = await GET(req);
+      const res = await GET(req, routeCtx);
       expect(res.status).toBe(200);
       expect(res.headers.get("Content-Type")).toBe("image/png");
+      expect(res.headers.get("Cache-Control")).toContain("private");
       expect(res.headers.get("Cache-Control")).toContain("max-age=86400");
+      expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
     });
   });
 });

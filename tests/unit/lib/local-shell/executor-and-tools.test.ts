@@ -5,7 +5,10 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { evaluateToolRisk } from "@/lib/agent-pipeline/risk-registry";
 import { buildBuiltinTools } from "@/lib/builtin-tools";
-import { executeLocalCommand } from "@/lib/local-shell/executor.server";
+import {
+  executeLocalCommand,
+  isLocalShellEnabled,
+} from "@/lib/local-shell/executor.server";
 import {
   _clearLocalShellTaskStore,
   readBackgroundTaskOutput,
@@ -29,6 +32,25 @@ describe("local-shell executor & integration", () => {
     tempDirs.push(dir);
     return dir;
   }
+
+  it("refuses execution outside Nango Desktop regardless of config", async () => {
+    const prevDesktop = process.env.NANGO_DESKTOP;
+    try {
+      delete process.env.NANGO_DESKTOP;
+      expect(isLocalShellEnabled()).toBe(false);
+      const res = await executeLocalCommand({ command: "echo hi" });
+      expect(res.ok).toBe(false);
+      if (!res.ok && "error" in res) {
+        expect(res.error).toBe("LOCAL_SHELL_DISABLED");
+      }
+
+      process.env.NANGO_DESKTOP = "1";
+      expect(isLocalShellEnabled()).toBe(true);
+    } finally {
+      if (prevDesktop === undefined) delete process.env.NANGO_DESKTOP;
+      else process.env.NANGO_DESKTOP = prevDesktop;
+    }
+  });
 
   it("refuses execution when host.shell.enabled is false", async () => {
     const res = await executeLocalCommand(
