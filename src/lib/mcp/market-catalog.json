@@ -61,13 +61,14 @@
     "id": "github",
     "name": "GitHub",
     "category": "Dev",
-    "description": "Manage GitHub repositories, issues, pull requests, and code search.",
-    "type": "stdio",
-    "command": "npx",
-    "args": ["-y", "@modelcontextprotocol/server-github"],
+    "description": "Manage GitHub repositories, issues, pull requests, actions, and code search via official remote MCP.",
+    "type": "http",
+    "url": "https://api.githubcopilot.com/mcp",
+    "command": null,
+    "args": null,
     "env": {},
-    "credentialEnvName": "GITHUB_PERSONAL_ACCESS_TOKEN",
-    "setupHint": "Bind a Credential containing your GitHub Personal Access Token (injected as GITHUB_PERSONAL_ACCESS_TOKEN)."
+    "credentialEnvName": null,
+    "setupHint": "Official GitHub remote MCP server (works in both Docker and desktop). Bind a Bearer token Credential containing your GitHub Personal Access Token (PAT)."
   },
   {
     "id": "notion",
@@ -99,14 +100,14 @@
     "id": "atlassian",
     "name": "Atlassian",
     "category": "Productivity",
-    "description": "Access Jira issues and Confluence pages via Atlassian remote MCP.",
-    "type": "sse",
-    "url": "https://mcp.atlassian.com/v1/sse",
+    "description": "Access Jira, Confluence, Bitbucket Cloud, Compass, and Loom via Atlassian Rovo remote MCP.",
+    "type": "http",
+    "url": "https://mcp.atlassian.com/v2/mcp",
     "command": null,
     "args": null,
     "env": {},
     "credentialEnvName": null,
-    "setupHint": "Remote Atlassian MCP server. Bind an OAuth or API token Credential if required."
+    "setupHint": "Official Atlassian Rovo remote MCP server (v2). Bind an OAuth or API token Credential. Append ?tools=all if you want all tools listed flat instead of dynamic discovery."
   },
   {
     "id": "asana",
@@ -120,19 +121,6 @@
     "env": {},
     "credentialEnvName": null,
     "setupHint": "Remote Asana MCP server. Bind an OAuth or Bearer token Credential if required."
-  },
-  {
-    "id": "stripe",
-    "name": "Stripe",
-    "category": "Dev",
-    "description": "Interact with Stripe payments, customers, and billing APIs.",
-    "type": "http",
-    "url": "https://mcp.stripe.com",
-    "command": null,
-    "args": null,
-    "env": {},
-    "credentialEnvName": null,
-    "setupHint": "Remote Stripe MCP server. Bind a Stripe API token Credential."
   },
   {
     "id": "neon",
@@ -160,30 +148,6 @@
     "setupHint": "Requires uv/uvx installed on the host machine."
   },
   {
-    "id": "brave-search",
-    "name": "Brave Search",
-    "category": "Search",
-    "description": "Web and local search powered by the Brave Search API.",
-    "type": "stdio",
-    "command": "npx",
-    "args": ["-y", "@modelcontextprotocol/server-brave-search"],
-    "env": {},
-    "credentialEnvName": "BRAVE_API_KEY",
-    "setupHint": "Bind a Credential containing your Brave Search API key (injected as BRAVE_API_KEY)."
-  },
-  {
-    "id": "tavily",
-    "name": "Tavily Search",
-    "category": "Search",
-    "description": "AI-optimized web search and content extraction via Tavily.",
-    "type": "stdio",
-    "command": "npx",
-    "args": ["-y", "tavily-mcp@latest"],
-    "env": {},
-    "credentialEnvName": "TAVILY_API_KEY",
-    "setupHint": "Bind a Credential containing your Tavily API key (injected as TAVILY_API_KEY)."
-  },
-  {
     "id": "memory",
     "name": "Memory",
     "category": "Reasoning",
@@ -208,18 +172,6 @@
     "setupHint": "Ready to use out of the box with no extra configuration."
   },
   {
-    "id": "time",
-    "name": "Time",
-    "category": "Utility",
-    "description": "Get current time and perform timezone conversions.",
-    "type": "stdio",
-    "command": "npx",
-    "args": ["-y", "time-mcp"],
-    "env": {},
-    "credentialEnvName": null,
-    "setupHint": "Ready to use out of the box with no extra configuration."
-  },
-  {
     "id": "postgres",
     "name": "PostgreSQL",
     "category": "Data",
@@ -230,18 +182,6 @@
     "env": {},
     "credentialEnvName": null,
     "setupHint": "Replace the PostgreSQL connection string in Args with your database URL."
-  },
-  {
-    "id": "sqlite",
-    "name": "SQLite",
-    "category": "Data",
-    "description": "Query and inspect local SQLite database files.",
-    "type": "stdio",
-    "command": "npx",
-    "args": ["-y", "mcp-sqlite", "C:/path/to/database.db"],
-    "env": {},
-    "credentialEnvName": null,
-    "setupHint": "Replace C:/path/to/database.db in Args with your local .db/.sqlite file path."
   },
   {
     "id": "kubernetes",
@@ -429,5 +369,111 @@
     "env": {},
     "credentialEnvName": null,
     "setupHint": "Defaults to gitlab.com; replace with your self-managed GitLab URL if applicable, and bind an OAuth or Bearer token Credential."
+  },
+  {
+    "id": "genoffice",
+    "name": "GenOffice",
+    "category": "Productivity",
+    "description": "Create, read, edit, and diff local Office documents (.docx, .xlsx, .pptx, PDF, Markdown) via GenOffice.",
+    "type": "http",
+    "url": "http://127.0.0.1:3093/mcp",
+    "command": null,
+    "args": null,
+    "env": {},
+    "credentialEnvName": null,
+    "setupHint": "Requires GenOffice running locally with Local MCP server enabled (File > Settings > Integrations). If Nango runs in Docker, replace 127.0.0.1 with host.docker.internal."
+  },
+  {
+    "id": "jina-reader",
+    "name": "Jina Reader",
+    "category": "Search",
+    "description": "Convert web pages into clean Markdown, search the web, and extract content via Jina AI remote MCP.",
+    "type": "http",
+    "url": "https://mcp.jina.ai/v1",
+    "command": null,
+    "args": null,
+    "env": {},
+    "credentialEnvName": null,
+    "setupHint": "Works without an API key for basic URL reading (IP rate-limited). Bind a Bearer token Credential from jina.ai for higher limits and search tools. Optionally append ?include_tools=read_url to limit exposed tools."
+  },
+  {
+    "id": "git",
+    "name": "Git",
+    "category": "Dev",
+    "description": "Inspect local Git repositories, diffs, commit history, branches, and stage or commit changes.",
+    "type": "stdio",
+    "command": "uvx",
+    "args": ["mcp-server-git", "--repository", "/path/to/repo"],
+    "env": {},
+    "credentialEnvName": null,
+    "setupHint": "Requires uv/uvx installed locally (desktop/host mode). Replace /path/to/repo in Args with your local Git repository path."
+  },
+  {
+    "id": "semgrep",
+    "name": "Semgrep",
+    "category": "Dev",
+    "description": "Run static code analysis and security vulnerability scans on code snippets and diffs via Semgrep MCP.",
+    "type": "http",
+    "url": "https://mcp.semgrep.ai/mcp",
+    "command": null,
+    "args": null,
+    "env": {},
+    "credentialEnvName": null,
+    "setupHint": "Hosted Semgrep MCP server (works in both Docker and desktop; bind a Semgrep App token Credential if using private rules). For local directory scanning on macOS/Linux desktop, switch to stdio with uvx semgrep-mcp."
+  },
+  {
+    "id": "google-maps",
+    "name": "Google Maps",
+    "category": "Location",
+    "description": "Search places, look up weather, and compute routes via Google Maps official remote MCP.",
+    "type": "http",
+    "url": "https://mapstools.googleapis.com/mcp",
+    "command": null,
+    "args": null,
+    "env": {},
+    "credentialEnvName": null,
+    "setupHint": "Official Google Maps remote MCP server (enable mapstools.googleapis.com in Google Cloud with billing enabled). Add header X-Goog-Api-Key with your Google Maps API key, or bind an OAuth Credential."
+  },
+  {
+    "id": "openapi",
+    "name": "OpenAPI",
+    "category": "Dev",
+    "description": "Connect any REST API defined by an OpenAPI/Swagger spec (JSON or YAML) with dynamic endpoint discovery.",
+    "type": "stdio",
+    "command": "npx",
+    "args": ["-y", "@ivotoby/openapi-mcp-server"],
+    "env": {
+      "API_BASE_URL": "https://api.example.com",
+      "OPENAPI_SPEC_PATH": "https://api.example.com/openapi.json",
+      "TOOLS_MODE": "dynamic",
+      "API_HEADERS": ""
+    },
+    "credentialEnvName": null,
+    "setupHint": "Desktop/host stdio MCP. Set API_BASE_URL and OPENAPI_SPEC_PATH (URL or local JSON/YAML file) in Env, and optionally API_HEADERS (e.g. Authorization:Bearer <token>). TOOLS_MODE supports dynamic (recommended for large specs), all, or explicit."
+  },
+  {
+    "id": "deepwiki",
+    "name": "DeepWiki",
+    "category": "Docs",
+    "description": "Explore architecture docs and ask codebase questions on public GitHub repositories via DeepWiki remote MCP.",
+    "type": "http",
+    "url": "https://mcp.deepwiki.com/mcp",
+    "command": null,
+    "args": null,
+    "env": {},
+    "credentialEnvName": null,
+    "setupHint": "Free for public GitHub repositories with no API key required (works in both Docker and desktop). For private repos, switch URL to https://mcp.devin.ai/mcp and bind a Devin Bearer token Credential."
+  },
+  {
+    "id": "markitdown",
+    "name": "MarkItDown",
+    "category": "Files",
+    "description": "Convert local or remote PDF, Word, Excel, PowerPoint, HTML, and CSV files into Markdown via Microsoft MarkItDown.",
+    "type": "stdio",
+    "command": "uvx",
+    "args": ["markitdown-mcp"],
+    "env": {},
+    "credentialEnvName": null,
+    "setupHint": "Requires uv/uvx installed locally (desktop/host mode). Exposes convert_to_markdown(uri) for file://, http(s)://, and data: URIs. For Docker deployments, run markitdown-mcp --http externally and connect via HTTP."
   }
 ]

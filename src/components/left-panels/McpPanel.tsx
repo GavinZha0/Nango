@@ -28,6 +28,7 @@ import {
   filterMarketCatalog,
   type McpMarketItem,
 } from "@/lib/mcp/market-catalog";
+import { alphabeticCompare } from "@/lib/utils/sort";
 import {
   type ReactNode,
   useState,
@@ -851,9 +852,7 @@ export function groupMcpServers<T extends { name: string; group?: string | null 
     const g = s.group?.trim();
     if (g) set.add(g);
   }
-  const existingGroups = Array.from(set).sort((a, b) =>
-    a.localeCompare(b, undefined, { sensitivity: "base", numeric: true })
-  );
+  const existingGroups = Array.from(set).sort(alphabeticCompare);
 
   if (existingGroups.length === 0) {
     return { existingGroups: [], grouped: null };
@@ -874,8 +873,7 @@ export function groupMcpServers<T extends { name: string; group?: string | null 
     }
   }
 
-  const sortFn = (a: T, b: T) =>
-    a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true });
+  const sortFn = (a: T, b: T) => alphabeticCompare(a.name, b.name);
 
   const groups: { name: string; servers: T[] }[] = [];
   for (const g of existingGroups) {
@@ -1471,9 +1469,7 @@ export function McpPanel(): ReactNode {
   }, [activeServerId, servers, existingGroups, collapsedGroups, writeCollapsedGroups]);
 
   const sortedServers = useMemo(() => {
-    return [...servers].sort((a, b) =>
-      a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true })
-    );
+    return [...servers].sort((a, b) => alphabeticCompare(a.name, b.name));
   }, [servers]);
 
   const installedNames = useMemo(
