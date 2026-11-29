@@ -2,11 +2,79 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildGitHubSkillSourceUrl,
+  buildGitHubTarballUrl,
   parseGitHubImportInput,
-} from "@/lib/skills/github-source-parser";
+  parseGitHubSkillUrl,
+} from "@/lib/skills/github-source";
 
-describe("skills/github-source-parser", () => {
-  it("parses full GitHub URLs", () => {
+describe("skills/github-source", () => {
+  it("parses GitHub tree URLs and repository root URLs", () => {
+    expect(
+      parseGitHubSkillUrl(
+        "https://github.com/anthropics/skills/tree/main/skills/frontend-design",
+      ),
+    ).toEqual({
+      owner: "anthropics",
+      repo: "skills",
+      ref: "main",
+      packDir: "skills/frontend-design",
+    });
+
+    expect(
+      parseGitHubSkillUrl("https://github.com/owner/my-skill/tree/v1.2.0"),
+    ).toEqual({
+      owner: "owner",
+      repo: "my-skill",
+      ref: "v1.2.0",
+      packDir: "",
+    });
+
+    expect(parseGitHubSkillUrl("https://github.com/owner/my-skill.git")).toEqual({
+      owner: "owner",
+      repo: "my-skill",
+      ref: "HEAD",
+      packDir: "",
+    });
+
+    expect(
+      parseGitHubSkillUrl("https://github.com/a/b/blob/main/SKILL.md"),
+    ).toEqual({
+      owner: "a",
+      repo: "b",
+      ref: "main",
+      packDir: "",
+    });
+
+    expect(
+      parseGitHubSkillUrl(
+        "https://github.com/anthropics/skills/blob/main/skills/frontend-design/SKILL.md",
+      ),
+    ).toEqual({
+      owner: "anthropics",
+      repo: "skills",
+      ref: "main",
+      packDir: "skills/frontend-design",
+    });
+
+    expect(
+      buildGitHubTarballUrl({
+        owner: "anthropics",
+        repo: "skills",
+        ref: "main",
+        packDir: "skills/frontend-design",
+      }),
+    ).toBe("https://codeload.github.com/anthropics/skills/tar.gz/main");
+  });
+
+  it("rejects non-GitHub, non-HTTPS, non-SKILL.md blob, or traversal URLs", () => {
+    expect(parseGitHubSkillUrl("")).toBeNull();
+    expect(parseGitHubSkillUrl("http://github.com/a/b")).toBeNull();
+    expect(parseGitHubSkillUrl("https://gitlab.com/a/b/tree/main/x")).toBeNull();
+    expect(parseGitHubSkillUrl("https://github.com/a/b/blob/main/README.md")).toBeNull();
+    expect(parseGitHubSkillUrl("https://github.com/a/b/tree/main/../etc")).toBeNull();
+  });
+
+  it("parses full GitHub URLs via parseGitHubImportInput", () => {
     expect(
       parseGitHubImportInput(
         "https://github.com/anthropics/skills/tree/main/skills/frontend-design",

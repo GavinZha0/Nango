@@ -19,17 +19,19 @@ import { isUnsafeImportPath } from "@/lib/folder-import/manifest";
 import {
   buildGitHubSkillSourceUrl,
   parseGitHubImportInput,
-} from "@/lib/skills/github-source-parser";
+} from "@/lib/skills/github-source";
 import {
   discoverSkillsInTarball,
   downloadGitHubTarball,
   extractSkillFromTarball,
+  fetchGitHubSkillFolder,
   matchSkillCandidate,
 } from "@/lib/skills/github-fetch.server";
 import {
   executeSkillImport,
   SKILL_SOURCE_MAX_CHARS,
   skillConflictStrategySchema,
+  type LocalSkillDirectoryRead,
 } from "@/lib/skills/import-service.server";
 
 const ROUTE = "/api/skills/import-github";
@@ -68,21 +70,31 @@ export const POST = withEditor(ROUTE, async ({ req, session }) => {
   }
 
   let effectiveRef = body.selectedRef ?? parsed.ref;
-  let tarBuffer: Buffer;
   let targetPackDir: string;
+  let fetched: LocalSkillDirectoryRead;
 
   if (body.selectedPackDir !== undefined) {
-    tarBuffer = await downloadGitHubTarball(
-      { owner: parsed.owner, repo: parsed.repo, ref: effectiveRef },
-      { signal: req.signal },
-    );
     targetPackDir = body.selectedPackDir;
-  } else if (parsed.packDir && !parsed.skillName) {
-    tarBuffer = await downloadGitHubTarball(
-      { owner: parsed.owner, repo: parsed.repo, ref: effectiveRef },
+    fetched = await fetchGitHubSkillFolder(
+      {
+        owner: parsed.owner,
+        repo: parsed.repo,
+        ref: effectiveRef,
+        packDir: targetPackDir,
+      },
       { signal: req.signal },
     );
+  } else if (parsed.packDir && !parsed.skillName) {
     targetPackDir = parsed.packDir;
+    fetched = await fetchGitHubSkillFolder(
+      {
+        owner: parsed.owner,
+        repo: parsed.repo,
+        ref: effectiveRef,
+        packDir: targetPackDir,
+      },
+      { signal: req.signal },
+    );
   } else if (parsed.atToken) {
     // `owner/repo@token` in the skills.sh ecosystem may mean either a skill
     // name on the default branch or a git ref (tag/branch/SHA). Check HEAD for
@@ -94,6 +106,7 @@ export const POST = withEditor(ROUTE, async ({ req, session }) => {
     const headCandidates = await discoverSkillsInTarball(headTar);
     const matchedInHead = matchSkillCandidate(headCandidates, parsed.atToken);
 
+    let tarBuffer: Buffer;
     if (matchedInHead) {
       tarBuffer = headTar;
       effectiveRef = "HEAD";
@@ -134,8 +147,9 @@ export const POST = withEditor(ROUTE, async ({ req, session }) => {
       }
       targetPackDir = refCandidates[0].packDir;
     }
+    fetched = await extractSkillFromTarball(tarBuffer, targetPackDir);
   } else {
-    tarBuffer = await downloadGitHubTarball(
+    const tarBuffer = await downloadGitHubTarball(
       { owner: parsed.owner, repo: parsed.repo, ref: effectiveRef },
       { signal: req.signal },
     );
@@ -168,9 +182,9 @@ export const POST = withEditor(ROUTE, async ({ req, session }) => {
         candidates,
       });
     }
+    fetched = await extractSkillFromTarball(tarBuffer, targetPackDir);
   }
 
-  const fetched = await extractSkillFromTarball(tarBuffer, targetPackDir);
   const fullSourceUrl = buildGitHubSkillSourceUrl({
     owner: parsed.owner,
     repo: parsed.repo,

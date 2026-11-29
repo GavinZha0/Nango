@@ -32,18 +32,10 @@ import { useRouter, usePathname } from "next/navigation";
 import { toast } from "sonner";
 import useSWR from "swr";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
+import { authClient } from "@/lib/auth/client";
 import { useResourcePermissions } from "@/hooks/useResourcePermissions";
 import { collectFolderFiles } from "@/lib/folder-import/collect";
 import { classifyImportPath } from "@/lib/skills/import-policy";
@@ -52,6 +44,12 @@ import {
   filterSkillMarketCatalog,
   type SkillMarketItem,
 } from "@/lib/skills/market-catalog";
+import {
+  GitHubImportDialog,
+  type GitHubImportOutcome,
+  type GitHubSkillCandidate,
+} from "./skills/GitHubImportDialog";
+import { SkillConflictDialog } from "./skills/SkillConflictDialog";
 
 /** Shared so the editor route can invalidate the panel's list cache. */
 export const SKILLS_LIST_KEY = "/api/skills";
@@ -238,12 +236,6 @@ function SkillsTabButton({
 
 // Main component
 
-interface GitHubSkillCandidate {
-  packDir: string;
-  name: string;
-  description: string;
-}
-
 type PendingImportConflict = (
   | {
       kind: "manifest";
@@ -296,15 +288,6 @@ export function SkillsPanel(): ReactNode {
   const [installingMarketId, setInstallingMarketId] = useState<string | null>(null);
   const [importing, setImporting] = useState<boolean>(false);
   const [githubDialogOpen, setGithubDialogOpen] = useState<boolean>(false);
-  const [githubInput, setGithubInput] = useState<string>("");
-  const [githubSubmitting, setGithubSubmitting] = useState<boolean>(false);
-  const [githubError, setGithubError] = useState<string | null>(null);
-  const [githubSelection, setGithubSelection] = useState<{
-    repo: string;
-    ref: string;
-    candidates: GitHubSkillCandidate[];
-  } | null>(null);
-  const [githubCandidateQuery, setGithubCandidateQuery] = useState<string>("");
   const [pendingConflict, setPendingConflict] = useState<PendingImportConflict | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
 
@@ -326,10 +309,19 @@ export function SkillsPanel(): ReactNode {
     return [...skills].sort(cmp);
   }, [skills]);
 
-  const installedNames = useMemo(
-    () => new Set(skills.map((s) => s.name.trim().toLowerCase())),
-    [skills],
-  );
+  const session = authClient.useSession();
+  const currentUserId = session.data?.user.id ?? null;
+
+  // Match backend per-creator uniqueness so another user's public skill never
+  // marks a market entry as already installed for the current user.
+  const installedNames = useMemo(() => {
+    if (!currentUserId) return new Set<string>();
+    return new Set(
+      skills
+        .filter((s) => s.createdBy === currentUserId)
+        .map((s) => s.name.trim().toLowerCase()),
+    );
+  }, [skills, currentUserId]);
 
   const filteredMarketItems = useMemo(
     () => filterSkillMarketCatalog(SKILL_MARKET_CATALOG, marketQuery),
@@ -532,7 +524,7 @@ export function SkillsPanel(): ReactNode {
       conflictStrategy?: "overwrite" | "rename";
       customName?: string;
     },
-  ): Promise<{ outcome: "imported" | "needs-selection" | "conflict" | "error"; error?: string }> {
+  ): Promise<GitHubImportOutcome> {
     const res = await fetch("/api/skills/import-github", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -557,13 +549,12 @@ export function SkillsPanel(): ReactNode {
           }
         | null;
       if (peek?.needsSelection && Array.isArray(peek.candidates)) {
-        setGithubSelection({
+        return {
+          outcome: "needs-selection",
           repo: peek.repo ?? input,
           ref: peek.ref ?? "HEAD",
           candidates: peek.candidates,
-        });
-        setGithubCandidateQuery("");
-        return { outcome: "needs-selection" };
+        };
       }
     }
 
@@ -612,43 +603,7 @@ export function SkillsPanel(): ReactNode {
       },
       Boolean(opts?.conflictStrategy),
     );
-    return { outcome: ok ? "imported" : "error" };
-  }
-
-  function handleOpenGitHubDialog(): void {
-    setGithubError(null);
-    setGithubSelection(null);
-    setGithubCandidateQuery("");
-    setGithubDialogOpen(true);
-  }
-
-  async function handleRunGitHubImport(selected?: {
-    packDir: string;
-    ref: string;
-  }): Promise<void> {
-    const trimmed = githubInput.trim();
-    if (!trimmed || githubSubmitting) return;
-    setGithubSubmitting(true);
-    setGithubError(null);
-    try {
-      const res = await submitGitHubSkillImport(
-        trimmed,
-        selected
-          ? { selectedPackDir: selected.packDir, selectedRef: selected.ref }
-          : undefined,
-      );
-      if (res.outcome === "imported" || res.outcome === "conflict") {
-        setGithubDialogOpen(false);
-        setGithubInput("");
-        setGithubSelection(null);
-      } else if (res.outcome === "error") {
-        setGithubError(res.error ?? "Import failed");
-      }
-    } catch (err) {
-      setGithubError(err instanceof Error ? err.message : "Import failed");
-    } finally {
-      setGithubSubmitting(false);
-    }
+    return ok ? { outcome: "imported" } : { outcome: "error", error: "Import failed" };
   }
 
   async function handleInstallFromMarket(item: SkillMarketItem): Promise<void> {
@@ -817,8 +772,7 @@ export function SkillsPanel(): ReactNode {
             variant="ghost"
             size="icon"
             className="h-6 w-6 text-muted-foreground hover:text-foreground"
-            onClick={handleOpenGitHubDialog}
-            disabled={githubSubmitting}
+            onClick={() => setGithubDialogOpen(true)}
             aria-label="Import from GitHub"
             title="Import from GitHub"
             data-testid="import-skill-github-button"
@@ -916,18 +870,18 @@ export function SkillsPanel(): ReactNode {
                           isInstalling
                             ? "Installing…"
                             : isInstalled
-                              ? "Installed"
+                              ? "Installed — click to update or reinstall"
                               : "Install"
                         }
                       >
                         <Button
                           variant="ghost"
                           size="icon"
-                          disabled={isInstalled || installingMarketId !== null}
+                          disabled={installingMarketId !== null}
                           className={cn(
                             "h-6 w-6",
                             isInstalled
-                              ? "text-emerald-600 opacity-100 dark:text-emerald-400"
+                              ? "text-emerald-600 hover:text-emerald-500 dark:text-emerald-400"
                               : "text-muted-foreground hover:text-foreground",
                           )}
                           onClick={() => void handleInstallFromMarket(item)}
@@ -935,7 +889,7 @@ export function SkillsPanel(): ReactNode {
                             isInstalling
                               ? `Installing ${item.name}`
                               : isInstalled
-                                ? "Installed"
+                                ? `Update or reinstall ${item.name}`
                                 : `Install ${item.name}`
                           }
                           data-testid={`skills-market-install-${item.id}`}
@@ -995,250 +949,27 @@ export function SkillsPanel(): ReactNode {
         </ScrollArea>
       )}
 
-      <Dialog
+      <GitHubImportDialog
         open={githubDialogOpen}
-        onOpenChange={(open) => {
-          if (!open && !githubSubmitting) {
-            setGithubDialogOpen(false);
-            setGithubError(null);
-            setGithubSelection(null);
-          }
-        }}
-      >
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Import skill from GitHub</DialogTitle>
-            <DialogDescription>
-              Paste a public GitHub URL, <span className="font-mono">owner/repo</span>, or an{" "}
-              <span className="font-mono">npx skills add</span> command.
-            </DialogDescription>
-          </DialogHeader>
+        onOpenChange={setGithubDialogOpen}
+        onSubmit={(input, selected) =>
+          submitGitHubSkillImport(
+            input,
+            selected
+              ? { selectedPackDir: selected.packDir, selectedRef: selected.ref }
+              : undefined,
+          )
+        }
+      />
 
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void handleRunGitHubImport();
-            }}
-            className="space-y-3"
-          >
-            <div className="space-y-1.5">
-              <Label htmlFor="skill-github-import-input">GitHub URL or command</Label>
-              <Input
-                id="skill-github-import-input"
-                data-testid="skill-github-import-input"
-                value={githubInput}
-                disabled={githubSubmitting}
-                onChange={(e) => {
-                  setGithubInput(e.target.value);
-                  setGithubError(null);
-                  if (githubSelection) setGithubSelection(null);
-                }}
-                placeholder="https://github.com/owner/repo/tree/main/skills/... or npx skills add ..."
-                autoFocus
-              />
-            </div>
-
-            {githubError && (
-              <p
-                className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-                data-testid="skill-github-import-error"
-              >
-                {githubError}
-              </p>
-            )}
-
-            {githubSelection && (
-              <div className="space-y-2 rounded-md border bg-muted/20 p-2.5">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-medium text-foreground">
-                    Select a skill from{" "}
-                    <span className="font-mono">{githubSelection.repo}</span>
-                  </span>
-                  <span className="text-[11px] text-muted-foreground">
-                    {githubSelection.candidates.length} found
-                  </span>
-                </div>
-
-                {githubSelection.candidates.length > 6 && (
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-                    <Input
-                      value={githubCandidateQuery}
-                      onChange={(e) => setGithubCandidateQuery(e.target.value)}
-                      placeholder="Filter skills…"
-                      className="h-7 pl-7 text-xs"
-                    />
-                  </div>
-                )}
-
-                <ScrollArea className="max-h-60">
-                  <div className="divide-y divide-border/40 pr-2">
-                    {githubSelection.candidates
-                      .filter((c) => {
-                        const q = githubCandidateQuery.trim().toLowerCase();
-                        if (!q) return true;
-                        return (
-                          c.name.toLowerCase().includes(q)
-                          || c.packDir.toLowerCase().includes(q)
-                          || c.description.toLowerCase().includes(q)
-                        );
-                      })
-                      .map((candidate) => (
-                        <div
-                          key={candidate.packDir || "__root__"}
-                          className="flex items-start justify-between gap-2 py-2"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <span className="truncate text-xs font-medium text-foreground">
-                                {candidate.name}
-                              </span>
-                              {candidate.packDir && (
-                                <span className="truncate font-mono text-[10px] text-muted-foreground">
-                                  {candidate.packDir}
-                                </span>
-                              )}
-                            </div>
-                            {candidate.description && (
-                              <p className="mt-0.5 line-clamp-2 text-[11px] text-muted-foreground">
-                                {candidate.description}
-                              </p>
-                            )}
-                          </div>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="secondary"
-                            className="h-6 shrink-0 px-2 text-xs"
-                            disabled={githubSubmitting}
-                            onClick={() =>
-                              void handleRunGitHubImport({
-                                packDir: candidate.packDir,
-                                ref: githubSelection.ref,
-                              })
-                            }
-                            data-testid={`skill-github-pick-${candidate.name}`}
-                          >
-                            {githubSubmitting ? (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            ) : (
-                              "Import"
-                            )}
-                          </Button>
-                        </div>
-                      ))}
-                  </div>
-                </ScrollArea>
-              </div>
-            )}
-
-            <DialogFooter className="gap-2 sm:justify-end">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={githubSubmitting}
-                onClick={() => setGithubDialogOpen(false)}
-              >
-                Cancel
-              </Button>
-              {!githubSelection && (
-                <Button
-                  type="submit"
-                  disabled={githubSubmitting || !githubInput.trim()}
-                  data-testid="skill-github-import-submit"
-                >
-                  {githubSubmitting && (
-                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                  )}
-                  Import
-                </Button>
-              )}
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog
-        open={pendingConflict !== null}
-        onOpenChange={(open) => {
-          if (!open && !pendingConflict?.submitting) setPendingConflict(null);
-        }}
-      >
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Skill already exists</DialogTitle>
-            <DialogDescription>
-              Skill named: {" "}
-              <span className="font-mono font-medium text-foreground">
-                {pendingConflict?.existingName}
-              </span>{" "}
-            </DialogDescription>
-          </DialogHeader>
-
-          {(pendingConflict?.existingVersion || pendingConflict?.incomingVersion) && (() => {
-            return (
-              <div className="space-y-1.5 rounded-md border bg-muted/40 px-3 py-2 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-muted-foreground">Current:</span>
-                    <span className="font-mono font-medium text-foreground">
-                      {pendingConflict.existingVersion ?? "—"}
-                    </span>
-                  </div>
-                  <span className="text-muted-foreground">→</span>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-muted-foreground">Incoming:</span>
-                    <span className="font-mono font-medium text-foreground">
-                      {pendingConflict.incomingVersion ?? "—"}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            );
-          })()}
-
-          <div className="space-y-2 py-2">
-            <Label htmlFor="skill-import-rename">New name (if renaming)</Label>
-            <Input
-              id="skill-import-rename"
-              value={pendingConflict?.renameValue ?? ""}
-              disabled={pendingConflict?.submitting}
-              onChange={(e) =>
-                setPendingConflict((prev) =>
-                  prev ? { ...prev, renameValue: e.target.value } : null,
-                )
-              }
-              placeholder="my-skill_123"
-            />
-          </div>
-
-          <DialogFooter className="gap-2 sm:justify-end">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={pendingConflict?.submitting}
-              onClick={() => setPendingConflict(null)}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={pendingConflict?.submitting || !pendingConflict?.renameValue.trim()}
-              onClick={() => void handleResolveConflict("rename")}
-            >
-              Rename &amp; Import
-            </Button>
-            <Button
-              type="button"
-              disabled={pendingConflict?.submitting}
-              onClick={() => void handleResolveConflict("overwrite")}
-            >
-              Overwrite
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <SkillConflictDialog
+        conflict={pendingConflict}
+        onRenameChange={(renameValue) =>
+          setPendingConflict((prev) => (prev ? { ...prev, renameValue } : null))
+        }
+        onResolve={(strategy) => void handleResolveConflict(strategy)}
+        onClose={() => setPendingConflict(null)}
+      />
     </div>
   );
 }

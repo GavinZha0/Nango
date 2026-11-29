@@ -21,6 +21,13 @@ vi.mock("@/lib/skills/github-fetch.server", async (importOriginal) => {
   return {
     ...actual,
     downloadGitHubTarball: downloadTarballMock,
+    fetchGitHubSkillFolder: async (
+      ref: Parameters<typeof actual.fetchGitHubSkillFolder>[0],
+      opts?: Parameters<typeof actual.fetchGitHubSkillFolder>[1],
+    ) => {
+      const buf = await downloadTarballMock(ref, opts);
+      return actual.extractSkillFromTarball(buf, ref.packDir);
+    },
   };
 });
 

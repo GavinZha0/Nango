@@ -1,11 +1,67 @@
 [
   {
+    "id": "3gpp-expert",
+    "name": "3gpp-expert",
+    "category": "Telecom",
+    "description": "3GPP telecommunications reference covering 2G–6G generations, Rel-99 to Rel-21, protocol stacks (PHY/MAC/RLC/PDCP/RRC/NAS), and working groups.",
+    "url": "https://github.com/lugasia/3gpp-skill",
+    "setupHint": "Note: upstream repo includes a packaged 3gpp-expert.skill file rejected by the allowlist; clone locally, remove 3gpp-expert.skill, and import the folder."
+  },
+  {
+    "id": "ai-daily-digest",
+    "name": "ai-daily-digest",
+    "category": "Research",
+    "description": "Fetch RSS feeds from 90 Karpathy-curated top tech and Hacker News blogs, score and filter articles with AI, and generate a Markdown daily digest.",
+    "url": "https://github.com/vigorX777/ai-daily-digest",
+    "setupHint": "Imports cleanly from GitHub. Note: `scripts/digest.ts` is a TypeScript script expecting `bun` and its own GEMINI_API_KEY/OPENAI_API_KEY (Nango's run_skill_script only executes .py/.sh). On Nango, either run it on Desktop via run_local_command or read the curated 90-blog feed list & scoring framework via get_skill_file and pair with an RSS MCP."
+  },
+  {
     "id": "algorithmic-art",
     "name": "algorithmic-art",
     "category": "Design",
     "description": "Create generative algorithmic art using p5.js with seeded randomness and interactive parameter controls.",
     "url": "https://github.com/anthropics/skills/tree/main/skills/algorithmic-art",
     "setupHint": "Works best with HTML page generation or local file writing."
+  },
+  {
+    "id": "analyze",
+    "name": "analyze",
+    "category": "Data",
+    "description": "Answer data questions from quick metric lookups to full ad-hoc analyses, trend breakdowns, and root-cause investigations.",
+    "url": "https://github.com/anthropics/knowledge-work-plugins/tree/main/data/skills/analyze",
+    "setupHint": "Pairs well with bound data sources, DuckDB/Python sandbox, or CSV/Excel files."
+  },
+  {
+    "id": "api-designer",
+    "name": "api-designer",
+    "category": "Architecture",
+    "description": "Design REST and GraphQL API contracts — resource modeling, OpenAPI specs, versioning, pagination, error handling, and idempotency.",
+    "url": "https://github.com/Jeffallan/claude-skills/tree/main/plugin/skills/api-designer",
+    "setupHint": "Ready to use out of the box (pure Markdown with reference templates; works in both Docker and desktop)."
+  },
+  {
+    "id": "api-testing",
+    "name": "api-testing",
+    "category": "Testing",
+    "description": "Test REST and GraphQL APIs covering schema validation, auth flows, CRUD lifecycles, error handling, and edge cases.",
+    "url": "https://github.com/petrkindlmann/qa-skills/tree/main/skills/api-testing",
+    "setupHint": "Pairs well with Verification suites, MCP tools, or HTTP testing workflows."
+  },
+  {
+    "id": "architecture-decision-records",
+    "name": "architecture-decision-records",
+    "category": "Architecture",
+    "description": "Author, review, and maintain Architecture Decision Records (ADRs) and deprecation RFCs with structured context, alternatives, trade-offs, and consequences.",
+    "url": "https://github.com/wshobson/agents/tree/main/plugins/documentation-generation/skills/architecture-decision-records",
+    "setupHint": "Ready to use out of the box (includes MADR, lightweight, and deprecation RFC templates)."
+  },
+  {
+    "id": "architecture-designer",
+    "name": "architecture-designer",
+    "category": "Architecture",
+    "description": "High-level system architecture design and review — architecture diagrams, NFR checklists, database selection, technology trade-offs, and ADRs.",
+    "url": "https://github.com/Jeffallan/claude-skills/tree/main/plugin/skills/architecture-designer",
+    "setupHint": "Ready to use out of the box (pure Markdown with architecture, NFR, and database-selection reference templates)."
   },
   {
     "id": "brainstorming",
@@ -24,12 +80,52 @@
     "setupHint": "Ready to use out of the box; customize the palette in SKILL.md to match your own brand."
   },
   {
+    "id": "chart-visualization",
+    "name": "chart-visualization",
+    "category": "Visualization",
+    "description": "Visualize structured data into charts (bar, line, pie, scatter, radar, sankey, mindmap, flowchart) via AntV chart conventions.",
+    "url": "https://github.com/antvis/chart-visualization-skills/tree/master/skills/chart-visualization",
+    "setupHint": "Pairs well with chart rendering outcomes, HTML generation, or AntV MCP."
+  },
+  {
+    "id": "context-optimization",
+    "name": "context-optimization",
+    "category": "Meta",
+    "description": "Improve agent context efficiency via context budgeting, observation masking, KV-cache prefix stability, and retrieval scoping.",
+    "url": "https://github.com/muratcankoylan/Agent-Skills-for-Context-Engineering/tree/main/skills/context-optimization",
+    "setupHint": "Ready to use out of the box when tuning built-in agents, KB bindings, and tool budgets."
+  },
+  {
+    "id": "data-context-extractor",
+    "name": "data-context-extractor",
+    "category": "Data",
+    "description": "Extract business context, schema semantics, and metric definitions into structured, reusable data-analysis knowledge.",
+    "url": "https://github.com/anthropics/knowledge-work-plugins/tree/main/data/skills/data-context-extractor",
+    "setupHint": "Pairs well with bound data sources and Knowledge Base collections."
+  },
+  {
+    "id": "deep-research",
+    "name": "deep-research",
+    "category": "Research",
+    "description": "Conduct multi-step investigations combining evidence gathering, source comparison, and multi-dimensional synthesis.",
+    "url": "https://github.com/bytedance/deer-flow/tree/main/skills/public/deep-research",
+    "setupHint": "Works best with web search MCP or bound Knowledge Base collections."
+  },
+  {
     "id": "doc-coauthoring",
     "name": "doc-coauthoring",
     "category": "Writing",
     "description": "Structured multi-stage workflow for collaboratively drafting technical specs, proposals, and decision docs.",
     "url": "https://github.com/anthropics/skills/tree/main/skills/doc-coauthoring",
     "setupHint": "Ready to use out of the box with no extra tools required."
+  },
+  {
+    "id": "docker-review",
+    "name": "docker-review",
+    "category": "Ops",
+    "description": "Read-only audit of Dockerfiles, container images, and Compose configurations with prioritized, evidence-based findings.",
+    "url": "https://github.com/NotHarshhaa/devops-skills/tree/master/docker-review",
+    "setupHint": "Pairs well with read-only SSH connections or host file tools."
   },
   {
     "id": "docx",
@@ -40,20 +136,60 @@
     "setupHint": "Best used with host file tools and Python/local command execution or GenOffice MCP."
   },
   {
-    "id": "frontend-design",
-    "name": "frontend-design",
-    "category": "Design",
-    "description": "Guidance for distinctive, production-grade visual design when building new web UIs or refining existing pages.",
-    "url": "https://github.com/anthropics/skills/tree/main/skills/frontend-design",
-    "setupHint": "Ready to use out of the box; pairs well with HTML page generation."
+    "id": "drawio",
+    "name": "drawio",
+    "category": "Visualization",
+    "description": "Generate editable draw.io (.drawio) diagrams — system architecture, module maps, flowcharts, ER, sequence, and network topology diagrams.",
+    "url": "https://github.com/jgraph/drawio-mcp/tree/main/plugins/claude-code/skills/drawio",
+    "setupHint": "Official draw.io skill. Pairs well with host `write_file` to save `.drawio` files (and draw.io CLI on desktop for PNG/SVG/PDF export)."
   },
   {
-    "id": "internal-comms",
-    "name": "internal-comms",
-    "category": "Writing",
-    "description": "Templates and guidelines for clear status updates, newsletters, leadership briefs, and internal FAQs.",
-    "url": "https://github.com/anthropics/skills/tree/main/skills/internal-comms",
-    "setupHint": "Ready to use out of the box with no extra tools required."
+    "id": "excalidraw-diagram",
+    "name": "excalidraw-diagram",
+    "category": "Visualization",
+    "description": "Create hand-drawn whiteboard-style Excalidraw (.excalidraw) architecture, workflow, and concept diagrams with clear visual hierarchy.",
+    "url": "https://github.com/coleam00/excalidraw-diagram-skill",
+    "setupHint": "Pairs well with host `write_file` to save `.excalidraw` JSON files; optional visual validation script on desktop with Playwright."
+  },
+  {
+    "id": "explore-data",
+    "name": "explore-data",
+    "category": "Data",
+    "description": "Profile and explore datasets to inspect structure, null rates, distributions, data quality issues, and patterns.",
+    "url": "https://github.com/anthropics/knowledge-work-plugins/tree/main/data/skills/explore-data",
+    "setupHint": "Pairs well with bound data sources or Python/DuckDB sandbox."
+  },
+  {
+    "id": "find-skills",
+    "name": "find-skills",
+    "category": "Meta",
+    "description": "Discover public agent skills from the skills.sh ecosystem via `npx skills find` to extend agent capabilities on demand.",
+    "url": "https://github.com/vercel-labs/skills/tree/main/skills/find-skills",
+    "setupHint": "Requires Nango Desktop with run_local_command enabled (and Node/npx). Paste discovered `npx skills add ...` commands into Import from GitHub rather than installing locally."
+  },
+  {
+    "id": "github-deep-research",
+    "name": "github-deep-research",
+    "category": "Research",
+    "description": "Conduct multi-round deep research on GitHub repositories — architecture breakdown, chronological timeline, metrics, and competitive analysis with Mermaid diagrams.",
+    "url": "https://github.com/bytedance/deer-flow/tree/main/skills/public/github-deep-research",
+    "setupHint": "Pairs well with DeepWiki MCP, GitHub MCP, and web search/fetch MCPs. Includes a helper `scripts/github_api.py` (with urllib fallback)."
+  },
+  {
+    "id": "k8s-review",
+    "name": "k8s-review",
+    "category": "Ops",
+    "description": "Read-only review of Kubernetes manifests, Helm charts, Kustomize overlays, and live workloads with actionable remediation plans.",
+    "url": "https://github.com/NotHarshhaa/devops-skills/tree/master/k8s-review",
+    "setupHint": "Pairs well with read-only SSH connections or Kubernetes MCP."
+  },
+  {
+    "id": "knowledge-synthesis",
+    "name": "knowledge-synthesis",
+    "category": "Knowledge",
+    "description": "Combine findings across multiple sources into coherent, deduplicated answers with attribution and confidence framing.",
+    "url": "https://github.com/anthropics/knowledge-work-plugins/tree/main/enterprise-search/skills/knowledge-synthesis",
+    "setupHint": "Pairs well with Knowledge Base collections and search MCP tools."
   },
   {
     "id": "mcp-builder",
@@ -64,12 +200,100 @@
     "setupHint": "Ready to use out of the box; helpful for designing custom MCP integrations."
   },
   {
+    "id": "mermaid-visualizer",
+    "name": "mermaid-visualizer",
+    "category": "Visualization",
+    "description": "Transform requirements, designs, or code into clean Mermaid architecture diagrams, flowcharts, sequence diagrams, and module maps.",
+    "url": "https://github.com/axtonliu/axton-obsidian-visual-skills/tree/main/mermaid-visualizer",
+    "setupHint": "Ready to use out of the box (pure Markdown; renders directly in chat, Knowledge Base, and Markdown artifacts)."
+  },
+  {
+    "id": "microservices-architect",
+    "name": "microservices-architect",
+    "category": "Architecture",
+    "description": "Design distributed service architectures — bounded-context decomposition, sync/async communication, data ownership, observability, and resilience patterns.",
+    "url": "https://github.com/Jeffallan/claude-skills/tree/main/plugin/skills/microservices-architect",
+    "setupHint": "Ready to use out of the box (pure Markdown with decomposition, communication, data, and observability references)."
+  },
+  {
+    "id": "networkx",
+    "name": "networkx",
+    "category": "ML",
+    "description": "Analyze complex networks and graphs in Python with NetworkX — shortest paths, centrality, community detection, and dependency graph analysis.",
+    "url": "https://github.com/K-Dense-AI/claude-scientific-skills/tree/main/skills/networkx",
+    "setupHint": "Pairs well with Python sandbox for knowledge-graph and topology analysis."
+  },
+  {
+    "id": "news-aggregator-skill",
+    "name": "news-aggregator-skill",
+    "category": "Research",
+    "description": "Aggregate, filter, and analyze real-time news across 44+ tech, AI, and global sources (Hacker News, GitHub, arXiv, HF Papers, TLDR AI, Import AI, and OPML feeds).",
+    "url": "https://github.com/cclank/news-aggregator-skill",
+    "setupHint": "Note: upstream repo includes `user_sources.opml.example` (`.example` is rejected by the import allowlist); clone locally, remove or rename that file (e.g. to `.xml`), and import the folder. Scripts under `scripts/` require Python (`requests`, `beautifulsoup4`) and outbound network access."
+  },
+  {
+    "id": "obsidian-markdown",
+    "name": "obsidian-markdown",
+    "category": "Knowledge",
+    "description": "Author and organize Obsidian-flavored Markdown using wikilinks, embeds, callouts, and structured YAML properties.",
+    "url": "https://github.com/obsidianmd/obsidian-skills/tree/main/plugins/obsidian/skills/obsidian-markdown",
+    "setupHint": "Ready to use out of the box; great for Knowledge Base and Markdown wiki authoring."
+  },
+  {
     "id": "pdf",
     "name": "pdf",
     "category": "Documents",
-    "description": "Extract text and tables, merge/split pages, fill forms, and generate PDF files with Python utilities.",
+    "description": "Extract text and tables, merge/split/rotate pages, fill forms, OCR scanned pages, and generate PDF files with Python and CLI utilities.",
     "url": "https://github.com/anthropics/skills/tree/main/skills/pdf",
-    "setupHint": "Best used with host file tools and Python/local command execution."
+    "setupHint": "Best used on Nango Desktop with run_local_command (host Python/pypdf/pdfplumber/pdftotext) or paired with MarkItDown MCP for reading PDFs."
+  },
+  {
+    "id": "playwright-cli",
+    "name": "playwright-cli",
+    "category": "Browser",
+    "description": "Token-efficient browser automation via Microsoft's playwright-cli — navigation, filtered snapshots, sessions, auth state, tracing, and video recording.",
+    "url": "https://github.com/microsoft/playwright-cli/tree/main/skills/playwright-cli",
+    "setupHint": "Requires Nango Desktop with run_local_command enabled and `@playwright/cli` installed globally (`npm install -g @playwright/cli`). Avoid binding alongside Playwright MCP on the same agent."
+  },
+  {
+    "id": "playwright-e2e-testing",
+    "name": "playwright-e2e-testing",
+    "category": "Testing",
+    "description": "Design, debug, and stabilize Playwright end-to-end browser tests with resilient locators and anti-flake practices.",
+    "url": "https://github.com/fugazi/test-automation-skills-agents/tree/main/skills/playwright-e2e-testing",
+    "setupHint": "Pairs best with Web Auto and the Playwright MCP server."
+  },
+  {
+    "id": "playwright-regression-testing",
+    "name": "playwright-regression-testing",
+    "category": "Testing",
+    "description": "Structure and maintain Playwright regression suites covering critical user journeys, risk prioritization, and visual/UI stability.",
+    "url": "https://github.com/fugazi/test-automation-skills-agents/tree/main/skills/playwright-regression-testing",
+    "setupHint": "Pairs best with Web Auto regression suites and the Playwright MCP server."
+  },
+  {
+    "id": "plotly",
+    "name": "plotly",
+    "category": "Visualization",
+    "description": "Interactive scientific and statistical visualizations in Python using Plotly Express and Graph Objects, with interactive HTML and static image export.",
+    "url": "https://github.com/davila7/claude-code-templates/tree/main/cli-tool/components/skills/scientific/plotly",
+    "setupHint": "Pairs well with Python sandbox (with plotly installed) and HTML/host file output."
+  },
+  {
+    "id": "polars",
+    "name": "polars",
+    "category": "Data",
+    "description": "High-performance DataFrame ETL and analytics in Python with Polars lazy expressions, joins, aggregations, and Pandas migration patterns.",
+    "url": "https://github.com/K-Dense-AI/claude-scientific-skills/tree/main/skills/polars",
+    "setupHint": "Pairs well with Python sandbox (with polars installed) and Parquet/CSV data sources."
+  },
+  {
+    "id": "postgresql-table-design",
+    "name": "postgresql-table-design",
+    "category": "Architecture",
+    "description": "Design and review PostgreSQL schemas covering data types, normalization, constraints, indexing strategies, partitioning, and performance patterns.",
+    "url": "https://github.com/wshobson/agents/tree/main/plugins/database-design/skills/postgresql-table-design",
+    "setupHint": "Ready to use out of the box for relational schema modeling and database design reviews."
   },
   {
     "id": "pptx",
@@ -80,12 +304,36 @@
     "setupHint": "Best used with host file tools and Python/local command execution or GenOffice MCP."
   },
   {
-    "id": "requesting-code-review",
-    "name": "requesting-code-review",
-    "category": "Workflow",
-    "description": "Structured pre-merge code review workflow to verify changes against requirements and catch regressions early.",
-    "url": "https://github.com/obra/superpowers/tree/main/skills/requesting-code-review",
-    "setupHint": "Ready to use out of the box; pairs well with Git or GitHub MCP."
+    "id": "prompt-engineering",
+    "name": "prompt-engineering",
+    "category": "Meta",
+    "description": "Design, refactor, and optimize agent system prompts covering instruction hierarchy, progressive disclosure, few-shot patterns, and error recovery.",
+    "url": "https://github.com/NeoLabHQ/context-engineering-kit/tree/master/plugins/customaize-agent/skills/prompt-engineering",
+    "setupHint": "Ready to use out of the box for crafting and tuning built-in agent system prompts."
+  },
+  {
+    "id": "qa-investigation",
+    "name": "qa-investigation",
+    "category": "Testing",
+    "description": "Systematic root-cause investigation and failure triage for broken or flaky automated tests using logs, traces, and reproduction steps.",
+    "url": "https://github.com/fugazi/test-automation-skills-agents/tree/main/skills/qa-investigation",
+    "setupHint": "Pairs well with Web Auto, Verification runs, and Playwright traces."
+  },
+  {
+    "id": "scikit-learn",
+    "name": "scikit-learn",
+    "category": "ML",
+    "description": "End-to-end machine learning in Python with scikit-learn — leakage-safe Pipelines, classification, regression, clustering, and model evaluation.",
+    "url": "https://github.com/K-Dense-AI/claude-scientific-skills/tree/main/skills/scikit-learn",
+    "setupHint": "Pairs well with Python sandbox and tabular CSV/Parquet datasets."
+  },
+  {
+    "id": "security-requirement-extraction",
+    "name": "security-requirement-extraction",
+    "category": "Architecture",
+    "description": "Derive concrete security requirements, trust boundaries, and security user stories from threat models and business workflows during design.",
+    "url": "https://github.com/wshobson/agents/tree/main/plugins/security-scanning/skills/security-requirement-extraction",
+    "setupHint": "Ready to use out of the box for design-phase threat modeling and security architecture reviews."
   },
   {
     "id": "skill-creator",
@@ -96,60 +344,20 @@
     "setupHint": "Ready to use out of the box for creating and iterating on skills."
   },
   {
-    "id": "systematic-debugging",
-    "name": "systematic-debugging",
-    "category": "Workflow",
-    "description": "Root-cause-first debugging methodology that isolates failures and verifies hypotheses before proposing fixes.",
-    "url": "https://github.com/obra/superpowers/tree/main/skills/systematic-debugging",
-    "setupHint": "Ready to use out of the box with no extra tools required."
+    "id": "statsmodels",
+    "name": "statsmodels",
+    "category": "Data",
+    "description": "Statistical modeling and diagnostics in Python — OLS, GLM, discrete/mixed models, ARIMA/SARIMAX time series, and hypothesis testing.",
+    "url": "https://github.com/K-Dense-AI/claude-scientific-skills/tree/main/skills/statsmodels",
+    "setupHint": "Pairs well with Python sandbox and bound data sources."
   },
   {
-    "id": "test-driven-development",
-    "name": "test-driven-development",
-    "category": "Workflow",
-    "description": "Red-green-refactor test-driven development workflow for implementing features and fixing bugs reliably.",
-    "url": "https://github.com/obra/superpowers/tree/main/skills/test-driven-development",
-    "setupHint": "Ready to use out of the box; pairs well with code execution or host file tools."
-  },
-  {
-    "id": "vercel-composition-patterns",
-    "name": "vercel-composition-patterns",
-    "category": "Engineering",
-    "description": "Scalable React component composition patterns for avoiding boolean prop proliferation and rigid APIs.",
-    "url": "https://github.com/vercel-labs/agent-skills/tree/main/skills/composition-patterns",
-    "setupHint": "Ready to use out of the box for React architecture and refactoring."
-  },
-  {
-    "id": "vercel-react-best-practices",
-    "name": "vercel-react-best-practices",
-    "category": "Engineering",
-    "description": "React and Next.js performance optimization rules and patterns from Vercel Engineering.",
-    "url": "https://github.com/vercel-labs/agent-skills/tree/main/skills/react-best-practices",
-    "setupHint": "Ready to use out of the box; includes modular reference rules loaded on demand."
-  },
-  {
-    "id": "vercel-react-native-skills",
-    "name": "vercel-react-native-skills",
-    "category": "Engineering",
-    "description": "React Native and Expo best practices covering rendering performance, animations, and native modules.",
-    "url": "https://github.com/vercel-labs/agent-skills/tree/main/skills/react-native-skills",
-    "setupHint": "Ready to use out of the box for React Native and Expo codebases."
-  },
-  {
-    "id": "verification-before-completion",
-    "name": "verification-before-completion",
-    "category": "Workflow",
-    "description": "Enforce running fresh verification checks and inspecting real output before claiming a task is complete.",
-    "url": "https://github.com/obra/superpowers/tree/main/skills/verification-before-completion",
-    "setupHint": "Ready to use out of the box with no extra tools required."
-  },
-  {
-    "id": "web-design-guidelines",
-    "name": "web-design-guidelines",
-    "category": "Design",
-    "description": "Audit web UI code against Web Interface Guidelines for accessibility, interaction polish, and layout quality.",
-    "url": "https://github.com/vercel-labs/agent-skills/tree/main/skills/web-design-guidelines",
-    "setupHint": "Ready to use out of the box for UI and accessibility reviews."
+    "id": "tool-design",
+    "name": "tool-design",
+    "category": "Meta",
+    "description": "Design unambiguous agent tool contracts, MCP tool descriptions, schemas, consolidation boundaries, and actionable error recovery messages.",
+    "url": "https://github.com/muratcankoylan/Agent-Skills-for-Context-Engineering/tree/main/skills/tool-design",
+    "setupHint": "Pairs well with built-in agent tuning and custom MCP server integration."
   },
   {
     "id": "webapp-testing",
@@ -160,20 +368,12 @@
     "setupHint": "Pairs best with the Playwright MCP server or local command execution."
   },
   {
-    "id": "writing-guidelines",
-    "name": "writing-guidelines",
-    "category": "Writing",
-    "description": "Review documentation and product copy for clarity, active voice, and concise technical writing.",
-    "url": "https://github.com/vercel-labs/agent-skills/tree/main/skills/writing-guidelines",
-    "setupHint": "Ready to use out of the box with no extra tools required."
-  },
-  {
-    "id": "writing-plans",
-    "name": "writing-plans",
-    "category": "Workflow",
-    "description": "Turn specifications into clear, bite-sized implementation plans with explicit verification steps.",
-    "url": "https://github.com/obra/superpowers/tree/main/skills/writing-plans",
-    "setupHint": "Ready to use out of the box with no extra tools required."
+    "id": "write-spec",
+    "name": "write-spec",
+    "category": "Architecture",
+    "description": "Turn a problem statement or feature idea into a structured spec/PRD with goals, non-goals, user flows, edge cases, acceptance criteria, and success metrics.",
+    "url": "https://github.com/anthropics/knowledge-work-plugins/tree/main/product-management/skills/write-spec",
+    "setupHint": "Ready to use out of the box for solution scoping and technical/product specification drafting."
   },
   {
     "id": "writing-skills",

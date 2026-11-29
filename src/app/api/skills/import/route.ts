@@ -15,23 +15,10 @@ import { z } from "zod";
 
 import { withEditor } from "@/lib/http/route-handlers";
 import { parseBody } from "@/lib/http/validation";
+import { folderManifestSchema } from "@/lib/folder-import/manifest";
+import { assertBodyWithinCap } from "@/lib/folder-import/preflight";
 import {
-  folderManifestSchema,
-  type FolderEntry,
-} from "@/lib/folder-import/manifest";
-import {
-  assertBodyWithinCap,
-  walkEntries,
-} from "@/lib/folder-import/preflight";
-import {
-  validateSkillFilePath,
-  InvalidSkillPathError,
-  MAX_FILE_BYTES,
-  MAX_FILES_PER_SKILL,
-  MAX_TOTAL_BYTES_PER_SKILL,
-} from "@/lib/skills/storage/skill-storage";
-import { classifyImportPath, validateImageBytes } from "@/lib/skills/import-policy";
-import {
+  createSkillImportCollector,
   executeSkillImport,
   skillConflictStrategySchema,
 } from "@/lib/skills/import-service.server";
@@ -54,40 +41,19 @@ export const POST = withEditor(ROUTE, async ({ req, session }) => {
 
   const body = await parseBody(req, skillImportSchema);
 
-  // 2. SKILL.md is the skill's main document, stored on the row rather than as a
-  //    helper file, so it leaves the manifest before the walker — which applies
-  //    the helper-file path rules that reserve this name. A lowercase `skill.md`
-  //    is not the main document and is refused as an invalid helper path.
-  let skillMdText: string | null = null;
-  const helperEntries: FolderEntry[] = [];
+  // 2. Run the shared skill collector so SKILL.md and helper files enforce the
+  //    exact same allowlist, path legality, NUL-byte, and byte-budget rules as
+  //    local and GitHub imports.
+  const collector = createSkillImportCollector();
   for (const entry of body.entries) {
-    if (entry.path === "SKILL.md") {
-      skillMdText = Buffer.from(entry.contentBase64, "base64").toString("utf-8");
-      continue;
-    }
-    helperEntries.push(entry);
+    const plan = collector.prepareFile(entry.path);
+    if (plan.kind === "fatal") throw plan.error;
+    if (plan.kind !== "read") continue;
+    const contentErr = plan.accept(Buffer.from(entry.contentBase64, "base64"));
+    if (contentErr) throw contentErr;
   }
 
-  const { files, skipped, blocked } = walkEntries(helperEntries, {
-    caps: {
-      maxFiles: MAX_FILES_PER_SKILL(),
-      maxFileBytes: MAX_FILE_BYTES(),
-      maxTotalBytes: MAX_TOTAL_BYTES_PER_SKILL(),
-    },
-    admit: classifyImportPath,
-    validatePath: (path) => {
-      try {
-        validateSkillFilePath(path);
-      } catch (err) {
-        if (err instanceof InvalidSkillPathError) return "invalid path";
-        throw err;
-      }
-      return null;
-    },
-    // The walker already scanned text for NUL bytes; images need magic-byte proof.
-    validateContent: (path, content, action) =>
-      action === "allow-image" ? validateImageBytes(path, content) : null,
-  });
+  const { skillMdText, files, skipped, blocked } = collector.finish();
 
   const result = await executeSkillImport({
     skillMdText,

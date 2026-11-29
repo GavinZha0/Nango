@@ -71,6 +71,196 @@ export interface LocalSkillDirectoryRead {
 
 const MAX_DIR_DEPTH = 32;
 
+export type SkillFilePlan =
+  | { kind: "skip" }
+  | { kind: "block" }
+  | { kind: "fatal"; error: ApiError }
+  | { kind: "read"; accept: (content: Buffer) => ApiError | null };
+
+export interface SkillImportCollector {
+  addSymlink: (relPath: string) => void;
+  addSkipped: (relPath: string) => void;
+  prepareFile: (relPath: string, declaredSize?: number) => SkillFilePlan;
+  finish: () => LocalSkillDirectoryRead;
+}
+
+/**
+ * Shared file-admission and byte-budget state machine for all skill folder
+ * imports (browser manifest, Desktop local directory, and GitHub tarballs).
+ */
+export function createSkillImportCollector(): SkillImportCollector {
+  const maxFiles = MAX_FILES_PER_SKILL();
+  const maxFileBytes = MAX_FILE_BYTES();
+  const maxTotalBytes = MAX_TOTAL_BYTES_PER_SKILL();
+
+  let skillMdText: string | null = null;
+  const filesByPath = new Map<string, ImportFile>();
+  const skipped: string[] = [];
+  const blocked: Array<{ path: string; reason: string }> = [];
+  let totalBytes = 0;
+
+  return {
+    addSymlink(relPath: string): void {
+      if (noiseReason(relPath)) {
+        skipped.push(relPath);
+      } else {
+        blocked.push({ path: relPath, reason: "symbolic link" });
+      }
+    },
+
+    addSkipped(relPath: string): void {
+      skipped.push(relPath);
+    },
+
+    prepareFile(relPath: string, declaredSize?: number): SkillFilePlan {
+      if (relPath === "SKILL.md") {
+        if (declaredSize !== undefined && declaredSize > maxFileBytes) {
+          return {
+            kind: "fatal",
+            error: new ApiError(
+              "BAD_REQUEST",
+              413,
+              `File SKILL.md exceeds ${maxFileBytes / 1024} KB limit.`,
+            ),
+          };
+        }
+        return {
+          kind: "read",
+          accept(buf: Buffer): ApiError | null {
+            if (buf.byteLength > maxFileBytes) {
+              return new ApiError(
+                "BAD_REQUEST",
+                413,
+                `File SKILL.md exceeds ${maxFileBytes / 1024} KB limit.`,
+              );
+            }
+            const textErr = validateTextBytes(buf);
+            if (textErr) {
+              blocked.push({ path: relPath, reason: textErr });
+              return null;
+            }
+            skillMdText = buf.toString("utf-8");
+            return null;
+          },
+        };
+      }
+
+      if (isUnsafeImportPath(relPath)) {
+        return {
+          kind: "fatal",
+          error: new ApiError("BAD_REQUEST", 400, `Invalid path in upload: ${relPath}`),
+        };
+      }
+
+      const admission = classifyImportPath(relPath);
+      if (admission.action === "ignore") {
+        skipped.push(relPath);
+        return { kind: "skip" };
+      }
+      if (admission.action === "block") {
+        blocked.push({
+          path: relPath,
+          reason: admission.reason ?? "unsupported file type",
+        });
+        return { kind: "block" };
+      }
+
+      try {
+        validateSkillFilePath(relPath);
+      } catch (err) {
+        if (err instanceof InvalidSkillPathError) {
+          blocked.push({ path: relPath, reason: "invalid path" });
+          return { kind: "block" };
+        }
+        throw err;
+      }
+
+      const prev = filesByPath.get(relPath);
+      if (!prev && filesByPath.size >= maxFiles) {
+        return {
+          kind: "fatal",
+          error: new ApiError(
+            "BAD_REQUEST",
+            413,
+            `Upload exceeds ${maxFiles} file limit.`,
+          ),
+        };
+      }
+
+      if (declaredSize !== undefined) {
+        if (declaredSize > maxFileBytes) {
+          return {
+            kind: "fatal",
+            error: new ApiError(
+              "BAD_REQUEST",
+              413,
+              `File ${relPath} exceeds ${maxFileBytes / 1024} KB limit.`,
+            ),
+          };
+        }
+        const projectedTotal =
+          totalBytes - (prev?.content.byteLength ?? 0) + declaredSize;
+        if (projectedTotal > maxTotalBytes) {
+          return {
+            kind: "fatal",
+            error: new ApiError(
+              "BAD_REQUEST",
+              413,
+              `Total size exceeds ${maxTotalBytes / 1024 / 1024} MB limit.`,
+            ),
+          };
+        }
+      }
+
+      return {
+        kind: "read",
+        accept(content: Buffer): ApiError | null {
+          if (content.byteLength > maxFileBytes) {
+            return new ApiError(
+              "BAD_REQUEST",
+              413,
+              `File ${relPath} exceeds ${maxFileBytes / 1024} KB limit.`,
+            );
+          }
+          const currentPrev = filesByPath.get(relPath);
+          const nextTotal =
+            totalBytes - (currentPrev?.content.byteLength ?? 0) + content.byteLength;
+          if (nextTotal > maxTotalBytes) {
+            return new ApiError(
+              "BAD_REQUEST",
+              413,
+              `Total size exceeds ${maxTotalBytes / 1024 / 1024} MB limit.`,
+            );
+          }
+          if (admission.action === "allow-text") {
+            const textErr = validateTextBytes(content);
+            if (textErr) {
+              blocked.push({ path: relPath, reason: textErr });
+              return null;
+            }
+          } else {
+            const imgErr = validateImageBytes(relPath, content);
+            if (imgErr) {
+              blocked.push({ path: relPath, reason: imgErr });
+              return null;
+            }
+          }
+          totalBytes = nextTotal;
+          filesByPath.set(relPath, { path: relPath, content });
+          return null;
+        },
+      };
+    },
+
+    finish(): LocalSkillDirectoryRead {
+      const files = Array.from(filesByPath.values()).sort((a, b) =>
+        a.path.localeCompare(b.path),
+      );
+      return { skillMdText, files, skipped, blocked };
+    },
+  };
+}
+
 /**
  * Walk a local skill directory on disk (Nango Desktop only) and collect its
  * `SKILL.md` + helper files under the exact same allowlist, path legality, and
@@ -114,15 +304,7 @@ export async function readLocalSkillDirectory(
     );
   }
 
-  const maxFiles = MAX_FILES_PER_SKILL();
-  const maxFileBytes = MAX_FILE_BYTES();
-  const maxTotalBytes = MAX_TOTAL_BYTES_PER_SKILL();
-
-  let skillMdText: string | null = null;
-  const files: ImportFile[] = [];
-  const skipped: string[] = [];
-  const blocked: Array<{ path: string; reason: string }> = [];
-  let totalBytes = 0;
+  const collector = createSkillImportCollector();
 
   async function walk(absDir: string, relPrefix: string, depth: number): Promise<void> {
     if (depth > MAX_DIR_DEPTH) {
@@ -141,17 +323,13 @@ export async function readLocalSkillDirectory(
       const absPath = path.join(absDir, entry.name);
 
       if (entry.isSymbolicLink()) {
-        if (noiseReason(relPath)) {
-          skipped.push(relPath);
-        } else {
-          blocked.push({ path: relPath, reason: "symbolic link" });
-        }
+        collector.addSymlink(relPath);
         continue;
       }
 
       if (entry.isDirectory()) {
         if (noiseReason(relPath)) {
-          skipped.push(`${relPath}/`);
+          collector.addSkipped(`${relPath}/`);
           continue;
         }
         await walk(absPath, relPath, depth + 1);
@@ -162,98 +340,18 @@ export async function readLocalSkillDirectory(
         continue;
       }
 
-      if (relPath === "SKILL.md") {
-        const stat = await fs.stat(absPath);
-        if (stat.size > maxFileBytes) {
-          throw new ApiError(
-            "BAD_REQUEST",
-            413,
-            `File SKILL.md exceeds ${maxFileBytes / 1024} KB limit.`,
-          );
-        }
-        const buf = await fs.readFile(absPath);
-        const textErr = validateTextBytes(buf);
-        if (textErr) {
-          blocked.push({ path: relPath, reason: textErr });
-          continue;
-        }
-        skillMdText = buf.toString("utf-8");
-        continue;
-      }
-
-      if (isUnsafeImportPath(relPath)) {
-        throw new ApiError("BAD_REQUEST", 400, `Invalid path in folder: ${relPath}`);
-      }
-
-      const admission = classifyImportPath(relPath);
-      if (admission.action === "ignore") {
-        skipped.push(relPath);
-        continue;
-      }
-      if (admission.action === "block") {
-        blocked.push({
-          path: relPath,
-          reason: admission.reason ?? "unsupported file type",
-        });
-        continue;
-      }
-
-      try {
-        validateSkillFilePath(relPath);
-      } catch (err) {
-        if (err instanceof InvalidSkillPathError) {
-          blocked.push({ path: relPath, reason: "invalid path" });
-          continue;
-        }
-        throw err;
-      }
-
-      if (files.length >= maxFiles) {
-        throw new ApiError(
-          "BAD_REQUEST",
-          413,
-          `Upload exceeds ${maxFiles} file limit.`,
-        );
-      }
-
       const stat = await fs.stat(absPath);
-      if (stat.size > maxFileBytes) {
-        throw new ApiError(
-          "BAD_REQUEST",
-          413,
-          `File ${relPath} exceeds ${maxFileBytes / 1024} KB limit.`,
-        );
-      }
-      totalBytes += stat.size;
-      if (totalBytes > maxTotalBytes) {
-        throw new ApiError(
-          "BAD_REQUEST",
-          413,
-          `Total size exceeds ${maxTotalBytes / 1024 / 1024} MB limit.`,
-        );
-      }
+      const plan = collector.prepareFile(relPath, stat.size);
+      if (plan.kind === "fatal") throw plan.error;
+      if (plan.kind !== "read") continue;
 
-      const content = await fs.readFile(absPath);
-      if (admission.action === "allow-text") {
-        const textErr = validateTextBytes(content);
-        if (textErr) {
-          blocked.push({ path: relPath, reason: textErr });
-          continue;
-        }
-      } else {
-        const imgErr = validateImageBytes(relPath, content);
-        if (imgErr) {
-          blocked.push({ path: relPath, reason: imgErr });
-          continue;
-        }
-      }
-
-      files.push({ path: relPath, content });
+      const contentErr = plan.accept(await fs.readFile(absPath));
+      if (contentErr) throw contentErr;
     }
   }
 
   await walk(trimmed, "", 0);
-  return { skillMdText, files, skipped, blocked };
+  return collector.finish();
 }
 
 function randomDigits(len: number): string {

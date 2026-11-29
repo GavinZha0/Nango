@@ -882,8 +882,8 @@ export const SkillTable = pgTable("skill", {
  * are rejected at the API edge.
  *
  * Caps enforced by the application layer (not DB CHECK):
- *   - per-file:   ≤ 256 KB
- *   - per-skill:  ≤ 100 files, total ≤ 10 MB
+ *   - per-file:   ≤ 512 KB
+ *   - per-skill:  ≤ 200 files, total ≤ 10 MB
  */
 export const SkillFileTable = pgTable(
   "skill_file",

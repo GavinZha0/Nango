@@ -1,25 +1,27 @@
 /**
- * Parse user-supplied GitHub skill inputs into a structured source descriptor.
+ * Parse and format public GitHub skill references.
  *
  * Accepts:
  * - Full GitHub URLs: `https://github.com/owner/repo`,
  *   `https://github.com/owner/repo/tree/<ref>/<packDir>`
  * - Shorthands: `owner/repo`, `owner/repo/<packDir>`, `owner/repo@<skill-or-ref>`
  * - CLI commands: `npx skills add owner/repo --skill foo` (and `npx skill add`,
- *   `pnpx`/`bunx`, `-s`, `--yes`, `-g`, `-a ...`, etc.)
+ *   `pnpx`/`bunx`/`yarn dlx`, `-s`, `--yes`, `-g`, `-a ...`, etc.)
  *
- * Client-safe so forms can validate before posting. See docs/skills.md.
+ * Client-safe (no `server-only` import) so catalog validation, forms, and server
+ * fetchers share the same contract. See docs/skills.md.
  */
 
-import { parseGitHubSkillUrl } from "@/lib/skills/github-url";
-
-export interface ParsedGitHubImportInput {
+export interface ParsedGitHubSkillRef {
   owner: string;
   repo: string;
-  /** Branch, tag, commit SHA, or `"HEAD"` for the repo's default branch. */
+  /** Branch, tag, commit SHA, or `"HEAD"` for the repository default branch. */
   ref: string;
-  /** Explicit folder path inside the repo, or `""` when not pinned to a folder. */
+  /** Relative POSIX path to the skill directory inside the repo (`""` = repo root). */
   packDir: string;
+}
+
+export interface ParsedGitHubImportInput extends ParsedGitHubSkillRef {
   /** Explicit skill name from `--skill` / `-s`, if provided. */
   skillName?: string;
   /**
@@ -30,6 +32,122 @@ export interface ParsedGitHubImportInput {
 }
 
 const GITHUB_SEGMENT_RE = /^[A-Za-z0-9_.-]+$/;
+
+function isValidSegment(seg: string): boolean {
+  return (
+    seg.length > 0
+    && seg !== "."
+    && seg !== ".."
+    && GITHUB_SEGMENT_RE.test(seg)
+  );
+}
+
+/**
+ * Parse a public GitHub URL pointing to a skill directory, a `SKILL.md` blob,
+ * or a repository root:
+ * - `https://github.com/<owner>/<repo>/tree/<ref>/<packDir...>`
+ * - `https://github.com/<owner>/<repo>/blob/<ref>/<packDir...>/SKILL.md`
+ * - `https://github.com/<owner>/<repo>/tree/<ref>`
+ * - `https://github.com/<owner>/<repo>`
+ *
+ * Returns `null` when the URL is not a valid GitHub skill URL.
+ */
+export function parseGitHubSkillUrl(rawUrl: string): ParsedGitHubSkillRef | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+
+  // SECURITY: check raw path segments before `new URL()` collapses `..` / `.`.
+  const rawPathMatch = trimmed.match(/^https:\/\/[^/?#]+(\/[^?#]*)?/i);
+  if (rawPathMatch?.[1]) {
+    const rawSegs = rawPathMatch[1].split("/");
+    for (const seg of rawSegs) {
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(seg);
+      } catch {
+        return null;
+      }
+      if (decoded === "." || decoded === ".." || decoded.includes("\\")) {
+        return null;
+      }
+    }
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  if (parsed.protocol !== "https:") return null;
+  const host = parsed.hostname.toLowerCase();
+  if (host !== "github.com" && host !== "www.github.com") return null;
+
+  const segments = parsed.pathname
+    .split("/")
+    .filter((s) => s.length > 0)
+    .map((s) => {
+      try {
+        return decodeURIComponent(s);
+      } catch {
+        return null;
+      }
+    });
+
+  if (segments.some((s) => s === null)) return null;
+  const parts = segments as string[];
+  if (parts.length < 2) return null;
+
+  const owner = parts[0];
+  const rawRepo = parts[1].endsWith(".git") ? parts[1].slice(0, -4) : parts[1];
+  if (!isValidSegment(owner) || !isValidSegment(rawRepo)) {
+    return null;
+  }
+
+  if (parts.length === 2) {
+    return { owner, repo: rawRepo, ref: "HEAD", packDir: "" };
+  }
+
+  if ((parts[2] !== "tree" && parts[2] !== "blob") || parts.length < 4) {
+    return null;
+  }
+
+  const ref = parts[3];
+  if (!ref || ref === "." || ref === ".." || /\s/.test(ref)) {
+    return null;
+  }
+
+  let packSegments = parts.slice(4);
+  if (parts[2] === "blob") {
+    const leaf = packSegments[packSegments.length - 1];
+    if (!leaf || leaf.toLowerCase() !== "skill.md") {
+      return null;
+    }
+    packSegments = packSegments.slice(0, -1);
+  }
+
+  if (packSegments.some((s) => s === "." || s === ".." || s.includes("\\"))) {
+    return null;
+  }
+
+  return {
+    owner,
+    repo: rawRepo,
+    ref,
+    packDir: packSegments.join("/"),
+  };
+}
+
+/** Build the codeload tarball download URL for a parsed GitHub reference. */
+export function buildGitHubTarballUrl(ref: ParsedGitHubSkillRef): string {
+  return (
+    `https://codeload.github.com/`
+    + `${encodeURIComponent(ref.owner)}/`
+    + `${encodeURIComponent(ref.repo)}/tar.gz/`
+    + `${encodeURIComponent(ref.ref)}`
+  );
+}
 
 /** Split a shell-like command string into tokens, respecting single/double quotes. */
 function tokenizeCommand(input: string): string[] {
@@ -64,18 +182,7 @@ function tokenizeCommand(input: string): string[] {
   return tokens;
 }
 
-function isValidSegment(seg: string): boolean {
-  return (
-    seg.length > 0
-    && seg !== "."
-    && seg !== ".."
-    && GITHUB_SEGMENT_RE.test(seg)
-  );
-}
-
-/**
- * Parse a single source token (GitHub URL or `owner/repo[@token][/packDir]`).
- */
+/** Parse a single source token (GitHub URL or `owner/repo[@token][/packDir]`). */
 function parseSourceToken(
   token: string,
   explicitSkillName?: string,
@@ -92,7 +199,6 @@ function parseSourceToken(
     };
   }
 
-  // Reject other schemes or git@ SSH URLs cleanly.
   if (trimmed.includes("://") || trimmed.startsWith("git@") || trimmed.includes("\\")) {
     return null;
   }
@@ -154,7 +260,6 @@ export function parseGitHubImportInput(raw: string): ParsedGitHubImportInput | n
   const tokens = tokenizeCommand(trimmed);
   if (tokens.length === 0) return null;
 
-  // Strip optional CLI prefix: `[npx|pnpx|bunx|yarn dlx] [-y|--yes] [skills|skill] add`
   let idx = 0;
   const first = tokens[0].toLowerCase();
   if (first === "npx" || first === "pnpx" || first === "bunx") {
@@ -178,8 +283,6 @@ export function parseGitHubImportInput(raw: string): ParsedGitHubImportInput | n
 
   let sourceToken: string | null = null;
   let skillName: string | undefined;
-
-  // Flags that take a following argument (ignored except `--skill` / `-s`).
   const VALUE_FLAGS = new Set(["-a", "--agent", "--rename"]);
 
   for (let i = idx; i < tokens.length; i++) {
@@ -214,12 +317,7 @@ export function parseGitHubImportInput(raw: string): ParsedGitHubImportInput | n
 }
 
 /** Build a human-clickable GitHub URL for storing in `skill.source`. */
-export function buildGitHubSkillSourceUrl(input: {
-  owner: string;
-  repo: string;
-  ref: string;
-  packDir: string;
-}): string {
+export function buildGitHubSkillSourceUrl(input: ParsedGitHubSkillRef): string {
   const base = `https://github.com/${input.owner}/${input.repo}`;
   if (input.packDir) {
     return `${base}/tree/${input.ref}/${input.packDir}`;

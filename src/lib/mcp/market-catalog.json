@@ -475,5 +475,48 @@
     "env": {},
     "credentialEnvName": null,
     "setupHint": "Requires uv/uvx installed locally (desktop/host mode). Exposes convert_to_markdown(uri) for file://, http(s)://, and data: URIs. For Docker deployments, run markitdown-mcp --http externally and connect via HTTP."
+  },
+  {
+    "id": "huggingface",
+    "name": "Hugging Face",
+    "category": "Search",
+    "description": "Search Hugging Face models, datasets, Spaces, and Daily Papers via the official Hugging Face remote MCP.",
+    "type": "http",
+    "url": "https://huggingface.co/mcp",
+    "command": null,
+    "args": null,
+    "env": {},
+    "credentialEnvName": null,
+    "setupHint": "Official Hugging Face remote MCP server (works in both Docker and desktop). Bind a Bearer token Credential containing your HF access token (configure active tools and Spaces at https://huggingface.co/settings/mcp). Append ?no_image_content=true to omit ImageContent blocks from Gradio Spaces."
+  },
+  {
+    "id": "rss-reader",
+    "name": "RSS Reader",
+    "category": "Search",
+    "description": "Fetch, search, and inspect standard RSS and Atom feeds via Python feedparser (fetch_feed, search_feed, get_feed_info).",
+    "type": "stdio",
+    "command": "uvx",
+    "args": [
+      "--from",
+      "git+https://github.com/GaryRogers/rss-reader-mcp",
+      "rss-reader-mcp"
+    ],
+    "env": {},
+    "credentialEnvName": null,
+    "setupHint": "Requires uv/uvx and git installed locally (desktop/host mode). Installed directly from GitHub (GaryRogers/rss-reader-mcp) as it is not published on PyPI."
+  },
+  {
+    "id": "rss-mcp",
+    "name": "RSS & RSSHub",
+    "category": "Search",
+    "description": "Fetch and clean standard RSS/Atom feeds and RSSHub routes (rsshub://) with multi-instance failover.",
+    "type": "stdio",
+    "command": "npx",
+    "args": ["-y", "rss-mcp"],
+    "env": {
+      "PRIORITY_RSSHUB_INSTANCE": ""
+    },
+    "credentialEnvName": null,
+    "setupHint": "Desktop/host stdio MCP via npm package `rss-mcp` (veithly/rss-mcp). Optionally set PRIORITY_RSSHUB_INSTANCE in Env to prefer your own RSSHub instance. Note: npm v1.0.1 omits a Node shebang on dist/index.js — works via npx shim on Windows; on macOS/Linux, clone and run with `node /path/to/rss-mcp/dist/index.js` if npx fails."
   }
 ]

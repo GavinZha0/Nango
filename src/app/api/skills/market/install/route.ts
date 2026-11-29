@@ -14,7 +14,7 @@ import { z } from "zod";
 import { ApiError, withEditor } from "@/lib/http/route-handlers";
 import { parseBody } from "@/lib/http/validation";
 import { findSkillMarketItem } from "@/lib/skills/market-catalog";
-import { parseGitHubSkillUrl } from "@/lib/skills/github-url";
+import { parseGitHubSkillUrl } from "@/lib/skills/github-source";
 import { fetchGitHubSkillFolder } from "@/lib/skills/github-fetch.server";
 import {
   executeSkillImport,

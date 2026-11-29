@@ -45,8 +45,8 @@ const dbMock = db as unknown as MockDrizzleDb;
 const me = { ...EDITOR_USER, id: "user-1" };
 const ctx = { params: Promise.resolve({}) };
 
-const FRONTEND_DESIGN_MD =
-  "---\nname: frontend-design\ndescription: Create distinctive frontend interfaces.\nversion: 1.0.0\n---\n\n# Frontend Design\n";
+const DOCX_SKILL_MD =
+  "---\nname: docx\ndescription: Create, read, edit, and review Word documents.\nversion: 1.0.0\n---\n\n# DOCX\n";
 
 function postInstall(body: Record<string, unknown>): Promise<Response> {
   const req = new Request("http://localhost/api/skills/market/install", {
@@ -64,7 +64,7 @@ describe("POST /api/skills/market/install", () => {
     getSessionMock.mockResolvedValue(createMockSession(me));
     storageMock.createCustom.mockResolvedValue({ id: "skill-new-1" });
     fetchGitHubSkillFolderMock.mockResolvedValue({
-      skillMdText: FRONTEND_DESIGN_MD,
+      skillMdText: DOCX_SKILL_MD,
       files: [{ path: "LICENSE.txt", content: Buffer.from("Apache-2.0") }],
       skipped: [],
       blocked: [],
@@ -81,10 +81,10 @@ describe("POST /api/skills/market/install", () => {
   it("installs a curated skill from GitHub and persists its GitHub URL as source", async () => {
     dbMock.$enqueue(
       [],
-      [{ id: "skill-new-1", name: "frontend-design", createdBy: "user-1" }],
+      [{ id: "skill-new-1", name: "docx", createdBy: "user-1" }],
     );
 
-    const res = await postInstall({ marketId: "frontend-design" });
+    const res = await postInstall({ marketId: "docx" });
     expect(res.status).toBe(201);
 
     const payload = await res.json();
@@ -96,14 +96,14 @@ describe("POST /api/skills/market/install", () => {
         owner: "anthropics",
         repo: "skills",
         ref: "main",
-        packDir: "skills/frontend-design",
+        packDir: "skills/docx",
       },
       expect.any(Object),
     );
     expect(storageMock.createCustom).toHaveBeenCalledWith(
       expect.objectContaining({
-        skillMd: FRONTEND_DESIGN_MD,
-        source: "https://github.com/anthropics/skills/tree/main/skills/frontend-design",
+        skillMd: DOCX_SKILL_MD,
+        source: "https://github.com/anthropics/skills/tree/main/skills/docx",
         createdBy: "user-1",
       }),
     );
@@ -122,13 +122,13 @@ describe("POST /api/skills/market/install", () => {
       [{ id: "binding-1" }],
     );
 
-    const res = await postInstall({ marketId: "frontend-design" });
+    const res = await postInstall({ marketId: "docx" });
     expect(res.status).toBe(409);
 
     const payload = await res.json();
     expect(payload.details).toEqual({
       existingId: "skill-existing",
-      existingName: "frontend-design",
+      existingName: "docx",
       existingVersion: "0.9.0",
       incomingVersion: "1.0.0",
       boundAgentCount: 1,
@@ -139,11 +139,11 @@ describe("POST /api/skills/market/install", () => {
   it("overwrites an existing skill when conflictStrategy is overwrite", async () => {
     dbMock.$enqueue(
       [{ id: "skill-existing", version: "0.9.0" }],
-      [{ id: "skill-existing", name: "frontend-design", createdBy: "user-1" }],
+      [{ id: "skill-existing", name: "docx", createdBy: "user-1" }],
     );
 
     const res = await postInstall({
-      marketId: "frontend-design",
+      marketId: "docx",
       conflictStrategy: "overwrite",
     });
 
@@ -153,7 +153,7 @@ describe("POST /api/skills/market/install", () => {
     expect(storageMock.overwriteCustom).toHaveBeenCalledWith(
       expect.objectContaining({
         skillId: "skill-existing",
-        source: "https://github.com/anthropics/skills/tree/main/skills/frontend-design",
+        source: "https://github.com/anthropics/skills/tree/main/skills/docx",
         updatedBy: "user-1",
       }),
     );

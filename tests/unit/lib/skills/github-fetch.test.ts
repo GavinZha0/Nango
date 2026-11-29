@@ -136,10 +136,10 @@ describe("skills/github-fetch", () => {
     });
   });
 
-  it("fetches and unpacks a GitHub tarball via fetch", async () => {
+  it("fetches a root-level skill via codeload tarball directly", async () => {
     const tgz = buildTarGz([
-      { path: "skills-main/skills/demo/SKILL.md", content: VALID_SKILL_MD },
-      { path: "skills-main/skills/demo/references/a.md", content: "hello" },
+      { path: "skills-main/SKILL.md", content: VALID_SKILL_MD },
+      { path: "skills-main/references/a.md", content: "hello" },
     ]);
 
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
@@ -153,15 +153,149 @@ describe("skills/github-fetch", () => {
       owner: "anthropics",
       repo: "skills",
       ref: "main",
-      packDir: "skills/demo",
+      packDir: "",
     });
 
     expect(fetchSpy).toHaveBeenCalledWith(
       "https://codeload.github.com/anthropics/skills/tar.gz/main",
-      expect.objectContaining({ redirect: "follow" }),
+      expect.objectContaining({ redirect: "manual" }),
     );
     expect(res.skillMdText).toBe(VALID_SKILL_MD);
     expect(res.files.map((f) => f.path)).toEqual(["references/a.md"]);
+  });
+
+  it("fetches a subfolder skill via Contents API + raw downloads without downloading the repo tarball", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "https://api.github.com/repos/org/mega/contents/skills/demo?ref=main") {
+        return new Response(
+          JSON.stringify([
+            {
+              type: "file",
+              name: "SKILL.md",
+              path: "skills/demo/SKILL.md",
+              size: VALID_SKILL_MD.length,
+              download_url: "https://raw.githubusercontent.com/org/mega/main/skills/demo/SKILL.md",
+            },
+            {
+              type: "dir",
+              name: "references",
+              path: "skills/demo/references",
+            },
+            {
+              type: "dir",
+              name: "node_modules",
+              path: "skills/demo/node_modules",
+            },
+            {
+              type: "symlink",
+              name: "evil-link",
+              path: "skills/demo/evil-link",
+            },
+          ]),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url === "https://api.github.com/repos/org/mega/contents/skills/demo/references?ref=main") {
+        return new Response(
+          JSON.stringify([
+            {
+              type: "file",
+              name: "guide.md",
+              path: "skills/demo/references/guide.md",
+              size: 5,
+              download_url: "https://raw.githubusercontent.com/org/mega/main/skills/demo/references/guide.md",
+            },
+          ]),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url === "https://raw.githubusercontent.com/org/mega/main/skills/demo/SKILL.md") {
+        return new Response(VALID_SKILL_MD, { status: 200 });
+      }
+      if (url === "https://raw.githubusercontent.com/org/mega/main/skills/demo/references/guide.md") {
+        return new Response("hello", { status: 200 });
+      }
+      return new Response("unexpected", { status: 500 });
+    });
+
+    const res = await fetchGitHubSkillFolder({
+      owner: "org",
+      repo: "mega",
+      ref: "main",
+      packDir: "skills/demo",
+    });
+
+    expect(res.skillMdText).toBe(VALID_SKILL_MD);
+    expect(res.files.map((f) => f.path)).toEqual(["references/guide.md"]);
+    expect(res.files[0].content.toString("utf-8")).toBe("hello");
+    expect(res.skipped).toEqual(["node_modules/"]);
+    expect(res.blocked).toEqual([{ path: "evil-link", reason: "symbolic link" }]);
+    expect(fetchSpy.mock.calls.some(([u]) => String(u).includes("codeload.github.com"))).toBe(false);
+  });
+
+  it("falls back to codeload tarball when Contents API is rate-limited (403/429)", async () => {
+    const tgz = buildTarGz([
+      { path: "skills-main/skills/demo/SKILL.md", content: VALID_SKILL_MD },
+      { path: "skills-main/skills/demo/references/a.md", content: "fallback-ok" },
+    ]);
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response("rate limit exceeded", { status: 403 }))
+      .mockResolvedValueOnce(new Response(new Uint8Array(tgz), { status: 200 }));
+
+    const res = await fetchGitHubSkillFolder({
+      owner: "anthropics",
+      repo: "skills",
+      ref: "main",
+      packDir: "skills/demo",
+    });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(String(fetchSpy.mock.calls[0][0])).toContain("api.github.com/repos/anthropics/skills/contents/skills/demo");
+    expect(String(fetchSpy.mock.calls[1][0])).toBe("https://codeload.github.com/anthropics/skills/tar.gz/main");
+    expect(res.files[0].content.toString("utf-8")).toBe("fallback-ok");
+  });
+
+  it("does not fall back on Contents API 404 and refuses disallowed raw download hosts", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response("Not Found", { status: 404 }));
+
+    await expect(
+      fetchGitHubSkillFolder({
+        owner: "org",
+        repo: "repo",
+        ref: "main",
+        packDir: "skills/missing",
+      }),
+    ).rejects.toMatchObject({ status: 404 });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify([
+          {
+            type: "file",
+            name: "SKILL.md",
+            path: "skills/demo/SKILL.md",
+            size: 10,
+            download_url: "https://169.254.169.254/latest/meta-data/",
+          },
+        ]),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+
+    await expect(
+      fetchGitHubSkillFolder({
+        owner: "org",
+        repo: "repo",
+        ref: "main",
+        packDir: "skills/demo",
+      }),
+    ).rejects.toMatchObject({ status: 502 });
   });
 
   it("maps GitHub 404 to 404 ApiError and oversized archives to 413", async () => {
@@ -235,5 +369,156 @@ describe("skills/github-fetch", () => {
       "skills/writing",
     );
     expect(matchSkillCandidate(discovered, "nonexistent")).toBeNull();
+  });
+
+  it("aborts decompression when inflated tarball size exceeds maxDecompressedBytes", async () => {
+    // 2 MB of zeros compresses to ~2 KB, simulating a gzip bomb.
+    const bomb = buildTarGz([
+      { path: "repo-main/skills/demo/SKILL.md", content: VALID_SKILL_MD },
+      { path: "repo-main/big.bin", content: Buffer.alloc(2 * 1024 * 1024, 0) },
+    ]);
+    expect(bomb.byteLength).toBeLessThan(16 * 1024);
+
+    await expect(
+      extractSkillFromTarball(bomb, "skills/demo", {
+        maxDecompressedBytes: 256 * 1024,
+      }),
+    ).rejects.toMatchObject({ status: 413 });
+
+    await expect(
+      discoverSkillsInTarball(bomb, {
+        maxDecompressedBytes: 256 * 1024,
+      }),
+    ).rejects.toMatchObject({ status: 413 });
+  });
+
+  it("caps discovered SKILL.md candidates when a repo exceeds maxCandidates", async () => {
+    const tgz = buildTarGz([
+      { path: "repo-main/skills/a/SKILL.md", content: VALID_SKILL_MD },
+      { path: "repo-main/skills/b/SKILL.md", content: VALID_SKILL_MD },
+      { path: "repo-main/skills/c/SKILL.md", content: VALID_SKILL_MD },
+    ]);
+
+    await expect(
+      discoverSkillsInTarball(tgz, { maxCandidates: 2 }),
+    ).rejects.toMatchObject({ status: 413 });
+  });
+
+  it("deduplicates repeated file paths in a tarball without failing", async () => {
+    const tgz = buildTarGz([
+      { path: "repo-main/skills/demo/SKILL.md", content: VALID_SKILL_MD },
+      { path: "repo-main/skills/demo/references/note.md", content: "first" },
+      { path: "repo-main/skills/demo/references/note.md", content: "second" },
+    ]);
+
+    const res = await extractSkillFromTarball(tgz, "skills/demo");
+    expect(res.files).toHaveLength(1);
+    expect(res.files[0].path).toBe("references/note.md");
+    expect(res.files[0].content.toString("utf-8")).toBe("second");
+
+    const discovered = await discoverSkillsInTarball(
+      buildTarGz([
+        { path: "repo-main/skills/demo/SKILL.md", content: VALID_SKILL_MD },
+        { path: "repo-main/skills/demo/SKILL.md", content: VALID_SKILL_MD },
+      ]),
+    );
+    expect(discovered).toHaveLength(1);
+  });
+
+  it("aborts chunked streaming downloads without Content-Length when exceeding maxTarballBytes", async () => {
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(new Uint8Array(600));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(stream, { status: 200 }),
+    );
+
+    await expect(
+      fetchGitHubSkillFolder(
+        { owner: "a", repo: "b", ref: "main", packDir: "" },
+        { maxTarballBytes: 1024 },
+      ),
+    ).rejects.toMatchObject({ status: 413 });
+    expect(cancelled).toBe(true);
+  });
+
+  it("follows HTTPS GitHub redirects and blocks non-GitHub or insecure redirect targets", async () => {
+    const tgz = buildTarGz([
+      { path: "repo-main/SKILL.md", content: VALID_SKILL_MD },
+    ]);
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 302,
+          headers: {
+            location: "https://objects.githubusercontent.com/tarball/demo.tar.gz",
+          },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(new Uint8Array(tgz), { status: 200 }),
+      );
+
+    const ok = await fetchGitHubSkillFolder({
+      owner: "a",
+      repo: "b",
+      ref: "main",
+      packDir: "",
+    });
+    expect(ok.skillMdText).toBe(VALID_SKILL_MD);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(null, {
+        status: 302,
+        headers: { location: "https://169.254.169.254/latest/meta-data/" },
+      }),
+    );
+
+    await expect(
+      fetchGitHubSkillFolder({ owner: "a", repo: "b", ref: "main", packDir: "" }),
+    ).rejects.toMatchObject({ status: 502 });
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(null, {
+        status: 302,
+        headers: { location: "http://codeload.github.com/a/b/tar.gz/main" },
+      }),
+    );
+
+    await expect(
+      fetchGitHubSkillFolder({ owner: "a", repo: "b", ref: "main", packDir: "" }),
+    ).rejects.toMatchObject({ status: 502 });
+  });
+
+  it("rejects oversized SKILL.md and total helper size exceeding the 10 MB skill cap", async () => {
+    const bigSkillMd = buildTarGz([
+      { path: "repo-main/skills/demo/SKILL.md", content: Buffer.alloc(600 * 1024, "a") },
+    ]);
+    await expect(
+      extractSkillFromTarball(bigSkillMd, "skills/demo"),
+    ).rejects.toMatchObject({ status: 413 });
+
+    const chunk = Buffer.alloc(450 * 1024, "x");
+    const manyFiles = Array.from({ length: 25 }, (_, i) => ({
+      path: `repo-main/skills/demo/references/f${i}.md`,
+      content: chunk,
+    }));
+    const oversizedTotal = buildTarGz([
+      { path: "repo-main/skills/demo/SKILL.md", content: VALID_SKILL_MD },
+      ...manyFiles,
+    ]);
+    await expect(
+      extractSkillFromTarball(oversizedTotal, "skills/demo"),
+    ).rejects.toMatchObject({ status: 413 });
   });
 });
