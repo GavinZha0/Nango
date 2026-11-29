@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.41.0](https://github.com/GavinZha0/Nango/compare/v0.40.0...v0.41.0) (2026-11-29)
+
+
+### Features
+
+* **kb:** support desktop local folder import, source tracking, and corpus diff ([3f8f46c](https://github.com/GavinZha0/Nango/commit/3f8f46c6c9917f0d74f35a8d34025c14d4efcb19))
+* **sandbox:** add Pyodide WASM Python sandbox for Desktop and fix AST imports ([cb8929c](https://github.com/GavinZha0/Nango/commit/cb8929c1fb8337eca27a35fff7c958b378e117dc))
+* **skills:** add curated Skill Market with GitHub tarball install ([14c71c3](https://github.com/GavinZha0/Nango/commit/14c71c3847ca0ea8947274fca951cc84a15bafe0))
+* **skills:** add folder summary to get_skill and mount list_skill_files ([14fac93](https://github.com/GavinZha0/Nango/commit/14fac9327dcadb055d51d02afa2edc5d045652fc))
+* **skills:** add Import from GitHub for URLs and npx skills add commands ([5abc327](https://github.com/GavinZha0/Nango/commit/5abc32712b4ad9a55086fee104d181797ac32cc1))
+* **skills:** harden GitHub skill import and curate Skill/MCP markets ([6662048](https://github.com/GavinZha0/Nango/commit/6662048c1bff0eb282adcea3b6f38254247be505))
+
 ## [0.40.0](https://github.com/GavinZha0/Nango/compare/v0.39.1...v0.40.0) (2026-11-28)
 
 
