@@ -1,59 +1,84 @@
 /**
  * Server-only sandbox-adapter registry + selection.
  *
- * Nango uses `dify-sandbox` (service mode) as its sole sandbox backend.
+ * Routes dynamically by `sandbox.mode`:
+ * - `"service"` (Docker default): external `dify-sandbox` HTTP service.
+ * - `"wasm"` (Nango Desktop default): isolated Pyodide WebAssembly worker.
+ *
  * See docs/sandbox.md.
  */
 
 import "server-only";
 
-import type { ISandboxAdapter } from "./types";
-import { BackendUnavailableError } from "./errors";
+import { getConfig } from "@/lib/config";
 import { getEnabledInfrastructureCredentialByProvider } from "@/lib/credentials/lookup";
-
+import type { ISandboxAdapter, SandboxBackend } from "./types";
+import { BackendUnavailableError } from "./errors";
 import { ServiceSandboxAdapter } from "./adapters/service/adapter.server";
+import { WasmSandboxAdapter } from "./adapters/wasm/adapter.server";
 
-/**
- * CONTRACT: the service adapter is the only sandbox backend.
- * The subprocess fallback was removed to allow Python to be
- * stripped from the main container image.
- */
-export const ADAPTERS = {
+export const ADAPTERS: Record<SandboxBackend, ISandboxAdapter> = {
   service: new ServiceSandboxAdapter(),
-} as const;
+  wasm: new WasmSandboxAdapter(),
+};
 
-let cachedActive: ISandboxAdapter | null = null;
+/** Resolve configured sandbox mode (`"wasm"` default on Desktop, `"service"` in Docker). */
+export function getConfiguredSandboxMode(): SandboxBackend {
+  const defaultMode: SandboxBackend =
+    process.env.NANGO_DESKTOP === "1" ? "wasm" : "service";
+  const raw = getConfig("sandbox.mode", defaultMode).trim().toLowerCase();
+  return raw === "wasm" ? "wasm" : "service";
+}
+
+let cachedServiceAvailable = false;
 
 /** Reset for tests; never called from production code. */
 export function _resetActiveAdapterCache(): void {
-  cachedActive = null;
+  cachedServiceAvailable = false;
 }
 
-/** Resolve active sandbox adapter for this process. Throws if the service is unavailable. */
+/**
+ * Resolve the active sandbox adapter for the current `sandbox.mode`.
+ * Throws `BackendUnavailableError` (fail-closed) when the selected backend is unavailable.
+ */
 export async function getActiveAdapter(): Promise<ISandboxAdapter> {
-  if (cachedActive) return cachedActive;
+  const mode = getConfiguredSandboxMode();
 
-  const adapter = ADAPTERS.service;
-  if (!(await adapter.isAvailable())) {
-    let hasCred = false;
-    try {
-      const cred = await getEnabledInfrastructureCredentialByProvider("dify-sandbox");
-      hasCred = Boolean(cred?.host?.trim());
-    } catch {
-      // DB/lookup unavailable in unit tests or early boot; fall through to generic message.
-      hasCred = true;
-    }
-    if (!hasCred) {
+  if (mode === "wasm") {
+    const adapter = ADAPTERS.wasm;
+    if (!(await adapter.isAvailable())) {
       throw new BackendUnavailableError(
-        "service",
-        "Sandbox service is not configured. Add an enabled 'Dify Sandbox' credential with its service URL in Admin → Credentials.",
+        "wasm",
+        "Pyodide WASM sandbox is not ready. Enable `sandbox.wasm.auto_download` or install the runtime in Admin → Config.",
       );
     }
-    throw new BackendUnavailableError(
-      "service",
-      "Sandbox service is not reachable. Ensure the external sandbox service is running and verify its URL in Admin → Credentials.",
-    );
+    return adapter;
   }
-  cachedActive = adapter;
+
+  const adapter = ADAPTERS.service;
+  if (!cachedServiceAvailable) {
+    if (!(await adapter.isAvailable())) {
+      let hasCred = false;
+      try {
+        const cred = await getEnabledInfrastructureCredentialByProvider("dify-sandbox");
+        hasCred = Boolean(cred?.host?.trim());
+      } catch {
+        // DB/lookup unavailable in unit tests or early boot; fall through to generic message.
+        hasCred = true;
+      }
+      if (!hasCred) {
+        throw new BackendUnavailableError(
+          "service",
+          "Sandbox service is not configured. Add an enabled 'Dify Sandbox' credential with its service URL in Admin → Credentials.",
+        );
+      }
+      throw new BackendUnavailableError(
+        "service",
+        "Sandbox service is not reachable. Ensure the external sandbox service is running and verify its URL in Admin → Credentials.",
+      );
+    }
+    cachedServiceAvailable = true;
+  }
+
   return adapter;
 }

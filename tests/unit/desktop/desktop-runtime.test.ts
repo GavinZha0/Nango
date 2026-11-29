@@ -247,6 +247,7 @@ describe("desktop/server-manager helpers", () => {
     expect(fs.existsSync(dirs.playwrightOutputDir)).toBe(true);
     expect(dirs.playwrightOutputDir).toBe(path.join(workspaceDir, "playwright"));
     expect(fs.existsSync(dirs.datasourceCacheDir)).toBe(true);
+    expect(fs.existsSync(dirs.wasmRuntimeDir)).toBe(true);
     expect(fs.existsSync(dirs.logsDir)).toBe(true);
 
     const secrets = generateDesktopSecrets();
@@ -277,6 +278,7 @@ describe("desktop/server-manager helpers", () => {
     expect(env.CREDENTIAL_ENCRYPTION_ACTIVE_KEY_ID).toBe("k1");
     expect(env.NANGO_DEFAULT_HOST_FILE_ROOT).toBe(workspaceDir);
     expect(env.NANGO_DEFAULT_CACHE_ROOT).toBe(dirs.datasourceCacheDir);
+    expect(env.NANGO_WASM_RUNTIME_DIR).toBe(dirs.wasmRuntimeDir);
     expect(env.NANGO_PLAYWRIGHT_STORAGE_DIR).toBeUndefined();
     expect(env.NANGO_BUNDLED_NODE_EXE).toBe("/resources/node/bin/node");
     expect(env.NANGO_BUNDLED_NODE_BIN_DIR).toBe("/resources/node/bin");

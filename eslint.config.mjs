@@ -17,6 +17,7 @@ const eslintConfig = defineConfig([
     "desktop/dist/**",
     "desktop/resources/**",
     "nango_space/**",
+    ".cache/**",
   ]),
   {
     // Project-wide rules.

@@ -5,7 +5,9 @@
 
 The sandbox integration layer is one of the three peer integration layers in Nango (`docs/architecture.md` §3.3). It hides OS-level isolation diversity behind a single typed contract and exposes a uniform `run` operation to the agent runtime. Its consumers are agents that need to execute generated Python (and later Node.js / shell) for data analysis. Its inputs are the agent's command + Parquet datasets prepared by the data-source layer.
 
-**Status:** Shipped — code lives under `src/lib/sandbox/` (`types.ts`, `errors.ts`, `path-mapper.ts`, `output.ts`, `registry.server.ts`, `runtime-tools.ts`, `index.ts` plus `adapters/service/`). One backend is available: **ServiceSandboxAdapter** (decoupled external service execution via `dify-sandbox`). This document is the as-built reference.
+**Status:** Shipped — code lives under `src/lib/sandbox/` (`types.ts`, `errors.ts`, `path-mapper.ts`, `output.ts`, `registry.server.ts`, `runtime-tools.ts`, `index.ts` plus `adapters/service/` and `adapters/wasm/`). Two backends are available, selected explicitly by `sandbox.mode`:
+- **`service`** (Docker default): external HTTP execution via `dify-sandbox`.
+- **`wasm`** (Nango Desktop default): isolated Pyodide WebAssembly worker (version configured via `sandbox.wasm.pyodide_version`, default `314.0.8`, Python only), spawned per run in an ephemeral Node 24 child process guarded by `--permission`.
 
 ---
 
@@ -14,11 +16,11 @@ The sandbox integration layer is one of the three peer integration layers in Nan
 ### Goals
 
 - One uniform interface (`ISandboxAdapter`) so the agent tool surface is identical regardless of the underlying isolation tech.
-- Single backend in V1: **Service** (external service-based execution via `dify-sandbox`).
-- A **cwd-relative path contract** (`./tmp/data/<name>/`) so agent-generated code never sees host filesystem paths. The service adapter surfaces declared datasets under the sandbox's working directory via volume mount (`.cache/datasource/parquet:/var/sandbox/sandbox-python/tmp/data:ro`).
-- Hard limits: timeout, memory, CPU. The backend enforces them with the strongest mechanism it has.
+- Explicit backend selection via `sandbox.mode` (`"service"` | `"wasm"`, no `auto` fallback): Docker defaults to `"service"`, Nango Desktop defaults to `"wasm"`.
+- A **cwd-relative path contract** (`./tmp/data/<name>/`) so agent-generated code never sees host filesystem paths. The service adapter surfaces declared datasets via volume mount (`.cache/datasource/parquet:/var/sandbox/sandbox-python/tmp/data:ro`); the WASM adapter reads declared Parquet files in the host process and transfers them into Pyodide's in-memory MEMFS via IPC.
+- Hard limits: timeout (full wall-clock including init/package load/exec), memory (cgroup in `service`; parent-polled soft RSS kill via `sandbox.wasm.max_rss_mb` in `wasm`).
 - Output truncation + path masking so a noisy or hostile script cannot flood the agent context or leak host paths.
-- Configurable service endpoint (`sandbox.service.url`, `sandbox.service.api_key`) and provider selection (`sandbox.service.provider`).
+- On-demand verified Pyodide package downloads (`sandbox.wasm.auto_download` + `sandbox.wasm.packages`, default `numpy,pandas,pyarrow,pytz,scikit-learn,duckdb`) performed by the host process with SHA-256 verification against `pyodide-lock.json`, keeping the runtime out of the Docker image and Desktop installer.
 
 ### Non-goals (V1)
 
@@ -31,7 +33,7 @@ The sandbox integration layer is one of the three peer integration layers in Nan
 
 ## 2. The contract
 
-**`SandboxBackend`**: `"service"`
+**`SandboxBackend`**: `"service" | "wasm"`
 
 **`SandboxInput`**
 | Field | Type | Description |

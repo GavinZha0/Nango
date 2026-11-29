@@ -83,8 +83,8 @@ services:
     restart: unless-stopped
 
   sandbox:
-    image: langgenius/dify-sandbox:latest
     container_name: sandbox
+    image: langgenius/dify-sandbox:latest
     restart: unless-stopped
     ports:
       - "8194:8194"
@@ -107,8 +107,8 @@ services:
       start_period: 60s
 
   sensevoice:
-    image: markgzhou/sensevoice-asr-server:latest
     container_name: sensevoice
+    image: markgzhou/sensevoice-asr-server:latest
     ports:
       - "10085:8000"
     environment:
@@ -123,8 +123,8 @@ services:
     restart: unless-stopped
 
   playwright:
-    image: mcr.microsoft.com/playwright/mcp
     container_name: playwright
+    image: mcr.microsoft.com/playwright/mcp
     pull_policy: always
     init: true
     working_dir: /app/.output

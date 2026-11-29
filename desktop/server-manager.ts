@@ -28,6 +28,7 @@ export interface DesktopWritableDirs {
   workspaceDir: string;
   playwrightOutputDir: string;
   datasourceCacheDir: string;
+  wasmRuntimeDir: string;
   logsDir: string;
 }
 
@@ -41,17 +42,20 @@ export function ensureDesktopWritableDirs(input: {
 }): DesktopWritableDirs {
   const playwrightOutputDir = path.join(input.workspaceDir, "playwright");
   const datasourceCacheDir = path.join(input.userDataDir, "cache", "datasource");
+  const wasmRuntimeDir = path.join(input.userDataDir, "runtime", "pyodide");
   const logsDir = path.join(input.userDataDir, "logs");
 
   fs.mkdirSync(input.workspaceDir, { recursive: true });
   fs.mkdirSync(playwrightOutputDir, { recursive: true });
   fs.mkdirSync(datasourceCacheDir, { recursive: true });
+  fs.mkdirSync(wasmRuntimeDir, { recursive: true });
   fs.mkdirSync(logsDir, { recursive: true });
 
   return {
     workspaceDir: input.workspaceDir,
     playwrightOutputDir,
     datasourceCacheDir,
+    wasmRuntimeDir,
     logsDir,
   };
 }
@@ -129,6 +133,11 @@ export function buildDesktopServerEnv(
     input.userDataDir,
     "cache",
     "datasource",
+  );
+  env.NANGO_WASM_RUNTIME_DIR = path.join(
+    input.userDataDir,
+    "runtime",
+    "pyodide",
   );
 
   env.NANGO_BUNDLED_NODE_EXE = input.bundledNodeExe;

@@ -30,9 +30,14 @@ export interface ConfigDefault {
 
 export const CONFIG_DEFAULTS: readonly ConfigDefault[] = [
   // ── sandbox ───────────────────────────────────────────────────────
+  { key: "sandbox.mode", value: process.env.NANGO_DESKTOP === "1" ? "wasm" : "service", valueType: "string", options: ["service", "wasm"], description: "Sandbox backend mode ('service' for external dify-sandbox container, 'wasm' for isolated Pyodide WebAssembly worker). Defaults to 'wasm' on Nango Desktop and 'service' in Docker." },
   { key: "sandbox.timeout", value: "60", valueType: "number", description: "Execution timeout in seconds" },
   { key: "sandbox.stdout_max_chars", value: "20000", valueType: "number", description: "Max stdout chars before truncation" },
   { key: "sandbox.stderr_max_chars", value: "10000", valueType: "number", description: "Max stderr chars before truncation" },
+  { key: "sandbox.wasm.pyodide_version", value: "314.0.8", valueType: "string", description: "Pyodide version downloaded from jsDelivr for the WASM Python sandbox (e.g. '314.0.8'). Change this to upgrade or pin another official Pyodide release." },
+  { key: "sandbox.wasm.max_rss_mb", value: "1024", valueType: "number", description: "Soft RSS memory limit in MB for the Pyodide WASM worker process (polled by parent and killed on overshoot)." },
+  { key: "sandbox.wasm.auto_download", value: process.env.NANGO_DESKTOP === "1" ? "true" : "false", valueType: "boolean", description: "Automatically download the pinned Pyodide core runtime and requested scientific packages on first use when missing." },
+  { key: "sandbox.wasm.packages", value: "numpy,pandas,pyarrow,pytz,scikit-learn,duckdb", valueType: "string", description: "Comma-separated allowlist of Pyodide packages eligible for on-demand download when imported by Python scripts (supports 'sklearn' alias)." },
 
   // ── cache ─────────────────────────────────────────────────────────
   { key: "cache.agent_pool.ttl", value: "600", valueType: "number", description: "Agent pool TTL in seconds" },
@@ -192,8 +197,15 @@ export function resolveDefaultConfigValue(key: string): string | undefined {
     const fromEnv = process.env.NANGO_DEFAULT_CACHE_ROOT?.trim();
     if (fromEnv && fromEnv.length > 0) return fromEnv;
   }
-  if (key === "host.shell.enabled" || key === "host.shell.allow_any_cwd") {
+  if (
+    key === "host.shell.enabled" ||
+    key === "host.shell.allow_any_cwd" ||
+    key === "sandbox.wasm.auto_download"
+  ) {
     return process.env.NANGO_DESKTOP === "1" ? "true" : "false";
+  }
+  if (key === "sandbox.mode") {
+    return process.env.NANGO_DESKTOP === "1" ? "wasm" : "service";
   }
   return CONFIG_DEFAULTS_MAP.get(key)?.value;
 }

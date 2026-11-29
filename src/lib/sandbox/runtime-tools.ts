@@ -10,7 +10,7 @@ import { defineTool } from "@/lib/copilot/index.server";
 import type { ToolDefinition } from "@/lib/copilot/index.server";
 import { z } from "zod";
 
-import { getActiveAdapter } from "./registry.server";
+import { getActiveAdapter, getConfiguredSandboxMode } from "./registry.server";
 import { assembleCodeOutput } from "./code-output";
 import { BackendUnavailableError } from "./errors";
 import { scanCodeStatic } from "./static-scan";
@@ -98,15 +98,17 @@ const LANGUAGE_COMMAND: Record<"python" | "javascript", readonly string[]> = {
  * session state.
  */
 export function buildRunInSandboxTool(): ToolDefinition {
+  const isWasmMode = getConfiguredSandboxMode() === "wasm";
   return defineTool({
     name: "run_code_in_sandbox",
     description:
       "Execute source code in a sandboxed environment. The sandbox " +
       "has no network access, a read-only rootfs, a writable /tmp, " +
-      "and strict memory/CPU/timeout limits. Two languages: " +
-      "'python' (python3 with duckdb, pandas, numpy — best for " +
-      "data analysis on cached Parquet files) and 'javascript' " +
-      "(node — for general scripting). Pick the interpreter via " +
+      "and strict memory/CPU/timeout limits. " +
+      (isWasmMode
+        ? "Active mode is WASM (Pyodide): ONLY 'python' is supported (with duckdb, pandas, numpy, pyarrow, pytz, scikit-learn loaded on demand); 'javascript' is unavailable in WASM mode. "
+        : "Two languages: 'python' (python3 with duckdb, pandas, numpy — best for data analysis on cached Parquet files) and 'javascript' (node — for general scripting). ") +
+      "Pick the interpreter via " +
       "`language` and pass the script body via `code_text` — the " +
       "tool handles the argv internally (python → `python3 -`, " +
       "javascript → `node -`). " +

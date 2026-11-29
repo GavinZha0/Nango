@@ -211,13 +211,21 @@ export async function scanCodeAst(
           for (let i = 0; i < node.childCount; i++) {
             const child = node.child(i);
             if (!child) continue;
-            if (child.type === "dotted_name") importedNames.add(child.text);
+            if (child.type === "dotted_name") {
+              importedNames.add(child.text);
+              const root = child.text.split(".")[0];
+              if (root) importedNames.add(root);
+            }
             if (child.type === "aliased_import") {
               const alias = child.childForFieldName("alias");
               if (alias) importedNames.add(alias.text);
               else {
                 const name = child.childForFieldName("name");
-                if (name) importedNames.add(name.text);
+                if (name) {
+                  importedNames.add(name.text);
+                  const root = name.text.split(".")[0];
+                  if (root) importedNames.add(root);
+                }
               }
             }
           }
@@ -227,11 +235,15 @@ export async function scanCodeAst(
           if (moduleName) importedNames.add(moduleName.text);
           for (let i = 0; i < node.childCount; i++) {
             const child = node.child(i);
-            if (!child) continue;
+            if (!child || child === moduleName) continue;
             if (child.type === "aliased_import") {
               const alias = child.childForFieldName("alias");
               if (alias) importedNames.add(alias.text);
-            } else if (child.type === "identifier") {
+              else {
+                const name = child.childForFieldName("name");
+                if (name) importedNames.add(name.text);
+              }
+            } else if (child.type === "dotted_name" || child.type === "identifier") {
               importedNames.add(child.text);
             }
           }

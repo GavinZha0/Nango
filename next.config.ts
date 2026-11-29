@@ -39,6 +39,7 @@ const nextConfig: NextConfig = {
       "./node_modules/pino-pretty/**/*",
       "./node_modules/web-tree-sitter/**/*",
       "./node_modules/tree-sitter-wasms/**/*",
+      "./src/lib/sandbox/adapters/wasm/wasm-worker.mjs",
     ],
   },
 

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // Mock the active-adapter resolver before importing runtime-tools.
 const mockRun = vi.fn();
 vi.mock("@/lib/sandbox/registry.server", () => ({
+  getConfiguredSandboxMode: () => "service",
   getActiveAdapter: async () => ({
     backend: "service" as const,
     displayName: "Mocked",

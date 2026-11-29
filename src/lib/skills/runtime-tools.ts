@@ -24,6 +24,7 @@ import {
   readSshScriptSource,
 } from "./ssh-script-source";
 import { getActiveAdapter } from "@/lib/sandbox/registry.server";
+import { BackendUnavailableError } from "@/lib/sandbox/errors";
 import { assembleCodeOutput } from "@/lib/sandbox/code-output";
 import { shellSingleQuote } from "@/lib/ssh/client";
 import { getSshLimits } from "@/lib/ssh/limits";
@@ -292,7 +293,25 @@ export function buildSkillsRuntime(args: BuildSkillsRuntimeArgs): SkillsRuntime 
 
       // 5. Delegate to the active sandbox adapter. Same enforcement
       //    envelope as run_code_in_sandbox.
-      const adapter = await getActiveAdapter();
+      let adapter;
+      try {
+        adapter = await getActiveAdapter();
+      } catch (err) {
+        if (err instanceof BackendUnavailableError) {
+          return {
+            ok: false,
+            duration_ms: 0,
+            rows: null,
+            row_count: null,
+            row_schema: null,
+            message: null,
+            files: null,
+            error: err.message,
+            backend: null,
+          };
+        }
+        throw err;
+      }
       const out = await adapter.run({
         command: [interpreter, "-"],
         stdin: found.content.toString("utf-8"),

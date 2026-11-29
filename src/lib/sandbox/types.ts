@@ -5,11 +5,11 @@
  */
 
 /**
- * Stable backend ids. Nango uses the external `dify-sandbox` service
- * as the sole sandbox backend. The subprocess fallback was removed —
- * see docs/sandbox.md for rationale.
+ * Stable backend ids:
+ * - `"service"`: external HTTP sandbox (`dify-sandbox` / `opensandbox`), default in Docker.
+ * - `"wasm"`: isolated Pyodide WebAssembly worker (Python only), default in Nango Desktop.
  */
-export const SANDBOX_BACKENDS = ["service"] as const;
+export const SANDBOX_BACKENDS = ["service", "wasm"] as const;
 export type SandboxBackend = (typeof SANDBOX_BACKENDS)[number];
 
 export const SERVICE_SANDBOX_PROVIDERS = ["dify", "opensandbox"] as const;

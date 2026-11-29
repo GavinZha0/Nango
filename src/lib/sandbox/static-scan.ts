@@ -44,6 +44,11 @@ const PYTHON_FORBIDDEN_PATTERNS: Array<{ id: string; pattern: RegExp; message: s
     pattern: /__subclasses__|__globals__|__code__|__builtins__/,
     message: "Reflection/dunder attribute access for sandbox escape is prohibited.",
   },
+  {
+    id: "BANNED_JS_BRIDGE",
+    pattern: /(?:^|[\s;])(?:import\s+(?:js|pyodide_js|_pyodide_core)\b|from\s+(?:js|pyodide_js|_pyodide_core)\b)/m,
+    message: "Accessing the Pyodide JavaScript bridge (js / pyodide_js) is prohibited.",
+  },
 ];
 
 /** Default forbidden patterns for JavaScript */
