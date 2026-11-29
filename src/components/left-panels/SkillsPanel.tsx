@@ -9,6 +9,7 @@
 
 import {
   Check,
+  CloudDownload,
   Download,
   ExternalLink,
   FolderUp,
@@ -237,6 +238,12 @@ function SkillsTabButton({
 
 // Main component
 
+interface GitHubSkillCandidate {
+  packDir: string;
+  name: string;
+  description: string;
+}
+
 type PendingImportConflict = (
   | {
       kind: "manifest";
@@ -250,6 +257,12 @@ type PendingImportConflict = (
   | {
       kind: "market";
       marketId: string;
+    }
+  | {
+      kind: "github";
+      input: string;
+      selectedPackDir?: string;
+      selectedRef?: string;
     }
 ) & {
   existingName: string;
@@ -282,6 +295,16 @@ export function SkillsPanel(): ReactNode {
   const [marketQuery, setMarketQuery] = useState<string>("");
   const [installingMarketId, setInstallingMarketId] = useState<string | null>(null);
   const [importing, setImporting] = useState<boolean>(false);
+  const [githubDialogOpen, setGithubDialogOpen] = useState<boolean>(false);
+  const [githubInput, setGithubInput] = useState<string>("");
+  const [githubSubmitting, setGithubSubmitting] = useState<boolean>(false);
+  const [githubError, setGithubError] = useState<string | null>(null);
+  const [githubSelection, setGithubSelection] = useState<{
+    repo: string;
+    ref: string;
+    candidates: GitHubSkillCandidate[];
+  } | null>(null);
+  const [githubCandidateQuery, setGithubCandidateQuery] = useState<string>("");
   const [pendingConflict, setPendingConflict] = useState<PendingImportConflict | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
 
@@ -357,7 +380,13 @@ export function SkillsPanel(): ReactNode {
           clientSkipped: string[];
         }
       | { kind: "local"; dirPath: string }
-      | { kind: "market"; marketId: string },
+      | { kind: "market"; marketId: string }
+      | {
+          kind: "github";
+          input: string;
+          selectedPackDir?: string;
+          selectedRef?: string;
+        },
     hasExplicitStrategy: boolean,
   ): Promise<boolean> {
     if (res.status === 409 && !hasExplicitStrategy) {
@@ -411,7 +440,7 @@ export function SkillsPanel(): ReactNode {
       toast.success(`Overwrote skill "${created.name ?? ""}"`, {
         description: "Existing skill ID and agent bindings were preserved.",
       });
-    } else if (conflictSource.kind === "market") {
+    } else if (conflictSource.kind === "market" || conflictSource.kind === "github") {
       toast.success(`Installed skill "${created.name ?? ""}"`);
     }
     await mutate();
@@ -420,7 +449,7 @@ export function SkillsPanel(): ReactNode {
         new CustomEvent("nango:skill-overwritten", { detail: { id: created.id } }),
       );
     }
-    if (conflictSource.kind === "market") {
+    if (conflictSource.kind === "market" || conflictSource.kind === "github") {
       setActiveTab("installed");
     }
     router.push(`/skills/${created.id}`);
@@ -493,6 +522,133 @@ export function SkillsPanel(): ReactNode {
       { kind: "market", marketId },
       Boolean(opts),
     );
+  }
+
+  async function submitGitHubSkillImport(
+    input: string,
+    opts?: {
+      selectedPackDir?: string;
+      selectedRef?: string;
+      conflictStrategy?: "overwrite" | "rename";
+      customName?: string;
+    },
+  ): Promise<{ outcome: "imported" | "needs-selection" | "conflict" | "error"; error?: string }> {
+    const res = await fetch("/api/skills/import-github", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        input,
+        ...(opts?.selectedPackDir !== undefined
+          ? { selectedPackDir: opts.selectedPackDir }
+          : {}),
+        ...(opts?.selectedRef ? { selectedRef: opts.selectedRef } : {}),
+        ...(opts?.conflictStrategy ? { conflictStrategy: opts.conflictStrategy } : {}),
+        ...(opts?.customName ? { customName: opts.customName } : {}),
+      }),
+    });
+
+    if (res.status === 200) {
+      const peek = (await res.clone().json().catch(() => null)) as
+        | {
+            needsSelection?: boolean;
+            repo?: string;
+            ref?: string;
+            candidates?: GitHubSkillCandidate[];
+          }
+        | null;
+      if (peek?.needsSelection && Array.isArray(peek.candidates)) {
+        setGithubSelection({
+          repo: peek.repo ?? input,
+          ref: peek.ref ?? "HEAD",
+          candidates: peek.candidates,
+        });
+        setGithubCandidateQuery("");
+        return { outcome: "needs-selection" };
+      }
+    }
+
+    if (res.status === 409 && !opts?.conflictStrategy) {
+      await handleImportResponse(
+        res,
+        [],
+        {
+          kind: "github",
+          input,
+          selectedPackDir: opts?.selectedPackDir,
+          selectedRef: opts?.selectedRef,
+        },
+        false,
+      );
+      return { outcome: "conflict" };
+    }
+
+    if (!res.ok) {
+      const body = (await res.clone().json().catch(() => ({}))) as { message?: string };
+      const message = body.message ?? `Import failed (${res.status})`;
+      if (opts?.conflictStrategy) {
+        await handleImportResponse(
+          res,
+          [],
+          {
+            kind: "github",
+            input,
+            selectedPackDir: opts?.selectedPackDir,
+            selectedRef: opts?.selectedRef,
+          },
+          true,
+        );
+      }
+      return { outcome: "error", error: message };
+    }
+
+    const ok = await handleImportResponse(
+      res,
+      [],
+      {
+        kind: "github",
+        input,
+        selectedPackDir: opts?.selectedPackDir,
+        selectedRef: opts?.selectedRef,
+      },
+      Boolean(opts?.conflictStrategy),
+    );
+    return { outcome: ok ? "imported" : "error" };
+  }
+
+  function handleOpenGitHubDialog(): void {
+    setGithubError(null);
+    setGithubSelection(null);
+    setGithubCandidateQuery("");
+    setGithubDialogOpen(true);
+  }
+
+  async function handleRunGitHubImport(selected?: {
+    packDir: string;
+    ref: string;
+  }): Promise<void> {
+    const trimmed = githubInput.trim();
+    if (!trimmed || githubSubmitting) return;
+    setGithubSubmitting(true);
+    setGithubError(null);
+    try {
+      const res = await submitGitHubSkillImport(
+        trimmed,
+        selected
+          ? { selectedPackDir: selected.packDir, selectedRef: selected.ref }
+          : undefined,
+      );
+      if (res.outcome === "imported" || res.outcome === "conflict") {
+        setGithubDialogOpen(false);
+        setGithubInput("");
+        setGithubSelection(null);
+      } else if (res.outcome === "error") {
+        setGithubError(res.error ?? "Import failed");
+      }
+    } catch (err) {
+      setGithubError(err instanceof Error ? err.message : "Import failed");
+    } finally {
+      setGithubSubmitting(false);
+    }
   }
 
   async function handleInstallFromMarket(item: SkillMarketItem): Promise<void> {
@@ -585,11 +741,19 @@ export function SkillsPanel(): ReactNode {
           ? await submitLocalSkillImport(pendingConflict.dirPath, conflictOpts)
           : pendingConflict.kind === "market"
             ? await submitMarketSkillInstall(pendingConflict.marketId, conflictOpts)
-            : await submitSkillImport(
-                pendingConflict.entries,
-                pendingConflict.clientSkipped,
-                conflictOpts,
-              );
+            : pendingConflict.kind === "github"
+              ? (
+                  await submitGitHubSkillImport(pendingConflict.input, {
+                    selectedPackDir: pendingConflict.selectedPackDir,
+                    selectedRef: pendingConflict.selectedRef,
+                    ...conflictOpts,
+                  })
+                ).outcome === "imported"
+              : await submitSkillImport(
+                  pendingConflict.entries,
+                  pendingConflict.clientSkipped,
+                  conflictOpts,
+                );
       if (ok) {
         setPendingConflict(null);
       } else {
@@ -648,6 +812,18 @@ export function SkillsPanel(): ReactNode {
             title="Import skill folder"
           >
             <FolderUp className={cn("h-3.5 w-3.5", importing && "animate-pulse")} />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-6 w-6 text-muted-foreground hover:text-foreground"
+            onClick={handleOpenGitHubDialog}
+            disabled={githubSubmitting}
+            aria-label="Import from GitHub"
+            title="Import from GitHub"
+            data-testid="import-skill-github-button"
+          >
+            <CloudDownload className="h-3.5 w-3.5" />
           </Button>
           <input
             ref={importInputRef}
@@ -818,6 +994,169 @@ export function SkillsPanel(): ReactNode {
           )}
         </ScrollArea>
       )}
+
+      <Dialog
+        open={githubDialogOpen}
+        onOpenChange={(open) => {
+          if (!open && !githubSubmitting) {
+            setGithubDialogOpen(false);
+            setGithubError(null);
+            setGithubSelection(null);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Import skill from GitHub</DialogTitle>
+            <DialogDescription>
+              Paste a public GitHub URL, <span className="font-mono">owner/repo</span>, or an{" "}
+              <span className="font-mono">npx skills add</span> command.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleRunGitHubImport();
+            }}
+            className="space-y-3"
+          >
+            <div className="space-y-1.5">
+              <Label htmlFor="skill-github-import-input">GitHub URL or command</Label>
+              <Input
+                id="skill-github-import-input"
+                data-testid="skill-github-import-input"
+                value={githubInput}
+                disabled={githubSubmitting}
+                onChange={(e) => {
+                  setGithubInput(e.target.value);
+                  setGithubError(null);
+                  if (githubSelection) setGithubSelection(null);
+                }}
+                placeholder="https://github.com/owner/repo/tree/main/skills/... or npx skills add ..."
+                autoFocus
+              />
+            </div>
+
+            {githubError && (
+              <p
+                className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                data-testid="skill-github-import-error"
+              >
+                {githubError}
+              </p>
+            )}
+
+            {githubSelection && (
+              <div className="space-y-2 rounded-md border bg-muted/20 p-2.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-medium text-foreground">
+                    Select a skill from{" "}
+                    <span className="font-mono">{githubSelection.repo}</span>
+                  </span>
+                  <span className="text-[11px] text-muted-foreground">
+                    {githubSelection.candidates.length} found
+                  </span>
+                </div>
+
+                {githubSelection.candidates.length > 6 && (
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      value={githubCandidateQuery}
+                      onChange={(e) => setGithubCandidateQuery(e.target.value)}
+                      placeholder="Filter skills…"
+                      className="h-7 pl-7 text-xs"
+                    />
+                  </div>
+                )}
+
+                <ScrollArea className="max-h-60">
+                  <div className="divide-y divide-border/40 pr-2">
+                    {githubSelection.candidates
+                      .filter((c) => {
+                        const q = githubCandidateQuery.trim().toLowerCase();
+                        if (!q) return true;
+                        return (
+                          c.name.toLowerCase().includes(q)
+                          || c.packDir.toLowerCase().includes(q)
+                          || c.description.toLowerCase().includes(q)
+                        );
+                      })
+                      .map((candidate) => (
+                        <div
+                          key={candidate.packDir || "__root__"}
+                          className="flex items-start justify-between gap-2 py-2"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate text-xs font-medium text-foreground">
+                                {candidate.name}
+                              </span>
+                              {candidate.packDir && (
+                                <span className="truncate font-mono text-[10px] text-muted-foreground">
+                                  {candidate.packDir}
+                                </span>
+                              )}
+                            </div>
+                            {candidate.description && (
+                              <p className="mt-0.5 line-clamp-2 text-[11px] text-muted-foreground">
+                                {candidate.description}
+                              </p>
+                            )}
+                          </div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            className="h-6 shrink-0 px-2 text-xs"
+                            disabled={githubSubmitting}
+                            onClick={() =>
+                              void handleRunGitHubImport({
+                                packDir: candidate.packDir,
+                                ref: githubSelection.ref,
+                              })
+                            }
+                            data-testid={`skill-github-pick-${candidate.name}`}
+                          >
+                            {githubSubmitting ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              "Import"
+                            )}
+                          </Button>
+                        </div>
+                      ))}
+                  </div>
+                </ScrollArea>
+              </div>
+            )}
+
+            <DialogFooter className="gap-2 sm:justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={githubSubmitting}
+                onClick={() => setGithubDialogOpen(false)}
+              >
+                Cancel
+              </Button>
+              {!githubSelection && (
+                <Button
+                  type="submit"
+                  disabled={githubSubmitting || !githubInput.trim()}
+                  data-testid="skill-github-import-submit"
+                >
+                  {githubSubmitting && (
+                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  )}
+                  Import
+                </Button>
+              )}
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       <Dialog
         open={pendingConflict !== null}

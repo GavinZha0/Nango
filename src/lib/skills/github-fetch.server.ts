@@ -20,6 +20,8 @@ import {
 import type { ImportFile } from "@/lib/folder-import/preflight";
 import { classifyImportPath, validateImageBytes } from "@/lib/skills/import-policy";
 import type { LocalSkillDirectoryRead } from "@/lib/skills/import-service.server";
+import { parseSkillMd } from "@/lib/skills/parser";
+import { alphabeticCompare } from "@/lib/utils/sort";
 import {
   InvalidSkillPathError,
   MAX_FILE_BYTES,
@@ -263,6 +265,108 @@ export async function extractSkillFromTarball(
   return { skillMdText, files, skipped, blocked };
 }
 
+export interface DiscoveredGitHubSkill {
+  packDir: string;
+  name: string;
+  description: string;
+}
+
+/**
+ * Scan a GitHub repository tarball in memory and return every folder containing
+ * a `SKILL.md` (skipping dotfiles and tool-noise directories).
+ */
+export async function discoverSkillsInTarball(
+  tarBuffer: Buffer,
+): Promise<DiscoveredGitHubSkill[]> {
+  const maxFileBytes = MAX_FILE_BYTES();
+  const candidates: DiscoveredGitHubSkill[] = [];
+
+  await new Promise<void>((resolve, reject) => {
+    const parser = new TarParser({
+      onReadEntry(entry: ReadEntry) {
+        if (entry.type !== "File") {
+          entry.resume();
+          return;
+        }
+        const repoRel = stripTarTopDir(entry.path);
+        if (!repoRel || (repoRel !== "SKILL.md" && !repoRel.endsWith("/SKILL.md"))) {
+          entry.resume();
+          return;
+        }
+
+        const packDir =
+          repoRel === "SKILL.md" ? "" : repoRel.slice(0, -"/SKILL.md".length);
+        if (packDir && noiseReason(packDir)) {
+          entry.resume();
+          return;
+        }
+        if (entry.size > maxFileBytes) {
+          entry.resume();
+          return;
+        }
+
+        const chunks: Buffer[] = [];
+        entry.on("data", (chunk: Buffer) => chunks.push(chunk));
+        entry.on("end", () => {
+          const buf = Buffer.concat(chunks);
+          const fallbackName =
+            packDir.split("/").filter(Boolean).pop() || "skill";
+          let name = fallbackName;
+          let description = "";
+          if (!validateTextBytes(buf)) {
+            try {
+              const parsed = parseSkillMd(buf.toString("utf-8"));
+              name = parsed.frontmatter.name;
+              description = parsed.frontmatter.description;
+            } catch {
+              // Keep fallback folder name so the user can still see the entry
+              // and get the real parse error if they choose to import it.
+            }
+          }
+          candidates.push({ packDir, name, description });
+        });
+      },
+    });
+
+    parser.on("error", (err: Error) => reject(err));
+    parser.on("end", () => resolve());
+    parser.end(tarBuffer);
+  }).catch((err: unknown) => {
+    if (err instanceof ApiError) throw err;
+    const msg = err instanceof Error ? err.message : "Failed to inspect tarball";
+    throw new ApiError("BAD_GATEWAY", 502, `Failed to unpack GitHub archive: ${msg}`);
+  });
+
+  candidates.sort(
+    (a, b) => alphabeticCompare(a.name, b.name) || alphabeticCompare(a.packDir, b.packDir),
+  );
+  return candidates;
+}
+
+/**
+ * Match a `--skill` / `@skill` selector against discovered skills in a repo
+ * (case-insensitive against frontmatter `name`, folder basename, or `packDir`).
+ */
+export function matchSkillCandidate(
+  candidates: readonly DiscoveredGitHubSkill[],
+  selector: string,
+): DiscoveredGitHubSkill | null {
+  const needle = selector.trim().toLowerCase().replace(/^\/+|\/+$/g, "");
+  if (!needle) return null;
+
+  const exactName = candidates.find((c) => c.name.toLowerCase() === needle);
+  if (exactName) return exactName;
+
+  const exactDir = candidates.find((c) => c.packDir.toLowerCase() === needle);
+  if (exactDir) return exactDir;
+
+  const byBasename = candidates.find((c) => {
+    const base = c.packDir.split("/").filter(Boolean).pop() ?? "";
+    return base.toLowerCase() === needle;
+  });
+  return byBasename ?? null;
+}
+
 export interface FetchGitHubSkillOptions {
   timeoutMs?: number;
   maxTarballBytes?: number;
@@ -270,16 +374,16 @@ export interface FetchGitHubSkillOptions {
 }
 
 /**
- * Download a public GitHub repository tarball and extract the requested skill
- * folder into memory.
+ * Download a public GitHub repository tarball into memory (bounded by
+ * `maxTarballBytes` and `timeoutMs`).
  */
-export async function fetchGitHubSkillFolder(
-  ref: ParsedGitHubSkillRef,
+export async function downloadGitHubTarball(
+  ref: Pick<ParsedGitHubSkillRef, "owner" | "repo" | "ref">,
   opts: FetchGitHubSkillOptions = {},
-): Promise<LocalSkillDirectoryRead> {
+): Promise<Buffer> {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
   const maxTarballBytes = opts.maxTarballBytes ?? DEFAULT_MAX_TARBALL_BYTES;
-  const tarballUrl = buildGitHubTarballUrl(ref);
+  const tarballUrl = buildGitHubTarballUrl({ ...ref, packDir: "" });
 
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
   const signal = opts.signal
@@ -354,6 +458,19 @@ export async function fetchGitHubSkillFolder(
     chunks.push(value);
   }
 
-  const tarBuffer = Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength)));
+  return Buffer.concat(
+    chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength)),
+  );
+}
+
+/**
+ * Download a public GitHub repository tarball and extract the requested skill
+ * folder into memory.
+ */
+export async function fetchGitHubSkillFolder(
+  ref: ParsedGitHubSkillRef,
+  opts: FetchGitHubSkillOptions = {},
+): Promise<LocalSkillDirectoryRead> {
+  const tarBuffer = await downloadGitHubTarball(ref, opts);
   return extractSkillFromTarball(tarBuffer, ref.packDir);
 }

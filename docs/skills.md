@@ -346,13 +346,16 @@ outside `scripts/`, but they are not executable.
 ### 4.3 Folder import
 
 ```
-POST /api/skills/import        application/json { entries: [{ path, contentBase64 }], conflictStrategy?, customName? }
-POST /api/skills/import-local  application/json { dirPath, conflictStrategy?, customName? }   (Nango Desktop only)
-                               withEditor
+POST /api/skills/import         application/json { entries: [{ path, contentBase64 }], conflictStrategy?, customName? }
+POST /api/skills/import-local   application/json { dirPath, conflictStrategy?, customName? }   (Nango Desktop only)
+POST /api/skills/import-github  application/json { input, selectedPackDir?, selectedRef?, conflictStrategy?, customName? }
+POST /api/skills/market/install application/json { marketId, conflictStrategy?, customName? }
+                                withEditor
 ```
 
 - **Browser / Docker**: the Skills panel's import button opens a directory picker (`<input type="file" webkitdirectory multiple>`). The browser enumerates the picked folder, strips the leading folder name from each `webkitRelativePath`, base64-encodes the bytes, and POSTs the manifest to `/api/skills/import`. **There is no archive format**: the server receives already-materialised file bytes, so there is no decompression step and no symlink entry to forge.
 - **Nango Desktop**: when `window.nangoDesktop.selectFolder` is present, clicking the same import button opens the native OS folder picker. If a skill is currently open in the editor and has a non-empty `source`, the picker opens directly at `source` (falling back silently to the nearest existing ancestor directory if moved/deleted). The chosen `dirPath` is sent to `/api/skills/import-local` (`NANGO_DESKTOP === "1"` only), which walks the directory under the same allowlist, size caps, and symlink-refusal rules, and writes `dirPath` into `skill.source` on create or overwrite.
+- **GitHub & Skill Market**: both `/api/skills/market/install` (for curated items in `src/lib/skills/market-catalog.json`) and `/api/skills/import-github` (accepting public GitHub URLs, `owner/repo` shorthands, or `npx skills add ...` commands) download `https://codeload.github.com/<owner>/<repo>/tar.gz/<ref>` in memory via `tar.Parser` (zero `git`/`npx` binary dependencies, no temp files, symlinks refused), enforce the same allowlist and caps, and delegate to `executeSkillImport` with the GitHub URL persisted in `skill.source`. When a multi-skill repository is supplied without a folder or `--skill` flag, `/api/skills/import-github` returns `{ needsSelection: true, candidates }` so the dialog lets the user pick one skill.
 - **Conflict dialog**: when a skill with the same name already exists for the creator, both endpoints return `409 CONFLICT` with `{ existingId, existingName, existingVersion, incomingVersion, boundAgentCount }`. The dialog shows the current vs. incoming version side by side so the author can verify before choosing **Overwrite** or **Rename & Import**.
 
 The manifest shape, the path-legality rules, the OS/tool noise tables, the

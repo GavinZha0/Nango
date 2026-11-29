@@ -2,8 +2,10 @@ import zlib from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  discoverSkillsInTarball,
   extractSkillFromTarball,
   fetchGitHubSkillFolder,
+  matchSkillCandidate,
 } from "@/lib/skills/github-fetch.server";
 
 interface TarFixtureEntry {
@@ -189,5 +191,49 @@ describe("skills/github-fetch", () => {
         { maxTarballBytes: 1024 },
       ),
     ).rejects.toMatchObject({ status: 413 });
+  });
+
+  it("discovers multiple skills in a tarball and matches by name, basename, or packDir", async () => {
+    const tgz = buildTarGz([
+      { path: "repo-main/README.md", content: "# Root" },
+      {
+        path: "repo-main/skills/react-best-practices/SKILL.md",
+        content:
+          "---\nname: vercel-react-best-practices\ndescription: React perf rules.\n---\n\nBody\n",
+      },
+      {
+        path: "repo-main/skills/writing/SKILL.md",
+        content: "---\nname: writing-guidelines\ndescription: Writing tips.\n---\n\nBody\n",
+      },
+      {
+        path: "repo-main/.hidden/SKILL.md",
+        content: "---\nname: hidden\ndescription: Should be skipped.\n---\n",
+      },
+    ]);
+
+    const discovered = await discoverSkillsInTarball(tgz);
+    expect(discovered).toEqual([
+      {
+        packDir: "skills/react-best-practices",
+        name: "vercel-react-best-practices",
+        description: "React perf rules.",
+      },
+      {
+        packDir: "skills/writing",
+        name: "writing-guidelines",
+        description: "Writing tips.",
+      },
+    ]);
+
+    expect(matchSkillCandidate(discovered, "vercel-react-best-practices")?.packDir).toBe(
+      "skills/react-best-practices",
+    );
+    expect(matchSkillCandidate(discovered, "react-best-practices")?.packDir).toBe(
+      "skills/react-best-practices",
+    );
+    expect(matchSkillCandidate(discovered, "skills/writing")?.packDir).toBe(
+      "skills/writing",
+    );
+    expect(matchSkillCandidate(discovered, "nonexistent")).toBeNull();
   });
 });
