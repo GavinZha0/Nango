@@ -39,17 +39,20 @@ server-side tools to load the actual content:
 
 | Tool | What it returns |
 |---|---|
-| `get_skill(name)` | The full SKILL.md text (frontmatter + body) |
+| `get_skill(name)` | The full SKILL.md text (frontmatter + body) plus a top-level `folders` summary (`Array<{ folder, count }>`, where `"."` represents root-level helper files and named entries aggregate their entire subtree). |
+| `list_skill_files(name, folder)` | Relative paths and byte sizes of helper files under `folder` for a bound skill (no file contents). `folder` is required: `"."` (or `""`) lists root-level files, while a folder prefix such as `"references"` or `"references/api"` lists every file in that subtree. |
 | `get_skill_file(name, filename)` | A helper file from the skill's tree, in any folder. A bare filename is matched by basename across the tree; a path containing `/` is resolved directly. |
 | `run_skill_script(name, filename, datasets?)` | Execute a script bundled with the skill in the same sandbox as `run_code_in_sandbox`. A bare filename resolves under `scripts/`; any relative path must also be under `scripts/` (e.g. `scripts/lib/analyze.py`). Executable scripts outside `scripts/` are refused with `SCRIPT_OUTSIDE_SCRIPTS`. Interpreter dispatched by extension (V1: `.py` → python3, `.sh` → bash). `stdin` is NOT exposed as a parameter — script source bytes go through stdin internally and cannot be overridden. Scripts declared in `scripts-on-ssh` are refused here: `SSH_SCRIPT` when `run_skill_script_on_ssh` is mounted, `SSH_NOT_AVAILABLE` (with a "bind an SSH host" hint) when the agent has no `ssh_server` binding. They are never silently downgraded to the sandbox, because a host-targeted script run locally reports the sandbox instead of the target. |
 | `run_skill_script_on_ssh(name, filename, serverName, args?, timeoutSeconds?)` | Execute a reviewed script declared in `scripts-on-ssh` on a bound SSH host. Declared paths may be nested under `scripts/` (e.g. `scripts/lib/probe.sh`). Dispatched via `runOnBoundServer` with `skipCommandPolicy: true` (bypasses server `commandAllow`/`commandDeny`, while LLM-supplied `args` are still scanned by `evaluateToolRisk`). Bash (`.sh`) runs via `bash -s [-- <args...>]` (`$0` is `bash`, args as `$1..`), with `wrapBashScriptForStdin` wrapping the source in `{\n<script>\n} < /dev/null\n` so inner commands cannot consume the remaining script lines from `stdin`; Python (`.py`) runs via `python3 - [<args...>]` (`sys.argv[1:]`). Script source is streamed via `stdin` (not capped by `ssh.max_command_chars`); `ssh.max_command_chars` (default 20,000) only bounds the composed wire command (interpreter + quoted `args`, login-shell wrapping included). Script bytes are decoded with a fatal `TextDecoder` — invalid UTF-8 or NUL bytes return `INVALID_SCRIPT_BYTES` instead of executing mojibake; a leading BOM is stripped. |
 | `run_skill_sql_script(name, filename, dataSourceName, datasetName, rowLimit?, forceRefresh?)` | Execute a reviewed `.sql` file declared in `scripts-on-db` against a bound data source. Reads the file server-side (never accepts raw SQL), validates single-statement SQL and the data-source policy, then reuses `extract_dataset_by_sql`'s DuckDB + Parquet cache path. Returns the extract result plus `skill`, `script`, `scriptSha256`, `dataSourceName`. For ad-hoc or modified SQL, use `extract_dataset_by_sql` instead. |
 
 **CONTRACT — failure envelopes.** A failed read names the reason and nothing
-else: a wrong skill name returns `No skill named "…" is available to this agent.`
+else: a wrong skill name returns `No skill named "…" is available to this agent.`,
+a missing folder returns `Folder not found: <folder>`,
 and a missing helper file returns `File not found: <filename>` — no `available`
-array and no file listing. `## Available Skills` is the skills discovery channel;
-the read tools are not. Script failures follow the same rule (`SCRIPT_NOT_FOUND`,
+array and no file listing. `## Available Skills` is the skills discovery channel,
+and `get_skill` + `list_skill_files` are the helper-file discovery channels for
+already-bound skills; error paths never are. Script failures follow the same rule (`SCRIPT_NOT_FOUND`,
 `NOT_AN_SSH_SCRIPT`, `NOT_A_DB_SCRIPT` name the reason only). See `docs/kb.md` §12
 for the identical KB contract.
 

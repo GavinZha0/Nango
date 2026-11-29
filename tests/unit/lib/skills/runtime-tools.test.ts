@@ -31,7 +31,7 @@ vi.mock("@/lib/ssh/runtime-tools", () => ({
   runOnBoundServer: vi.fn(),
 }));
 
-const mockStorage = { readFile: vi.fn() };
+const mockStorage = { readFile: vi.fn(), listFiles: vi.fn() };
 const mockRunOnBoundServer = vi.mocked(runOnBoundServer);
 
 function makeSpec(overrides: Partial<SkillSpec> = {}): SkillSpec {
@@ -94,9 +94,19 @@ function buildRunTime(hasSshBindings: boolean) {
     hasSshBindings,
   });
   return {
+    getSkill: runtime.tools.find(
+      (t) => t.name === "get_skill",
+    ) as unknown as ToolLike,
+    listSkillFiles: runtime.tools.find(
+      (t) => t.name === "list_skill_files",
+    ) as unknown as ToolLike,
+    getSkillFile: runtime.tools.find(
+      (t) => t.name === "get_skill_file",
+    ) as unknown as ToolLike,
     runSkillScript: runtime.tools.find(
       (t) => t.name === "run_skill_script",
     ) as unknown as ToolLike,
+    toolNames: runtime.tools.map((t) => t.name),
     promptBlock: runtime.promptBlock,
   };
 }
@@ -108,6 +118,7 @@ let runOnSsh: ToolLike;
 beforeEach(() => {
   vi.mocked(getDbSkillStorage).mockReturnValue(mockStorage as never);
   mockStorage.readFile.mockReset();
+  mockStorage.listFiles.mockReset().mockResolvedValue([]);
   mockRunOnBoundServer.mockReset();
   withHost = buildRunTime(true);
   withoutHost = buildRunTime(false);
@@ -625,5 +636,164 @@ describe("buildRunSkillScriptOnSshTool", () => {
       }),
     ).rejects.toThrow();
     expect(mockStorage.readFile).not.toHaveBeenCalled();
+  });
+});
+
+describe("get_skill — folders summary", () => {
+  it("mounts list_skill_files unconditionally beside get_skill and get_skill_file", () => {
+    expect(withHost.toolNames).toEqual([
+      "get_skill",
+      "list_skill_files",
+      "get_skill_file",
+      "run_skill_script",
+    ]);
+    expect(withHost.promptBlock).toContain("list_skill_files(name, folder)");
+  });
+
+  it("returns top-level folders summary with root '.' first and nested files aggregated", async () => {
+    mockStorage.listFiles.mockResolvedValue([
+      { path: "scripts/lib/util.py", size: 120, contentType: "text/x-python" },
+      { path: "references/api.md", size: 400, contentType: "text/markdown" },
+      { path: "templates.md", size: 300, contentType: "text/markdown" },
+      { path: "scripts/run.py", size: 220, contentType: "text/x-python" },
+      { path: "references/sub/auth.md", size: 180, contentType: "text/markdown" },
+      { path: "LICENSE", size: 50, contentType: "text/plain" },
+    ]);
+
+    const result = await withHost.getSkill.execute({ name: "sandbox-skill" });
+    expect(result).toEqual({
+      ok: true,
+      name: "sandbox-skill",
+      skillMd: sandboxSkillSpec.skillMd,
+      folders: [
+        { folder: ".", count: 2 },
+        { folder: "references", count: 2 },
+        { folder: "scripts", count: 2 },
+      ],
+    });
+  });
+
+  it("returns empty folders array when a skill has no helper files", async () => {
+    mockStorage.listFiles.mockResolvedValue([]);
+    const result = await withHost.getSkill.execute({ name: "sandbox-skill" });
+    expect(result).toEqual({
+      ok: true,
+      name: "sandbox-skill",
+      skillMd: sandboxSkillSpec.skillMd,
+      folders: [],
+    });
+  });
+
+  it("refuses unknown or unbound skill names without touching storage", async () => {
+    const result = await withHost.getSkill.execute({ name: "not-bound" });
+    expect(result).toEqual({
+      ok: false,
+      error: 'No skill named "not-bound" is available to this agent.',
+    });
+    expect(mockStorage.listFiles).not.toHaveBeenCalled();
+  });
+});
+
+describe("list_skill_files", () => {
+  const sampleFiles = [
+    { path: "scripts/z.py", size: 10, contentType: "text/x-python" },
+    { path: "scripts/lib/helper.py", size: 20, contentType: "text/x-python" },
+    { path: "scripts/a.py", size: 30, contentType: "text/x-python" },
+    { path: "references/guide.md", size: 40, contentType: "text/markdown" },
+    { path: "templates.md", size: 50, contentType: "text/markdown" },
+    { path: "LICENSE", size: 60, contentType: "text/plain" },
+  ];
+
+  it("lists all files under a top-level folder subtree sorted alphabetically", async () => {
+    mockStorage.listFiles.mockResolvedValue(sampleFiles);
+
+    const result = await withHost.listSkillFiles.execute({
+      name: "sandbox-skill",
+      folder: "scripts/",
+    });
+    expect(result).toEqual({
+      ok: true,
+      name: "sandbox-skill",
+      folder: "scripts",
+      files: [
+        { path: "scripts/a.py", size: 30 },
+        { path: "scripts/lib/helper.py", size: 20 },
+        { path: "scripts/z.py", size: 10 },
+      ],
+    });
+  });
+
+  it("supports deeper subfolder prefixes", async () => {
+    mockStorage.listFiles.mockResolvedValue(sampleFiles);
+
+    const result = await withHost.listSkillFiles.execute({
+      name: "sandbox-skill",
+      folder: "scripts/lib",
+    });
+    expect(result).toEqual({
+      ok: true,
+      name: "sandbox-skill",
+      folder: "scripts/lib",
+      files: [{ path: "scripts/lib/helper.py", size: 20 }],
+    });
+  });
+
+  it("lists only root-level files for '.' or empty string", async () => {
+    mockStorage.listFiles.mockResolvedValue(sampleFiles);
+
+    for (const rootArg of [".", ""]) {
+      const result = await withHost.listSkillFiles.execute({
+        name: "sandbox-skill",
+        folder: rootArg,
+      });
+      expect(result).toEqual({
+        ok: true,
+        name: "sandbox-skill",
+        folder: ".",
+        files: [
+          { path: "LICENSE", size: 60 },
+          { path: "templates.md", size: 50 },
+        ],
+      });
+    }
+  });
+
+  it("returns Folder not found without leaking other folders", async () => {
+    mockStorage.listFiles.mockResolvedValue(sampleFiles);
+
+    const result = await withHost.listSkillFiles.execute({
+      name: "sandbox-skill",
+      folder: "assets",
+    });
+    expect(result).toEqual({
+      ok: false,
+      error: "Folder not found: assets",
+    });
+  });
+
+  it("rejects traversal and back-slash folder inputs without querying storage", async () => {
+    for (const bad of ["../etc", "scripts/../references", "scripts\\lib"]) {
+      const result = await withHost.listSkillFiles.execute({
+        name: "sandbox-skill",
+        folder: bad,
+      });
+      expect(result).toEqual({
+        ok: false,
+        error: `Invalid folder: ${bad}`,
+      });
+    }
+    expect(mockStorage.listFiles).not.toHaveBeenCalled();
+  });
+
+  it("refuses unknown or unbound skills without touching storage", async () => {
+    const result = await withHost.listSkillFiles.execute({
+      name: "other-skill",
+      folder: "references",
+    });
+    expect(result).toEqual({
+      ok: false,
+      error: 'No skill named "other-skill" is available to this agent.',
+    });
+    expect(mockStorage.listFiles).not.toHaveBeenCalled();
   });
 });

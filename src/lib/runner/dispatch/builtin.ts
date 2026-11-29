@@ -715,6 +715,7 @@ export async function buildBuiltinAgents(
       "get_trace_details",
       // Skill system tools (read-only metadata or reviewed code)
       "get_skill",
+      "list_skill_files",
       "get_skill_file",
       "run_skill_script",
       // Repeater coordinator tool

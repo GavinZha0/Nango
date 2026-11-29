@@ -1,7 +1,7 @@
 /**
- * Per-agent server-side skill tools: `get_skill`, `get_skill_file`,
- * `run_skill_script`, and `run_skill_script_on_ssh` (SSH-targeted scripts
- * declared in a skill's `scripts-on-ssh` frontmatter).
+ * Per-agent server-side skill tools: `get_skill`, `list_skill_files`,
+ * `get_skill_file`, `run_skill_script`, and `run_skill_script_on_ssh`
+ * (SSH-targeted scripts declared in a skill's `scripts-on-ssh` frontmatter).
  *
  * See docs/skills.md and docs/ssh.md.
  */
@@ -16,8 +16,10 @@ import { z } from "zod";
 import {
   getDbSkillStorage,
   InvalidSkillPathError,
+  type SkillFileMeta,
   type SkillFileRecord,
 } from "./storage";
+import { alphabeticCompare } from "@/lib/utils/sort";
 import type { SkillSpec } from "./skill-pool";
 import {
   describeUnusableSshScript,
@@ -44,6 +46,51 @@ function pickInterpreter(filename: string): string | null {
   const m = filename.toLowerCase().match(/\.([a-z0-9]+)$/);
   if (!m) return null;
   return INTERPRETER_BY_EXTENSION[m[1]] ?? null;
+}
+
+export interface SkillFolderSummary {
+  /** Top-level folder name, or "." for root-level helper files. */
+  folder: string;
+  count: number;
+}
+
+/**
+ * Group a skill's helper files by top-level folder (`"."` for root-level files),
+ * counting every file under each subtree. `"."` is ordered first, followed by
+ * named folders in alphabetical order.
+ */
+function summarizeSkillFolders(files: SkillFileMeta[]): SkillFolderSummary[] {
+  const counts = new Map<string, number>();
+  for (const file of files) {
+    const slash = file.path.indexOf("/");
+    const key = slash === -1 ? "." : file.path.slice(0, slash);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .map(([folder, count]) => ({ folder, count }))
+    .sort((a, b) => {
+      if (a.folder === ".") return -1;
+      if (b.folder === ".") return 1;
+      return alphabeticCompare(a.folder, b.folder);
+    });
+}
+
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
+/**
+ * Normalize a `list_skill_files` folder argument. Strips leading/trailing
+ * slashes and accepts `"."` or `""` for root-level files; returns `null` for
+ * traversal, back-slashes, empty segments, or control characters.
+ */
+function normalizeSkillFolder(raw: string): string | null {
+  if (CONTROL_CHARS.test(raw) || raw.includes("\\")) return null;
+  const trimmed = raw.trim().replace(/^\/+|\/+$/g, "");
+  if (trimmed === "" || trimmed === ".") return ".";
+  const segments = trimmed.split("/");
+  for (const seg of segments) {
+    if (seg === "" || seg === "." || seg === "..") return null;
+  }
+  return segments.join("/");
 }
 
 export interface BuildSkillsRuntimeArgs {
@@ -103,11 +150,11 @@ export function buildSkillsRuntime(args: BuildSkillsRuntimeArgs): SkillsRuntime 
   const getSkill = defineTool({
     name: "get_skill",
     description:
-      "Load the full SKILL.md instructions for a named skill.  Call this when " +
+      "Load the full SKILL.md instructions and top-level helper folder summary for a named skill.  Call this when " +
       "the user's request matches a skill listed in the system prompt's 'Available Skills' section.  " +
       "If this conversation already has the `get_skill` / `get_skill_file` result for that skill, " +
       "reuse it directly; only reload if a prior call failed, the user says the skill changed, or needed details are missing.  " +
-      "The returned text contains the procedure, when-to-use rules, and pointers to helper files reachable via get_skill_file.",
+      "Use `list_skill_files(name, folder)` with a folder from `folders` to inspect filenames, and `get_skill_file` to read a file.",
     parameters: z.object({
       name: z
         .string()
@@ -121,7 +168,62 @@ export function buildSkillsRuntime(args: BuildSkillsRuntimeArgs): SkillsRuntime 
           error: `No skill named "${name}" is available to this agent.`,
         };
       }
-      return { ok: true, name: spec.name, skillMd: spec.skillMd };
+      const files = await storage.listFiles(spec.skillId);
+      return {
+        ok: true,
+        name: spec.name,
+        skillMd: spec.skillMd,
+        folders: summarizeSkillFolders(files),
+      };
+    },
+  });
+
+  const listSkillFiles = defineTool({
+    name: "list_skill_files",
+    description:
+      "List helper file paths and sizes under a specific folder of a bound skill (no file contents).  " +
+      "Pass a folder from `get_skill`'s `folders` summary (e.g. 'references', 'scripts', or '.' for root-level files); " +
+      "returns every file under that folder subtree, and accepts deeper prefixes such as 'references/api'.",
+    parameters: z.object({
+      name: z.string().min(1).describe("Skill name as listed in 'Available Skills'."),
+      folder: z
+        .string()
+        .describe(
+          "Folder prefix inside the skill (e.g. 'references', 'scripts', or '.' for root-level files).",
+        ),
+    }),
+    execute: async ({ name, folder }) => {
+      const spec: SkillSpec | undefined = byName.get(name);
+      if (!spec) {
+        return {
+          ok: false,
+          error: `No skill named "${name}" is available to this agent.`,
+        };
+      }
+      const normalized = normalizeSkillFolder(folder);
+      if (normalized === null) {
+        return { ok: false, error: `Invalid folder: ${folder}` };
+      }
+
+      const allFiles = await storage.listFiles(spec.skillId);
+      const matched = allFiles
+        .filter((f) =>
+          normalized === "."
+            ? !f.path.includes("/")
+            : f.path.startsWith(`${normalized}/`),
+        )
+        .sort((a, b) => alphabeticCompare(a.path, b.path));
+
+      if (matched.length === 0) {
+        return { ok: false, error: `Folder not found: ${folder}` };
+      }
+
+      return {
+        ok: true,
+        name: spec.name,
+        folder: normalized,
+        files: matched.map((f) => ({ path: f.path, size: f.size })),
+      };
     },
   });
 
@@ -325,7 +427,7 @@ export function buildSkillsRuntime(args: BuildSkillsRuntimeArgs): SkillsRuntime 
   });
 
   return {
-    tools: [getSkill, getSkillFile, runSkillScript],
+    tools: [getSkill, listSkillFiles, getSkillFile, runSkillScript],
     promptBlock,
   };
 }
@@ -533,7 +635,7 @@ function renderPromptBlock(
   const lines: string[] = [];
   lines.push("## Available Skills");
   lines.push(
-    "When a user request matches one of these skills, call `get_skill(name)` to load its full instructions before acting (if `get_skill` / `get_skill_file` results for that skill are already in this conversation, reuse them unless a call failed, the user says the skill changed, or needed details are missing).  Helper files inside a skill live in author-defined folders (commonly references/, scripts/, assets/, evals/) and are reachable via `get_skill_file(name, filename)`.  Scripts (.py and .sh) can be executed with `run_skill_script(name, filename)` — pass `datasets: [...]` for cached Parquet input at ./tmp/data/<name>/ in the sandbox cwd." +
+    "When a user request matches one of these skills, call `get_skill(name)` to load its full instructions and top-level `folders` summary before acting (if `get_skill` / `get_skill_file` results for that skill are already in this conversation, reuse them unless a call failed, the user says the skill changed, or needed details are missing).  Helper files live in author-defined folders (commonly references/, scripts/, assets/, or `.` for root-level files): call `list_skill_files(name, folder)` when you need the file paths inside a folder, and `get_skill_file(name, filename)` to read a file.  Scripts (.py and .sh) can be executed with `run_skill_script(name, filename)` — pass `datasets: [...]` for cached Parquet input at ./tmp/data/<name>/ in the sandbox cwd." +
       // Only name a tool when it is actually mounted; otherwise the model
       // would be instructed to call a tool that does not exist.
       (sshToolAvailable

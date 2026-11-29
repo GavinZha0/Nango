@@ -581,6 +581,26 @@ export const WORKFLOW_AMBIENT_TOOLS: readonly BuiltinToolDescriptor[] = [
     },
   },
   {
+    name: "list_skill_files",
+    displayName: "list_skill_files",
+    description: "List helper files under a folder inside a skill",
+    category: "outcomes",
+    input_schema: {
+      type: "object",
+      properties: {
+        name: {
+          type: "string",
+          description: "Skill identifier.",
+        },
+        folder: {
+          type: "string",
+          description: "Folder prefix inside the skill (e.g. 'references', 'scripts', or '.' for root).",
+        },
+      },
+      required: ["name", "folder"],
+    },
+  },
+  {
     name: "get_skill_file",
     displayName: "get_skill_file",
     description: "Retrieve a specific skill file",

@@ -63,6 +63,16 @@ describe("evaluateToolRisk — Builtin tools", () => {
     }
   });
 
+  it("evaluates read-only skill discovery tools as low-risk reads", () => {
+    for (const name of ["get_skill", "list_skill_files", "get_skill_file"]) {
+      const res = evaluateToolRisk(name, { name: "demo-skill" });
+      expect(res.riskLevel).toBe("low");
+      expect(res.sideEffects).toBe("read");
+      expect(res.requiresApproval).toBe(false);
+      expect(res.headlessAllowed).toBe(true);
+    }
+  });
+
   it("evaluates write_file as high risk and denies it headlessly", () => {
     // CONTRACT: the jail is the user's real mounted folder, so a write is
     // never sandboxed — scheduled/async runs must deny it by default.
