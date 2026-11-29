@@ -56,6 +56,7 @@ export interface CreateCollectionInput {
    * the `enabled ⇒ description` CONTRACT on {@link updateCollection}.
    */
   description?: string | null;
+  source?: string;
   visibility?: "private" | "public";
   createdBy: string;
 }
@@ -63,6 +64,7 @@ export interface CreateCollectionInput {
 export interface UpdateCollectionInput {
   name?: string;
   description?: string | null;
+  source?: string;
   enabled?: boolean;
   visibility?: "private" | "public";
 }
@@ -85,6 +87,7 @@ export interface ImportPageInput {
  */
 export interface ImportCollectionInput {
   name: string;
+  source?: string;
   visibility?: "private" | "public";
   createdBy: string;
   pages: ImportPageInput[];
@@ -93,6 +96,8 @@ export interface ImportCollectionInput {
 /** An existing collection whose whole corpus a re-import replaces. */
 export interface OverwriteCollectionInput {
   collectionId: string;
+  /** Origin folder path; omit to leave the existing `source` unchanged. */
+  source?: string;
   pages: ImportPageInput[];
   updatedBy: string;
 }
@@ -205,12 +210,15 @@ export async function createCollection(
   // from minting an invisible routing line.
   const description = input.description?.trim() || null;
   if (description !== null) assertValidText("KB description", description);
+  const source = input.source?.trim() ?? "";
+  if (source !== "") assertValidText("KB source", source);
   try {
     const [row] = await db
       .insert(KbCollectionTable)
       .values({
         name: input.name,
         description,
+        ...(input.source !== undefined ? { source } : {}),
         // A collection with no routing line has nothing to route to, so it is
         // not mounted. The author fills the description and flips `enabled`.
         enabled: description !== null,
@@ -246,6 +254,8 @@ export async function importCollection(
   input: ImportCollectionInput,
 ): Promise<KbCollectionEntity> {
   assertValidText("KB name", input.name);
+  const source = input.source?.trim() ?? "";
+  if (source !== "") assertValidText("KB source", source);
   assertPagesValid(input.pages);
 
   try {
@@ -255,6 +265,7 @@ export async function importCollection(
         .values({
           name: input.name,
           description: null,
+          ...(input.source !== undefined ? { source } : {}),
           enabled: false,
           visibility: input.visibility ?? "private",
           createdBy: input.createdBy,
@@ -288,12 +299,19 @@ export async function importCollection(
 export async function overwriteCollection(
   input: OverwriteCollectionInput,
 ): Promise<KbCollectionEntity> {
+  if (input.source !== undefined && input.source.trim() !== "") {
+    assertValidText("KB source", input.source.trim());
+  }
   assertPagesValid(input.pages);
 
   return await db.transaction(async (tx) => {
     const [collection] = await tx
       .update(KbCollectionTable)
-      .set({ updatedBy: input.updatedBy, updatedAt: new Date() })
+      .set({
+        updatedBy: input.updatedBy,
+        updatedAt: new Date(),
+        ...(input.source !== undefined ? { source: input.source.trim() } : {}),
+      })
       .where(eq(KbCollectionTable.id, input.collectionId))
       .returning();
     if (!collection) {
@@ -329,6 +347,7 @@ export async function updateCollection(
   }
   if (patch.name !== undefined) assertValidText("KB name", patch.name);
   if (patch.description) assertValidText("KB description", patch.description);
+  if (patch.source) assertValidText("KB source", patch.source);
   if (patch.enabled !== undefined || patch.description !== undefined) {
     await assertPublishable(collectionId, patch);
   }

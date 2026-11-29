@@ -6,7 +6,11 @@ import { z } from "zod";
 import { withEditor, withSession } from "@/lib/http/route-handlers";
 import { parseBody } from "@/lib/http/validation";
 import { listCollections, createCollection } from "@/lib/kb/service";
-import { collectionNameSchema, optionalDescriptionSchema } from "@/lib/kb/validation";
+import {
+  collectionNameSchema,
+  optionalDescriptionSchema,
+  optionalSourceSchema,
+} from "@/lib/kb/validation";
 
 const ROUTE = "/api/kb";
 
@@ -29,6 +33,7 @@ const createSchema = z
   .object({
     name: collectionNameSchema,
     description: optionalDescriptionSchema,
+    source: optionalSourceSchema,
     visibility: z.enum(["private", "public"]).optional(),
   })
   .strict();
@@ -38,6 +43,7 @@ export const POST = withEditor(ROUTE, async ({ req, session }) => {
   const row = await createCollection({
     name: body.name,
     description: body.description,
+    source: body.source,
     visibility: body.visibility,
     createdBy: session.user.id,
   });

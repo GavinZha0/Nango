@@ -518,5 +518,57 @@
     },
     "credentialEnvName": null,
     "setupHint": "Desktop/host stdio MCP via npm package `rss-mcp` (veithly/rss-mcp). Optionally set PRIORITY_RSSHUB_INSTANCE in Env to prefer your own RSSHub instance. Note: npm v1.0.1 omits a Node shebang on dist/index.js — works via npx shim on Windows; on macOS/Linux, clone and run with `node /path/to/rss-mcp/dist/index.js` if npx fails."
+  },
+  {
+    "id": "aws-knowledge",
+    "name": "AWS Knowledge",
+    "category": "Docs",
+    "description": "Search official AWS documentation, API references, architecture best practices, and service updates via AWS remote MCP.",
+    "type": "http",
+    "url": "https://knowledge-mcp.global.api.aws",
+    "command": null,
+    "args": null,
+    "env": {},
+    "credentialEnvName": null,
+    "setupHint": "Official AWS managed remote MCP server (works in both Docker and desktop with no API key required)."
+  },
+  {
+    "id": "microsoft-learn",
+    "name": "Microsoft Learn",
+    "category": "Docs",
+    "description": "Search official Microsoft documentation and code samples across Azure, .NET, Microsoft 365, and Fabric via Microsoft remote MCP.",
+    "type": "http",
+    "url": "https://learn.microsoft.com/api/mcp",
+    "command": null,
+    "args": null,
+    "env": {},
+    "credentialEnvName": null,
+    "setupHint": "Official Microsoft Learn remote MCP server (works in both Docker and desktop with no API key required)."
+  },
+  {
+    "id": "aws-api",
+    "name": "AWS API",
+    "category": "Cloud",
+    "description": "Inspect and manage AWS resources across S3, EC2, CloudWatch, IAM, EKS, and other services via official AWS Labs API MCP.",
+    "type": "stdio",
+    "command": "uvx",
+    "args": ["awslabs.aws-api-mcp-server@latest"],
+    "env": {
+      "AWS_REGION": "us-east-1"
+    },
+    "credentialEnvName": null,
+    "setupHint": "Requires uv/uvx installed locally (desktop/host mode). Uses your local AWS credentials (~/.aws/credentials or AWS_PROFILE / AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY in Env); update AWS_REGION as needed."
+  },
+  {
+    "id": "azure",
+    "name": "Azure",
+    "category": "Cloud",
+    "description": "Query and manage Microsoft Azure resources (Storage, Cosmos DB, Monitor, AKS, Key Vault, and more) via official Azure MCP.",
+    "type": "stdio",
+    "command": "npx",
+    "args": ["-y", "@azure/mcp@latest", "server", "start"],
+    "env": {},
+    "credentialEnvName": null,
+    "setupHint": "Official Microsoft Azure MCP server from microsoft/mcp (desktop/host mode). Authenticates via DefaultAzureCredential (e.g., local `az login` or AZURE_TENANT_ID / AZURE_CLIENT_ID / AZURE_CLIENT_SECRET in Env)."
   }
 ]

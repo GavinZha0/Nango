@@ -20,6 +20,7 @@ import {
 import {
   collectionNameSchema,
   optionalDescriptionSchema,
+  optionalSourceSchema,
 } from "@/lib/kb/validation";
 
 const ROUTE = "/api/kb/[id]";
@@ -47,6 +48,7 @@ const updateSchema = z
   .object({
     name: collectionNameSchema.optional(),
     description: optionalDescriptionSchema,
+    source: optionalSourceSchema,
     enabled: z.boolean().optional(),
     visibility: z.enum(["private", "public"]).optional(),
   })
@@ -65,6 +67,7 @@ export const PATCH = withEditor<{ id: string }>(
     const patch: UpdateCollectionInput = {};
     if (body.description !== undefined) patch.description = body.description;
     if (body.name !== undefined) patch.name = body.name;
+    if (body.source !== undefined) patch.source = body.source;
     if (body.enabled !== undefined) {
       if (!canChangeVisibility(rbac, session)) {
         throw new ApiError(

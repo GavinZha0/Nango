@@ -13,6 +13,9 @@ export const MAX_DESCRIPTION_CHARS = 512;
 /** Upper bound on a page's free-form `source_ref` maintenance note. */
 export const MAX_LABEL_CHARS = 200;
 
+/** Upper bound on a collection's `source` folder path / origin label. */
+export const MAX_SOURCE_CHARS = 512;
+
 /**
  * Upper bound on one page `path`, which is also the agent's handle for the page.
  *

@@ -64,6 +64,14 @@
     "setupHint": "Ready to use out of the box (pure Markdown with architecture, NFR, and database-selection reference templates)."
   },
   {
+    "id": "architecture-diagram",
+    "name": "architecture-diagram",
+    "category": "Visualization",
+    "description": "Generate polished dark-themed system, cloud, security, and network topology architecture diagrams as self-contained HTML with inline SVG.",
+    "url": "https://github.com/Cocoon-AI/architecture-diagram-generator/tree/main/architecture-diagram",
+    "setupHint": "Ready to use out of the box (2 files, 25 KB); pairs seamlessly with Nango's `generate_html_page` or host `write_file`."
+  },
+  {
     "id": "brainstorming",
     "name": "brainstorming",
     "category": "Workflow",
@@ -110,6 +118,14 @@
     "description": "Conduct multi-step investigations combining evidence gathering, source comparison, and multi-dimensional synthesis.",
     "url": "https://github.com/bytedance/deer-flow/tree/main/skills/public/deep-research",
     "setupHint": "Works best with web search MCP or bound Knowledge Base collections."
+  },
+  {
+    "id": "diagram-design",
+    "name": "diagram-design",
+    "category": "Visualization",
+    "description": "Editorial HTML + inline SVG diagram design system covering 52 diagram types (architecture, flowcharts, sequence, ER, state, swimlanes, UML, deployment, and more).",
+    "url": "https://github.com/cathrynlavery/diagram-design/tree/main/skills/diagram-design",
+    "setupHint": "Contains 326 files (5.8 MB, 0 blocked); raise `skill.max_files` to >= 350 before installing. Pairs well with `generate_html_page` and `list_skill_files`."
   },
   {
     "id": "doc-coauthoring",

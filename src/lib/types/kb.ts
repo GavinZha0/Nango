@@ -12,6 +12,8 @@ export interface KbCollectionRow {
   /** LLM-facing slug — the string agents pass as `list_kb_pages(kb_name)`. */
   name: string;
   description: string | null;
+  /** Original folder path (auto-filled on Desktop import) or origin label; "" = unset. */
+  source: string;
   enabled: boolean;
   visibility: "private" | "public" | string;
   createdBy: string | null;

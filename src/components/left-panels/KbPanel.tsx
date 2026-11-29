@@ -66,7 +66,7 @@ import {
   buildSuffixedKbName,
   kbSlugFromFolderName,
 } from "@/lib/kb/validation";
-import { MAX_DESCRIPTION_CHARS } from "@/lib/kb/limits";
+import { MAX_DESCRIPTION_CHARS, MAX_SOURCE_CHARS } from "@/lib/kb/limits";
 import {
   kbTopTally,
   type KbCollectionListItem,
@@ -255,19 +255,47 @@ function reportImportResult(
 
 // Import name-collision dialog
 
-interface PendingImportConflict {
-  /** The slug the first attempt used; the retry resends it with a strategy. */
-  name: string;
-  entries: Array<{ path: string; contentBase64: string }>;
-  clientSkipped: string[];
+type PendingImportConflict = (
+  | {
+      kind: "manifest";
+      /** The slug the first attempt used; the retry resends it with a strategy. */
+      name: string;
+      entries: Array<{ path: string; contentBase64: string }>;
+      clientSkipped: string[];
+    }
+  | {
+      kind: "local";
+      dirPath: string;
+    }
+) & {
   existingName: string;
   /** The delete gate's answer: owner or admin. False hides the Overwrite button. */
   canOverwrite: boolean;
   /** A published collection's pages are live to its agents — the dialog says so. */
   enabled: boolean;
   boundAgentCount: number;
+  existingPageCount?: number;
+  existingUpdatedAt?: string | null;
+  incomingPageCount?: number;
+  addedPages?: number;
+  updatedPages?: number;
+  unchangedPages?: number;
+  removedPages?: number;
   renameValue: string;
   submitting: boolean;
+};
+
+function formatShortTimestamp(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toLocaleString(undefined, {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 function suggestRenamedKb(baseName: string): string {
@@ -290,11 +318,13 @@ function CollectionDialog({
 }: CollectionDialogProps): ReactNode {
   const [name, setName] = useState(row?.name ?? "");
   const [description, setDescription] = useState(row?.description ?? "");
+  const [source, setSource] = useState(row?.source ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const trimmedName = name.trim();
   const trimmedDescription = description.trim();
+  const trimmedSource = source.trim();
   const nameOk = KB_COLLECTION_NAME_RE.test(trimmedName);
 
   async function handleSubmit(e: FormEvent): Promise<void> {
@@ -313,6 +343,7 @@ function CollectionDialog({
         body: JSON.stringify({
           name: trimmedName,
           description: trimmedDescription,
+          source: trimmedSource,
         }),
       });
       const body = (await res.json().catch(() => null)) as
@@ -380,6 +411,18 @@ function CollectionDialog({
               {trimmedDescription.length}/{MAX_DESCRIPTION_CHARS} · an empty one
               keeps this KB unmounted
             </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="kb-create-source">Source</Label>
+            <Input
+              id="kb-create-source"
+              value={source}
+              onChange={(e) => setSource(e.target.value)}
+              maxLength={MAX_SOURCE_CHARS}
+              placeholder="Optional local folder path or origin label"
+              className="font-mono text-xs"
+            />
           </div>
 
           {error && (
@@ -474,22 +517,23 @@ export function KbPanel(): ReactNode {
     }
   }
 
-  async function submitKbImport(
-    name: string,
-    entries: Array<{ path: string; contentBase64: string }>,
+  async function handleKbImportResponse(
+    res: Response,
     clientSkipped: string[],
-    opts?: { conflictStrategy: "overwrite" | "rename"; customName?: string },
+    fallbackPageCount: number,
+    conflictSource:
+      | {
+          kind: "manifest";
+          name: string;
+          entries: Array<{ path: string; contentBase64: string }>;
+          clientSkipped: string[];
+        }
+      | {
+          kind: "local";
+          dirPath: string;
+        },
+    hasExplicitStrategy: boolean,
   ): Promise<boolean> {
-    const res = await fetch(`${KB_LIST_KEY}/import`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name,
-        entries,
-        ...(opts ? { conflictStrategy: opts.conflictStrategy } : {}),
-        ...(opts?.customName ? { customName: opts.customName } : {}),
-      }),
-    });
     const body = (await res.json().catch(() => null)) as
       | (KbCollectionRow & {
           message?: string;
@@ -503,6 +547,13 @@ export function KbPanel(): ReactNode {
             canOverwrite?: boolean;
             enabled?: boolean;
             boundAgentCount?: number;
+            existingPageCount?: number;
+            existingUpdatedAt?: string | null;
+            incomingPageCount?: number;
+            addedPages?: number;
+            updatedPages?: number;
+            unchangedPages?: number;
+            removedPages?: number;
           };
         })
       | null;
@@ -510,17 +561,25 @@ export function KbPanel(): ReactNode {
     // A first-attempt collision carries the dialog's data. A 409 without
     // details (a concurrent-insert race) falls through to the plain error —
     // retrying the import reopens the dialog.
-    if (res.status === 409 && !opts && body?.details?.existingId) {
+    if (res.status === 409 && !hasExplicitStrategy && body?.details?.existingId) {
       const details = body.details;
+      const existingName =
+        details.existingName ??
+        (conflictSource.kind === "manifest" ? conflictSource.name : "knowledge");
       setPendingConflict({
-        name,
-        entries,
-        clientSkipped,
-        existingName: details.existingName ?? name,
+        ...conflictSource,
+        existingName,
         canOverwrite: details.canOverwrite ?? false,
         enabled: details.enabled ?? false,
         boundAgentCount: details.boundAgentCount ?? 0,
-        renameValue: suggestRenamedKb(name),
+        existingPageCount: details.existingPageCount,
+        existingUpdatedAt: details.existingUpdatedAt,
+        incomingPageCount: details.incomingPageCount,
+        addedPages: details.addedPages,
+        updatedPages: details.updatedPages,
+        unchangedPages: details.unchangedPages,
+        removedPages: details.removedPages,
+        renameValue: suggestRenamedKb(existingName),
         submitting: false,
       });
       return false;
@@ -544,7 +603,7 @@ export function KbPanel(): ReactNode {
       });
     } else {
       reportImportResult(
-        body?.pagesImported ?? entries.length,
+        body?.pagesImported ?? fallbackPageCount,
         clientSkipped,
         body?.skipped,
       );
@@ -560,6 +619,84 @@ export function KbPanel(): ReactNode {
       router.push(`/kb/${body.id}`);
     }
     return true;
+  }
+
+  async function submitKbImport(
+    name: string,
+    entries: Array<{ path: string; contentBase64: string }>,
+    clientSkipped: string[],
+    opts?: { conflictStrategy: "overwrite" | "rename"; customName?: string },
+  ): Promise<boolean> {
+    const res = await fetch(`${KB_LIST_KEY}/import`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name,
+        entries,
+        ...(opts ? { conflictStrategy: opts.conflictStrategy } : {}),
+        ...(opts?.customName ? { customName: opts.customName } : {}),
+      }),
+    });
+    return handleKbImportResponse(
+      res,
+      clientSkipped,
+      entries.length,
+      { kind: "manifest", name, entries, clientSkipped },
+      Boolean(opts),
+    );
+  }
+
+  async function submitLocalKbImport(
+    dirPath: string,
+    opts?: { conflictStrategy: "overwrite" | "rename"; customName?: string },
+  ): Promise<boolean> {
+    const res = await fetch(`${KB_LIST_KEY}/import-local`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        dirPath,
+        ...(opts ? { conflictStrategy: opts.conflictStrategy } : {}),
+        ...(opts?.customName ? { customName: opts.customName } : {}),
+      }),
+    });
+    return handleKbImportResponse(
+      res,
+      [],
+      0,
+      { kind: "local", dirPath },
+      Boolean(opts),
+    );
+  }
+
+  async function handleImportButtonClick(): Promise<void> {
+    const desktopPicker =
+      typeof window !== "undefined" ? window.nangoDesktop?.selectFolder : undefined;
+    if (typeof desktopPicker !== "function") {
+      importInputRef.current?.click();
+      return;
+    }
+
+    const activeKb = activeKbId
+      ? collections.find((c) => c.id === activeKbId)
+      : undefined;
+    const defaultPath = activeKb?.source?.trim() || undefined;
+
+    setImporting(true);
+    try {
+      const dirPath = await desktopPicker({
+        title: "Select Knowledge Folder",
+        ...(defaultPath ? { defaultPath } : {}),
+      });
+      if (!dirPath) return;
+      await submitLocalKbImport(dirPath);
+    } catch (err) {
+      toast.error("Import failed", {
+        description: err instanceof Error ? err.message : "Import failed",
+        duration: 10_000,
+      });
+    } finally {
+      setImporting(false);
+    }
   }
 
   /**
@@ -610,17 +747,21 @@ export function KbPanel(): ReactNode {
     if (!pendingConflict || pendingConflict.submitting) return;
     setPendingConflict((prev) => (prev ? { ...prev, submitting: true } : null));
     try {
-      const ok = await submitKbImport(
-        pendingConflict.name,
-        pendingConflict.entries,
-        pendingConflict.clientSkipped,
-        {
-          conflictStrategy: strategy,
-          ...(strategy === "rename" && pendingConflict.renameValue.trim()
-            ? { customName: pendingConflict.renameValue.trim() }
-            : {}),
-        },
-      );
+      const conflictOpts = {
+        conflictStrategy: strategy,
+        ...(strategy === "rename" && pendingConflict.renameValue.trim()
+          ? { customName: pendingConflict.renameValue.trim() }
+          : {}),
+      };
+      const ok =
+        pendingConflict.kind === "local"
+          ? await submitLocalKbImport(pendingConflict.dirPath, conflictOpts)
+          : await submitKbImport(
+              pendingConflict.name,
+              pendingConflict.entries,
+              pendingConflict.clientSkipped,
+              conflictOpts,
+            );
       if (ok) {
         setPendingConflict(null);
       } else {
@@ -656,7 +797,7 @@ export function KbPanel(): ReactNode {
             variant="ghost"
             size="icon"
             className="h-6 w-6"
-            onClick={() => importInputRef.current?.click()}
+            onClick={() => void handleImportButtonClick()}
             disabled={importing}
             aria-label="Import knowledge folder"
           >
@@ -741,25 +882,61 @@ export function KbPanel(): ReactNode {
           <DialogHeader>
             <DialogTitle>Knowledge base already exists</DialogTitle>
             <DialogDescription>
-              A knowledge base named{" "}
+              Knowledge: {" "}
               <span className="font-mono font-medium text-foreground">
                 {pendingConflict?.existingName}
               </span>{" "}
-              already exists.
-              {pendingConflict?.canOverwrite ? (
-                <>
-                  {(pendingConflict?.boundAgentCount ?? 0) > 0
-                    ? ` Currently bound to ${pendingConflict?.boundAgentCount} agent(s).`
-                    : ""}
-                  {pendingConflict?.enabled
-                    ? " It is published, so overwriting replaces every page its agents read immediately — the ID, description, bindings and publish state are preserved."
-                    : " Overwriting replaces all of its pages while keeping the ID, description, bindings and publish state."}
-                </>
-              ) : (
-                " It belongs to another user, so you can only import under a different name."
-              )}
             </DialogDescription>
           </DialogHeader>
+
+          {pendingConflict?.existingPageCount !== undefined &&
+            pendingConflict?.incomingPageCount !== undefined && (
+              <div className="space-y-1.5 rounded-md border bg-muted/40 px-3 py-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-muted-foreground">Current:</span>
+                    <span className="font-mono font-medium text-foreground">
+                      {pendingConflict.existingPageCount} page
+                      {pendingConflict.existingPageCount === 1 ? "" : "s"}
+                    </span>
+                  </div>
+                  <span className="text-muted-foreground">→</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-muted-foreground">Incoming:</span>
+                    <span className="font-mono font-medium text-foreground">
+                      {pendingConflict.incomingPageCount} page
+                      {pendingConflict.incomingPageCount === 1 ? "" : "s"}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                  <div className="flex items-center gap-2 font-mono">
+                    {(pendingConflict.addedPages ?? 0) === 0 &&
+                    (pendingConflict.updatedPages ?? 0) === 0 &&
+                    (pendingConflict.removedPages ?? 0) === 0 ? (
+                      <span>No content changes</span>
+                    ) : (
+                      <>
+                        <span className="text-emerald-600 dark:text-emerald-400">
+                          +{pendingConflict.addedPages ?? 0} 
+                        </span>
+                        <span className="text-destructive">
+                          -{pendingConflict.removedPages ?? 0} 
+                        </span>
+                        <span className="text-amber-600 dark:text-amber-400">
+                          ~{pendingConflict.updatedPages ?? 0} 
+                        </span>
+                      </>
+                    )}
+                  </div>
+                  {formatShortTimestamp(pendingConflict.existingUpdatedAt) && (
+                    <span>
+                      Updated {formatShortTimestamp(pendingConflict.existingUpdatedAt)}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
 
           <div className="space-y-2 py-2">
             <Label htmlFor="kb-import-rename">New name (if renaming)</Label>

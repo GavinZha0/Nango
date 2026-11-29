@@ -11,7 +11,11 @@ import { z } from "zod";
 
 import type { KbContentType } from "@/lib/db/schema";
 import { folderProblem, pathProblem } from "@/lib/kb/paths";
-import { MAX_DESCRIPTION_CHARS, MAX_LABEL_CHARS } from "@/lib/kb/limits";
+import {
+  MAX_DESCRIPTION_CHARS,
+  MAX_LABEL_CHARS,
+  MAX_SOURCE_CHARS,
+} from "@/lib/kb/limits";
 
 /**
  * Globally-unique LLM-facing slug — the same character family skill uses for a
@@ -79,6 +83,13 @@ export const optionalDescriptionSchema = z
   .nullable()
   .optional()
   .transform((s) => (s === "" ? null : s));
+
+/** Collection origin label or Desktop local folder path; empty string means unset. */
+export const optionalSourceSchema = z
+  .string()
+  .trim()
+  .max(MAX_SOURCE_CHARS, `source exceeds ${MAX_SOURCE_CHARS} characters`)
+  .optional();
 
 /**
  * A page path, and so the agent's handle for the page. The rules are the

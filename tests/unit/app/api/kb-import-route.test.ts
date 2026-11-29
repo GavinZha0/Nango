@@ -371,6 +371,7 @@ describe("POST /api/kb/import — budgets", () => {
 
   it("turns a collection-name collision into a 409 the dialog can read", async () => {
     dbMock.$reset();
+    const updatedAt = new Date("2026-11-28T10:00:00.000Z");
     dbMock.$enqueue(
       [
         {
@@ -379,12 +380,22 @@ describe("POST /api/kb/import — budgets", () => {
           enabled: true,
           visibility: "private",
           createdBy: "someone-else",
+          updatedAt,
         },
       ],
       [{ count: 2 }],
+      [
+        { path: "a.md", content: "Old prose.\n" },
+        { path: "obsolete.md", content: "Removed.\n" },
+      ],
     );
 
-    const res = await upload(manifest([{ path: "a.md", content: "Prose.\n" }]));
+    const res = await upload(
+      manifest([
+        { path: "a.md", content: "Prose.\n" },
+        { path: "b.md", content: "Added.\n" },
+      ]),
+    );
 
     expect(res.status).toBe(409);
     const body = (await res.json()) as {
@@ -401,6 +412,13 @@ describe("POST /api/kb/import — budgets", () => {
         canOverwrite: false,
         enabled: true,
         boundAgentCount: 2,
+        existingPageCount: 2,
+        existingUpdatedAt: updatedAt.toISOString(),
+        incomingPageCount: 2,
+        addedPages: 1,
+        updatedPages: 1,
+        unchangedPages: 0,
+        removedPages: 1,
       }),
     );
     expect(dbMock.transaction).not.toHaveBeenCalled();
@@ -525,6 +543,7 @@ describe("POST /api/kb/import — conflict negotiation", () => {
     dbMock.$enqueue(
       [{ ...EXISTING, name: "x-manual-copy", createdBy: "someone-else" }],
       [{ count: 0 }],
+      [{ path: "a.md", content: "Prose.\n" }],
     );
 
     const res = await upload(
@@ -537,7 +556,13 @@ describe("POST /api/kb/import — conflict negotiation", () => {
     expect(res.status).toBe(409);
     const body = (await res.json()) as { details: Record<string, unknown> };
     expect(body.details).toEqual(
-      expect.objectContaining({ existingName: "x-manual-copy", canOverwrite: false }),
+      expect.objectContaining({
+        existingName: "x-manual-copy",
+        canOverwrite: false,
+        existingPageCount: 1,
+        incomingPageCount: 1,
+        unchangedPages: 1,
+      }),
     );
     expect(dbMock.transaction).not.toHaveBeenCalled();
   });

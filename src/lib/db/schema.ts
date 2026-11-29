@@ -926,6 +926,8 @@ export const KbCollectionTable = pgTable("kb_collection", {
 
   name: text("name").notNull(),
   description: text("description"),
+  /** Original folder path (auto-filled on Desktop import) or free-form origin label; "" = unset. */
+  source: text("source").notNull().default(""),
 
   /** Disabled collections vanish from the prompt block and `list_kb_pages` refuses
    *  them — same semantics as `skill.enabled`. */

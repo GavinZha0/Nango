@@ -79,6 +79,7 @@ show a folder the other does not have.
 | `id` | uuid v4 | URL-exposed; FK target of `builtin_agent_tool.kb_collection_id`. |
 | `name` | text NOT NULL | Globally unique LLM-facing slug — the string agents pass as `kb_name`. Pattern `/^[a-z0-9][a-z0-9_-]{0,62}$/` (`KB_COLLECTION_NAME_RE`), the same character family a skill `name:` uses, enforced at the API edge. The 63 ceiling is the runtime argument's ceiling (`KbNameArg`), not a cosmetic one. Doubles as the panel label and as the import's whole naming step (§16). |
 | `description` | text NULL | Level-1 routing signal. Optional everywhere and at both levels, ≤ `MAX_DESCRIPTION_CHARS`, and an empty one is stored as NULL. What is *not* optional is having one while mounted: `enabled ⇒ description` is enforced in the service (§5). |
+| `source` | text NOT NULL | Original folder path (auto-filled on Desktop `import-local`, editable up to 512 chars in the collection dialog); `""` = unset. Used to pre-locate the native folder picker on subsequent Desktop imports. |
 | `enabled` | boolean NOT NULL | A disabled collection is absent from the prompt block and refused by both tools — indistinguishable from unbound. Never settable to `true` without a description, and a create or an import with no description is inserted `false`. |
 | `visibility` | text NOT NULL | `'private' \| 'public'`, same semantics and same `visibilitySql` as `skill`. |
 | `created_by` / `updated_by` | uuid → user, SET NULL | §3.4. |
@@ -795,17 +796,22 @@ in between: the folder names the collection and the import comes back unpublishe
 the description can be written after the corpus has been read.
 
 ```
-folder picker (webkitdirectory) → collectFolderFiles → [{path, contentBase64}]
+Browser: folder picker (webkitdirectory) → collectFolderFiles → [{path, contentBase64}]
   → kbSlugFromFolderName(folder) — refuse loudly if the fold leaves no legal slug
   → POST /api/kb/import {name, entries}
-  → walkEntries: budgets, classifyKbImportPath, pathProblem, strict UTF-8
+Desktop: native dialog:selectFolder(defaultPath = activeCollection.source)
+  → POST /api/kb/import-local {dirPath} (server walks folder directly, records source)
+Shared (src/lib/kb/import-service.server.ts):
+  → budgets, classifyKbImportPath, pathProblem, strict UTF-8, symlink rejection
   → assertNoBlocked · assertNoPathKindClash
   → per file: kbContentType + derivePageDescription
   → name pre-check, free → importCollection: one transaction (collection row + every page)
       → 201 {...collection, pagesImported, skipped} → panel refresh → /kb/<id>
-  → taken → 409 {existingId, existingName, canOverwrite, enabled, boundAgentCount}
-      → conflict dialog → resubmit with conflictStrategy
-      → overwrite → overwriteCollection: one transaction (row kept, pages replaced)
+  → taken → 409 {existingId, existingName, canOverwrite, enabled, boundAgentCount,
+                 existingPageCount, existingUpdatedAt, incomingPageCount,
+                 addedPages, updatedPages, unchangedPages, removedPages}
+      → conflict dialog (shows current vs incoming page count & diff) → resubmit with conflictStrategy
+      → overwrite → overwriteCollection: one transaction (row kept, pages replaced, source updated on Desktop)
           → 200 {...collection, pagesImported, skipped, overwritten: true}
       → rename → importCollection under customName or an allocated suffixed slug → 201
 ```
