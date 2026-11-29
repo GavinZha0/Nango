@@ -230,8 +230,8 @@ For the complete, authoritative list of keys, their default values, and descript
 
 | Key | Default | Type | Description |
 |---|---|---|---|
-| `skill.max_file_bytes` | 262144 | number | Max single file size in bytes (256 KB) |
-| `skill.max_files` | 100 | number | Max files per skill |
+| `skill.max_file_bytes` | 524288 | number | Max single file size in bytes (512 KB) |
+| `skill.max_files` | 200 | number | Max files per skill |
 | `skill.max_total_bytes` | 10485760 | number | Max total size per skill (10 MB) |
 
 ### kb (4)

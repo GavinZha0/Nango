@@ -213,6 +213,6 @@ export function validateSkillFilePath(path: string): void {
 
 import { getConfigNumber } from "@/lib/config";
 
-export const MAX_FILE_BYTES = (): number => getConfigNumber("skill.max_file_bytes", 256 * 1024);
-export const MAX_FILES_PER_SKILL = (): number => getConfigNumber("skill.max_files", 100);
+export const MAX_FILE_BYTES = (): number => getConfigNumber("skill.max_file_bytes", 512 * 1024);
+export const MAX_FILES_PER_SKILL = (): number => getConfigNumber("skill.max_files", 200);
 export const MAX_TOTAL_BYTES_PER_SKILL = (): number => getConfigNumber("skill.max_total_bytes", 10 * 1024 * 1024);

@@ -97,7 +97,7 @@ creator returns 409.
 | `id` | bigint | Primary key |
 | `skill_id` | uuid | FK to `skill(id)` ON DELETE CASCADE |
 | `path` | text | Relative POSIX path (e.g. `references/output.md`). Must live under a top-level folder; the folder name itself is free-form. |
-| `content` | bytea | Raw bytes (≤ 256 KB) |
+| `content` | bytea | Raw bytes (≤ 512 KB) |
 | `size` | integer | File size |
 | `content_type` | text | MIME type |
 | `updated_at` | timestamp | Last modified |
@@ -120,7 +120,7 @@ one file lives under them. There is no actual filesystem to traverse — the pat
 is only a string used as a logical locator for `get_skill_file(name, filename)`.
 
 **Content storage**: `bytea`. Postgres TOASTs and compresses
-automatically. The 256 KB per-file cap is enforced at write time
+automatically. The 512 KB per-file cap is enforced at write time
 (matches the runtime tool's `MAX_FILE_BYTES`).
 
 **Total caps** (enforced at write):
@@ -128,8 +128,8 @@ automatically. The 256 KB per-file cap is enforced at write time
 | Limit | Value | Where checked |
 |---|---|---|
 | `path` length | 256 chars | API validation |
-| File count per skill | 100 | API validation |
-| Single file size | 256 KB | API validation |
+| File count per skill | 200 | API validation |
+| Single file size | 512 KB | API validation |
 | Total skill size | 10 MB | API validation |
 
 Caps are config-backed (`skill.max_file_bytes`, `skill.max_files`,
@@ -174,7 +174,7 @@ Procedure ...
 | Frontmatter field | Required | Validation |
 |---|---|---|
 | `name` | yes | Kebab-case `[a-z0-9][a-z0-9_-]{0,63}`; unique per creator |
-| `description` | yes | Non-empty, at most 1024 chars (the spec bounds) |
+| `description` | yes | Non-empty, at most 2048 chars |
 | `version` | no | Free-form string; default `'1.0.0'`. Not a spec field: packs that follow the spec put the version under `metadata:` instead, and that value is adopted when no top-level `version` exists. Display-only — nothing consumes it at runtime. |
 | `context` | no | Skills 2.0 spec field; parsed but unused in v1 |
 | `allowed-tools` | no | Spec field, spelled as one space-separated string (`read_file write_file`); a YAML list is also accepted. Both normalize to `string[]`. Parsed but unused in v1 |
@@ -383,8 +383,8 @@ everything authoritatively and never trusts the client.
          blocked -> reject the whole import with a 400 + reasons
          allowed -> keep (text/code/docs or images)
      - validate the path with the editor's rules (leading dots, reserved names)
-     - enforce file count (100) BEFORE decoding, so a hostile body fails fast
-     - decode base64; enforce 256 KB per file and 10 MB across the import
+     - enforce file count (200) BEFORE decoding, so a hostile body fails fast
+     - decode base64; enforce 512 KB per file and 10 MB across the import
      - reject text files containing NUL bytes
      - verify image magic bytes match the extension
 4. Reject a path that is both a file and a folder.
@@ -425,7 +425,7 @@ bytes as text and two copies of a rejection list only get to disagree.
 
 | Action | File types | Behavior |
 |---|---|---|
-| **Allow — text** | `md, markdown, txt, json, jsonl, ipynb, yaml, yml, toml, ini, cfg, conf, csv, tsv, xml, sql, py, pyi, sh, bash, zsh, js, mjs, cjs, ts, tsx, jsx, css, html, svg, rst, tex`, plus extensionless text files (`LICENSE`, `README`, `Dockerfile`, `Makefile`) | Imported after a NUL-byte check |
+| **Allow — text** | `md, markdown, txt, json, jsonl, ipynb, yaml, yml, toml, ini, cfg, conf, csv, tsv, xml, xsd, dot, sql, py, pyi, sh, bash, zsh, js, mjs, cjs, ts, tsx, jsx, css, html, svg, rst, tex`, plus extensionless text files (`LICENSE`, `README`, `Dockerfile`, `Makefile`) | Imported after a NUL-byte check |
 | **Allow — image** | `png, jpg, jpeg, gif, webp, ico` | Imported after magic-byte validation; the editor previews them |
 | **Ignore** | dotfiles/dot-directories, generated caches/build metadata, OS/editor metadata | Skipped and returned in `skipped: string[]`; import succeeds |
 | **Block** | executables/native binaries (`exe, dll, so, dylib, bin, msi, bat, cmd, ps1, jar, wasm, …`), audio/video, archives, fonts, PDF/Office documents, binary data/models, unknown extensions | Import fails with 400 and a path-by-path reason list; no rows are written |

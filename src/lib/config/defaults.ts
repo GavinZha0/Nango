@@ -76,8 +76,8 @@ export const CONFIG_DEFAULTS: readonly ConfigDefault[] = [
   { key: "ssh.max_sessions_per_server", value: "10", valueType: "number", description: "Max concurrent SSH sessions per server (matches OpenSSH MaxSessions default)" },
 
   // ── skill ─────────────────────────────────────────────────────────
-  { key: "skill.max_file_bytes", value: "262144", valueType: "number", description: "Max single file size in bytes (256 KB)" },
-  { key: "skill.max_files", value: "100", valueType: "number", description: "Max files per skill" },
+  { key: "skill.max_file_bytes", value: "524288", valueType: "number", description: "Max single file size in bytes (512 KB)" },
+  { key: "skill.max_files", value: "200", valueType: "number", description: "Max files per skill" },
   { key: "skill.max_total_bytes", value: "10485760", valueType: "number", description: "Max total size per skill in bytes (10 MB)" },
 
   // ── kb ────────────────────────────────────────────────────────────

@@ -1,0 +1,194 @@
+[
+  {
+    "id": "algorithmic-art",
+    "name": "algorithmic-art",
+    "category": "Design",
+    "description": "Create generative algorithmic art using p5.js with seeded randomness and interactive parameter controls.",
+    "url": "https://github.com/anthropics/skills/tree/main/skills/algorithmic-art",
+    "setupHint": "Works best with HTML page generation or local file writing."
+  },
+  {
+    "id": "brainstorming",
+    "name": "brainstorming",
+    "category": "Workflow",
+    "description": "Structured design exploration, requirement clarification, and trade-off analysis before building new features.",
+    "url": "https://github.com/obra/superpowers/tree/main/skills/brainstorming",
+    "setupHint": "Ready to use out of the box with no extra tools required."
+  },
+  {
+    "id": "brand-guidelines",
+    "name": "brand-guidelines",
+    "category": "Design",
+    "description": "Apply consistent visual colors and typography to generated documents, slides, and web artifacts.",
+    "url": "https://github.com/anthropics/skills/tree/main/skills/brand-guidelines",
+    "setupHint": "Ready to use out of the box; customize the palette in SKILL.md to match your own brand."
+  },
+  {
+    "id": "doc-coauthoring",
+    "name": "doc-coauthoring",
+    "category": "Writing",
+    "description": "Structured multi-stage workflow for collaboratively drafting technical specs, proposals, and decision docs.",
+    "url": "https://github.com/anthropics/skills/tree/main/skills/doc-coauthoring",
+    "setupHint": "Ready to use out of the box with no extra tools required."
+  },
+  {
+    "id": "docx",
+    "name": "docx",
+    "category": "Documents",
+    "description": "Create, read, edit, and review Word (.docx) documents including tracked changes, comments, and formatting.",
+    "url": "https://github.com/anthropics/skills/tree/main/skills/docx",
+    "setupHint": "Best used with host file tools and Python/local command execution or GenOffice MCP."
+  },
+  {
+    "id": "frontend-design",
+    "name": "frontend-design",
+    "category": "Design",
+    "description": "Guidance for distinctive, production-grade visual design when building new web UIs or refining existing pages.",
+    "url": "https://github.com/anthropics/skills/tree/main/skills/frontend-design",
+    "setupHint": "Ready to use out of the box; pairs well with HTML page generation."
+  },
+  {
+    "id": "internal-comms",
+    "name": "internal-comms",
+    "category": "Writing",
+    "description": "Templates and guidelines for clear status updates, newsletters, leadership briefs, and internal FAQs.",
+    "url": "https://github.com/anthropics/skills/tree/main/skills/internal-comms",
+    "setupHint": "Ready to use out of the box with no extra tools required."
+  },
+  {
+    "id": "mcp-builder",
+    "name": "mcp-builder",
+    "category": "Engineering",
+    "description": "Design and build high-quality MCP servers and tool schemas following Model Context Protocol best practices.",
+    "url": "https://github.com/anthropics/skills/tree/main/skills/mcp-builder",
+    "setupHint": "Ready to use out of the box; helpful for designing custom MCP integrations."
+  },
+  {
+    "id": "pdf",
+    "name": "pdf",
+    "category": "Documents",
+    "description": "Extract text and tables, merge/split pages, fill forms, and generate PDF files with Python utilities.",
+    "url": "https://github.com/anthropics/skills/tree/main/skills/pdf",
+    "setupHint": "Best used with host file tools and Python/local command execution."
+  },
+  {
+    "id": "pptx",
+    "name": "pptx",
+    "category": "Documents",
+    "description": "Create, inspect, and edit PowerPoint (.pptx) decks with slide layout, XML structure, and visual checks.",
+    "url": "https://github.com/anthropics/skills/tree/main/skills/pptx",
+    "setupHint": "Best used with host file tools and Python/local command execution or GenOffice MCP."
+  },
+  {
+    "id": "requesting-code-review",
+    "name": "requesting-code-review",
+    "category": "Workflow",
+    "description": "Structured pre-merge code review workflow to verify changes against requirements and catch regressions early.",
+    "url": "https://github.com/obra/superpowers/tree/main/skills/requesting-code-review",
+    "setupHint": "Ready to use out of the box; pairs well with Git or GitHub MCP."
+  },
+  {
+    "id": "skill-creator",
+    "name": "skill-creator",
+    "category": "Meta",
+    "description": "Author new agent skills, refine existing SKILL.md instructions, and structure helper files effectively.",
+    "url": "https://github.com/anthropics/skills/tree/main/skills/skill-creator",
+    "setupHint": "Ready to use out of the box for creating and iterating on skills."
+  },
+  {
+    "id": "systematic-debugging",
+    "name": "systematic-debugging",
+    "category": "Workflow",
+    "description": "Root-cause-first debugging methodology that isolates failures and verifies hypotheses before proposing fixes.",
+    "url": "https://github.com/obra/superpowers/tree/main/skills/systematic-debugging",
+    "setupHint": "Ready to use out of the box with no extra tools required."
+  },
+  {
+    "id": "test-driven-development",
+    "name": "test-driven-development",
+    "category": "Workflow",
+    "description": "Red-green-refactor test-driven development workflow for implementing features and fixing bugs reliably.",
+    "url": "https://github.com/obra/superpowers/tree/main/skills/test-driven-development",
+    "setupHint": "Ready to use out of the box; pairs well with code execution or host file tools."
+  },
+  {
+    "id": "vercel-composition-patterns",
+    "name": "vercel-composition-patterns",
+    "category": "Engineering",
+    "description": "Scalable React component composition patterns for avoiding boolean prop proliferation and rigid APIs.",
+    "url": "https://github.com/vercel-labs/agent-skills/tree/main/skills/composition-patterns",
+    "setupHint": "Ready to use out of the box for React architecture and refactoring."
+  },
+  {
+    "id": "vercel-react-best-practices",
+    "name": "vercel-react-best-practices",
+    "category": "Engineering",
+    "description": "React and Next.js performance optimization rules and patterns from Vercel Engineering.",
+    "url": "https://github.com/vercel-labs/agent-skills/tree/main/skills/react-best-practices",
+    "setupHint": "Ready to use out of the box; includes modular reference rules loaded on demand."
+  },
+  {
+    "id": "vercel-react-native-skills",
+    "name": "vercel-react-native-skills",
+    "category": "Engineering",
+    "description": "React Native and Expo best practices covering rendering performance, animations, and native modules.",
+    "url": "https://github.com/vercel-labs/agent-skills/tree/main/skills/react-native-skills",
+    "setupHint": "Ready to use out of the box for React Native and Expo codebases."
+  },
+  {
+    "id": "verification-before-completion",
+    "name": "verification-before-completion",
+    "category": "Workflow",
+    "description": "Enforce running fresh verification checks and inspecting real output before claiming a task is complete.",
+    "url": "https://github.com/obra/superpowers/tree/main/skills/verification-before-completion",
+    "setupHint": "Ready to use out of the box with no extra tools required."
+  },
+  {
+    "id": "web-design-guidelines",
+    "name": "web-design-guidelines",
+    "category": "Design",
+    "description": "Audit web UI code against Web Interface Guidelines for accessibility, interaction polish, and layout quality.",
+    "url": "https://github.com/vercel-labs/agent-skills/tree/main/skills/web-design-guidelines",
+    "setupHint": "Ready to use out of the box for UI and accessibility reviews."
+  },
+  {
+    "id": "webapp-testing",
+    "name": "webapp-testing",
+    "category": "Engineering",
+    "description": "Workflows and helper scripts for verifying local web applications, DOM state, and console logs with Playwright.",
+    "url": "https://github.com/anthropics/skills/tree/main/skills/webapp-testing",
+    "setupHint": "Pairs best with the Playwright MCP server or local command execution."
+  },
+  {
+    "id": "writing-guidelines",
+    "name": "writing-guidelines",
+    "category": "Writing",
+    "description": "Review documentation and product copy for clarity, active voice, and concise technical writing.",
+    "url": "https://github.com/vercel-labs/agent-skills/tree/main/skills/writing-guidelines",
+    "setupHint": "Ready to use out of the box with no extra tools required."
+  },
+  {
+    "id": "writing-plans",
+    "name": "writing-plans",
+    "category": "Workflow",
+    "description": "Turn specifications into clear, bite-sized implementation plans with explicit verification steps.",
+    "url": "https://github.com/obra/superpowers/tree/main/skills/writing-plans",
+    "setupHint": "Ready to use out of the box with no extra tools required."
+  },
+  {
+    "id": "writing-skills",
+    "name": "writing-skills",
+    "category": "Meta",
+    "description": "TDD-style discipline for authoring, testing, and refining concise, triggerable agent skills.",
+    "url": "https://github.com/obra/superpowers/tree/main/skills/writing-skills",
+    "setupHint": "Ready to use out of the box for designing reliable skills."
+  },
+  {
+    "id": "xlsx",
+    "name": "xlsx",
+    "category": "Documents",
+    "description": "Create, analyze, edit, and recalculate Excel (.xlsx) workbooks with formulas, charts, and formatting.",
+    "url": "https://github.com/anthropics/skills/tree/main/skills/xlsx",
+    "setupHint": "Best used with host file tools and Python/local command execution or Excel & CSV MCP."
+  }
+]

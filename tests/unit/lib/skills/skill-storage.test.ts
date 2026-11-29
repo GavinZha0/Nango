@@ -71,12 +71,12 @@ describe("validateSkillFilePath", () => {
 });
 
 describe("skill storage caps (config-backed)", () => {
-  it("MAX_FILE_BYTES returns 256 KB default", () => {
-    expect(MAX_FILE_BYTES()).toBe(256 * 1024);
+  it("MAX_FILE_BYTES returns 512 KB default", () => {
+    expect(MAX_FILE_BYTES()).toBe(512 * 1024);
   });
 
-  it("MAX_FILES_PER_SKILL returns 100 default", () => {
-    expect(MAX_FILES_PER_SKILL()).toBe(100);
+  it("MAX_FILES_PER_SKILL returns 200 default", () => {
+    expect(MAX_FILES_PER_SKILL()).toBe(200);
   });
 
   it("MAX_TOTAL_BYTES_PER_SKILL returns 10 MB default", () => {

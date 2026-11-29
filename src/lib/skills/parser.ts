@@ -59,8 +59,8 @@ export class SkillParseError extends Error {
   }
 }
 
-/** Spec bound: a skill description may be at most 1024 characters. */
-const MAX_DESCRIPTION_LEN = 1_024;
+/** Upper bound for a skill description (room for multi-trigger community specs). */
+const MAX_DESCRIPTION_LEN = 2_048;
 /** Skill names are slug-like; matches Claude's published examples. */
 const NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const MAX_NAME_LEN = 64;

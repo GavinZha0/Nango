@@ -1,19 +1,23 @@
 "use client";
 
 /**
- * SkillsPanel — full skill management panel in the left sidebar.
+ * SkillsPanel — skill management panel in the left sidebar.
  *
- * One flat, name-sorted list of every skill the session can see. The
- * toolbar (+ / Import / Refresh) shares the header row to save vertical
- * space.
+ * Exposes `Installed` (flat, name-sorted list of visible skills) and `Market`
+ * (curated public GitHub skills with one-click install), mirroring McpPanel.
  */
 
 import {
-  RefreshCw,
-  Plus,
+  Check,
+  Download,
+  ExternalLink,
   FolderUp,
   Globe,
+  Loader2,
   Lock,
+  Plus,
+  RefreshCw,
+  Search,
   ToggleLeft,
   ToggleRight,
 } from "lucide-react";
@@ -42,6 +46,11 @@ import { cn } from "@/lib/utils";
 import { useResourcePermissions } from "@/hooks/useResourcePermissions";
 import { collectFolderFiles } from "@/lib/folder-import/collect";
 import { classifyImportPath } from "@/lib/skills/import-policy";
+import {
+  SKILL_MARKET_CATALOG,
+  filterSkillMarketCatalog,
+  type SkillMarketItem,
+} from "@/lib/skills/market-catalog";
 
 /** Shared so the editor route can invalidate the panel's list cache. */
 export const SKILLS_LIST_KEY = "/api/skills";
@@ -186,6 +195,46 @@ function SkillItem({
   );
 }
 
+function SkillsTabButton({
+  label,
+  count,
+  active,
+  testId,
+  onClick,
+}: {
+  label: string;
+  count: number;
+  active: boolean;
+  testId: string;
+  onClick: () => void;
+}): ReactNode {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      data-testid={testId}
+      onClick={onClick}
+      className={cn(
+        "flex cursor-pointer items-center gap-1.5 px-3 py-1.5 text-sm font-medium border-b-2 transition-colors",
+        active
+          ? "border-primary text-foreground"
+          : "border-transparent text-muted-foreground hover:text-foreground",
+      )}
+    >
+      {label}
+      <span
+        className={cn(
+          "rounded-full px-1.5 py-0.5 text-[10px] leading-none",
+          active ? "bg-primary/20 text-foreground" : "bg-muted text-muted-foreground",
+        )}
+      >
+        {count}
+      </span>
+    </button>
+  );
+}
+
 // Main component
 
 type PendingImportConflict = (
@@ -197,6 +246,10 @@ type PendingImportConflict = (
   | {
       kind: "local";
       dirPath: string;
+    }
+  | {
+      kind: "market";
+      marketId: string;
     }
 ) & {
   existingName: string;
@@ -225,6 +278,9 @@ export function SkillsPanel(): ReactNode {
   const activeSkillId =
     skillsMatch && skillsMatch[1] !== "new" ? skillsMatch[1] : null;
 
+  const [activeTab, setActiveTab] = useState<"installed" | "market">("installed");
+  const [marketQuery, setMarketQuery] = useState<string>("");
+  const [installingMarketId, setInstallingMarketId] = useState<string | null>(null);
   const [importing, setImporting] = useState<boolean>(false);
   const [pendingConflict, setPendingConflict] = useState<PendingImportConflict | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
@@ -246,6 +302,16 @@ export function SkillsPanel(): ReactNode {
       a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true });
     return [...skills].sort(cmp);
   }, [skills]);
+
+  const installedNames = useMemo(
+    () => new Set(skills.map((s) => s.name.trim().toLowerCase())),
+    [skills],
+  );
+
+  const filteredMarketItems = useMemo(
+    () => filterSkillMarketCatalog(SKILL_MARKET_CATALOG, marketQuery),
+    [marketQuery],
+  );
 
   // Mutations
   async function patchSkill(
@@ -290,7 +356,8 @@ export function SkillsPanel(): ReactNode {
           entries: Array<{ path: string; contentBase64: string }>;
           clientSkipped: string[];
         }
-      | { kind: "local"; dirPath: string },
+      | { kind: "local"; dirPath: string }
+      | { kind: "market"; marketId: string },
     hasExplicitStrategy: boolean,
   ): Promise<boolean> {
     if (res.status === 409 && !hasExplicitStrategy) {
@@ -317,8 +384,8 @@ export function SkillsPanel(): ReactNode {
 
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { message?: string };
-      toast.error("Import failed", {
-        description: body.message ?? `Import failed (${res.status})`,
+      toast.error(conflictSource.kind === "market" ? "Install failed" : "Import failed", {
+        description: body.message ?? `Request failed (${res.status})`,
         duration: 10_000,
       });
       return false;
@@ -344,12 +411,17 @@ export function SkillsPanel(): ReactNode {
       toast.success(`Overwrote skill "${created.name ?? ""}"`, {
         description: "Existing skill ID and agent bindings were preserved.",
       });
+    } else if (conflictSource.kind === "market") {
+      toast.success(`Installed skill "${created.name ?? ""}"`);
     }
     await mutate();
     if (created.overwritten && typeof window !== "undefined") {
       window.dispatchEvent(
         new CustomEvent("nango:skill-overwritten", { detail: { id: created.id } }),
       );
+    }
+    if (conflictSource.kind === "market") {
+      setActiveTab("installed");
     }
     router.push(`/skills/${created.id}`);
     router.refresh();
@@ -401,6 +473,43 @@ export function SkillsPanel(): ReactNode {
     );
   }
 
+  async function submitMarketSkillInstall(
+    marketId: string,
+    opts?: { conflictStrategy: "overwrite" | "rename"; customName?: string },
+  ): Promise<boolean> {
+    const res = await fetch("/api/skills/market/install", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        marketId,
+        ...(opts ? { conflictStrategy: opts.conflictStrategy } : {}),
+        ...(opts?.customName ? { customName: opts.customName } : {}),
+      }),
+    });
+
+    return handleImportResponse(
+      res,
+      [],
+      { kind: "market", marketId },
+      Boolean(opts),
+    );
+  }
+
+  async function handleInstallFromMarket(item: SkillMarketItem): Promise<void> {
+    if (installingMarketId) return;
+    setInstallingMarketId(item.id);
+    try {
+      await submitMarketSkillInstall(item.id);
+    } catch (err) {
+      toast.error("Install failed", {
+        description: err instanceof Error ? err.message : "Install failed",
+        duration: 10_000,
+      });
+    } finally {
+      setInstallingMarketId(null);
+    }
+  }
+
   async function handleImportButtonClick(): Promise<void> {
     const desktopPicker =
       typeof window !== "undefined" ? window.nangoDesktop?.selectFolder : undefined;
@@ -437,8 +546,8 @@ export function SkillsPanel(): ReactNode {
     try {
       const collected = await collectFolderFiles(files, {
         admit: classifyImportPath,
-        maxFiles: 100,
-        maxFileBytes: 256 * 1024,
+        maxFiles: 200,
+        maxFileBytes: 512 * 1024,
         maxTotalBytes: 10 * 1024 * 1024,
       });
       if (!collected.ok) {
@@ -474,11 +583,13 @@ export function SkillsPanel(): ReactNode {
       const ok =
         pendingConflict.kind === "local"
           ? await submitLocalSkillImport(pendingConflict.dirPath, conflictOpts)
-          : await submitSkillImport(
-              pendingConflict.entries,
-              pendingConflict.clientSkipped,
-              conflictOpts,
-            );
+          : pendingConflict.kind === "market"
+            ? await submitMarketSkillInstall(pendingConflict.marketId, conflictOpts)
+            : await submitSkillImport(
+                pendingConflict.entries,
+                pendingConflict.clientSkipped,
+                conflictOpts,
+              );
       if (ok) {
         setPendingConflict(null);
       } else {
@@ -495,30 +606,46 @@ export function SkillsPanel(): ReactNode {
 
   // Render
   return (
-    <div className="flex h-full flex-col">
-      {/* Header — panel identity + global actions on a single row. */}
-      <div className="flex items-center border-b bg-muted/40 px-3 py-1.5">
-        <span className="text-sm font-medium">Skills</span>
-        <span className="ml-1.5 rounded-full bg-muted px-1.5 py-0.5 text-[10px] leading-none text-muted-foreground">
-          {skills.length}
-        </span>
+    <div className="flex h-full flex-col overflow-hidden">
+      {/* Header — tab strip + global actions on a single row (mirrors McpPanel). */}
+      <div
+        className="flex items-stretch border-b bg-muted/40 pr-1.5"
+        role="tablist"
+        aria-label="Skills views"
+      >
+        <SkillsTabButton
+          label="Installed"
+          count={skills.length}
+          active={activeTab === "installed"}
+          testId="skills-tab-installed"
+          onClick={() => setActiveTab("installed")}
+        />
+        <SkillsTabButton
+          label="Market"
+          count={SKILL_MARKET_CATALOG.length}
+          active={activeTab === "market"}
+          testId="skills-tab-market"
+          onClick={() => setActiveTab("market")}
+        />
         <div className="ml-auto flex items-center gap-1">
           <Button
             variant="ghost"
             size="icon"
-            className="h-6 w-6"
+            className="h-6 w-6 text-muted-foreground hover:text-foreground"
             onClick={() => router.push("/skills/new")}
             aria-label="New skill"
+            title="New skill"
           >
             <Plus className="h-3.5 w-3.5" />
           </Button>
           <Button
             variant="ghost"
             size="icon"
-            className="h-6 w-6"
+            className="h-6 w-6 text-muted-foreground hover:text-foreground"
             onClick={() => void handleImportButtonClick()}
             disabled={importing}
             aria-label="Import skill folder"
+            title="Import skill folder"
           >
             <FolderUp className={cn("h-3.5 w-3.5", importing && "animate-pulse")} />
           </Button>
@@ -536,44 +663,161 @@ export function SkillsPanel(): ReactNode {
           <Button
             variant="ghost"
             size="icon"
-            className="h-6 w-6"
+            className="h-6 w-6 text-muted-foreground hover:text-foreground"
             onClick={() => void mutate()}
             disabled={isValidating}
             aria-label="Refresh skills"
+            title="Refresh skills"
           >
             <RefreshCw className={cn("h-3.5 w-3.5", isValidating && "animate-spin")} />
           </Button>
         </div>
       </div>
 
-      <ScrollArea className="min-h-0 flex-1">
-        {loading ? (
-          <div className="p-6 text-center text-xs text-muted-foreground">Loading…</div>
-        ) : sortedSkills.length === 0 ? (
-          <div className="px-4 py-3 text-xs text-muted-foreground">
-            No skills yet.{" "}
-            <button
-              type="button"
-              className="cursor-pointer underline underline-offset-2 hover:text-foreground"
-              onClick={() => router.push("/skills/new")}
-            >
-              Create one
-            </button>{" "}
-            or import a skill folder.
+      {activeTab === "market" ? (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div className="border-b px-3 py-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={marketQuery}
+                onChange={(e) => setMarketQuery(e.target.value)}
+                placeholder="Search skill market…"
+                className="h-7 pl-7 text-xs"
+                data-testid="skills-market-search"
+              />
+            </div>
           </div>
-        ) : (
-          sortedSkills.map((row) => (
-            <SkillItem
-              key={row.id}
-              row={row}
-              active={row.id === activeSkillId}
-              onEdit={(r) => router.push(`/skills/${r.id}`)}
-              onToggleEnabled={handleToggleEnabled}
-              onToggleVisibility={handleToggleVisibility}
-            />
-          ))
-        )}
-      </ScrollArea>
+
+          <ScrollArea className="min-h-0 flex-1">
+            <div className="divide-y divide-border/40">
+              {filteredMarketItems.length === 0 ? (
+                <p className="px-4 py-6 text-center text-xs text-muted-foreground">
+                  No matching skills found.
+                </p>
+              ) : (
+                filteredMarketItems.map((item) => {
+                  const isInstalled = installedNames.has(item.name.trim().toLowerCase());
+                  const isInstalling = installingMarketId === item.id;
+                  return (
+                    <div
+                      key={item.id}
+                      data-testid={`skills-market-item-${item.id}`}
+                      className="flex items-start justify-between gap-2 px-3 py-2.5 hover:bg-muted/30"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-xs font-medium text-foreground">
+                            {item.name}
+                          </span>
+                          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                            {item.category}
+                          </span>
+                          <a
+                            href={item.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={`View ${item.name} on GitHub`}
+                            title="View on GitHub"
+                            data-testid={`skills-market-link-${item.id}`}
+                            className="shrink-0 text-muted-foreground/70 hover:text-foreground"
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        </div>
+                        <p className="mt-0.5 line-clamp-2 text-[11px] text-muted-foreground">
+                          {item.description}
+                        </p>
+                        {item.setupHint && (
+                          <p className="mt-1 line-clamp-2 text-[10px] text-muted-foreground/80">
+                            {item.setupHint}
+                          </p>
+                        )}
+                      </div>
+                      <span
+                        className="shrink-0"
+                        title={
+                          isInstalling
+                            ? "Installing…"
+                            : isInstalled
+                              ? "Installed"
+                              : "Install"
+                        }
+                      >
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          disabled={isInstalled || installingMarketId !== null}
+                          className={cn(
+                            "h-6 w-6",
+                            isInstalled
+                              ? "text-emerald-600 opacity-100 dark:text-emerald-400"
+                              : "text-muted-foreground hover:text-foreground",
+                          )}
+                          onClick={() => void handleInstallFromMarket(item)}
+                          aria-label={
+                            isInstalling
+                              ? `Installing ${item.name}`
+                              : isInstalled
+                                ? "Installed"
+                                : `Install ${item.name}`
+                          }
+                          data-testid={`skills-market-install-${item.id}`}
+                        >
+                          {isInstalling ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : isInstalled ? (
+                            <Check className="h-3.5 w-3.5" />
+                          ) : (
+                            <Download className="h-3.5 w-3.5" />
+                          )}
+                        </Button>
+                      </span>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </ScrollArea>
+        </div>
+      ) : (
+        <ScrollArea className="min-h-0 flex-1">
+          {loading ? (
+            <div className="p-6 text-center text-xs text-muted-foreground">Loading…</div>
+          ) : sortedSkills.length === 0 ? (
+            <div className="px-4 py-3 text-xs text-muted-foreground">
+              No skills yet.{" "}
+              <button
+                type="button"
+                className="cursor-pointer underline underline-offset-2 hover:text-foreground"
+                onClick={() => router.push("/skills/new")}
+              >
+                Create one
+              </button>
+              , import a folder, or browse the{" "}
+              <button
+                type="button"
+                className="cursor-pointer underline underline-offset-2 hover:text-foreground"
+                onClick={() => setActiveTab("market")}
+              >
+                Market
+              </button>
+              .
+            </div>
+          ) : (
+            sortedSkills.map((row) => (
+              <SkillItem
+                key={row.id}
+                row={row}
+                active={row.id === activeSkillId}
+                onEdit={(r) => router.push(`/skills/${r.id}`)}
+                onToggleEnabled={handleToggleEnabled}
+                onToggleVisibility={handleToggleVisibility}
+              />
+            ))
+          )}
+        </ScrollArea>
+      )}
 
       <Dialog
         open={pendingConflict !== null}

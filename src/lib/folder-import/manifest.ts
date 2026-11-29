@@ -154,6 +154,8 @@ const TEXT_EXTENSIONS = new Set([
   "csv",
   "tsv",
   "xml",
+  "xsd",
+  "dot",
   "sql",
   "py",
   "pyi",

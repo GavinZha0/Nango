@@ -190,11 +190,11 @@ description: A description that is fine.
   });
 
   it("locates a description that exceeds the cap", () => {
-    const long = "x".repeat(1025);
+    const long = "x".repeat(2049);
     expect(() =>
       parseSkillMd(DOC(`name: too_long
 description: ${long}`)),
-    ).toThrowError(/SKILL\.md line 3: frontmatter `description` exceeds 1024 characters \(got 1025\)/);
+    ).toThrowError(/SKILL\.md line 3: frontmatter `description` exceeds 2048 characters \(got 2049\)/);
   });
 
   it("locates an empty description", () => {

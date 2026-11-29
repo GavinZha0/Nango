@@ -20,6 +20,8 @@ describe("classifyImportPath", () => {
     "scripts/setup.zsh",
     "data/table.csv",
     "templates/page.html",
+    "schemas/office.xsd",
+    "references/graph.dot",
   ])("allows text file %s", (path) => {
     expect(classifyImportPath(path).action).toBe("allow-text");
   });
