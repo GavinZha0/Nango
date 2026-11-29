@@ -30,20 +30,24 @@
   </p>
 
   <p>
-    <a href="#quick-start-docker"><strong>快速开始</strong></a> ·
-    <a href="#development-setup">开发设置</a> ·
-    <a href="#architecture-overview">架构概览</a> ·
-    <a href="#recommended-companions">推荐组件</a> ·
-    <a href="#documentation">文档</a>
+    <a href="#快速开始docker"><strong>快速开始</strong></a> ·
+    <a href="#开发设置">开发设置</a> ·
+    <a href="#桌面端应用-electron">桌面端</a> ·
+    <a href="#架构概览">架构概览</a> ·
+    <a href="docs/">文档</a>
   </p>
-</divNango 的功能设计围绕 **AI Engine（智能协作）** 与 **Artifact Engine（交付物管理）** 两大产品支柱展开，它们相辅相成：
+</div>
+
+---
+
+Nango 的功能设计围绕 **AI Engine（智能协作）** 与 **Artifact Engine（交付物管理）** 两大产品支柱展开，它们相辅相成：
 
 * **多源智能接入与协议统一**：支持桥接外部代理平台（agno, Mastra, Dify）或直接基于 raw LLM（OpenAI, DeepSeek, Ollama 等）构建内置代理，并在服务端统一转换为 **AG-UI 协议** 输送至前端，保持一致的交互体验。
 * **内置语音识别与常开麦 (SenseVoice / OpenAI / Deepgram / FunASR)**：原生支持基于前端 Client-VAD 的连续语音活动检测与快捷键触发（`Ctrl+Shift+M` / `Cmd+Shift+M`）。预置集成 **SenseVoice ASR**（`markgzhou/sensevoice-asr-server`）本地离线语音识别服务。
 * **多代理编排协作 (Supervisor-Specialist)**：主管代理（Nango）能自动编排、分发或移交任务给其他专家代理，支持同步调用、工具路由和异步处理。
 * **丰富的工具生态**：原生支持并将 **MCP（Model Context Protocol）** 服务、数据库常驻 **Skills（脚本技能）**、**SSH 主机连接** 以及 **数据源 (Data Sources)** 作为扩展工具绑定至代理。
 * **Credential 凭证统一管理与安全使用**：所有第三方服务凭证（如 API 密钥、数据库账密、SSH 密钥等）在后台使用 **AES-256-GCM** 加密存储，仅在服务端解密使用，支持零停机密钥轮转，保证敏感凭证绝不暴露给浏览器或客户端。
-* **受控数据访问与执行安全**：提供只读及表级黑白名单安全策略。执行 SQL 前进行解析校验，并将查询结果缓存为 Parquet 格式存入共享区，以供代码沙箱和数据重用。
+* **受控数据访问与双模代码沙箱**：提供只读及表级黑白名单安全策略，SQL 解析校验后缓存为 Parquet 供代码沙箱复用。支持 `dify-sandbox` 容器沙箱（Docker 默认）与内置 **Pyodide WebAssembly** Python 沙箱（桌面端默认，零 Docker 依赖）。
 * **异步调度与统一历史审计**：支持一键或周期性定时调度触发任务，异步执行结果自动推送至通知中心。内置与外部会话共享同一 PostgreSQL 存储，并提供管理员 run-forensics 页面审计运行 timeline。
 * **交付物管理与一键保存 (Artifacts)**：提供类似文件系统的目录树，分类管理 AI 产出的图表、代码、HTML、图片、PPT、报告等交付物（Artifacts），支持从聊天会话中一键保存并保留溯源。
 * **动态看板组装 (Dashboard)**：支持将多个 Artifacts 组合为网格布局的看板，发布并共享稳定 URL。
@@ -168,11 +172,28 @@ pnpm dev                 # http://localhost:9300 上的 Next.js with Turbopack
 
 ---
 
-## 桌面端打包 (Electron)
+## 桌面端应用 (Electron)
 
-Nango 支持打包为完全自包含、离线可用的本地桌面应用程序（支持 Windows NSIS x64 及 macOS DMG arm64/x64），内置便携版 PostgreSQL 18 与独立 Node.js 24 LTS 运行时。
+Nango 提供完全自包含的本地桌面应用程序（支持 **Windows NSIS x64** 与 **macOS DMG arm64/x64**），与 Docker 部署 100% 共享核心代码和 PostgreSQL 18 数据模型，终端用户**无需安装 Docker、PostgreSQL 或管理员提权**即可开箱使用。
 
-### 1. 获取预置运行时二进制文件
+### 桌面端核心特性
+
+- **开箱即用的自包含运行时**：内置便携版 PostgreSQL 18、独立 Node.js 24 LTS 与 DuckDB 2.0 离线扩展；主密钥通过操作系统密钥链（Windows DPAPI / macOS Keychain）加密存储；支持关闭到系统托盘后台常驻，保证定时调度与异步任务持续执行。
+- **内置 Pyodide WASM Python 沙箱**：默认启用 `sandbox.mode = "wasm"`，每次运行在独立的 Node 24 `--permission` 隔离子进程 + 纯内存 MEMFS 中执行 Python 代码（覆盖 `run_code_in_sandbox`、`run_skill_script` 与工作流 Python 节点）；支持在配置中指定 Pyodide 版本（`sandbox.wasm.pyodide_version`，默认 `314.0.8`），并按脚本 `import` 自动按需下载缓存 `numpy`、`pandas`、`pyarrow`、`pytz`、`scikit-learn`、`duckdb` 等计算包。
+- **原生 `stdio` MCP 与精选 MCP 市场**：桌面端默认开启 `stdio` MCP（复用内置 Node 运行时），并在 MCP 面板内置可搜索的 **MCP Market**，支持一键安装 `@playwright/mcp`、`uvx` 等本机工具进程并自动托管进程树清理。
+- **本地工作空间与受控宿主机工具**：预置路径监狱保护的文件工具（默认指向 `<文档>/nango_space`）与原生系统目录选择器；支持本地 Skill 目录直读导入（自动记录源路径并在重名覆盖时对比版本）；提供受安全守卫与人工审批保护的本地命令执行工具（`run_local_command`）。
+
+### 桌面端本地开发
+
+无需打包 `standalone.tar`，一条命令即可用 Electron 窗口直连热重载 Next.js 开发服务器（自动注入 `NANGO_DESKTOP=1`）：
+
+```bash
+pnpm desktop:dev
+```
+
+### 桌面端打包流程
+
+#### 1. 获取预置运行时二进制文件
 
 下载当前平台对应的便携版 PostgreSQL 18、Node.js 24 LTS 以及 DuckDB 2.0 离线扩展文件：
 
@@ -183,7 +204,7 @@ pnpm desktop:fetch-binaries
 
 下载产物将存放在 `desktop/resources/` 目录下（`pg/`、`node/`、`duckdb-extensions/`）。
 
-### 2. 构建独立运行时并打包归档
+#### 2. 构建独立运行时并打包归档
 
 以独立模式（Standalone）编译 Next.js，自动修补补全 `.pnpm` 运行时依赖闭包，并将 `.next/standalone` 打包归档为 `desktop/resources/standalone.tar`：
 
@@ -193,8 +214,7 @@ pnpm desktop:build-standalone
 
 该命令将生成 `desktop/resources/standalone.tar`（包含 `server.js`、数据库迁移脚本、静态资源及完整的 `node_modules` 运行时闭包）。
 
-
-### 3. 生成安装程序
+#### 3. 生成安装程序
 
 使用 `electron-builder` 生成最终的桌面安装程序：
 
@@ -206,7 +226,7 @@ pnpm desktop:dist
 - **Windows**: `dist/desktop/Nango Setup <version>.exe`
 - **macOS**: `dist/desktop/Nango-<version>.dmg`
 
-终端用户首次启动时，应用会自动解压运行时至用户数据目录（Windows 为 `%APPDATA%\nango`，macOS 为 `~/Library/Application Support/nango`），自动就地实体化依赖联接并启动内置 PostgreSQL 18 完成数据库迁移，**全程无需管理员提权**。
+终端用户首次启动时，应用会自动解压运行时至用户数据目录（Windows 为 `%APPDATA%\nango`，macOS 为 `~/Library/Application Support/nango`），自动就地实体化依赖联接并启动内置 PostgreSQL 18 完成数据库迁移，**全程无需管理员提权**。详细架构见 [`docs/desktop-architecture.md`](docs/desktop-architecture.md)。
 
 ---
 

@@ -1,6 +1,6 @@
 # Nango Desktop Architecture & Implementation Specification
 
-> **Related Documents**: [`docs/architecture.md`](./architecture.md) · [`docs/docker-deployment.md`](./docker-deployment.md) · [`docs/data-sources.md`](./data-sources.md) · [`docs/host-files.md`](./host-files.md) · [`docs/mcp.md`](./mcp.md)  
+> **Related Documents**: [`docs/architecture.md`](./architecture.md) · [`docs/docker-deployment.md`](./docker-deployment.md) · [`docs/data-sources.md`](./data-sources.md) · [`docs/host-files.md`](./host-files.md) · [`docs/sandbox.md`](./sandbox.md) · [`docs/config.md`](./config.md)  
 > **Status**: Implemented & Verified in Production  
 > **Target Platforms**: Windows 10/11 (`x64`) · macOS 13+ (`arm64` Apple Silicon / `x64` Intel)
 
@@ -10,17 +10,18 @@
 
 Nango was architected from its inception around a **single long-running Node process**—its in-process multi-tier caches, `setTimeout`-based scheduler, in-memory SSE event bus, and asynchronous run trees rely on a durable process lifecycle. This operational model makes Nango an ideal fit for packaging as a native local desktop application while maintaining a 100% shared core codebase with the multi-tenant Docker deployment.
 
-The desktop architecture is defined by seven core decisions:
+The desktop architecture is defined by eight core decisions:
 
 | ID | Domain | Architecture Decision | Implementation & Engineering Rationale |
 | :--- | :--- | :--- | :--- |
-| **D1** | **MCP Protocol Extension** | Full first-class support for **`stdio` MCP Servers** alongside `sse` and `http`. Gated behind `isStdioMcpAllowed()` (default enabled when `NANGO_DESKTOP=1`, default disabled in Docker). | Enables launching headless/headed automation processes (e.g. `npx -y @playwright/mcp@latest`), `uvx` tools, and native utilities on the host machine without exposing remote execution risks in shared server containers. |
+| **D1** | **MCP Protocol & Market** | Full first-class support for **`stdio` MCP Servers** alongside `sse` and `http` (gated behind `isStdioMcpAllowed()`, default enabled when `NANGO_DESKTOP=1`, default disabled in Docker), paired with a curated **MCP Market** (`market-catalog.json`). | Enables one-click installation and execution of local CLI/browser automation processes (e.g. `npx -y @playwright/mcp@latest`, `uvx` tools) using the bundled Node runtime without exposing remote execution risks in shared server containers. |
 | **D2** | **Data Sources & DuckDB 2.0** | Native integration with `@duckdb/node-api@2.0.0-r.1`, supporting dual modes: **In-process embedded (`:memory:`)** and optional **Quack protocol remote server (`CONNECT remote_db`)**. | No custom HTTP proxy needed. In-process mode handles zero-config local extractions to Parquet, while Quack mode supports distributed compute pushdown and cache sharing with external execution sandboxes. Bundled offline extensions prevent runtime download failures. |
 | **D3** | **Local File Access** | **Native pure-JavaScript `host-files` engine** with path jail, line/byte pagination, and streaming download protection. Pre-configured to point to `<Documents>/nango_space`. | Preserves prompt budget controls, reads/writes without symlink breakout risks, and provides a native operating system folder-selection dialog (`dialog:selectFolder`) exposed safely over `contextBridge`. |
 | **D4** | **Database (PostgreSQL 18)** | **Bundled portable PostgreSQL 18 binary** managed by an embedded lifecycle supervisor (`PostgresManager`), with seamless support for external PostgreSQL URLs. | 100% schema parity with Docker: retains all Drizzle ORM schemas, `uuidv7()`, `pg_advisory_lock`, and 30+ database migrations without code modifications or SQL compatibility shims. |
-| **D5** | **Runtime Process Isolation** | **Bundled standalone Node.js 24 LTS binary** dedicated to executing database migrations (`docker/migrate.mjs`) and the Next.js standalone server (`server.js`). | Decouples server execution from Electron's internal Node runtime, eliminating V8 ABI drift, engine version mismatches, and N-API native module incompatibilities with `@duckdb/node-api`. |
+| **D5** | **Runtime Process Isolation** | **Bundled standalone Node.js 24 LTS binary** dedicated to executing database migrations (`docker/migrate.mjs`), the Next.js standalone server (`server.js`), and ephemeral Pyodide WASM sandbox workers (`--permission`). | Decouples server execution from Electron's internal Node runtime, eliminates V8 ABI drift / `@duckdb/node-api` mismatches, and powers the default `sandbox.mode = "wasm"` Python sandbox (`<userData>/runtime/pyodide`) with zero Docker dependency. |
 | **D6** | **Zero-Loss Standalone Packaging** | Packaging `.next/standalone` as an uncompressed archive (`desktop/resources/standalone.tar`) with a **two-pass runtime self-extractor and junction materializer** (`standalone-extractor.ts`). | Completely bypasses `electron-builder`'s hardcoded root `node_modules` exclusion filter. Materializes 700+ `.pnpm` directory symlinks as Windows NTFS Junctions without requiring administrator elevation or Windows Developer Mode. |
 | **D7** | **Headless Background Residency** | **Close-to-Tray background resident lifecycle** with no visible application menu bar (`win.removeMenu()`). | Keeps in-process cron schedules and asynchronous agent executions active when the main window is closed. Clean, distraction-free UI matching the web interface. |
+| **D8** | **Guarded Local Shell** | Desktop-only non-interactive host command execution (`run_local_command` + background task tools `read_local_command_output` / `stop_local_command`), strictly disabled in Docker. | Lets local desktop agents run host CLI toolchains (git, build tools, scripts) behind sensitive-command guards, minimal env allowlists, output secret redaction, and tool-approval policies. |
 
 ---
 
@@ -34,7 +35,7 @@ Nango Desktop and Nango Docker share a single Git branch (`main`) and identical 
    - `desktop/`: Desktop shell implementation (Electron main process, embedded PostgreSQL manager, standalone extractor, system tray, update controller, `electron-builder.yml`).
 2. **Runtime Context Switching via Environment Variables**:
    - In container mode, `NANGO_DESKTOP` is unset, retaining standard Docker defaults.
-   - In desktop mode, `desktop/server-manager.ts` injects `NANGO_DESKTOP=1` alongside user data directory paths (`NANGO_DEFAULT_HOST_FILE_ROOT`, `NANGO_DEFAULT_CACHE_ROOT`, `NANGO_PGDATA_DIR`).
+   - In desktop mode, `desktop/server-manager.ts` injects `NANGO_DESKTOP=1` alongside user data directory paths (`NANGO_DEFAULT_HOST_FILE_ROOT`, `NANGO_DEFAULT_CACHE_ROOT`, `NANGO_WASM_RUNTIME_DIR`, `NANGO_PGDATA_DIR`).
 3. **Continuous Integration**:
    - Every merge to `main` builds both the multi-architecture Docker image and the Windows `.exe` / macOS `.dmg` release packages.
 
@@ -58,6 +59,7 @@ flowchart TD
 
         subgraph UserDataDir["Persistent User Data Directory (%APPDATA%/nango or ~/Library/Application Support/nango)"]
             ExtractedRuntime["runtime/standalone/<br/>(Extracted bundle with materialized NTFS Junctions)"]
+            WasmCache["runtime/pyodide/<version>/<br/>(On-demand Pyodide core & scientific wheels)"]
             PGData["pgdata/<br/>(Embedded PostgreSQL 18 cluster)"]
             SecretsBin["secrets.bin<br/>(safeStorage encrypted passwords & keyring)"]
             LogsDir["logs/server.log<br/>(Consolidated stdout/stderr streams)"]
@@ -65,6 +67,7 @@ flowchart TD
 
         subgraph StandaloneServer["Next.js Standalone Process (Node 24 LTS)"]
             HostFiles["host-files Engine<br/>(Path Jail + Streaming Pagination)"]
+            WasmSandbox["WasmSandboxAdapter<br/>(Ephemeral Node 24 --permission Pyodide Worker)"]
             McpPool["McpProviderPool<br/>(SSE / HTTP / Stdio)"]
             DuckInProc["In-Process @duckdb/node-api<br/>(Writes to cache/datasource)"]
         end
@@ -185,7 +188,7 @@ Implemented in [`desktop/postgres-manager.ts`](file:///d:/AI/nango/desktop/postg
 2. **Preservation of External Module Proxies**:
    - `scripts/repair-standalone.mjs` retains Turbopack's `.next/node_modules/` proxy bundles (e.g., `pino-*`), preventing runtime `Cannot find module` errors during instrumentation hooks.
 
-### 4.5 `stdio` MCP Server Architecture
+### 4.5 `stdio` MCP Server Architecture & MCP Market
 
 1. **Execution Permission Gate**:
    - `isStdioMcpAllowed()` returns `true` if `process.env.NANGO_DESKTOP === "1"` or explicitly enabled via `NANGO_ALLOW_STDIO_MCP="true"`. Defaults to `false` in standard Docker environments.
@@ -193,6 +196,9 @@ Implemented in [`desktop/postgres-manager.ts`](file:///d:/AI/nango/desktop/postg
    - Injects the bundled Node/npx directory (`NANGO_BUNDLED_NODE_BIN_DIR`) to the front of `PATH`, allowing `stdio` MCP commands (e.g., `npx -y @playwright/mcp@latest`) to execute on machines without a global Node.js installation.
    - On Windows, wraps process termination with recursive task termination (`taskkill /PID <pid> /T /F`) to prevent orphaned `cmd.exe`, `node.exe`, or browser instances.
    - Hooks into server shutdown (`SIGTERM`, `SIGINT`, `beforeExit`) to guarantee clean termination of all child processes.
+3. **Curated MCP Market** (`src/lib/mcp/market-catalog.json`, `src/lib/mcp/market-catalog.ts`, `McpPanel.tsx`):
+   - Ships a searchable, category-filtered catalog of pre-configured `stdio`, `http`, and `sse` MCP servers (`MCP_MARKET_CATALOG`) directly inside the MCP sidebar panel.
+   - Each entry defines default transport (`command` / `args` / `env` / `url`), optional `credentialEnvName`, and a `setupHint` seeded into `mcp_server.note` on install so users can install, bind credentials, and run discovery in a few clicks.
 
 ### 4.6 Native Host File Integration & Workspace Folder
 
@@ -223,6 +229,20 @@ Implemented in [`desktop/tray.ts`](file:///d:/AI/nango/desktop/tray.ts) and [`de
    - Stops the PostgreSQL cluster via `pg_ctl stop -D <pgdata> -m fast`.
    - Exits the Electron main process.
 
+### 4.8 Desktop Local Shell (`run_local_command`)
+
+Implemented under `src/lib/local-shell/` (`executor.server.ts`, `command-guard.server.ts`, `env.server.ts`, `redact.server.ts`, `shell-detect.server.ts`, `task-store.server.ts`, `runtime-tools.ts`, `schema.ts`):
+
+1. **Desktop-Only Gate**:
+   - `isLocalShellEnabled()` requires **both** `process.env.NANGO_DESKTOP === "1"` and `host.shell.enabled = true`. Docker deployments always fail closed with `LOCAL_SHELL_DISABLED` regardless of DB config.
+2. **Tool Surface**:
+   - `run_local_command` is a per-agent toggle in `BUILTIN_TOOLS`. When bound, `read_local_command_output` and `stop_local_command` are auto-mounted alongside it to inspect and terminate long-running `background: true` tasks.
+   - Non-interactive only (`stdin: "ignore"`). Shell selection (`host.shell.default_shell = "auto"`) picks PowerShell on Windows and `SHELL`/zsh/bash on POSIX, with per-call override (`powershell`, `cmd`, `bash`, `zsh`, `sh`).
+3. **Working Directory & Guardrails**:
+   - Defaults `cwd` to `host.file.root`. Relative paths stay inside `host.file.root`; absolute paths elsewhere require `host.shell.allow_any_cwd = true` (Desktop default), while Nango's own application root and `<userData>` secrets directory remain permanently blocked.
+   - Pre-execution `checkSensitiveCommand` blocks commands targeting `.env` files, host credential stores, or sensitive environment variables (`SENSITIVE_ACCESS_DENIED`).
+   - Runs with `extendEnv: false` via `buildSafeLocalEnv` (minimal system allowlist + non-secret `host.shell.env_passthrough`), ANSI stripping, secret redaction (`redactShellOutput`), mid-truncation (`host.shell.max_output_chars`), cross-platform process-tree cleanup (`killProcessTree`), and high-risk approval / headless deny classification in `src/lib/agent-pipeline/risk-registry.ts`.
+
 ---
 
 ## 5. Security Architecture
@@ -235,6 +255,10 @@ Implemented in [`desktop/tray.ts`](file:///d:/AI/nango/desktop/tray.ts) and [`de
    - Subprocesses spawned via `stdio` MCP receive sanitized system environment variables via `getDefaultEnvironment()`, preventing host process secrets (`BETTER_AUTH_SECRET`, `CREDENTIAL_ENCRYPTION_KEYRING`) from leaking to third-party tools.
 4. **Local Network Confinement**:
    - Embedded PostgreSQL and standalone Next.js server bind exclusively to loopback interfaces (`127.0.0.1`), preventing exposure on local area networks.
+5. **Isolated Pyodide WASM Sandbox (`sandbox.mode = "wasm"`)**:
+   - Desktop defaults to `WasmSandboxAdapter` (see [`docs/sandbox.md`](./sandbox.md) §3.2): each Python run executes in a fresh Node 24 worker launched with `--permission` (read-only access limited to `<userData>/runtime/pyodide/<version>` and the worker script; zero host writes, no `child_process`, no host env). Core files and scientific wheels are downloaded on demand by the host process rather than bundled into the installer.
+6. **Local Shell Containment & Secret Redaction**:
+   - `run_local_command` is strictly Desktop-only, runs with `extendEnv: false`, blocks access to `.env` / Nango's `<userData>` secrets directory, redacts secrets from stdout/stderr, and requires user approval under default guardrails.
 
 ---
 

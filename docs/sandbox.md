@@ -74,13 +74,21 @@ Three things the contract makes explicit:
 ```
 src/lib/sandbox/
   types.ts                          # ISandboxAdapter, SandboxInput, SandboxOutput
-  registry.server.ts                # ADAPTERS satisfies Record<SandboxBackend, …>
+  registry.server.ts                # ADAPTERS ("service" | "wasm") + dynamic mode routing
   path-mapper.ts                    # virtual ↔ host path resolution + output masking
   output.ts                         # truncate, mask, structured error mapping
+  static-scan.ts / code-ast-scan.ts # pre-execution guardrail & tree-sitter AST scan
   errors.ts                         # SandboxError, BackendUnavailableError, ...
   adapters/
     service/
       adapter.server.ts             # REST API bridge to dify-sandbox (/v1/sandbox/run)
+    wasm/
+      runtime-manifest.ts           # CDN URL builder, version validation, import extraction
+      runtime-manager.server.ts     # on-demand Pyodide core + wheel cache manager
+      wasm-worker.mjs               # isolated Node 24 --permission Pyodide worker
+      adapter.server.ts             # WasmSandboxAdapter (Python-only, IPC + RSS watchdog)
+src/app/api/admin/sandbox/wasm/
+  route.ts                          # Admin GET status / POST explicit runtime install
 docker/dify-sandbox/
   Dockerfile                        # dify-sandbox service Dockerfile
   requirements.txt                  # aggregated skill python dependencies
@@ -95,16 +103,31 @@ Service mode connects to an external REST-based code execution sandbox (`dify-sa
 - **Credentials**: Automatically looked up from `CredentialTable` (provider: `dify-sandbox`, serviceType: `integration`).
 - **Python deps are hand-maintained**: `docker/dify-sandbox/requirements.txt` lists every package baked into the sandbox image. There is no network at runtime, so adding a package means editing the file, rebuilding/recreating the container, and committing the change. A skill's frontmatter `dependencies-python` declaration is advisory only and is not parsed by the application.
 
-### 3.2 Backend selection
+### 3.2 WasmSandboxAdapter (Pyodide — Desktop default)
 
-The service backend is the only available sandbox backend. The registry resolves it at boot and throws if the service is unreachable.
+WASM mode runs Python scripts in an ephemeral **Pyodide WebAssembly** runtime inside an isolated **Node.js 24** child process, requiring no Docker or local Python installation.
+
+- **Version & on-demand downloads**:
+  - Controlled by `sandbox.wasm.pyodide_version` (default `"314.0.8"`, Python `3.14.2`, with official wheels for `numpy`, `pandas`, `pyarrow`, `pytz`, `scikit-learn`, `duckdb`, and `matplotlib`). Changing the config value downloads into a separate `<runtimeDir>/<version>/` folder without touching code or prior caches.
+  - Cache location: `NANGO_WASM_RUNTIME_DIR` (Desktop defaults to `<userData>/runtime/pyodide`), falling back to `<repoRoot>/.cache/pyodide`.
+  - When `sandbox.wasm.auto_download` is `true` (Desktop default; `false` in Docker), the trusted host process downloads the ~13.5 MB core files over HTTPS on first use and on-demand downloads only the allowlisted scientific wheels (`sandbox.wasm.packages`, with aliases such as `sklearn` → `scikit-learn`) imported by the script, verifying each wheel against the release's `pyodide-lock.json` SHA-256. Admins can also inspect or pre-install via `GET/POST /api/admin/sandbox/wasm`.
+- **Isolation boundary**:
+  - Each `run()` spawns a fresh `wasm-worker.mjs` with `node --permission --allow-fs-read=<runtimeDir> --allow-fs-read=<workerDir>` and a minimal `env` (`NODE_ENV=production` only): zero host write access, no reads outside the Pyodide runtime dir, no `child_process`, no `worker_threads`, no native addons, and no `process.binding` (a minimal init-only shim supplies `fs.constants` to Emscripten's `NODEFS.staticInit()` and immediately restores `process.binding` before user code runs).
+  - Declared Parquet `datasets` are read on the host (capped at 128 MB) and transferred over Node IPC into Pyodide's in-memory **MEMFS** (`/work/tmp/data/<name>/`); the worker never gets read access to `.cache/datasource/`.
+  - Python's `js`, `pyodide_js`, and `_pyodide_core` bridge modules are blocked in both `static-scan.ts` (`BANNED_JS_BRIDGE`) and the worker preamble (`sys.modules[...] = None`), and JS network globals (`fetch`, `http`/`net`/`dns`) are neutered before user code executes. Note: Node 24's `--permission` model does not include a kernel-level `--deny-net` flag, so strict zero-egress workloads should use `service` mode.
+- **Limits & language scope**:
+  - **Python only** — `javascript` and `bash` (`.sh`) fail closed with an explicit error directing operators to `sandbox.mode = "service"`.
+  - Full wall-clock `timeoutMs` covers worker boot, Pyodide init, package loading, and execution (`killProcessTree` → `termination: "timeout"`, `exitCode: 124`).
+  - `sandbox.wasm.max_rss_mb` (default `1024`) enforces a cross-platform soft RSS ceiling polled every 250 ms (`termination: "oom"`, `exitCode: 137`); it is a parent-monitored soft cap rather than a Linux cgroup hard limit.
+
+### 3.3 Backend selection
+
+`registry.server.ts` routes dynamically on every `getActiveAdapter()` call based on `sandbox.mode` (`"service"` default in Docker, `"wasm"` default when `NANGO_DESKTOP=1`; there is no `auto` fallback). Changing `sandbox.mode` in Admin → Config takes effect immediately without a restart. Both modes fail closed with `BackendUnavailableError` when their selected backend is unavailable.
 
 Boot emits one log line so the status is grep-able:
 ```
-[nango] sandbox active backend: service
+[nango] sandbox active backend: service   # or: wasm
 ```
-
-`isAvailable()` queries the sandbox service health/reachability. The choice is made once at boot (in `instrumentation.ts`); the active adapter is cached for the process lifetime — `_resetActiveAdapterCache()` exists for tests only.
 
 ---
 
@@ -114,9 +137,9 @@ The agent never sees host paths. Everything is **cwd-relative**:
 
 | In-sandbox path | Realised by | Access |
 |---|---|---|
-| `./tmp/data/<name>/` | service: bind mount `<cacheRoot>/<name>/` → `/tmp/data/<name>` | read-only (enforced by container) |
-| `./` (cwd itself) | service: container working directory | read-write, cleared on exit |
-| `/tmp/` (container only) | tmpfs | read-write, cleared on exit |
+| `./tmp/data/<name>/` | `service`: bind mount `<cacheRoot>/<name>/` → `/tmp/data/<name>`<br/>`wasm`: host-read `.parquet` buffers copied via IPC into MEMFS `/work/tmp/data/<name>/` | read-only (container mount / ephemeral in-memory copy) |
+| `./` (cwd itself) | `service`: container working directory<br/>`wasm`: Pyodide MEMFS `/work` | read-write, cleared on exit |
+| `/tmp/` | `service`: container tmpfs<br/>`wasm`: Pyodide MEMFS `/tmp` | read-write, cleared on exit |
 
 `path-mapper.ts` exposes:
 

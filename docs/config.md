@@ -176,13 +176,18 @@ There are predefined keys across groups such as `sandbox`, `cache`, `datasource`
 
 For the complete, authoritative list of keys, their default values, and descriptions, always refer to `src/lib/config/defaults.ts`.
 
-### sandbox (3)
+### sandbox (8)
 
 | Key | Default | Type | Description |
 |---|---|---|---|
-| `sandbox.timeout` | 30 | number | Execution timeout in seconds |
+| `sandbox.mode` | `wasm` (Desktop) / `service` (Docker) | string (`service` \| `wasm`) | Sandbox backend mode (`service` for external `dify-sandbox`, `wasm` for isolated Pyodide WebAssembly worker) |
+| `sandbox.timeout` | 60 | number | Execution timeout in seconds (full wall-clock in `wasm` mode) |
 | `sandbox.stdout_max_chars` | 20000 | number | Max stdout chars before truncation |
 | `sandbox.stderr_max_chars` | 10000 | number | Max stderr chars before truncation |
+| `sandbox.wasm.pyodide_version` | `314.0.8` | string | Pyodide version downloaded from jsDelivr for the WASM Python sandbox |
+| `sandbox.wasm.max_rss_mb` | 1024 | number | Soft RSS memory limit in MB for the Pyodide WASM worker process (parent-polled kill on overshoot) |
+| `sandbox.wasm.auto_download` | `true` (Desktop) / `false` (Docker) | boolean | Automatically download Pyodide core and imported allowlisted wheels on first use |
+| `sandbox.wasm.packages` | `numpy,pandas,pyarrow,pytz,scikit-learn,duckdb` | string | Comma-separated allowlist of Pyodide packages eligible for on-demand download (supports `sklearn` alias) |
 
 ### cache (10)
 
@@ -244,15 +249,21 @@ prompt — there is no mount byte budget (see `docs/kb.md`).
 | `kb.max_pages` | 50 | number | Max pages per knowledge collection |
 | `kb.max_folders` | 20 | number | Max folders per knowledge collection. A folder is a path prefix its pages share, and each one costs an injected index line in every agent that binds the collection |
 
-### host (3)
+### host (9)
 
-Everything that reaches the machine Nango runs on — a mounted folder today, local CLIs later.
+Everything that reaches the machine Nango runs on — host-file tools (`host.file.*`) and Desktop-only local shell execution (`host.shell.*`, see `docs/desktop-architecture.md` §4.8).
 
 | Key | Default | Type | Description |
 |---|---|---|---|
-| `host.file.root` | `/nango_space` | string | Container path that the host-file tools (`read_file` / `write_file` / `edit_file` / `create_folder` / `download_file`) may touch; empty or unmounted fails every call |
+| `host.file.root` | `/nango_space` (Docker) / `<Documents>/nango_space` (Desktop) | string | Host/container directory that the host-file tools (`read_file` / `write_file` / `edit_file` / `create_folder` / `download_file`) may touch; empty or unmounted fails every call |
 | `host.file.read_max_bytes` | 1048576 | number | Max bytes `read_file` returns per call (a `raw` read, which pages by byte from it, included); `edit_file` is capped by it too. Floors at 1 byte |
 | `host.file.write_max_bytes` | 1048576 | number | Max bytes `write_file` accepts as one call payload — a whole body or an appended chunk; `edit_file` checks its result against it. Floors at 1 byte |
+| `host.shell.enabled` | `true` (Desktop) / `false` (Docker) | boolean | Enable `run_local_command` on the local host (Desktop only; Docker always refuses it) |
+| `host.shell.timeout` | 60 | number | Default wall-clock timeout in seconds for `run_local_command` (1–600) |
+| `host.shell.max_output_chars` | 30000 | number | Max combined stdout/stderr characters returned before mid-truncation |
+| `host.shell.default_shell` | `auto` | string (`auto` \| `powershell` \| `cmd` \| `bash` \| `zsh` \| `sh`) | Default shell interpreter for `run_local_command` |
+| `host.shell.allow_any_cwd` | `true` (Desktop) / `false` (Docker) | boolean | Allow `run_local_command` to target directories outside `host.file.root` (Nango app root and `<userData>` secrets dir remain blocked) |
+| `host.shell.env_passthrough` | *(empty)* | string | Comma-separated non-sensitive host env var names to forward to `run_local_command` (secret/key/token/password names always refused) |
 
 ### download (5)
 
@@ -273,11 +284,16 @@ Budgets for the `download_file` tool. The destination jail is `host.file.root` (
 | `auth.session_expiry` | 604800 | number | Session lifetime in seconds (7 days) |
 | `auth.session_refresh` | 86400 | number | Session refresh interval in seconds (1 day) |
 
-### mcp (1)
+### mcp (6)
 
 | Key | Default | Type | Description |
 |---|---|---|---|
-| `mcp.discovery_timeout` | 5 | number | Tool discovery timeout in seconds |
+| `mcp.discovery_timeout` | 10 | number | Tool discovery timeout in seconds |
+| `mcp.stdio_discovery_timeout` | 120 | number | `stdio` MCP tool discovery timeout in seconds (allows first-run `npx`/`uvx` downloads) |
+| `mcp.execution_timeout` | 60 | number | MCP tool execution timeout in seconds |
+| `mcp.crop_image_for_llm` | `true` | boolean | Crop massive base64 image data in tool results before passing to LLM |
+| `mcp.version_negotiation` | `auto` | string (`auto` \| `legacy`) | MCP protocol version negotiation mode |
+| `mcp.task_poll_history_limit` | 5 | number | Max recent polling snapshots retained per MCP task in the test inspector |
 
 ### observability (1)
 

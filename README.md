@@ -30,9 +30,9 @@
   <p>
     <a href="#quick-start-docker"><strong>Quick Start</strong></a> ·
     <a href="#development-setup">Development</a> ·
-    <a href="#desktop-packaging-electron">Desktop</a> ·
+    <a href="#nango-desktop-electron">Desktop</a> ·
     <a href="#architecture-overview">Architecture</a> ·
-    <a href="#documentation">Docs</a>
+    <a href="docs/">Docs</a>
   </p>
 </div>
 
@@ -94,7 +94,7 @@ collaboration) and **Artifact Engine** (artifact management), which work in tand
 ### Additional Capabilities
 
 - **Schedules & async runs** — One-shot or recurring cron dispatch; async results push to a live notification inbox via SSE.
-- **Sandbox code execution** — Isolated Python sandbox (dify-sandbox) for safe code-execution tools.
+- **Sandbox code execution** — Isolated Python sandbox backed by `dify-sandbox` (default in Docker) or an ephemeral **Pyodide WebAssembly** worker under Node 24 `--permission` (default in Nango Desktop, zero Docker required).
 - **Admin forensics** — Triage layouts at `/admin/run` and `/admin/run/[id]` with full run timelines.
 - **Single-node multi-tenant runtime** — One process, long-lived; heavy work delegated outward. Not for serverless / multi-replica auto-scaling.
 
@@ -179,11 +179,28 @@ pnpm dev                 # Turbopack on http://localhost:9300
 
 ---
 
-## Desktop Packaging (Electron)
+## Nango Desktop (Electron)
 
-Nango can be packaged as a completely self-contained, offline-first desktop application for Windows (NSIS x64) and macOS (DMG arm64/x64) with embedded Portable PostgreSQL 18 and bundled Node.js 24 LTS.
+Nango ships as a self-contained, local-first desktop application for **Windows (NSIS x64)** and **macOS (DMG arm64/x64)** sharing 100% of the core codebase and PostgreSQL 18 schema with the Docker deployment — with **zero Docker or admin-privilege prerequisites** for end users.
 
-### 1. Fetch Bundled Runtime Binaries
+### Desktop Capabilities
+
+- **Self-contained local runtime** — Bundles Portable PostgreSQL 18, Node.js 24 LTS, and offline DuckDB 2.0 extensions; stores master keys in the OS keyring (Windows DPAPI / macOS Keychain); minimizes to the system tray so scheduled tasks and async agent runs keep running in the background.
+- **Built-in Pyodide WASM Python sandbox** — Defaults to `sandbox.mode = "wasm"`: executes Python scripts (`run_code_in_sandbox`, `run_skill_script`, workflow code nodes) inside an ephemeral Node 24 `--permission` worker with in-memory MEMFS isolation, configurable Pyodide version (`sandbox.wasm.pyodide_version`, default `314.0.8`), and on-demand scientific wheels (`numpy`, `pandas`, `pyarrow`, `pytz`, `scikit-learn`, `duckdb`).
+- **Native `stdio` MCP servers & curated MCP Market** — Enabled by default on Desktop (using the bundled Node runtime) with a built-in searchable MCP Market for one-click install of local CLI/browser automation servers such as `@playwright/mcp` or `uvx` tools.
+- **Local workspace & guarded host tools** — Path-jailed `read_file` / `write_file` / `edit_file` / `download_file` pre-configured to `<Documents>/nango_space` with a native OS folder picker, direct local Skill folder import (remembering the origin path and comparing versions on overwrite), and approval-gated local command execution (`run_local_command`).
+
+### Local Desktop Development
+
+Launch the Electron shell directly against a hot-reloading Next.js dev server with `NANGO_DESKTOP=1` enabled (no standalone packaging needed):
+
+```bash
+pnpm desktop:dev
+```
+
+### Packaging the Installer
+
+#### 1. Fetch Bundled Runtime Binaries
 
 Download standalone portable PostgreSQL 18, Node.js 24 LTS, and offline DuckDB 2.0 extension binaries for your target platform:
 
@@ -194,7 +211,7 @@ pnpm desktop:fetch-binaries
 
 Downloads are placed under `desktop/resources/` (`pg/`, `node/`, `duckdb-extensions/`).
 
-### 2. Build Standalone Runtime Bundle & Archive
+#### 2. Build Standalone Runtime Bundle & Archive
 
 Compile Next.js in standalone mode, repair the `.pnpm` transitive dependency closure, and archive `.next/standalone` into `desktop/resources/standalone.tar`:
 
@@ -204,8 +221,7 @@ pnpm desktop:build-standalone
 
 This generates `desktop/resources/standalone.tar` containing `server.js`, migrations, assets, and the verified runtime `node_modules` closure.
 
-
-### 3. Package Application Installer
+#### 3. Package Application Installer
 
 Package the distribution-ready installer using `electron-builder`:
 
@@ -217,7 +233,7 @@ Output artifacts:
 - **Windows**: `dist/desktop/Nango Setup <version>.exe`
 - **macOS**: `dist/desktop/Nango-<version>.dmg`
 
-On first launch, Nango automatically extracts the standalone runtime to the user's data directory (`%APPDATA%/nango` on Windows or `~/Library/Application Support/nango` on macOS), initializes embedded PostgreSQL 18, runs migrations, and launches the application without requiring administrator privileges.
+On first launch, Nango automatically extracts the standalone runtime to the user's data directory (`%APPDATA%/nango` on Windows or `~/Library/Application Support/nango` on macOS), initializes embedded PostgreSQL 18, runs migrations, and launches the application without requiring administrator privileges. See [`docs/desktop-architecture.md`](docs/desktop-architecture.md) for full details.
 
 ---
 
