@@ -37,7 +37,7 @@ export const CONFIG_DEFAULTS: readonly ConfigDefault[] = [
   { key: "sandbox.wasm.pyodide_version", value: "314.0.8", valueType: "string", description: "Pyodide version downloaded from jsDelivr for the WASM Python sandbox (e.g. '314.0.8'). Change this to upgrade or pin another official Pyodide release." },
   { key: "sandbox.wasm.max_rss_mb", value: "1024", valueType: "number", description: "Soft RSS memory limit in MB for the Pyodide WASM worker process (polled by parent and killed on overshoot)." },
   { key: "sandbox.wasm.auto_download", value: process.env.NANGO_DESKTOP === "1" ? "true" : "false", valueType: "boolean", description: "Automatically download the pinned Pyodide core runtime and requested scientific packages on first use when missing." },
-  { key: "sandbox.wasm.packages", value: "numpy,pandas,pyarrow,pytz,scikit-learn,duckdb", valueType: "string", description: "Comma-separated allowlist of Pyodide packages eligible for on-demand download when imported by Python scripts (supports 'sklearn' alias)." },
+  { key: "sandbox.wasm.packages", value: "numpy,pandas,pyarrow,pytz,polars,matplotlib,scikit-learn,duckdb,scipy,xgboost,statsmodels,pillow,networkx", valueType: "string", description: "Comma-separated allowlist of Pyodide packages (use '*' to allow all; leave empty to disallow all)." },
 
   // ── cache ─────────────────────────────────────────────────────────
   { key: "cache.agent_pool.ttl", value: "600", valueType: "number", description: "Agent pool TTL in seconds" },

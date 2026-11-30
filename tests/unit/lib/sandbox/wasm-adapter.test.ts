@@ -18,7 +18,6 @@ import {
   DEFAULT_PYODIDE_VERSION,
   extractPythonImports,
   isValidPyodideVersion,
-  normalizePackageName,
 } from "@/lib/sandbox/adapters/wasm/runtime-manifest";
 import {
   isCoreRuntimeReady,
@@ -28,12 +27,6 @@ import { WasmSandboxAdapter } from "@/lib/sandbox/adapters/wasm/adapter.server";
 import { SANDBOX_PARAMS_ENV_KEY } from "@/lib/sandbox/types";
 
 describe("WASM sandbox — manifest & import extraction", () => {
-  it("normalizes common package aliases", () => {
-    expect(normalizePackageName("sklearn")).toBe("scikit-learn");
-    expect(normalizePackageName("  PIL ")).toBe("pillow");
-    expect(normalizePackageName("pandas")).toBe("pandas");
-  });
-
   it("validates configurable Pyodide version strings safely", () => {
     expect(isValidPyodideVersion("314.0.8")).toBe(true);
     expect(isValidPyodideVersion("0.27.7")).toBe(true);

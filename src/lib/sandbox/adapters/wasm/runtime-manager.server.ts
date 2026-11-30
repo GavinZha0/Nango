@@ -23,7 +23,6 @@ import {
   extractPythonImports,
   getPyodideCdnBase,
   isValidPyodideVersion,
-  normalizePackageName,
   PYODIDE_ASM_JS_CANDIDATES,
   PYODIDE_COMMON_CORE_FILES,
 } from "./runtime-manifest";
@@ -82,11 +81,11 @@ export function isWasmAutoDownloadEnabled(): boolean {
 export function getAllowedWasmPackages(): string[] {
   const raw = getConfig(
     "sandbox.wasm.packages",
-    "numpy,pandas,pyarrow,pytz,scikit-learn,duckdb",
+    "numpy,pandas,pyarrow,pytz,polars,matplotlib,scikit-learn,duckdb,scipy,xgboost,statsmodels,pillow,networkx",
   );
   return raw
     .split(",")
-    .map((s) => normalizePackageName(s))
+    .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
 }
 
@@ -319,11 +318,9 @@ export async function ensurePackagesForCode(
 
   const requestedRoots = new Set<string>();
   for (const imp of imports) {
-    const pkgKey =
-      importMap.get(imp.toLowerCase()) ?? importMap.get(normalizePackageName(imp));
+    const pkgKey = importMap.get(imp.toLowerCase());
     if (!pkgKey) continue;
-    const normKey = normalizePackageName(pkgKey);
-    if (allowAll || allowedSet.has(normKey) || allowedSet.has(pkgKey.toLowerCase())) {
+    if (allowAll || allowedSet.has(pkgKey.toLowerCase())) {
       requestedRoots.add(pkgKey);
     }
   }
@@ -352,7 +349,9 @@ export async function ensurePackagesForCode(
 export async function installWasmRuntime(packages?: string[]): Promise<WasmRuntimeStatus> {
   const version = getConfiguredPyodideVersion();
   const runtimeDir = await ensureCoreRuntime({ allowDownload: true, version });
-  const targetPackages = (packages ?? []).map(normalizePackageName).filter(Boolean);
+  const targetPackages = (packages ?? [])
+    .map((p) => p.trim().toLowerCase())
+    .filter(Boolean);
   if (targetPackages.length > 0) {
     const lock = await loadLockFile(runtimeDir);
     const allPkgs = collectTransitivePackages(targetPackages, lock);

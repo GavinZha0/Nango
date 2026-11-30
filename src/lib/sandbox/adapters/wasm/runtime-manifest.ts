@@ -1,6 +1,6 @@
 /**
- * Pyodide runtime metadata, CDN URL builder, package alias normalization, and
- * lightweight Python top-level import extraction.
+ * Pyodide runtime metadata, CDN URL builder, and lightweight Python top-level
+ * import extraction.
  *
  * The active Pyodide version is configured via `sandbox.wasm.pyodide_version`
  * (default `"314.0.8"`). Core files are downloaded over HTTPS without hardcoded
@@ -35,21 +35,6 @@ export const PYODIDE_ASM_JS_CANDIDATES = [
   "pyodide.asm.mjs",
   "pyodide.asm.js",
 ] as const;
-
-/** Common short aliases normalized to Pyodide package names. */
-export const PACKAGE_ALIASES: Record<string, string> = {
-  sklearn: "scikit-learn",
-  pil: "pillow",
-  yaml: "pyyaml",
-  bs4: "beautifulsoup4",
-  dateutil: "python-dateutil",
-};
-
-/** Normalize a configured package name (handles e.g. `sklearn` -> `scikit-learn`). */
-export function normalizePackageName(raw: string): string {
-  const lower = raw.trim().toLowerCase();
-  return PACKAGE_ALIASES[lower] ?? lower;
-}
 
 /**
  * Extract top-level imported module names from a Python script so the host can

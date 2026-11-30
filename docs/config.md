@@ -187,7 +187,7 @@ For the complete, authoritative list of keys, their default values, and descript
 | `sandbox.wasm.pyodide_version` | `314.0.8` | string | Pyodide version downloaded from jsDelivr for the WASM Python sandbox |
 | `sandbox.wasm.max_rss_mb` | 1024 | number | Soft RSS memory limit in MB for the Pyodide WASM worker process (parent-polled kill on overshoot) |
 | `sandbox.wasm.auto_download` | `true` (Desktop) / `false` (Docker) | boolean | Automatically download Pyodide core and imported allowlisted wheels on first use |
-| `sandbox.wasm.packages` | `numpy,pandas,pyarrow,pytz,scikit-learn,duckdb` | string | Comma-separated allowlist of Pyodide packages eligible for on-demand download (supports `sklearn` alias) |
+| `sandbox.wasm.packages` | `numpy,pandas,pyarrow,pytz,polars,matplotlib,scikit-learn,duckdb,scipy,xgboost,statsmodels,pillow,networkx` | string | Comma-separated allowlist of Pyodide packages eligible for on-demand download (use `*` to allow all; leave empty to disallow all) |
 
 ### cache (10)
 
