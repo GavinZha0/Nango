@@ -62,13 +62,28 @@ export function collectDependencyTree(
 }
 
 /**
- * Ensure `desktop/resources/icons/` contains `icon.ico`, `icon.png`, `tray.ico`,
- * and `trayTemplate.png` generated from `public/logo.png`.
+ * Stage `desktop/resources/icons/`: `icon.png`, `icon.ico`, `tray.ico` from
+ * `public/logo.png`, plus the 18x18 / 36x36 (`@2x`) monochrome macOS menu-bar
+ * template icons from `desktop/assets/`.
  */
 export function ensureDesktopIcons(rootDir = process.cwd()) {
   const logoPath = path.join(rootDir, "public", "logo.png");
   if (!fs.existsSync(logoPath)) {
     return;
+  }
+
+  const assetsDir = path.join(rootDir, "desktop", "assets");
+  const trayTemplate1x = path.join(assetsDir, "trayTemplate.png");
+  const trayTemplate2x = path.join(assetsDir, "trayTemplate@2x.png");
+  // QUIRK: macOS NSStatusBar renders `*Template.png` at native pixel width and
+  // tints every opaque pixel solid foreground color; copying the 760x760 opaque
+  // `public/logo.png` here produces a wide solid white bar across the menu bar.
+  for (const templatePath of [trayTemplate1x, trayTemplate2x]) {
+    if (!fs.existsSync(templatePath)) {
+      throw new Error(
+        `[stage-updater-runtime] Missing macOS tray template icon: ${templatePath}`,
+      );
+    }
   }
 
   const iconsDir = path.join(rootDir, "desktop", "resources", "icons");
@@ -91,7 +106,8 @@ export function ensureDesktopIcons(rootDir = process.cwd()) {
   const icoBuf = Buffer.concat([header, entry, pngBuf]);
 
   fs.writeFileSync(path.join(iconsDir, "icon.png"), pngBuf);
-  fs.writeFileSync(path.join(iconsDir, "trayTemplate.png"), pngBuf);
+  fs.copyFileSync(trayTemplate1x, path.join(iconsDir, "trayTemplate.png"));
+  fs.copyFileSync(trayTemplate2x, path.join(iconsDir, "trayTemplate@2x.png"));
   fs.writeFileSync(path.join(iconsDir, "icon.ico"), icoBuf);
   fs.writeFileSync(path.join(iconsDir, "tray.ico"), icoBuf);
 }

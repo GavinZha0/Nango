@@ -322,6 +322,7 @@ nango/
 │   ├── standalone-extractor.ts      # Two-pass tar extractor & zero-elevation junction materializer
 │   ├── tray.ts                      # System tray creation, menu handling & close-to-tray logic
 │   ├── updater.ts                   # Safe update supervisor via electron-updater
+│   ├── assets/                      # Tracked desktop icons (macOS 18x18 & @2x 36x36 trayTemplate)
 │   ├── resources/
 │   │   ├── standalone.tar           # Archived Next.js standalone runtime bundle
 │   │   ├── pg/                      # Precompiled portable PostgreSQL 18 binaries

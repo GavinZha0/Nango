@@ -196,16 +196,16 @@
     "setupHint": "Uses your local kubeconfig (~/.kube/config) to connect to Kubernetes clusters."
   },
   {
-    "id": "podman",
-    "name": "Podman",
+    "id": "docker",
+    "name": "Docker",
     "category": "Dev",
-    "description": "Manage Podman containers, images, pods, and volumes.",
+    "description": "Manage Docker containers, images, networks, and volumes.",
     "type": "stdio",
-    "command": "npx",
-    "args": ["-y", "podman-mcp-server@latest"],
+    "command": "uvx",
+    "args": ["mcp-server-docker"],
     "env": {},
     "credentialEnvName": null,
-    "setupHint": "Requires Podman installed and running on the host machine."
+    "setupHint": "Requires uv/uvx and a running Docker daemon locally (desktop/host mode). Optionally set DOCKER_HOST in Env to connect to a remote Docker host (e.g. ssh://user@host) or a Docker-compatible Podman socket."
   },
   {
     "id": "google-drive",

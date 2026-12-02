@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as tar from "tar";
 
@@ -711,26 +712,42 @@ describe("desktop/scripts/stage-updater-runtime.mjs — complete closure staging
     }
   });
 
-  it("ensureDesktopIcons generates icon.ico, icon.png, tray.ico, and trayTemplate.png from public/logo.png", () => {
+  it("ensureDesktopIcons stages app icons from public/logo.png and macOS template icons from desktop/assets/", () => {
     const tmpProject = fs.mkdtempSync(
       path.join(os.tmpdir(), "nango-test-icons-"),
     );
     try {
       const publicDir = path.join(tmpProject, "public");
+      const assetsDir = path.join(tmpProject, "desktop", "assets");
       fs.mkdirSync(publicDir, { recursive: true });
+      fs.mkdirSync(assetsDir, { recursive: true });
 
-      // Create a dummy 1x1 PNG file
-      const dummyPng = Buffer.from(
+      const dummyLogo = Buffer.from(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
         "base64",
       );
-      fs.writeFileSync(path.join(publicDir, "logo.png"), dummyPng);
+      const template1x = Buffer.from("template-1x-bytes");
+      const template2x = Buffer.from("template-2x-bytes");
+      fs.writeFileSync(path.join(publicDir, "logo.png"), dummyLogo);
+
+      // Missing macOS template assets must fail fast instead of falling back to logo.png
+      expect(() => ensureDesktopIcons(tmpProject)).toThrow(
+        /Missing macOS tray template icon/,
+      );
+
+      fs.writeFileSync(path.join(assetsDir, "trayTemplate.png"), template1x);
+      fs.writeFileSync(path.join(assetsDir, "trayTemplate@2x.png"), template2x);
 
       ensureDesktopIcons(tmpProject);
 
       const iconsDir = path.join(tmpProject, "desktop", "resources", "icons");
-      expect(fs.existsSync(path.join(iconsDir, "icon.png"))).toBe(true);
-      expect(fs.existsSync(path.join(iconsDir, "trayTemplate.png"))).toBe(true);
+      expect(fs.readFileSync(path.join(iconsDir, "icon.png"))).toEqual(dummyLogo);
+      expect(fs.readFileSync(path.join(iconsDir, "trayTemplate.png"))).toEqual(
+        template1x,
+      );
+      expect(
+        fs.readFileSync(path.join(iconsDir, "trayTemplate@2x.png")),
+      ).toEqual(template2x);
       expect(fs.existsSync(path.join(iconsDir, "icon.ico"))).toBe(true);
       expect(fs.existsSync(path.join(iconsDir, "tray.ico"))).toBe(true);
 
@@ -740,6 +757,54 @@ describe("desktop/scripts/stage-updater-runtime.mjs — complete closure staging
       expect(icoBuf.readUInt16LE(4)).toBe(1); // count = 1
     } finally {
       fs.rmSync(tmpProject, { recursive: true, force: true });
+    }
+  });
+
+  it("ships 18x18 and 36x36 monochrome transparent PNGs for macOS menu-bar trayTemplate", () => {
+    const cases = [
+      { file: "trayTemplate.png", expectedSize: 18 },
+      { file: "trayTemplate@2x.png", expectedSize: 36 },
+    ];
+
+    for (const { file, expectedSize } of cases) {
+      const png = fs.readFileSync(
+        path.join(process.cwd(), "desktop", "assets", file),
+      );
+      expect(png.readUInt32BE(16)).toBe(expectedSize);
+      expect(png.readUInt32BE(20)).toBe(expectedSize);
+      expect(png[24]).toBe(8); // 8-bit depth
+      expect(png[25]).toBe(6); // RGBA (with alpha channel)
+
+      // Decode IDAT chunks (filter 0 rows) and verify transparent bg + pure-black silhouette
+      const idatChunks: Buffer[] = [];
+      let offset = 8;
+      while (offset < png.length) {
+        const len = png.readUInt32BE(offset);
+        const type = png.toString("ascii", offset + 4, offset + 8);
+        if (type === "IDAT") {
+          idatChunks.push(png.subarray(offset + 8, offset + 8 + len));
+        }
+        offset += 12 + len;
+      }
+      const raw = zlib.inflateSync(Buffer.concat(idatChunks));
+      const stride = 1 + expectedSize * 4;
+      let transparentCount = 0;
+      let opaqueCount = 0;
+      for (let y = 0; y < expectedSize; y++) {
+        expect(raw[y * stride]).toBe(0);
+        for (let x = 0; x < expectedSize; x++) {
+          const i = y * stride + 1 + x * 4;
+          const [r, g, b, a] = [raw[i], raw[i + 1], raw[i + 2], raw[i + 3]];
+          if (a === 0) {
+            transparentCount++;
+          } else {
+            if (a === 255) opaqueCount++;
+            expect([r, g, b]).toEqual([0, 0, 0]);
+          }
+        }
+      }
+      expect(transparentCount).toBeGreaterThan(0);
+      expect(opaqueCount).toBeGreaterThan(0);
     }
   });
 

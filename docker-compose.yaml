@@ -115,7 +115,7 @@ services:
       - SENSEVOICE_API_KEY=MySuperSafeApiKey
       - SENSEVOICE_TIMEOUT=60
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:8000/docs || exit 1"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/docs', timeout=5)"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -151,7 +151,13 @@ services:
     volumes:
       - ./nango_space/playwright:/app/.output:U
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:8931/health || exit 1"]
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "const http=require('http');const req=http.request({host:'127.0.0.1',port:8931,path:'/mcp'},res=>{process.exit(res.statusCode>=200&&res.statusCode<500?0:1)});req.on('error',()=>process.exit(1));req.end()",
+        ]
       interval: 15s
       timeout: 5s
       retries: 3
