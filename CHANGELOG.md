@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.42.0](https://github.com/GavinZha0/Nango/compare/v0.41.0...v0.42.0) (2026-12-02)
+
+
+### Features
+
+* **sandbox:** expand default Python packages and drop WASM package aliases ([73c39bd](https://github.com/GavinZha0/Nango/commit/73c39bd07a9053e448be00563f8f15c788db5a3b))
+
+
+### Bug Fixes
+
+* **desktop:** use proper 18x18/[@2x](https://github.com/2x) macOS tray template icons ([1f2980d](https://github.com/GavinZha0/Nango/commit/1f2980dc04823179c872c9c44bbcc97b639f08a7))
+
 ## [0.41.0](https://github.com/GavinZha0/Nango/compare/v0.40.0...v0.41.0) (2026-11-29)
 
 
