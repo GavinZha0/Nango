@@ -165,8 +165,8 @@ export function assembleSafeChildEnv(
 
   // Prepend bundled Node binary directory when running inside Nango Desktop
   // so `node` / `npx` work on user machines that do not have Node installed.
-  const bundledNodeBin = process.env.NANGO_BUNDLED_NODE_BIN_DIR?.trim();
-  if (bundledNodeBin) {
+  if (process.env.NANGO_DESKTOP === "1") {
+    const bundledNodeBin = path.dirname(process.execPath);
     const pathKey =
       Object.keys(baseEnv).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
     const existingPath = baseEnv[pathKey] ?? "";

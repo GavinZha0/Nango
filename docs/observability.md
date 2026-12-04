@@ -91,10 +91,9 @@ Conventions enforced by the codebase:
 
 ### 2.3 Configuration
 
-`.env.example` documents two env switches:
+`.env.example` documents one env switch:
 
 ```env
-NANGO_LOG_ENABLED=true        # master kill switch
 NANGO_LOG_LEVEL=info          # debug | info | warn | error | silent
 ```
 
@@ -258,22 +257,10 @@ at a time. Disabled or older entries are ignored. (See
 `getEnabledObservabilityCredential()` for the selection rule —
 most-recently-created enabled wins.)
 
-#### Env switches (`.env`)
+#### Configuration
 
-```env
-# Phase 1 — structured logs
-NANGO_LOG_ENABLED=true
-NANGO_LOG_LEVEL=info
-
-# Phase 2 — Langfuse traces (master on/off lives on the credential)
-# NANGO_OBSERVABILITY_TARGETS=builtin,frontend,proxy_errors  # default: all
-```
-
-`NANGO_OBSERVABILITY_TARGETS` lets you turn off a class of traces
-without touching the credential — useful for staging environments
-where you want only `builtin` traces. To turn tracing off entirely,
-disable the Langfuse credential in the admin UI rather than adding an
-env switch.
+- **Structured logs** (`.env`): `NANGO_LOG_LEVEL=info` (`debug | info | warn | error | silent`).
+- **Langfuse trace targets** (Admin → Config): `observability.langfuse.targets` (default `builtin,frontend,proxy_errors`). Lets you turn off a class of traces without touching the credential. To turn tracing off entirely, disable the Langfuse credential in Admin → Credentials.
 
 ### 3.6 Trace failure semantics
 
@@ -432,7 +419,7 @@ LLM cost per user) a Prometheus / OTEL-metrics layer is a better fit.
 
 ### How to disable all observability quickly
 
-- **Logs**: set `NANGO_LOG_ENABLED=false` in `.env` and restart the
+- **Logs**: set `NANGO_LOG_LEVEL=silent` in `.env` and restart the
   process. Required because logs have no DB-backed equivalent.
 - **Langfuse traces**: open Admin → Credentials, toggle the Langfuse
   credential to disabled. Effective on the next request — no restart.
@@ -443,11 +430,8 @@ Open Admin → Credentials and toggle the Langfuse credential off.
 Alternatively, remove the credential entirely.
 
 To narrow Langfuse traces to a subset of targets without touching the
-credential, edit `.env`:
-
-```env
-NANGO_OBSERVABILITY_TARGETS=frontend,proxy_errors    # builtin disabled
-```
+credential, edit `observability.langfuse.targets` in Admin → Config
+(e.g. `frontend,proxy_errors` to disable `builtin`).
 
 ### How to rotate Langfuse keys
 
@@ -463,8 +447,8 @@ NANGO_OBSERVABILITY_TARGETS=frontend,proxy_errors    # builtin disabled
 
 1. Confirm the Langfuse credential is enabled in Admin → Credentials
    (the `enabled` flag is the master switch).
-2. Confirm `NANGO_OBSERVABILITY_TARGETS` includes the target you
-   expect (default: all three; unset env var = default).
+2. Confirm `observability.langfuse.targets` in Admin → Config includes
+   the target you expect (default: `builtin,frontend,proxy_errors`).
 3. Set `NANGO_LOG_LEVEL=debug` and watch the logs on the next request:
    - `event: "init_skipped"` with reason → check the credential
    - `event: "init_failed"` → check Langfuse host and keys

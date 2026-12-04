@@ -7,15 +7,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import pino, { type Logger as PinoLogger } from "pino";
 
-function parseBool(v: string | undefined, fallback: boolean): boolean {
-  if (v === undefined) return fallback;
-  return v === "true" || v === "1";
-}
-
-const enabled = parseBool(process.env.NANGO_LOG_ENABLED, true);
-const level = enabled
-  ? (process.env.NANGO_LOG_LEVEL ?? "info")
-  : "silent";
+const level = process.env.NANGO_LOG_LEVEL?.trim() || "info";
 
 /** SECURITY: keep conservative — false positives only blank fields,
  *  but a missing entry leaks secrets. `*` matches any single key. */

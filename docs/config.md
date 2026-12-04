@@ -19,7 +19,7 @@ the single source of truth.
 **What stays in `.env`:** only infrastructure parameters needed before
 the database is available — DB connection (`POSTGRES_*`), auth secrets
 (`BETTER_AUTH_*`), encryption keys (`CREDENTIAL_ENCRYPTION_*`), and
-logging (`NANGO_LOG_*`).
+logging (`NANGO_LOG_LEVEL`).
 
 ---
 

@@ -51,7 +51,7 @@ jobs:
       CREDENTIAL_ENCRYPTION_KEYRING: k1=0000000000000000000000000000000000000000000000000000000000000001
 
       # ── Observability silenced in CI ─────────────────────────────────
-      NANGO_LOG_ENABLED: "false"
+      NANGO_LOG_LEVEL: silent
 
       # ── External AI models token (optional, for real LLM E2E tests) ─
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}

@@ -134,8 +134,8 @@ export function buildSafeLocalEnv(
 
   // Prepend bundled Node binary dir in desktop mode so `node`/`npx` work
   // even when the host has no global Node installation.
-  const bundledNodeBin = sourceEnv.NANGO_BUNDLED_NODE_BIN_DIR?.trim();
-  if (bundledNodeBin) {
+  if (sourceEnv.NANGO_DESKTOP === "1") {
+    const bundledNodeBin = path.dirname(process.execPath);
     const pathKey =
       Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
     const existingPath = env[pathKey] ?? "";

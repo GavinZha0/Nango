@@ -67,8 +67,6 @@ export interface DesktopServerEnvInput {
   secrets: DesktopSecrets;
   userDataDir: string;
   workspaceDir: string;
-  bundledNodeExe: string;
-  bundledNodeBinDir: string;
   duckdbExtensionDir?: string;
   pgUser?: string;
   pgDatabase?: string;
@@ -127,20 +125,8 @@ export function buildDesktopServerEnv(
   env.POSTGRES_PASSWORD = input.secrets.postgresPassword;
   env.POSTGRES_DB = pgDatabase;
 
+  env.NANGO_USER_DATA_DIR = input.userDataDir;
   env.NANGO_DEFAULT_HOST_FILE_ROOT = input.workspaceDir;
-  env.NANGO_DEFAULT_CACHE_ROOT = path.join(
-    input.userDataDir,
-    "cache",
-    "datasource",
-  );
-  env.NANGO_WASM_RUNTIME_DIR = path.join(
-    input.userDataDir,
-    "runtime",
-    "pyodide",
-  );
-
-  env.NANGO_BUNDLED_NODE_EXE = input.bundledNodeExe;
-  env.NANGO_BUNDLED_NODE_BIN_DIR = input.bundledNodeBinDir;
 
   if (input.duckdbExtensionDir) {
     env.NANGO_DUCKDB_EXTENSION_DIR = input.duckdbExtensionDir;
@@ -161,6 +147,8 @@ export function computeBackoffDelayMs(
 }
 
 export interface ServerManagerOptions extends DesktopServerEnvInput {
+  /** Bundled Node 24 executable used to run `migrate.mjs` and `server.js`. */
+  bundledNodeExe: string;
   /** Root directory of the repaired Next.js standalone bundle (contains `server.js` and `docker/migrate.mjs`). */
   standaloneDir: string;
   /** Desktop application version used to skip redundant migration subprocesses when unchanged. */

@@ -62,14 +62,6 @@ function resolveWorkerScriptPath(): string {
   );
 }
 
-function resolveNodeExecutable(): string {
-  const bundled = process.env.NANGO_BUNDLED_NODE_EXE?.trim();
-  if (bundled && fs.existsSync(bundled)) {
-    return bundled;
-  }
-  return process.execPath;
-}
-
 function detectRequestedLanguage(input: SandboxInput): "python3" | "javascript" | "bash" {
   if (input.language === "javascript") return "javascript";
   if (input.language === "python3") return "python3";
@@ -190,7 +182,7 @@ export class WasmSandboxAdapter implements ISandboxAdapter {
 
     const workerScript = resolveWorkerScriptPath();
     const workerDir = path.dirname(workerScript);
-    const nodeExe = resolveNodeExecutable();
+    const nodeExe = process.execPath;
 
     // SECURITY: Node 24 `--permission` hard-blocks all host FS reads outside
     // `runtimeDir` & `workerDir`, all FS writes, child_process, worker_threads,

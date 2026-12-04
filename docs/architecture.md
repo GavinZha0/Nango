@@ -518,7 +518,7 @@ Tool table deletes use `SET NULL` (so orphaned bindings can be surfaced to the u
 
 Two independent phases:
 
-1. **Structured logs (pino)** — covers credential lookup, proxy dispatch, Built-in runtime, etc. Tunable via `NANGO_LOG_ENABLED` / `LEVEL` / `PRETTY`. Sensitive fields are redacted automatically.
+1. **Structured logs (pino)** — covers credential lookup, proxy dispatch, Built-in runtime, etc. Tunable via `NANGO_LOG_LEVEL` (`debug | info | warn | error | silent`). Sensitive fields are redacted automatically.
 2. **Langfuse tracing** — only traces what backends cannot see: Built-in agent runtime, frontend tool calls, proxy errors. Backends that already trace to Langfuse (agno / Mastra / Dify) are not re-traced. Master switch is the `enabled` flag on the `observability` credential — no restart required.
 
 See `docs/observability.md` for details.

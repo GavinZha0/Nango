@@ -13,9 +13,8 @@ describe("Desktop runtime path & infrastructure seed resolution", () => {
 
   beforeEach(() => {
     delete process.env.NANGO_DESKTOP;
+    delete process.env.NANGO_USER_DATA_DIR;
     delete process.env.NANGO_DEFAULT_HOST_FILE_ROOT;
-    delete process.env.NANGO_DEFAULT_CACHE_ROOT;
-    delete process.env.NANGO_PLAYWRIGHT_STORAGE_DIR;
     delete process.env.PLAYWRIGHT_OUTPUT_DIR;
     delete process.env.NANGO_SEED_SANDBOX_URL;
     delete process.env.NANGO_SEED_SANDBOX_API_KEY;
@@ -62,17 +61,18 @@ describe("Desktop runtime path & infrastructure seed resolution", () => {
     });
   });
 
-  it("honours NANGO_DEFAULT_HOST_FILE_ROOT and NANGO_DEFAULT_CACHE_ROOT in config defaults and resolveCacheRoot", () => {
+  it("honours NANGO_DEFAULT_HOST_FILE_ROOT and NANGO_USER_DATA_DIR in config defaults and resolveCacheRoot", () => {
     expect(resolveDefaultConfigValue("host.file.root")).toBe("/nango_space");
 
     const customWorkspace = path.resolve("/tmp/nango_space");
-    const customCache = path.resolve("/tmp/NangoCache");
+    const customUserData = path.resolve("/tmp/NangoUserData");
+    const expectedCache = path.join(customUserData, "cache", "datasource");
     process.env.NANGO_DEFAULT_HOST_FILE_ROOT = customWorkspace;
-    process.env.NANGO_DEFAULT_CACHE_ROOT = customCache;
+    process.env.NANGO_USER_DATA_DIR = customUserData;
 
     expect(resolveDefaultConfigValue("host.file.root")).toBe(customWorkspace);
-    expect(resolveDefaultConfigValue("datasource.cache_root")).toBe(customCache);
-    expect(resolveCacheRoot()).toBe(customCache);
+    expect(resolveDefaultConfigValue("datasource.cache_root")).toBe(expectedCache);
+    expect(resolveCacheRoot()).toBe(expectedCache);
   });
 
   it("derives resolvePlaywrightOutputDir from host.file.root (<root>/playwright)", () => {

@@ -35,7 +35,7 @@ Nango Desktop and Nango Docker share a single Git branch (`main`) and identical 
    - `desktop/`: Desktop shell implementation (Electron main process, embedded PostgreSQL manager, standalone extractor, system tray, update controller, `electron-builder.yml`).
 2. **Runtime Context Switching via Environment Variables**:
    - In container mode, `NANGO_DESKTOP` is unset, retaining standard Docker defaults.
-   - In desktop mode, `desktop/server-manager.ts` injects `NANGO_DESKTOP=1` alongside user data directory paths (`NANGO_DEFAULT_HOST_FILE_ROOT`, `NANGO_DEFAULT_CACHE_ROOT`, `NANGO_WASM_RUNTIME_DIR`, `NANGO_PGDATA_DIR`).
+   - In desktop mode, `desktop/server-manager.ts` injects `NANGO_DESKTOP=1` alongside `NANGO_USER_DATA_DIR`, `NANGO_DEFAULT_HOST_FILE_ROOT`, and `NANGO_DUCKDB_EXTENSION_DIR` (subdirectories such as `cache/datasource` and `runtime/pyodide` are derived in code from `NANGO_USER_DATA_DIR`).
 3. **Continuous Integration**:
    - Every merge to `main` builds both the multi-architecture Docker image and the Windows `.exe` / macOS `.dmg` release packages.
 
@@ -176,7 +176,7 @@ Implemented in [`desktop/postgres-manager.ts`](file:///d:/AI/nango/desktop/postg
    - Spawns `postgres` directly with local loopback binding (`127.0.0.1`), logging to `<userData>/logs/postgres.log`.
    - Verifies readiness via lightweight loopback TCP socket probing on `127.0.0.1:<pgPort>` (avoiding repeated `pg_isready` subprocess spawns; `createdb` / `migrate.mjs` handle any transient startup-phase retries).
 4. **Migration Runner & Server Readiness** ([`desktop/server-manager.ts`](file:///d:/AI/nango/desktop/server-manager.ts)):
-   - Spawns the bundled Node 24 executable against `docker/migrate.mjs` before launching `server.js`, skipping the subprocess when `<userData>/runtime/.migrated-version` already matches `appVersion` on an existing cluster (assumes the bundled standalone build and local `<userData>/pgdata` cluster evolve together by `appVersion`; pointing `NANGO_PGDATA_DIR` at an external or older cluster under the same version will skip `migrate.mjs`).
+   - Spawns the bundled Node 24 executable against `docker/migrate.mjs` before launching `server.js`, skipping the subprocess when `<userData>/runtime/.migrated-version` already matches `appVersion` on an existing cluster (assumes the bundled standalone build and local `<userData>/pgdata` cluster evolve together by `appVersion`).
    - Applies pending Drizzle ORM migrations against the local cluster automatically.
    - Polls `GET /api/health` (unauthenticated, DB-free liveness probe) on the local standalone server port until ready.
 
@@ -193,7 +193,7 @@ Implemented in [`desktop/postgres-manager.ts`](file:///d:/AI/nango/desktop/postg
 1. **Always-Enabled Runtime Support**:
    - `stdio` MCP servers are unconditionally enabled in both Desktop and Docker/Podman deployments (no environment-variable toggle); creation and management are governed by `editor` / `admin` RBAC on `/api/mcp-servers`.
 2. **Process Tree Supervision & Cleanup** (`src/lib/mcp/stdio-spawn.server.ts`):
-   - Injects the bundled Node/npx directory (`NANGO_BUNDLED_NODE_BIN_DIR`) to the front of `PATH`, allowing `stdio` MCP commands (e.g., `npx -y @playwright/mcp@latest`) to execute on machines without a global Node.js installation.
+   - Prepends the bundled Node/npx directory (`path.dirname(process.execPath)` in desktop mode) to `PATH`, allowing `stdio` MCP commands (e.g., `npx -y @playwright/mcp@latest`) to execute on machines without a global Node.js installation.
    - On Windows, wraps process termination with recursive task termination (`taskkill /PID <pid> /T /F`) to prevent orphaned `cmd.exe`, `node.exe`, or browser instances.
    - Hooks into server shutdown (`SIGTERM`, `SIGINT`, `beforeExit`) to guarantee clean termination of all child processes.
 3. **Curated MCP Market** (`src/lib/mcp/market-catalog.json`, `src/lib/mcp/market-catalog.ts`, `McpPanel.tsx`):

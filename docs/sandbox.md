@@ -109,7 +109,7 @@ WASM mode runs Python scripts in an ephemeral **Pyodide WebAssembly** runtime in
 
 - **Version & on-demand downloads**:
   - Controlled by `sandbox.wasm.pyodide_version` (default `"314.0.8"`, Python `3.14.2`, with official wheels for `numpy`, `pandas`, `pyarrow`, `pytz`, `scikit-learn`, `duckdb`, and `matplotlib`). Changing the config value downloads into a separate `<runtimeDir>/<version>/` folder without touching code or prior caches.
-  - Cache location: `NANGO_WASM_RUNTIME_DIR` (Desktop defaults to `<userData>/runtime/pyodide`), falling back to `<repoRoot>/.cache/pyodide`.
+  - Cache location: `<NANGO_USER_DATA_DIR>/runtime/pyodide` on Desktop, falling back to `<repoRoot>/.cache/pyodide`.
   - When `sandbox.wasm.auto_download` is `true` (Desktop default; `false` in Docker), the trusted host process downloads the ~13.5 MB core files over HTTPS on first use and on-demand downloads only the allowlisted scientific wheels (`sandbox.wasm.packages`; use `*` to allow all, or leave empty to disallow all) imported by the script, verifying each wheel against the release's `pyodide-lock.json` SHA-256. Admins can also inspect or pre-install via `GET/POST /api/admin/sandbox/wasm`.
 - **Isolation boundary**:
   - Each `run()` spawns a fresh `wasm-worker.mjs` with `node --permission --allow-fs-read=<runtimeDir> --allow-fs-read=<workerDir>` and a minimal `env` (`NODE_ENV=production` only): zero host write access, no reads outside the Pyodide runtime dir, no `child_process`, no `worker_threads`, no native addons, and no `process.binding` (a minimal init-only shim supplies `fs.constants` to Emscripten's `NODEFS.staticInit()` and immediately restores `process.binding` before user code runs).

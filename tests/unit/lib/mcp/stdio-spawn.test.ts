@@ -45,19 +45,19 @@ describe("stdio-spawn.server — assembleSafeChildEnv", () => {
     expect(childEnv.CUSTOM_FLAG).toBe("enabled");
   });
 
-  it("prepends NANGO_BUNDLED_NODE_BIN_DIR to PATH when configured", () => {
-    const fakeBinDir =
-      process.platform === "win32"
-        ? "C:\\Program Files\\Nango\\resources\\node-bin"
-        : "/Applications/Nango.app/Contents/Resources/node-bin";
-    process.env.NANGO_BUNDLED_NODE_BIN_DIR = fakeBinDir;
+  it("prepends bundled Node bin dir to PATH in desktop mode", () => {
+    process.env.NANGO_DESKTOP = "1";
+    const expectedBinDir = path.dirname(process.execPath);
 
     const childEnv = assembleSafeChildEnv();
     const pathKey =
       Object.keys(childEnv).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
     const pathValue = childEnv[pathKey] ?? "";
 
-    expect(pathValue.startsWith(`${fakeBinDir}${path.delimiter}`) || pathValue === fakeBinDir).toBe(true);
+    expect(
+      pathValue.startsWith(`${expectedBinDir}${path.delimiter}`) ||
+        pathValue === expectedBinDir,
+    ).toBe(true);
   });
 });
 

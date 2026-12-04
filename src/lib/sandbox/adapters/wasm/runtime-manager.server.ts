@@ -17,6 +17,7 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 
 import { getConfig, getConfigBoolean } from "@/lib/config";
+import { getDesktopPyodideRuntimeDir } from "@/lib/constants/desktop-paths";
 import { BackendUnavailableError } from "../../errors";
 import {
   DEFAULT_PYODIDE_VERSION,
@@ -66,9 +67,9 @@ export function getConfiguredPyodideVersion(): string {
 export function resolveWasmRuntimeDir(
   version: string = getConfiguredPyodideVersion(),
 ): string {
-  const fromEnv = process.env.NANGO_WASM_RUNTIME_DIR?.trim();
-  if (fromEnv) {
-    return path.join(fromEnv, version);
+  const fromDesktop = getDesktopPyodideRuntimeDir();
+  if (fromDesktop) {
+    return path.join(fromDesktop, version);
   }
   return path.join(process.cwd(), ".cache", "pyodide", version);
 }

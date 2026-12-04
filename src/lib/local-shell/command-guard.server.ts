@@ -12,6 +12,7 @@ import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
 import { getConfigBoolean } from "@/lib/config";
+import { getDesktopUserDataDir } from "@/lib/constants/desktop-paths";
 import { getHostFileRoot, isWithin } from "@/lib/host-files/jail.server";
 
 import type { LocalShellErr } from "./schema";
@@ -99,23 +100,6 @@ export interface ResolveCwdOptions {
   desktopUserDataDir?: string | null;
   /** Override app root directory (tests). */
   appRootDir?: string | null;
-}
-
-/**
- * Infer the desktop `userData` directory (holding `secrets.bin` and `pgdata`)
- * from desktop-injected env vars when running inside Nango Desktop.
- */
-function inferDesktopUserDataDir(): string | null {
-  const cacheRoot = process.env.NANGO_DEFAULT_CACHE_ROOT?.trim();
-  if (cacheRoot) {
-    // Desktop sets NANGO_DEFAULT_CACHE_ROOT = <userData>/cache/datasource
-    return path.resolve(cacheRoot, "..", "..");
-  }
-  const pgData = process.env.NANGO_PGDATA_DIR?.trim();
-  if (pgData) {
-    return path.resolve(pgData, "..");
-  }
-  return null;
 }
 
 function normCase(p: string): string {
@@ -223,7 +207,7 @@ export async function validateLocalShellCwd(
   const rawUserData =
     opts.desktopUserDataDir !== undefined
       ? opts.desktopUserDataDir
-      : inferDesktopUserDataDir();
+      : getDesktopUserDataDir();
   if (rawUserData && !insideConfiguredHostRoot) {
     try {
       const realUserData = await realpath(/*turbopackIgnore: true*/ rawUserData);

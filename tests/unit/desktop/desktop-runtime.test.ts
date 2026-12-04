@@ -258,8 +258,6 @@ describe("desktop/server-manager helpers", () => {
       secrets,
       userDataDir: tmpUserDir,
       workspaceDir,
-      bundledNodeExe: "/resources/node/bin/node",
-      bundledNodeBinDir: "/resources/node/bin",
       duckdbExtensionDir: "/resources/duckdb-extensions",
       baseEnv: { PATH: "/usr/bin" },
     });
@@ -275,14 +273,9 @@ describe("desktop/server-manager helpers", () => {
       secrets.credentialEncryptionKeyring,
     );
     expect(env.CREDENTIAL_ENCRYPTION_ACTIVE_KEY_ID).toBe("k1");
+    expect(env.NANGO_USER_DATA_DIR).toBe(tmpUserDir);
     expect(env.NANGO_DEFAULT_HOST_FILE_ROOT).toBe(workspaceDir);
-    expect(env.NANGO_DEFAULT_CACHE_ROOT).toBe(dirs.datasourceCacheDir);
-    expect(env.NANGO_WASM_RUNTIME_DIR).toBe(dirs.wasmRuntimeDir);
-    expect(env.NANGO_PLAYWRIGHT_STORAGE_DIR).toBeUndefined();
-    expect(env.NANGO_BUNDLED_NODE_EXE).toBe("/resources/node/bin/node");
-    expect(env.NANGO_BUNDLED_NODE_BIN_DIR).toBe("/resources/node/bin");
     expect(env.NANGO_DUCKDB_EXTENSION_DIR).toBe("/resources/duckdb-extensions");
-    expect(env.NANGO_PGDATA_DIR).toBeUndefined();
     expect(DEFAULT_PG_READY_TIMEOUT_MS).toBe(60_000);
     expect(DEFAULT_SERVER_READY_TIMEOUT_MS).toBe(60_000);
   });

@@ -1,3 +1,4 @@
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -68,18 +69,18 @@ describe("local-shell env allowlist", () => {
     expect(env.OPENAI_API_KEY).toBeUndefined();
   });
 
-  it("prepends NANGO_BUNDLED_NODE_BIN_DIR to PATH", () => {
+  it("prepends bundled Node bin dir to PATH in desktop mode", () => {
     const env = buildSafeLocalEnv({
       sourceEnv: {
         Path: "C:\\Windows\\System32",
-        NANGO_BUNDLED_NODE_BIN_DIR: "C:\\Program Files\\Nango\\resources\\node",
+        NANGO_DESKTOP: "1",
       },
       platform: "win32",
       passthroughRaw: "",
     });
 
     expect(env.Path).toBe(
-      "C:\\Program Files\\Nango\\resources\\node;C:\\Windows\\System32",
+      `${path.dirname(process.execPath)};C:\\Windows\\System32`,
     );
   });
 

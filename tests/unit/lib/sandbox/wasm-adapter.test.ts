@@ -56,6 +56,23 @@ import duckdb
 });
 
 describe("WasmSandboxAdapter — language gate", () => {
+  it("resolves Pyodide runtime dir under NANGO_USER_DATA_DIR when set", () => {
+    const origUserDataDir = process.env.NANGO_USER_DATA_DIR;
+    try {
+      const fakeUserData = path.resolve("/tmp/nango-userdata");
+      process.env.NANGO_USER_DATA_DIR = fakeUserData;
+      expect(resolveWasmRuntimeDir("314.0.8")).toBe(
+        path.join(fakeUserData, "runtime", "pyodide", "314.0.8"),
+      );
+    } finally {
+      if (origUserDataDir === undefined) {
+        delete process.env.NANGO_USER_DATA_DIR;
+      } else {
+        process.env.NANGO_USER_DATA_DIR = origUserDataDir;
+      }
+    }
+  });
+
   it("refuses javascript and bash scripts cleanly", async () => {
     const adapter = new WasmSandboxAdapter();
 
@@ -82,19 +99,19 @@ const hasLocalPyodide = isCoreRuntimeReady(localRuntimeDir);
 describe.skipIf(!hasLocalPyodide)(
   "WasmSandboxAdapter — live Pyodide isolation & execution",
   () => {
-    const origRuntimeDir = process.env.NANGO_WASM_RUNTIME_DIR;
+    const origUserDataDir = process.env.NANGO_USER_DATA_DIR;
     const origSecret = process.env.BETTER_AUTH_SECRET;
 
     beforeEach(() => {
-      process.env.NANGO_WASM_RUNTIME_DIR = path.resolve(".cache", "pyodide");
+      delete process.env.NANGO_USER_DATA_DIR;
       process.env.BETTER_AUTH_SECRET = "super-secret-host-token-do-not-leak";
     });
 
     afterEach(() => {
-      if (origRuntimeDir === undefined) {
-        delete process.env.NANGO_WASM_RUNTIME_DIR;
+      if (origUserDataDir === undefined) {
+        delete process.env.NANGO_USER_DATA_DIR;
       } else {
-        process.env.NANGO_WASM_RUNTIME_DIR = origRuntimeDir;
+        process.env.NANGO_USER_DATA_DIR = origUserDataDir;
       }
       if (origSecret === undefined) {
         delete process.env.BETTER_AUTH_SECRET;

@@ -370,8 +370,7 @@ export class DesktopAppCoordinator {
       const documentsDir = app.getPath("documents");
       const workspaceDir = path.join(documentsDir, "nango_space");
       const logsDir = path.join(userDataDir, "logs");
-      const pgDataDir =
-        process.env.NANGO_PGDATA_DIR?.trim() || path.join(userDataDir, "pgdata");
+      const pgDataDir = path.join(userDataDir, "pgdata");
 
       const bundled = resolveBundledResourcePaths(this.resourcesPath);
 
@@ -430,7 +429,6 @@ export class DesktopAppCoordinator {
         userDataDir,
         workspaceDir,
         bundledNodeExe: bundled.bundledNodeExe,
-        bundledNodeBinDir: bundled.bundledNodeBinDir,
         duckdbExtensionDir: bundled.duckdbExtensionDir,
         appVersion,
         forceMigrate: this.pgManager.wasNewlyInitialized(),

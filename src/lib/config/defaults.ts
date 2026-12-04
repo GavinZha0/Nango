@@ -8,6 +8,7 @@
  */
 
 import type { ConfigValueType } from "@/lib/db/schema";
+import { getDesktopDefaultCacheRoot } from "@/lib/constants/desktop-paths";
 import {
   DEFAULT_GENERATIVE_UI_COMPONENTS,
   GENERATIVE_UI_CONFIG_KEY,
@@ -130,7 +131,7 @@ export const CONFIG_DEFAULTS: readonly ConfigDefault[] = [
   { key: "mcp.task_poll_history_limit", value: "5", valueType: "number", description: "Max number of recent polling snapshots retained and displayed per MCP task in the test inspector" },
 
   // ── infrastructure ────────────────────────────────────────────────
-  { key: "datasource.cache_root", value: process.env.NANGO_DEFAULT_CACHE_ROOT?.trim() || "", valueType: "string", description: "Dataset cache root path (empty = NANGO_DEFAULT_CACHE_ROOT or <repoRoot>/.cache/datasource)" },
+  { key: "datasource.cache_root", value: getDesktopDefaultCacheRoot() ?? "", valueType: "string", description: "Dataset cache root path (empty = <NANGO_USER_DATA_DIR>/cache/datasource or <repoRoot>/.cache/datasource)" },
 
   // ── supervisor ──────────────────────────────────────────────────
   { key: "supervisor.catalog_excerpt_chars", value: "300", valueType: "number", description: "Max characters of each specialist's system prompt shown in the supervisor catalog (the 'about' field). Longer prompts are truncated with an ellipsis." },
@@ -186,7 +187,7 @@ export const CONFIG_DEFAULTS_MAP: ReadonlyMap<string, ConfigDefault> = new Map(
 /**
  * Resolve the effective default value for a config entry, taking into
  * account desktop environment overrides (`NANGO_DEFAULT_HOST_FILE_ROOT`,
- * `NANGO_DEFAULT_CACHE_ROOT`) that may be set after module load in tests.
+ * `NANGO_USER_DATA_DIR`) that may be set after module load in tests.
  */
 export function resolveDefaultConfigValue(key: string): string | undefined {
   if (key === "host.file.root") {
@@ -194,8 +195,8 @@ export function resolveDefaultConfigValue(key: string): string | undefined {
     if (fromEnv && fromEnv.length > 0) return fromEnv;
   }
   if (key === "datasource.cache_root") {
-    const fromEnv = process.env.NANGO_DEFAULT_CACHE_ROOT?.trim();
-    if (fromEnv && fromEnv.length > 0) return fromEnv;
+    const fromDesktop = getDesktopDefaultCacheRoot();
+    if (fromDesktop) return fromDesktop;
   }
   if (
     key === "host.shell.enabled" ||
