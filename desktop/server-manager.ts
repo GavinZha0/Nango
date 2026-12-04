@@ -96,7 +96,6 @@ export function buildDesktopServerEnv(
   const pgDatabase = input.pgDatabase ?? "nango";
 
   env.NANGO_DESKTOP = "1";
-  env.NANGO_ALLOW_STDIO_MCP = "true";
   env.NO_HTTPS = "1";
   env.COPILOTKIT_TELEMETRY_DISABLED = "true";
   env.NEXT_TELEMETRY_DISABLED = "1";
@@ -186,14 +185,8 @@ export class ServerManager {
 
   constructor(opts: ServerManagerOptions) {
     this.opts = opts;
-    const envTimeout = Number(
-      process.env.NANGO_DESKTOP_SERVER_READY_TIMEOUT_MS,
-    );
     this.readyTimeoutMs =
-      opts.readyTimeoutMs ??
-      (Number.isFinite(envTimeout) && envTimeout > 0
-        ? envTimeout
-        : DEFAULT_SERVER_READY_TIMEOUT_MS);
+      opts.readyTimeoutMs ?? DEFAULT_SERVER_READY_TIMEOUT_MS;
   }
 
   private migrationMarkerPath(): string {

@@ -66,15 +66,6 @@ export function isValidDesktopSecrets(candidate: unknown): candidate is DesktopS
   );
 }
 
-export interface KeyringOptions {
-  /**
-   * When true, allow falling back to mode-0600 unencrypted storage if OS
-   * `safeStorage` is unavailable (e.g. headless Linux without libsecret).
-   * Defaults to `process.env.NANGO_ALLOW_PLAINTEXT_KEYRING === "true"`.
-   */
-  allowPlaintextFallback?: boolean;
-}
-
 function persistDesktopSecrets(
   secretsPath: string,
   secrets: DesktopSecrets,
@@ -105,21 +96,16 @@ function persistDesktopSecrets(
  * Load existing desktop secrets from `<userDataDir>/secrets.bin`, or generate
  * and persist new secrets atomically on first boot.
  *
- * SECURITY: Requires OS `safeStorage` encryption by default; plaintext fallback
- * is refused unless explicitly opted in via `allowPlaintextFallback` or
- * `NANGO_ALLOW_PLAINTEXT_KEYRING=true`, and logs a prominent warning when used.
+ * Uses OS `safeStorage` encryption when available, and falls back to mode-0600
+ * unencrypted storage with a warning when `safeStorage` is unavailable.
  */
 export function loadOrCreateDesktopSecrets(
   userDataDir: string,
   safeStorage?: SafeStorageAdapter,
-  opts?: KeyringOptions,
 ): DesktopSecrets {
   fs.mkdirSync(userDataDir, { recursive: true });
   const secretsPath = path.join(userDataDir, SECRETS_FILENAME);
   const canEncrypt = Boolean(safeStorage?.isEncryptionAvailable());
-  const allowPlaintext =
-    opts?.allowPlaintextFallback ??
-    process.env.NANGO_ALLOW_PLAINTEXT_KEYRING === "true";
 
   if (fs.existsSync(secretsPath)) {
     let envelope: StoredEnvelope;
@@ -150,11 +136,6 @@ export function loadOrCreateDesktopSecrets(
       }
       jsonString = safeStorage.decryptString(rawBuffer);
     } else {
-      if (!allowPlaintext) {
-        throw new Error(
-          "Desktop secrets file is unencrypted and plaintext keyring fallback is disabled (set NANGO_ALLOW_PLAINTEXT_KEYRING=true to allow).",
-        );
-      }
       console.warn(
         "[desktop/keyring] WARNING: Loading unencrypted secrets.bin fallback (OS safeStorage not used).",
       );
@@ -201,12 +182,6 @@ export function loadOrCreateDesktopSecrets(
       }
     }
     return parsed;
-  }
-
-  if (!canEncrypt && !allowPlaintext) {
-    throw new Error(
-      "OS safeStorage encryption (DPAPI/Keychain/libsecret) is unavailable. Refusing to persist plaintext desktop secrets (set NANGO_ALLOW_PLAINTEXT_KEYRING=true to override).",
-    );
   }
 
   if (!canEncrypt) {

@@ -13,10 +13,6 @@ function parseBool(v: string | undefined, fallback: boolean): boolean {
 }
 
 const enabled = parseBool(process.env.NANGO_LOG_ENABLED, true);
-// Default JSON-only so container log shippers (Loki, Datadog,
-// CloudWatch) work out of the box. Set NANGO_LOG_PRETTY=true in
-// dev `.env` for human-readable colourised output.
-const pretty = parseBool(process.env.NANGO_LOG_PRETTY, false);
 const level = enabled
   ? (process.env.NANGO_LOG_LEVEL ?? "info")
   : "silent";
@@ -61,23 +57,6 @@ export const logger: PinoLogger = pino({
     remove: false,
   },
   timestamp: pino.stdTimeFunctions.isoTime,
-  // pino-pretty runs in a worker thread loaded via dynamic require().
-  // Next.js standalone needs `outputFileTracingIncludes` to ship the
-  // module (see next.config.ts) — without that the worker fails to
-  // resolve the transport at startup.
-  ...(pretty
-    ? {
-        transport: {
-          target: "pino-pretty",
-          options: {
-            colorize: true,
-            translateTime: "HH:MM:ss.l",
-            ignore: "pid,hostname,service",
-            singleLine: false,
-          },
-        },
-      }
-    : {}),
 });
 
 /** Child logger with bound context fields — use one per request for

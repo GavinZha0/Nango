@@ -17,7 +17,6 @@ import {
   applyPlaywrightStdioDefaults,
   buildMcpStdioEnv,
   isPlaywrightMcpStdio,
-  isStdioMcpAllowed,
 } from "./stdio-spawn.server";
 
 /**
@@ -65,7 +64,7 @@ async function loadMcpServerConfig(
   if (!row) return null;
 
   if (row.type === "stdio") {
-    if (!isStdioMcpAllowed() || !row.command?.trim()) {
+    if (!row.command?.trim()) {
       return null;
     }
     const env = await buildMcpStdioEnv({

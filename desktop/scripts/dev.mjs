@@ -2,7 +2,7 @@
  * Lightweight Electron dev launcher (`pnpm desktop:dev`).
  *
  * Compiles `desktop/*.ts`, starts `next dev` with `NANGO_DESKTOP=1` and desktop
- * feature flags (unless `--attach` or `NANGO_DESKTOP_DEV_URL` is provided), waits
+ * feature flags (unless `--attach` is provided), waits
  * for `/api/health`, and launches Electron pointed at the dev server with the
  * real `preload.js` bridge.
  *
@@ -24,9 +24,8 @@ const repoRoot = path.resolve(__dirname, "..", "..");
 
 const args = new Set(process.argv.slice(2));
 const port = Number(process.env.PORT || process.env.APP_PORT || 9300);
-const explicitUrl = process.env.NANGO_DESKTOP_DEV_URL?.trim();
-const attachOnly = args.has("--attach") || Boolean(explicitUrl);
-const devUrl = explicitUrl || `http://localhost:${port}`;
+const attachOnly = args.has("--attach");
+const devUrl = `http://localhost:${port}`;
 
 function isPortOpen(targetPort) {
   return new Promise((resolve) => {
@@ -128,7 +127,6 @@ async function main() {
     const nextEnv = {
       ...process.env,
       NANGO_DESKTOP: "1",
-      NANGO_ALLOW_STDIO_MCP: "true",
       NO_HTTPS: "1",
       NO_PROXY: mergedNoProxy,
       no_proxy: mergedNoProxy,
@@ -164,7 +162,6 @@ async function main() {
   const electronEnv = {
     ...process.env,
     NANGO_DESKTOP: "1",
-    NANGO_DESKTOP_DEV_URL: devUrl,
     NO_PROXY: mergedNoProxy,
     no_proxy: mergedNoProxy,
     ELECTRON_ENABLE_LOGGING: "1",
@@ -178,7 +175,7 @@ async function main() {
   // QUIRK: On Windows, electron.exe is a GUI-subsystem binary whose console
   // output is hidden when spawned with `stdio: "inherit"`. Piping stdout/stderr
   // guarantees main-process logs and startup errors surface in PowerShell.
-  const electronChild = spawn(electronBin, [repoRoot], {
+  const electronChild = spawn(electronBin, [repoRoot, `--dev-url=${devUrl}`], {
     cwd: repoRoot,
     env: electronEnv,
     stdio: ["ignore", "pipe", "pipe"],

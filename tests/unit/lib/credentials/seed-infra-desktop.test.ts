@@ -22,7 +22,6 @@ describe("Desktop runtime path & infrastructure seed resolution", () => {
     delete process.env.NANGO_SEED_SENSEVOICE_URL;
     delete process.env.NANGO_SEED_SENSEVOICE_API_KEY;
     delete process.env.NANGO_SEED_PLAYWRIGHT_MCP_URL;
-    delete process.env.NANGO_ALLOW_STDIO_MCP;
   });
 
   afterEach(() => {

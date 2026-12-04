@@ -20,7 +20,6 @@ import {
   uuidString,
 } from "@/lib/http/validation";
 import { invalidateForMcpServerChange } from "@/lib/cache/invalidation";
-import { isStdioMcpAllowed } from "@/lib/mcp/stdio-spawn.server";
 
 const ROUTE = "/api/mcp-servers/[id]";
 
@@ -106,14 +105,6 @@ export const PATCH = withEditor<{ id: string }>(
     }
 
     const effectiveType = body.type ?? existing.type;
-
-    if ((existing.type === "stdio" || effectiveType === "stdio") && !isStdioMcpAllowed()) {
-      throw new ApiError(
-        "FORBIDDEN",
-        403,
-        "Stdio MCP servers are disabled in this environment.",
-      );
-    }
 
     if (effectiveType === "stdio") {
       const effectiveCommand =

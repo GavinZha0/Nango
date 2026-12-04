@@ -19,51 +19,11 @@ import {
   assembleSafeChildEnv,
   buildMcpStdioEnv,
   DEFAULT_STDIO_CREDENTIAL_ENV_NAME,
-  isStdioMcpAllowed,
 } from "@/lib/mcp/stdio-spawn.server";
 import {
   extractPnpmStoreComponent,
   handleCopyError,
 } from "../../../../scripts/repair-standalone.mjs";
-
-describe("stdio-spawn.server — isStdioMcpAllowed", () => {
-  const originalEnv = { ...process.env };
-
-  beforeEach(() => {
-    delete process.env.NANGO_DESKTOP;
-    delete process.env.NANGO_ALLOW_STDIO_MCP;
-  });
-
-  afterEach(() => {
-    process.env = { ...originalEnv };
-  });
-
-  it("defaults to true when neither NANGO_DESKTOP nor NANGO_ALLOW_STDIO_MCP is set", () => {
-    expect(isStdioMcpAllowed()).toBe(true);
-  });
-
-  it("returns true when NANGO_DESKTOP=1", () => {
-    process.env.NANGO_DESKTOP = "1";
-    expect(isStdioMcpAllowed()).toBe(true);
-  });
-
-  it("returns true when NANGO_ALLOW_STDIO_MCP=true or 1", () => {
-    process.env.NANGO_ALLOW_STDIO_MCP = "true";
-    expect(isStdioMcpAllowed()).toBe(true);
-
-    process.env.NANGO_ALLOW_STDIO_MCP = "1";
-    expect(isStdioMcpAllowed()).toBe(true);
-  });
-
-  it("allows explicit NANGO_ALLOW_STDIO_MCP=false or 0 to disable stdio MCP", () => {
-    process.env.NANGO_DESKTOP = "1";
-    process.env.NANGO_ALLOW_STDIO_MCP = "false";
-    expect(isStdioMcpAllowed()).toBe(false);
-
-    process.env.NANGO_ALLOW_STDIO_MCP = "0";
-    expect(isStdioMcpAllowed()).toBe(false);
-  });
-});
 
 describe("stdio-spawn.server — assembleSafeChildEnv", () => {
   const originalEnv = { ...process.env };

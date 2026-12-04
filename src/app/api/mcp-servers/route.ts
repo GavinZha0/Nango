@@ -6,7 +6,7 @@ import { z } from "zod";
 
 import { db } from "@/lib/db";
 import { McpServerTable } from "@/lib/db/schema";
-import { ApiError, withEditor } from "@/lib/http/route-handlers";
+import { withEditor } from "@/lib/http/route-handlers";
 import { visibilitySql } from "@/lib/auth/permissions";
 import {
   mcpGroupSchema,
@@ -15,7 +15,6 @@ import {
   parseBody,
   uuidString,
 } from "@/lib/http/validation";
-import { isStdioMcpAllowed } from "@/lib/mcp/stdio-spawn.server";
 
 const ROUTE = "/api/mcp-servers";
 
@@ -86,14 +85,6 @@ const createSchema = z
 
 export const POST = withEditor(ROUTE, async ({ req, session }) => {
   const body = await parseBody(req, createSchema);
-
-  if (body.type === "stdio" && !isStdioMcpAllowed()) {
-    throw new ApiError(
-      "FORBIDDEN",
-      403,
-      "Stdio MCP servers are disabled in this environment.",
-    );
-  }
 
   const [row] = await db
     .insert(McpServerTable)

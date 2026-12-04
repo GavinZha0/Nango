@@ -22,7 +22,7 @@ const execFileAsync = promisify(execFile);
 
 export const EXPECTED_PG_MAJOR_VERSION = "18";
 export const MAX_PG_CRASH_RESTARTS = 3;
-export const DEFAULT_PG_READY_TIMEOUT_MS = 45_000;
+export const DEFAULT_PG_READY_TIMEOUT_MS = 60_000;
 
 /**
  * Parse the postmaster PID from the first line of a PostgreSQL `postmaster.pid` file.
@@ -118,7 +118,7 @@ export interface PostgresManagerOptions {
   pgPassword: string;
   /** Application database name (default `"nango"`). */
   pgDatabase?: string;
-  /** Readiness timeout in milliseconds (default 45_000ms). */
+  /** Readiness timeout in milliseconds (default 60_000ms). */
   readyTimeoutMs?: number;
   /** Optional callback invoked when consecutive crash restarts are exhausted. */
   onFatalExit?: (err: Error) => void;
@@ -154,12 +154,7 @@ export class PostgresManager {
     this.pgUser = opts.pgUser ?? "nango";
     this.pgPassword = opts.pgPassword;
     this.pgDatabase = opts.pgDatabase ?? "nango";
-    const envTimeout = Number(process.env.NANGO_DESKTOP_PG_READY_TIMEOUT_MS);
-    this.readyTimeoutMs =
-      opts.readyTimeoutMs ??
-      (Number.isFinite(envTimeout) && envTimeout > 0
-        ? envTimeout
-        : DEFAULT_PG_READY_TIMEOUT_MS);
+    this.readyTimeoutMs = opts.readyTimeoutMs ?? DEFAULT_PG_READY_TIMEOUT_MS;
     this.onFatalExit = opts.onFatalExit;
   }
 

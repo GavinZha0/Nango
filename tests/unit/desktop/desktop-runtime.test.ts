@@ -153,25 +153,25 @@ describe("desktop/keyring", () => {
     ).toThrow(/safeStorage decryption is currently unavailable/);
   });
 
-  it("refuses plaintext keyring creation by default when safeStorage is unavailable, and warns when opted in", () => {
+  it("falls back to mode-0600 plaintext keyring with a warning when safeStorage is unavailable", () => {
     const unavailableStorage: SafeStorageAdapter = {
       isEncryptionAvailable: () => false,
       encryptString: () => Buffer.alloc(0),
       decryptString: () => "",
     };
 
-    expect(() =>
-      loadOrCreateDesktopSecrets(tmpDir, unavailableStorage),
-    ).toThrow(/Refusing to persist plaintext desktop secrets/);
-
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
-      const secrets = loadOrCreateDesktopSecrets(tmpDir, unavailableStorage, {
-        allowPlaintextFallback: true,
-      });
-      expect(isValidDesktopSecrets(secrets)).toBe(true);
+      const first = loadOrCreateDesktopSecrets(tmpDir, unavailableStorage);
+      expect(isValidDesktopSecrets(first)).toBe(true);
       expect(warnSpy).toHaveBeenCalledWith(
         expect.stringContaining("OS safeStorage encryption is unavailable"),
+      );
+
+      const second = loadOrCreateDesktopSecrets(tmpDir, unavailableStorage);
+      expect(second).toEqual(first);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining("Loading unencrypted secrets.bin fallback"),
       );
     } finally {
       warnSpy.mockRestore();
@@ -265,7 +265,6 @@ describe("desktop/server-manager helpers", () => {
     });
 
     expect(env.NANGO_DESKTOP).toBe("1");
-    expect(env.NANGO_ALLOW_STDIO_MCP).toBe("true");
     expect(env.NO_HTTPS).toBe("1");
     expect(env.COPILOTKIT_TELEMETRY_DISABLED).toBe("true");
     expect(env.NEXT_TELEMETRY_DISABLED).toBe("1");
@@ -284,7 +283,7 @@ describe("desktop/server-manager helpers", () => {
     expect(env.NANGO_BUNDLED_NODE_BIN_DIR).toBe("/resources/node/bin");
     expect(env.NANGO_DUCKDB_EXTENSION_DIR).toBe("/resources/duckdb-extensions");
     expect(env.NANGO_PGDATA_DIR).toBeUndefined();
-    expect(DEFAULT_PG_READY_TIMEOUT_MS).toBe(45_000);
+    expect(DEFAULT_PG_READY_TIMEOUT_MS).toBe(60_000);
     expect(DEFAULT_SERVER_READY_TIMEOUT_MS).toBe(60_000);
   });
 
@@ -475,7 +474,6 @@ describe("desktop/preload, tray & main coordinator", () => {
           shell: { openPath: vi.fn(async () => "") },
           ipcMain: { handle: vi.fn() },
           safeStorage: {
-            // Unavailable safeStorage causes loadOrCreateDesktopSecrets to throw on non-darwin
             isEncryptionAvailable: () => false,
             encryptString: () => Buffer.alloc(0),
             decryptString: () => "",
@@ -487,7 +485,7 @@ describe("desktop/preload, tray & main coordinator", () => {
       expect(started).toBe(false);
       expect(showErrorBoxMock).toHaveBeenCalledWith(
         "Nango Startup Failed",
-        expect.stringContaining("Refusing to persist plaintext desktop secrets"),
+        expect.stringContaining("standalone.tar"),
       );
       expect(quitMock).toHaveBeenCalledTimes(1);
     } finally {

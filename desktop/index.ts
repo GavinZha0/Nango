@@ -22,13 +22,19 @@ function loadOptionalAutoUpdater(): AutoUpdaterLike | undefined {
   }
 }
 
+function parseDevServerUrl(argv: readonly string[]): string | undefined {
+  const flag = argv.find((arg) => arg.startsWith("--dev-url="));
+  const value = flag?.slice("--dev-url=".length).trim();
+  return value || undefined;
+}
+
 export function launchDesktopApp(): Promise<boolean> {
   const electron = require("electron") as ElectronMainModule;
   const resourcesPath =
     (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath ??
     path.resolve(__dirname, "..", "resources");
 
-  const devServerUrl = process.env.NANGO_DESKTOP_DEV_URL?.trim() || undefined;
+  const devServerUrl = parseDevServerUrl(process.argv);
   if (devServerUrl) {
     console.log(`[desktop] Bootstrapping in dev mode (${devServerUrl})…`);
   }

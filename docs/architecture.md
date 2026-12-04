@@ -380,11 +380,11 @@ Full pool semantics (refcounting, reaper, detach-on-evict, dedupe of concurrent 
 ### 5.3 MCP Server Discovery & Invocation
 
 ```
-Registration: user enters url + auth credential in McpPanel
+Registration: editor enters url + auth credential (SSE/HTTP) or command/args/env (stdio) in McpPanel
    ↓
 /api/mcp-servers/[id]/discover
-   ├─ decrypt credential → inject Authorization header
-   ├─ MCP client connects (SSE / HTTP transport)
+   ├─ decrypt credential → inject Authorization header (SSE/HTTP) or env var (stdio)
+   ├─ MCP client connects (SSE / HTTP / stdio transport; stdio always enabled across Desktop & Docker)
    ├─ list_tools → diff against stored snapshot
    └─ persist mcp_server.tools
 

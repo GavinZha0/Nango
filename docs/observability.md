@@ -91,17 +91,14 @@ Conventions enforced by the codebase:
 
 ### 2.3 Configuration
 
-`.env.example` documents three env switches:
+`.env.example` documents two env switches:
 
 ```env
 NANGO_LOG_ENABLED=true        # master kill switch
 NANGO_LOG_LEVEL=info          # debug | info | warn | error | silent
-# NANGO_LOG_PRETTY=true       # default false — JSON output for log shippers
 ```
 
-Default output is JSON (so Loki / Datadog / CloudWatch ingest it
-verbatim). Set `NANGO_LOG_PRETTY=true` in your local `.env` for
-colourised `pino-pretty` output during development.
+Logs are always emitted as JSON (so Loki / Datadog / CloudWatch ingest them verbatim).
 
 ### 2.4 Why we did not log every cache hit
 
@@ -267,7 +264,6 @@ most-recently-created enabled wins.)
 # Phase 1 — structured logs
 NANGO_LOG_ENABLED=true
 NANGO_LOG_LEVEL=info
-# NANGO_LOG_PRETTY=true
 
 # Phase 2 — Langfuse traces (master on/off lives on the credential)
 # NANGO_OBSERVABILITY_TARGETS=builtin,frontend,proxy_errors  # default: all

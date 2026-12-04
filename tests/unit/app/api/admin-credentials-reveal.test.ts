@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { randomBytes } from "crypto";
 import { hashPassword } from "better-auth/crypto";
 
@@ -37,13 +37,8 @@ describe("Admin Credential Reveal Window API", () => {
     vi.clearAllMocks();
     dbMock.$reset();
     resetRevealSessionsForTest();
-    delete process.env.NANGO_DISABLE_ADMIN_CREDENTIAL_REVEAL;
     validHash = await hashPassword("correct-password");
     getSessionMock.mockResolvedValue(createMockSession(ADMIN_USER));
-  });
-
-  afterEach(() => {
-    delete process.env.NANGO_DISABLE_ADMIN_CREDENTIAL_REVEAL;
   });
 
   it("blocks /secrets when not unlocked", async () => {
@@ -105,15 +100,5 @@ describe("Admin Credential Reveal Window API", () => {
       { params: Promise.resolve({}) },
     );
     expect(afterLockRes.status).toBe(403);
-  });
-
-  it("respects NANGO_DISABLE_ADMIN_CREDENTIAL_REVEAL=1", async () => {
-    process.env.NANGO_DISABLE_ADMIN_CREDENTIAL_REVEAL = "1";
-    const req = createMockRequest("/api/admin/credentials/unlock", {
-      method: "POST",
-      body: { password: "correct-password" },
-    });
-    const res = await unlockRoute(req, { params: Promise.resolve({}) });
-    expect(res.status).toBe(403);
   });
 });

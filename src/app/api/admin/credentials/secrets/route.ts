@@ -7,7 +7,6 @@ import { CredentialTable } from "@/lib/db/schema";
 import { decrypt } from "@/lib/credentials/crypto";
 import {
   getRevealWindowExpiry,
-  isCredentialRevealDisabled,
   NO_STORE_HEADERS,
 } from "@/lib/credentials/reveal-session";
 import { ApiError, withAdmin } from "@/lib/http/route-handlers";
@@ -15,10 +14,6 @@ import { ApiError, withAdmin } from "@/lib/http/route-handlers";
 const ROUTE = "/api/admin/credentials/secrets";
 
 export const GET = withAdmin(ROUTE, async ({ session, log }) => {
-  if (isCredentialRevealDisabled()) {
-    throw new ApiError("FORBIDDEN", 403, "Credential reveal is disabled on this server.");
-  }
-
   const userId = session.user.id;
   const expiresAt = getRevealWindowExpiry(session.session.id, userId);
   if (expiresAt === null) {

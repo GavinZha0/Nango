@@ -14,7 +14,7 @@ The desktop architecture is defined by eight core decisions:
 
 | ID | Domain | Architecture Decision | Implementation & Engineering Rationale |
 | :--- | :--- | :--- | :--- |
-| **D1** | **MCP Protocol & Market** | Full first-class support for **`stdio` MCP Servers** alongside `sse` and `http` (gated behind `isStdioMcpAllowed()`, default enabled when `NANGO_DESKTOP=1`, default disabled in Docker), paired with a curated **MCP Market** (`market-catalog.json`). | Enables one-click installation and execution of local CLI/browser automation processes (e.g. `npx -y @playwright/mcp@latest`, `uvx` tools) using the bundled Node runtime without exposing remote execution risks in shared server containers. |
+| **D1** | **MCP Protocol & Market** | Full first-class support for **`stdio` MCP Servers** alongside `sse` and `http` (always enabled across both Desktop and Docker/Podman deployments, editor/admin RBAC gated), paired with a curated **MCP Market** (`market-catalog.json`). | Enables one-click installation and execution of local CLI/browser automation processes (e.g. `npx -y @playwright/mcp@latest`, `uvx` tools) using the bundled Node runtime in Desktop or the container's Node 24 runtime in Docker/Podman. |
 | **D2** | **Data Sources & DuckDB 2.0** | Native integration with `@duckdb/node-api@2.0.0-r.1`, supporting dual modes: **In-process embedded (`:memory:`)** and optional **Quack protocol remote server (`CONNECT remote_db`)**. | No custom HTTP proxy needed. In-process mode handles zero-config local extractions to Parquet, while Quack mode supports distributed compute pushdown and cache sharing with external execution sandboxes. Bundled offline extensions prevent runtime download failures. |
 | **D3** | **Local File Access** | **Native pure-JavaScript `host-files` engine** with path jail, line/byte pagination, and streaming download protection. Pre-configured to point to `<Documents>/nango_space`. | Preserves prompt budget controls, reads/writes without symlink breakout risks, and provides a native operating system folder-selection dialog (`dialog:selectFolder`) exposed safely over `contextBridge`. |
 | **D4** | **Database (PostgreSQL 18)** | **Bundled portable PostgreSQL 18 binary** managed by an embedded lifecycle supervisor (`PostgresManager`), with seamless support for external PostgreSQL URLs. | 100% schema parity with Docker: retains all Drizzle ORM schemas, `uuidv7()`, `pg_advisory_lock`, and 30+ database migrations without code modifications or SQL compatibility shims. |
@@ -190,8 +190,8 @@ Implemented in [`desktop/postgres-manager.ts`](file:///d:/AI/nango/desktop/postg
 
 ### 4.5 `stdio` MCP Server Architecture & MCP Market
 
-1. **Execution Permission Gate**:
-   - `isStdioMcpAllowed()` returns `true` if `process.env.NANGO_DESKTOP === "1"` or explicitly enabled via `NANGO_ALLOW_STDIO_MCP="true"`. Defaults to `false` in standard Docker environments.
+1. **Always-Enabled Runtime Support**:
+   - `stdio` MCP servers are unconditionally enabled in both Desktop and Docker/Podman deployments (no environment-variable toggle); creation and management are governed by `editor` / `admin` RBAC on `/api/mcp-servers`.
 2. **Process Tree Supervision & Cleanup** (`src/lib/mcp/stdio-spawn.server.ts`):
    - Injects the bundled Node/npx directory (`NANGO_BUNDLED_NODE_BIN_DIR`) to the front of `PATH`, allowing `stdio` MCP commands (e.g., `npx -y @playwright/mcp@latest`) to execute on machines without a global Node.js installation.
    - On Windows, wraps process termination with recursive task termination (`taskkill /PID <pid> /T /F`) to prevent orphaned `cmd.exe`, `node.exe`, or browser instances.

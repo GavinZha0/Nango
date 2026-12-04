@@ -22,11 +22,8 @@ const nextConfig: NextConfig = {
     },
   },
 
-  // pino transports are loaded via worker + dynamic require() — nft
-  // can't trace them, so standalone builds miss `pino-pretty` and
-  // the server crashes when NANGO_LOG_PRETTY=true with
-  // "unable to determine transport target". Promoted from
-  // `experimental` to top-level in Next.js 16.
+  // Assets loaded dynamically at runtime (WASM grammars, worker script) that
+  // nft cannot trace statically.
   //
   // NOTE: this only works for direct deps that have a top-level
   // `node_modules/<pkg>` symlink. Transitive packages buried in
@@ -36,7 +33,6 @@ const nextConfig: NextConfig = {
   // explicit COPY in docker/Dockerfile.
   outputFileTracingIncludes: {
     "/**/*": [
-      "./node_modules/pino-pretty/**/*",
       "./node_modules/web-tree-sitter/**/*",
       "./node_modules/tree-sitter-wasms/**/*",
       "./src/lib/sandbox/adapters/wasm/wasm-worker.mjs",

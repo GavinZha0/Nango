@@ -123,7 +123,6 @@ actually **required** vs **defaulted** by `docker-compose.yaml`:
 | `NO_HTTPS` | Optional | `1` | Disables secure cookies for plain-HTTP local dev |
 | `POSTGRES_USER` / `_PASSWORD` / `_DB` | Optional | `nango` / `nango` / `nango` | |
 | `POSTGRES_PORT` | Optional | `5433` | Host-side port for `nango-db`; container side is fixed `5432` |
-| `NANGO_LOG_PRETTY` | Optional | `false` | Set `true` in local `.env` if you want colourised dev logs |
 | `NANGO_LOG_LEVEL` | Optional | `info` | |
 | `NANGO_LOG_ENABLED` | Optional | `true` | Master kill switch |
 

@@ -9,7 +9,6 @@ import { db } from "@/lib/db";
 import { AccountTable } from "@/lib/db/schema";
 import {
   grantRevealWindow,
-  isCredentialRevealDisabled,
   isUnlockRateLimited,
   NO_STORE_HEADERS,
   recordUnlockFailure,
@@ -24,10 +23,6 @@ const unlockSchema = z.object({
 });
 
 export const POST = withAdmin(ROUTE, async ({ req, session, log }) => {
-  if (isCredentialRevealDisabled()) {
-    throw new ApiError("FORBIDDEN", 403, "Credential reveal is disabled on this server.");
-  }
-
   const userId = session.user.id;
   if (isUnlockRateLimited(userId)) {
     throw new ApiError(

@@ -385,9 +385,6 @@ export class DesktopAppCoordinator {
           loadOrCreateDesktopSecrets(
             userDataDir,
             usePlaintextDarwinStorage ? undefined : safeStorage,
-            usePlaintextDarwinStorage
-              ? { allowPlaintextFallback: true }
-              : undefined,
           ),
         ),
         resolveDesktopPorts(),

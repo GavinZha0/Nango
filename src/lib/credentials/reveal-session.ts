@@ -30,11 +30,6 @@ const state: RevealStateHolder = (globalThis.__nangoCredentialRevealState ??= {
   failures: new Map<string, number[]>(),
 });
 
-export function isCredentialRevealDisabled(): boolean {
-  const raw = process.env.NANGO_DISABLE_ADMIN_CREDENTIAL_REVEAL?.trim().toLowerCase();
-  return raw === "1" || raw === "true";
-}
-
 export function isUnlockRateLimited(userId: string, now: number = Date.now()): boolean {
   const recent = (state.failures.get(userId) ?? []).filter((ts) => now - ts < FAILURE_WINDOW_MS);
   if (recent.length === 0) {

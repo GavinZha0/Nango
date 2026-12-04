@@ -95,17 +95,6 @@ export interface StdioMcpTransportConfig {
 }
 
 /**
- * Returns whether `stdio` MCP servers are allowed in this runtime.
- * Enabled by default across both desktop and Docker deployments; can be
- * explicitly disabled via `NANGO_ALLOW_STDIO_MCP=false` (or `0`).
- */
-export function isStdioMcpAllowed(): boolean {
-  const flag = process.env.NANGO_ALLOW_STDIO_MCP?.trim().toLowerCase();
-  if (flag === "false" || flag === "0") return false;
-  return true;
-}
-
-/**
  * Resolve the credential token for a stdio MCP server and merge it into
  * the configured non-sensitive environment map.
  */

@@ -24,7 +24,6 @@ import { ApiError } from "@/lib/http/route-handlers";
 import {
   buildMcpStdioEnv,
   createStdioTransport,
-  isStdioMcpAllowed,
 } from "@/lib/mcp/stdio-spawn.server";
 
 /**
@@ -129,13 +128,6 @@ export async function withMcpAdminClient<T>(opts: {
     | ReturnType<typeof createStdioTransport>;
 
   if (server.type === "stdio") {
-    if (!isStdioMcpAllowed()) {
-      throw new ApiError(
-        "FORBIDDEN",
-        403,
-        "Stdio MCP servers are disabled in this environment.",
-      );
-    }
     if (!server.command?.trim()) {
       throw new ApiError(
         "VALIDATION_FAILED",

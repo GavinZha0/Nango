@@ -16,12 +16,9 @@ import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 
-export const DEFAULT_NODE_VERSION =
-  process.env.NANGO_BUNDLE_NODE_VERSION || "v24.22.2";
-export const DEFAULT_PG_VERSION =
-  process.env.NANGO_BUNDLE_PG_VERSION || "18.4-1";
-export const DEFAULT_DUCKDB_VERSION =
-  process.env.NANGO_BUNDLE_DUCKDB_VERSION || "v2.0.0";
+export const DEFAULT_NODE_VERSION = "v24.22.2";
+export const DEFAULT_PG_VERSION = "18.4-1";
+export const DEFAULT_DUCKDB_VERSION = "v2.0.0";
 
 export const DUCKDB_BUNDLED_EXTENSIONS = [
   "postgres_scanner",
@@ -181,21 +178,15 @@ export function resolveBinaryManifest({
 
   if (targetKey === "win32-x64") {
     nodeArchiveName = `node-${normalizedNodeVersion}-win-x64.zip`;
-    pgArchiveUrl =
-      process.env.NANGO_PG_ARCHIVE_URL ||
-      `https://get.enterprisedb.com/postgresql/postgresql-${pgVersion}-windows-x64-binaries.zip`;
+    pgArchiveUrl = `https://get.enterprisedb.com/postgresql/postgresql-${pgVersion}-windows-x64-binaries.zip`;
     duckdbPlatformSlug = "windows_amd64";
   } else if (targetKey === "darwin-arm64") {
     nodeArchiveName = `node-${normalizedNodeVersion}-darwin-arm64.tar.gz`;
-    pgArchiveUrl =
-      process.env.NANGO_PG_ARCHIVE_URL ||
-      `https://get.enterprisedb.com/postgresql/postgresql-${pgVersion}-osx-binaries.zip`;
+    pgArchiveUrl = `https://get.enterprisedb.com/postgresql/postgresql-${pgVersion}-osx-binaries.zip`;
     duckdbPlatformSlug = "osx_arm64";
   } else if (targetKey === "darwin-x64") {
     nodeArchiveName = `node-${normalizedNodeVersion}-darwin-x64.tar.gz`;
-    pgArchiveUrl =
-      process.env.NANGO_PG_ARCHIVE_URL ||
-      `https://get.enterprisedb.com/postgresql/postgresql-${pgVersion}-osx-binaries.zip`;
+    pgArchiveUrl = `https://get.enterprisedb.com/postgresql/postgresql-${pgVersion}-osx-binaries.zip`;
     duckdbPlatformSlug = "osx_amd64";
   } else {
     throw new Error(
@@ -379,13 +370,6 @@ export async function fetchAllDesktopBinaries(opts = {}) {
     );
     if (!fs.existsSync(pgArchivePath)) {
       const buf = await downloadFileBuffer(manifest.pgArchiveUrl);
-      if (process.env.NANGO_PG_ARCHIVE_SHA256) {
-        verifySha256(
-          buf,
-          process.env.NANGO_PG_ARCHIVE_SHA256,
-          path.basename(pgArchivePath),
-        );
-      }
       fs.writeFileSync(pgArchivePath, buf);
     }
     const tmpPgExtract = path.join(cacheDir, "pg-extract");

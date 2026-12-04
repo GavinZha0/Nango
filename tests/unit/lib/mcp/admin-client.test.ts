@@ -180,44 +180,34 @@ describe("MCP Admin Client & Header Resolution", () => {
     });
 
     it("allows editor callerRole and uses mcp.stdio_discovery_timeout (120s) for stdio MCP servers", async () => {
-      const prevAllow = process.env.NANGO_ALLOW_STDIO_MCP;
-      delete process.env.NANGO_ALLOW_STDIO_MCP;
-      try {
-        const stdioServer = {
-          id: "server-stdio",
-          url: "",
-          type: "stdio",
-          command: "npx",
-          args: ["-y", "@playwright/mcp@latest"],
-          env: null,
-          cwd: null,
-          credentialId: null,
-          credentialEnvName: null,
-        };
+      const stdioServer = {
+        id: "server-stdio",
+        url: "",
+        type: "stdio",
+        command: "npx",
+        args: ["-y", "@playwright/mcp@latest"],
+        env: null,
+        cwd: null,
+        credentialId: null,
+        credentialEnvName: null,
+      };
 
-        dbMock._queryMock.where.mockResolvedValueOnce([stdioServer]);
-        let observedTimeoutMs = 0;
-        await withMcpAdminClient({
-          serverId: "server-stdio",
-          clientName: "admin-test",
-          errorPrefix: "Discovery failed",
-          callerRole: "editor",
-          fn: async ({ discoveryTimeoutMs }) => {
-            observedTimeoutMs = discoveryTimeoutMs;
-          },
-        });
-        expect(observedTimeoutMs).toBe(120_000);
-        expect(clientConnectMock).toHaveBeenCalledWith(
-          expect.anything(),
-          { timeout: 120_000 },
-        );
-      } finally {
-        if (prevAllow === undefined) {
-          delete process.env.NANGO_ALLOW_STDIO_MCP;
-        } else {
-          process.env.NANGO_ALLOW_STDIO_MCP = prevAllow;
-        }
-      }
+      dbMock._queryMock.where.mockResolvedValueOnce([stdioServer]);
+      let observedTimeoutMs = 0;
+      await withMcpAdminClient({
+        serverId: "server-stdio",
+        clientName: "admin-test",
+        errorPrefix: "Discovery failed",
+        callerRole: "editor",
+        fn: async ({ discoveryTimeoutMs }) => {
+          observedTimeoutMs = discoveryTimeoutMs;
+        },
+      });
+      expect(observedTimeoutMs).toBe(120_000);
+      expect(clientConnectMock).toHaveBeenCalledWith(
+        expect.anything(),
+        { timeout: 120_000 },
+      );
     });
 
     it("wraps transport connection errors as 502 BAD_GATEWAY", async () => {
