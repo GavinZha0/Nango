@@ -44,7 +44,11 @@ import type { ToolDefinition } from "@/lib/copilot/index.server";
 import { getConfigNumber } from "@/lib/config";
 
 import { describeFsError, isReadOnlyError, isRenameClobberError } from "./fs-error";
-import { getHostFileRoot, resolveCreateInJail, resolveInJail } from "./jail.server";
+import {
+  resolveAcrossRoots,
+  resolveCreateAcrossRoots,
+  type JailPathOk,
+} from "./jail.server";
 import {
   createFolderArgsSchema,
   deleteFileArgsSchema,
@@ -99,45 +103,22 @@ function writeMaxBytes(): number {
 }
 
 /**
- * The configured root, or the refusal every host-file tool shares when
- * the operator has not mounted one.
- */
-function requireHostFileRoot(): { ok: true; root: string } | HostFileErr {
-  const root = getHostFileRoot();
-  if (root === null) {
-    return err(
-      "ROOT_NOT_CONFIGURED",
-      "Host file access is off — there is no permission to read or write " +
-        "because `host.file.root` is empty. Ask the user to check the " +
-        "container's nango_space mount and point `host.file.root` " +
-        "(Admin → Config) at that container path. Do not retry.",
-    );
-  }
-  return { ok: true, root };
-}
-
-/**
- * Resolve the configured root and the jailed path, funneling every
- * pre-flight failure into the error envelope. Shared with
- * `download_file`, which needs the same containment rules before it
- * spends a network request.
+ * Resolve across `host.file.root` and `host.file.extra_roots`, funneling every
+ * pre-flight failure (including `READ_ONLY_MOUNT` on `ro` extra roots) into
+ * the standard error envelope. Shared with `download_file`.
  */
 export async function jailResolve(
   path: string,
   action: "read" | "write",
-): Promise<{ ok: true; absPath: string; relPath: string } | HostFileErr> {
-  const root = requireHostFileRoot();
-  if (!root.ok) return root;
-  return resolveInJail(root.root, path, action);
+): Promise<JailPathOk | HostFileErr> {
+  return resolveAcrossRoots(path, action);
 }
 
 /** Same, for `create_folder`: missing parents are the expected case. */
 async function folderResolve(
   path: string,
-): Promise<{ ok: true; absPath: string; relPath: string } | HostFileErr> {
-  const root = requireHostFileRoot();
-  if (!root.ok) return root;
-  return resolveCreateInJail(root.root, path);
+): Promise<JailPathOk | HostFileErr> {
+  return resolveCreateAcrossRoots(path);
 }
 
 // read_file
@@ -1026,19 +1007,19 @@ export function buildMoveFileTool(): ToolDefinition {
     execute: async (args): Promise<MoveFileEnvelope> => {
       const source = await jailResolve(args.source_path, "write");
       if (!source.ok) return source;
-      if (source.relPath === "") {
+      if (source.isRootSelf || source.relPath === "") {
         return err(
           "INVALID_PATH",
-          "Cannot move or rename the host-file root directory itself.",
+          "Cannot move or rename a host-file workspace root directory itself.",
         );
       }
 
       const dest = await jailResolve(args.destination_path, "write");
       if (!dest.ok) return dest;
-      if (dest.relPath === "") {
+      if (dest.isRootSelf || dest.relPath === "") {
         return err(
           "INVALID_PATH",
-          "Cannot use the host-file root directory itself as `destination_path`.",
+          "Cannot use a host-file workspace root directory itself as `destination_path`.",
         );
       }
 
@@ -1142,10 +1123,10 @@ export function buildDeleteFileTool(): ToolDefinition {
     execute: async (args): Promise<DeleteFileEnvelope> => {
       const resolved = await jailResolve(args.path, "write");
       if (!resolved.ok) return resolved;
-      if (resolved.relPath === "") {
+      if (resolved.isRootSelf || resolved.relPath === "") {
         return err(
           "INVALID_PATH",
-          "Cannot delete the host-file root directory itself.",
+          "Cannot delete a host-file workspace root directory itself.",
         );
       }
 

@@ -13,7 +13,11 @@ import path from "node:path";
 
 import { getConfigBoolean } from "@/lib/config";
 import { getDesktopUserDataDir } from "@/lib/constants/desktop-paths";
-import { getHostFileRoot, isWithin } from "@/lib/host-files/jail.server";
+import {
+  getHostFileExtraRoots,
+  getHostFileRoot,
+  isWithin,
+} from "@/lib/host-files/jail.server";
 
 import type { LocalShellErr } from "./schema";
 
@@ -189,13 +193,23 @@ export async function validateLocalShellCwd(
   }
 
   if (!allowAnyCwd) {
-    if (!realHostRoot || !isWithin(realHostRoot, realTarget)) {
+    const allowedRoots: string[] = [];
+    if (realHostRoot) allowedRoots.push(realHostRoot);
+    for (const extra of getHostFileExtraRoots()) {
+      try {
+        allowedRoots.push(await realpath(/*turbopackIgnore: true*/ extra.path));
+      } catch {
+        // Skip unreachable extra root
+      }
+    }
+    const insideAnyAllowedRoot = allowedRoots.some((r) => isWithin(r, realTarget));
+    if (!insideAnyAllowedRoot) {
       return {
         ok: false,
         error: "INVALID_CWD",
         message:
-          `Working directory "${candidate}" is outside \`host.file.root\`. ` +
-          "Enable `host.shell.allow_any_cwd` in Admin → Config to run outside the workspace folder.",
+          `Working directory "${candidate}" is outside \`host.file.root\` and \`host.file.extra_roots\`. ` +
+          "Add the folder to `host.file.extra_roots` or enable `host.shell.allow_any_cwd` in Admin → Config.",
       };
     }
   }

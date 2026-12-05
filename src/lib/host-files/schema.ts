@@ -28,7 +28,8 @@ export const readFileArgsSchema = z.object({
     .min(1)
     .max(MAX_PATH_CHARS)
     .describe(
-      "Root-relative file or directory path, e.g. \"notes/todo.md\". " +
+      "File or directory path: relative to the primary workspace (`host.file.root`, e.g. \"notes/todo.md\"), " +
+        "or an absolute path inside an authorized extra workspace (`host.file.extra_roots`). " +
         "A directory returns a listing instead of content.",
     ),
   offset: z
@@ -75,8 +76,8 @@ export const writeFileArgsSchema = z.object({
     .min(1)
     .max(MAX_PATH_CHARS)
     .describe(
-      "Root-relative path of the file to create or overwrite, e.g. " +
-        "\"reports/digest.md\". Parent directory must already exist — " +
+      "Target file path: relative to the primary workspace (e.g. \"reports/digest.md\"), " +
+        "or an absolute path inside a read-write extra workspace. Parent directory must already exist — " +
         "create it with create_folder.",
     ),
   content: z
@@ -103,8 +104,8 @@ export const editFileArgsSchema = z.object({
     .min(1)
     .max(MAX_PATH_CHARS)
     .describe(
-      "Root-relative path of an existing UTF-8 text file, e.g. " +
-        "\"notes/todo.md\". Use write_file to create a file.",
+      "Path of an existing UTF-8 text file: relative to the primary workspace (e.g. \"notes/todo.md\"), " +
+        "or an absolute path inside a read-write extra workspace. Use write_file to create a file.",
     ),
   old_string: z
     .string()

@@ -42,15 +42,32 @@ import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 
 import { getConfig } from "@/lib/config";
+import { getDesktopUserDataDir } from "@/lib/constants/desktop-paths";
 
+import {
+  HOST_FILE_EXTRA_ROOTS_KEY,
+  isAbsoluteHostPath,
+  parseExtraRoots,
+  validateExtraRootsJson,
+  type HostFileExtraRoot,
+  type ValidateExtraRootsResult,
+} from "./extra-roots";
 import type { HostFileError } from "./schema";
 
 export interface JailPathOk {
   ok: true;
   /** Absolute path, safe to hand to fs calls. */
   absPath: string;
-  /** Canonical root-relative path with posix separators, for display. */
+  /**
+   * Canonical display path (posix separators) ready to pass back to host-file
+   * tools: root-relative for the primary workspace (`host.file.root`), or
+   * canonical absolute path for extra workspaces (`host.file.extra_roots`).
+   */
   relPath: string;
+  /** Path relative to the matched workspace root (`""` when targeting the root itself). */
+  rootRelativePath?: string;
+  /** True when the resolved path is a configured workspace root directory itself. */
+  isRootSelf?: boolean;
 }
 
 export interface JailPathErr {
@@ -65,6 +82,56 @@ export type JailPathResult = JailPathOk | JailPathErr;
 export function getHostFileRoot(): string | null {
   const raw = getConfig("host.file.root", "").trim();
   return raw.length > 0 ? raw : null;
+}
+
+/** Configured extra host-file roots (`host.file.extra_roots`). */
+export function getHostFileExtraRoots(): HostFileExtraRoot[] {
+  return parseExtraRoots(getConfig(HOST_FILE_EXTRA_ROOTS_KEY, "[]"));
+}
+
+async function resolveComparablePath(target: string): Promise<string> {
+  try {
+    return await realpath(/*turbopackIgnore: true*/ target);
+  } catch {
+    return path.resolve(/*turbopackIgnore: true*/ target);
+  }
+}
+
+async function overlapsDesktopUserData(
+  candidatePath: string,
+  desktopUserDataDir?: string | null,
+): Promise<boolean> {
+  const rawUserData =
+    desktopUserDataDir !== undefined ? desktopUserDataDir : getDesktopUserDataDir();
+  if (!rawUserData) return false;
+  const realUserData = await resolveComparablePath(rawUserData);
+  const realCandidate = await resolveComparablePath(candidatePath);
+  return isWithin(realUserData, realCandidate) || isWithin(realCandidate, realUserData);
+}
+
+/**
+ * Server-side validation for `host.file.extra_roots` writes.
+ * Adds Nango desktop `<userData>` overlap protection on top of schema validation.
+ */
+export async function validateExtraRootsServer(
+  raw: string,
+  opts?: { desktopUserDataDir?: string | null },
+): Promise<ValidateExtraRootsResult> {
+  const parsed = validateExtraRootsJson(raw);
+  if (!parsed.ok) return parsed;
+
+  for (const entry of parsed.roots) {
+    if (await overlapsDesktopUserData(entry.path, opts?.desktopUserDataDir)) {
+      return {
+        ok: false,
+        message:
+          `Extra workspace "${entry.path}" overlaps Nango's internal application data directory ` +
+          "(which stores secrets.bin and pgdata). Choose a dedicated folder instead.",
+      };
+    }
+  }
+
+  return parsed;
 }
 
 function invalidPath(detail: string): JailPathErr {
@@ -200,7 +267,7 @@ export async function resolveInJail(
   // The root addressed as itself ("" or "/"): its parent is outside the
   // jail by definition, so the parent-containment check must not apply.
   if (normalizeForCompare(absPath) === normalizeForCompare(realRoot)) {
-    return { ok: true, absPath: realRoot, relPath: "" };
+    return { ok: true, absPath: realRoot, relPath: "", rootRelativePath: "", isRootSelf: true };
   }
 
   const parentDir = path.dirname(absPath);
@@ -233,7 +300,8 @@ export async function resolveInJail(
     };
   }
 
-  return { ok: true, absPath, relPath: toRelPath(realRoot, absPath) };
+  const rel = toRelPath(realRoot, absPath);
+  return { ok: true, absPath, relPath: rel, rootRelativePath: rel, isRootSelf: false };
 }
 
 /**
@@ -277,7 +345,7 @@ export async function resolveCreateInJail(
   if (symlinkErr) return symlinkErr;
 
   if (normalizeForCompare(absPath) === normalizeForCompare(realRoot)) {
-    return { ok: true, absPath: realRoot, relPath: "" };
+    return { ok: true, absPath: realRoot, relPath: "", rootRelativePath: "", isRootSelf: true };
   }
 
   let anchor = path.dirname(absPath);
@@ -312,7 +380,263 @@ export async function resolveCreateInJail(
     };
   }
 
-  return { ok: true, absPath, relPath: toRelPath(realRoot, absPath) };
+  const rel = toRelPath(realRoot, absPath);
+  return { ok: true, absPath, relPath: rel, rootRelativePath: rel, isRootSelf: false };
+}
+
+export interface MultiRootResolveOptions {
+  /** Override `host.file.root` (tests). */
+  primaryRoot?: string | null;
+  /** Override `host.file.extra_roots` (tests). */
+  extraRoots?: readonly HostFileExtraRoot[];
+  /** Override Nango desktop `<userData>` dir (tests). */
+  desktopUserDataDir?: string | null;
+}
+
+interface CandidateRoot {
+  path: string;
+  access: "ro" | "rw";
+  label?: string;
+  isPrimary: boolean;
+}
+
+function toPosixPath(value: string): string {
+  return value.split(path.sep).join("/");
+}
+
+/**
+ * True when `trimmed` unambiguously names a host absolute path rather than a
+ * sloppy root-relative path like `"/notes.md"` or `"/inbox/downloads"`.
+ */
+function isExplicitHostAbsolutePath(trimmed: string): boolean {
+  if (/^[a-zA-Z]:/.test(trimmed) || trimmed.startsWith("\\\\")) {
+    return true;
+  }
+  return process.platform !== "win32" && trimmed.startsWith("/") && trimmed.slice(1).includes("/");
+}
+
+function unconfiguredRootErr(): JailPathErr {
+  if (process.env.NANGO_DESKTOP === "1") {
+    return {
+      ok: false,
+      error: "ROOT_NOT_CONFIGURED",
+      message:
+        "Host file access is off — neither `host.file.root` nor `host.file.extra_roots` is configured. " +
+        "Ask the user to set a local workspace folder in Admin → Config. Do not retry.",
+    };
+  }
+  return {
+    ok: false,
+    error: "ROOT_NOT_CONFIGURED",
+    message:
+      "Host file access is off — there is no permission to read or write " +
+      "because `host.file.root` is empty. Ask the user to check the " +
+      "container's nango_space mount and point `host.file.root` " +
+      "(Admin → Config) at that container path. Do not retry.",
+  };
+}
+
+interface MatchedRoot {
+  root: CandidateRoot;
+  relInside: string;
+}
+
+async function matchAuthorizedRoot(
+  trimmed: string,
+  candidates: readonly CandidateRoot[],
+): Promise<MatchedRoot | null> {
+  const lexicalTarget = path.resolve(/*turbopackIgnore: true*/ trimmed);
+  let realTarget: string | null = null;
+  try {
+    const st = await lstat(/*turbopackIgnore: true*/ lexicalTarget);
+    if (!st.isSymbolicLink()) {
+      realTarget = await realpath(/*turbopackIgnore: true*/ lexicalTarget);
+    }
+  } catch {
+    realTarget = null;
+  }
+
+  const matched: Array<{ root: CandidateRoot; relInside: string; rankLen: number }> = [];
+
+  for (const candidate of candidates) {
+    let realBase: string | null = null;
+    try {
+      realBase = await realpath(/*turbopackIgnore: true*/ candidate.path);
+    } catch {
+      realBase = null;
+    }
+    const lexicalBase = path.resolve(/*turbopackIgnore: true*/ candidate.path);
+
+    if (realBase && realTarget && isWithin(realBase, realTarget)) {
+      const rel = path.relative(realBase, realTarget);
+      matched.push({
+        root: candidate,
+        relInside: rel.length === 0 ? "." : rel,
+        rankLen: normalizeForCompare(realBase).length,
+      });
+      continue;
+    }
+    if (realBase && isWithin(realBase, lexicalTarget)) {
+      const rel = path.relative(realBase, lexicalTarget);
+      matched.push({
+        root: candidate,
+        relInside: rel.length === 0 ? "." : rel,
+        rankLen: normalizeForCompare(realBase).length,
+      });
+      continue;
+    }
+    if (isWithin(lexicalBase, lexicalTarget)) {
+      const rel = path.relative(lexicalBase, lexicalTarget);
+      matched.push({
+        root: candidate,
+        relInside: rel.length === 0 ? "." : rel,
+        rankLen: normalizeForCompare(lexicalBase).length,
+      });
+    }
+  }
+
+  if (matched.length === 0) return null;
+  // Most-specific (deepest) matching root wins when workspaces nest.
+  matched.sort((a, b) => b.rankLen - a.rankLen);
+  return { root: matched[0]!.root, relInside: matched[0]!.relInside };
+}
+
+async function resolveAcrossRootsInternal(
+  inputPath: string,
+  action: "read" | "write",
+  mode: "path" | "create",
+  opts: MultiRootResolveOptions = {},
+): Promise<JailPathResult> {
+  if (inputPath.includes("\0")) {
+    return invalidPath("Path contains a NUL byte.");
+  }
+  const trimmed = inputPath.trim();
+  if (trimmed.length === 0) {
+    return invalidPath("Path is empty.");
+  }
+
+  const primaryRoot =
+    opts.primaryRoot !== undefined ? opts.primaryRoot : getHostFileRoot();
+  const extraRoots =
+    opts.extraRoots !== undefined ? opts.extraRoots : getHostFileExtraRoots();
+
+  const candidates: CandidateRoot[] = [
+    ...extraRoots.map((r) => ({ ...r, isPrimary: false })),
+    ...(primaryRoot
+      ? [{ path: primaryRoot, access: "rw" as const, isPrimary: true }]
+      : []),
+  ];
+
+  if (candidates.length === 0) {
+    return unconfiguredRootErr();
+  }
+
+  // Bare "/" or "\\" always targets the primary workspace root itself.
+  if (trimmed === "/" || trimmed === "\\") {
+    if (!primaryRoot) return unconfiguredRootErr();
+    return mode === "create"
+      ? resolveCreateInJail(primaryRoot, ".")
+      : resolveInJail(primaryRoot, ".", action);
+  }
+
+  if (isAbsoluteHostPath(trimmed)) {
+    const matched = await matchAuthorizedRoot(trimmed, candidates);
+    if (matched) {
+      const { root, relInside } = matched;
+
+      // SECURITY: Never let an extra workspace touch Nango's desktop userData dir.
+      if (!root.isPrimary) {
+        if (await overlapsDesktopUserData(root.path, opts.desktopUserDataDir)) {
+          return {
+            ok: false,
+            error: "PATH_ESCAPE",
+            message:
+              `Cannot ${action} "${trimmed}": workspace overlaps Nango's protected ` +
+              "application data directory.",
+          };
+        }
+      }
+
+      if (action === "write" && root.access === "ro") {
+        const displayName = root.label ? `${root.label} (${root.path})` : root.path;
+        return {
+          ok: false,
+          error: "READ_ONLY_MOUNT",
+          message:
+            `Cannot write "${trimmed}": workspace "${displayName}" is configured ` +
+            "as read-only (ro). Ask the user to switch it to read-write in Admin → Config " +
+            "if writes are intended — do not retry.",
+        };
+      }
+
+      const resolved =
+        mode === "create"
+          ? await resolveCreateInJail(root.path, relInside)
+          : await resolveInJail(root.path, relInside, action);
+      if (!resolved.ok) return resolved;
+
+      if (root.isPrimary) {
+        return resolved;
+      }
+
+      const rootRel = resolved.rootRelativePath ?? resolved.relPath;
+      return {
+        ok: true,
+        absPath: resolved.absPath,
+        relPath: toPosixPath(resolved.absPath),
+        rootRelativePath: rootRel,
+        isRootSelf: rootRel === "",
+      };
+    }
+
+    if (extraRoots.length > 0 && isExplicitHostAbsolutePath(trimmed)) {
+      return {
+        ok: false,
+        error: "PATH_ESCAPE",
+        message:
+          `Cannot ${action} "${trimmed}": the path is outside all authorized ` +
+          "host-file workspaces (`host.file.root` and `host.file.extra_roots`).",
+      };
+    }
+  }
+
+  // Relative path (or single-segment leading-slash shorthand like "/notes.md"):
+  // always resolved against the primary workspace `host.file.root`.
+  if (!primaryRoot) {
+    return {
+      ok: false,
+      error: "ROOT_NOT_CONFIGURED",
+      message:
+        `Relative path "${trimmed}" requires \`host.file.root\` to be configured, ` +
+        "or pass an absolute path inside an authorized extra workspace.",
+    };
+  }
+  return mode === "create"
+    ? resolveCreateInJail(primaryRoot, trimmed)
+    : resolveInJail(primaryRoot, trimmed, action);
+}
+
+/**
+ * Resolve a path across `host.file.root` (primary) and `host.file.extra_roots`
+ * (extra workspaces with per-root `ro`/`rw` enforcement).
+ */
+export async function resolveAcrossRoots(
+  inputPath: string,
+  action: "read" | "write",
+  opts?: MultiRootResolveOptions,
+): Promise<JailPathResult> {
+  return resolveAcrossRootsInternal(inputPath, action, "path", opts);
+}
+
+/**
+ * Resolve a `create_folder` target across `host.file.root` and `host.file.extra_roots`
+ * with `ro`/`rw` enforcement and deepest-existing-ancestor containment.
+ */
+export async function resolveCreateAcrossRoots(
+  inputPath: string,
+  opts?: MultiRootResolveOptions,
+): Promise<JailPathResult> {
+  return resolveAcrossRootsInternal(inputPath, "write", "create", opts);
 }
 
 /** Containment test: `child` is `parent` itself or below it. */

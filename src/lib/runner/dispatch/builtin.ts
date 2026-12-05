@@ -35,6 +35,7 @@ import {
 } from "@/lib/mcp/tool-namespace";
 import { buildSshHostsPromptBlock } from "@/lib/ssh/prompt-block.server";
 import { buildKbPromptBlock } from "@/lib/kb/prompt-block.server";
+import { buildHostFilesPromptBlock } from "@/lib/host-files/prompt-block.server";
 import { filterVisibleKbCollectionIds } from "@/lib/kb/access";
 import {
   filterVisibleDataSourceIds,
@@ -559,6 +560,14 @@ export async function buildBuiltinAgents(
       ? ""
       : buildBentoSlidesPromptBlock();
 
+    const hasHostFileTools =
+      builtinToolNames.has("read_file")
+      || builtinToolNames.has("write_file")
+      || builtinToolNames.has("download_file");
+    const hostFilesPromptBlock: string = !hasHostFileTools
+      ? ""
+      : buildHostFilesPromptBlock();
+
     const generativeUiPriorityBlock: string =
       spec.generativeUiEnabled && (hasEcharts || hasHtmlPage)
         ? [
@@ -630,6 +639,7 @@ export async function buildBuiltinAgents(
         parts.push(calendarRuntime.promptBlock);
       }
       if (kbRuntime.promptBlock.length > 0) parts.push(kbRuntime.promptBlock);
+      if (hostFilesPromptBlock.length > 0) parts.push(hostFilesPromptBlock);
       if (chartPromptBlock.length > 0) parts.push(chartPromptBlock);
       if (htmlPagePromptBlock.length > 0) parts.push(htmlPagePromptBlock);
       if (bentoSlidesPromptBlock.length > 0) parts.push(bentoSlidesPromptBlock);

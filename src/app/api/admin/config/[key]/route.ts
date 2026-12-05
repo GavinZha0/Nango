@@ -15,6 +15,8 @@ import { ConfigTable } from "@/lib/db/schema";
 import { ApiError, withAdmin } from "@/lib/http/route-handlers";
 import { parseBody } from "@/lib/http/validation";
 import { updateConfig, deleteConfig, CONFIG_DEFAULTS_MAP } from "@/lib/config";
+import { HOST_FILE_EXTRA_ROOTS_KEY } from "@/lib/host-files/extra-roots";
+import { validateExtraRootsServer } from "@/lib/host-files/jail.server";
 import { evictPlaywrightStdioProviders } from "@/lib/mcp";
 
 const ROUTE = "/api/admin/config/[key]";
@@ -53,10 +55,19 @@ export const PATCH = withAdmin<Params>(ROUTE, async ({ req, params, session }) =
   const { key } = await params;
   const body = await parseBody(req, updateSchema);
 
+  let nextValue = body.value;
+  if (key === HOST_FILE_EXTRA_ROOTS_KEY) {
+    const validated = await validateExtraRootsServer(body.value);
+    if (!validated.ok) {
+      throw new ApiError("BAD_REQUEST", 400, validated.message);
+    }
+    nextValue = validated.canonicalJson;
+  }
+
   try {
     await updateConfig({
       key,
-      value: body.value,
+      value: nextValue,
       updatedBy: session.user.id,
     });
   } catch (err) {

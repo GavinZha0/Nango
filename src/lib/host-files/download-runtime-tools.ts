@@ -135,7 +135,8 @@ export function buildDownloadFileTool(): ToolDefinition {
 
       const resolved = await jailResolve(target, "write");
       if (!resolved.ok) return resolved;
-      if (resolved.relPath === "" || hasDotSegment(resolved.relPath)) {
+      const rootRel = resolved.rootRelativePath ?? resolved.relPath;
+      if (resolved.isRootSelf || rootRel === "" || hasDotSegment(rootRel)) {
         return fail(
           "PATH_ESCAPE",
           `"${target}" names a dot-prefixed path inside the shared folder. ` +

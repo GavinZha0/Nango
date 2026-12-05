@@ -33,6 +33,8 @@ import {
   parseGenerativeUiComponents,
   serializeGenerativeUiComponents,
 } from "@/lib/generative-ui/catalog";
+import { HOST_FILE_EXTRA_ROOTS_KEY } from "@/lib/host-files/extra-roots";
+import { HostExtraRootsEditor } from "./HostExtraRootsEditor";
 import {
   Table,
   TableBody,
@@ -128,6 +130,16 @@ function ValueCell({
   if (row.key === GENERATIVE_UI_CONFIG_KEY) {
     return (
       <GenerativeUiComponentsSelect
+        value={row.value}
+        onSave={(next) => onSave(row.key, next)}
+      />
+    );
+  }
+
+  // Host file extra authorized workspaces editor
+  if (row.key === HOST_FILE_EXTRA_ROOTS_KEY) {
+    return (
+      <HostExtraRootsEditor
         value={row.value}
         onSave={(next) => onSave(row.key, next)}
       />
