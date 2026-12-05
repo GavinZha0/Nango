@@ -5,15 +5,17 @@ import { eq } from "drizzle-orm";
 
 import { db } from "@/lib/db";
 import { SshServerTable } from "@/lib/db/schema";
-import type { ToolDefinition } from "@/lib/copilot/index.server";
-import type { GracefulMcpProvider } from "@/lib/mcp/client-providers";
 import { recordEvent, readEvents } from "@/lib/runner/event-store";
 import { subscribe, publish, type RunnerEvent } from "@/lib/runner/event-bus";
 import { RunSequenceRegistry } from "./sequence-registry";
 import { getConfigMs } from "@/lib/config";
 import { recordInterceptionLog } from "@/lib/agent-pipeline/guardrail-service";
 import type { ResolvedSshHostPolicy } from "@/lib/agent-pipeline/precheck.server";
-import { buildMcpRiskMeta, evaluateToolRisk } from "@/lib/agent-pipeline/risk-registry";
+import {
+  buildMcpRiskMeta,
+  evaluateToolRisk,
+  type ToolRiskEvaluation,
+} from "@/lib/agent-pipeline/risk-registry";
 import type { McpToolCallMeta } from "@/lib/agent-pipeline/types";
 import { childLogger } from "@/lib/observability/logger";
 
@@ -84,17 +86,26 @@ function matchSshApprovePatterns(
   return false;
 }
 
+export interface ApprovalDecision {
+  needsApproval: boolean;
+  risk: ToolRiskEvaluation;
+  reason?: string;
+}
+
 /**
- * Determine if approval is needed based on mode, toolName, arguments, and ToolRiskRegistry.
+ * Single source of truth for whether a tool call requires human approval.
+ * Shared by both interactive HITL (`runToolApprovalGate`) and G20 Headless
+ * Deny (`toolApprovalMiddleware`) so headless runs never hang for timeout
+ * or silently bypass `commandApprove`.
  */
-async function evaluateApprovalNeeded(
+export async function evaluateApprovalDecision(
   toolName: string,
   args: unknown,
   approvalMode: "always" | "auto" | "never",
   mcp?: McpToolCallMeta,
   sshPolicy?: ResolvedSshHostPolicy,
-): Promise<boolean> {
-  const evalResult = evaluateToolRisk(
+): Promise<ApprovalDecision> {
+  const risk = evaluateToolRisk(
     toolName,
     args,
     buildMcpRiskMeta(mcp),
@@ -105,14 +116,28 @@ async function evaluateApprovalNeeded(
   // SECURITY: dynamically escalated destructive commands (e.g. `rm -rf`, `Format-Volume`)
   // cannot be bypassed even when an agent runs in `never` approval mode.
   if (approvalMode === "never") {
-    return evalResult.dynamicallyEscalated && evalResult.riskLevel === "critical";
+    const escalatedCritical = risk.dynamicallyEscalated && risk.riskLevel === "critical";
+    return {
+      needsApproval: escalatedCritical,
+      risk,
+      reason: escalatedCritical ? risk.reason : undefined,
+    };
   }
-  if (approvalMode === "always") return true;
+  if (approvalMode === "always") {
+    return {
+      needsApproval: true,
+      risk,
+      reason: "Agent approvalMode is 'always'",
+    };
+  }
 
   // Auto mode evaluation via Tool Risk Registry
-  if (evalResult.requiresApproval) {
-    log.info({ toolName, reason: evalResult.reason, riskLevel: evalResult.riskLevel }, "auto approval triggered: tool risk registry evaluation");
-    return true;
+  if (risk.requiresApproval) {
+    log.info(
+      { toolName, reason: risk.reason, riskLevel: risk.riskLevel },
+      "auto approval triggered: tool risk registry evaluation",
+    );
+    return { needsApproval: true, risk, reason: risk.reason };
   }
 
   // Per-SSH-server commandApprove list matching
@@ -123,9 +148,14 @@ async function evaluateApprovalNeeded(
     if (typeof command === "string" && typeof serverName === "string") {
       if (sshPolicy) {
         if (sshPolicy.commandApprove && sshPolicy.commandApprove.length > 0) {
-          return matchSshApprovePatterns(command, serverName, sshPolicy.commandApprove);
+          const matched = matchSshApprovePatterns(command, serverName, sshPolicy.commandApprove);
+          return {
+            needsApproval: matched,
+            risk,
+            reason: matched ? "SSH server commandApprove pattern matched" : undefined,
+          };
         }
-        return false;
+        return { needsApproval: false, risk };
       }
       try {
         const servers = await db
@@ -135,16 +165,28 @@ async function evaluateApprovalNeeded(
           .limit(1);
         const server = servers[0] ?? null;
         if (server && server.commandApprove && Array.isArray(server.commandApprove)) {
-          return matchSshApprovePatterns(command, serverName, server.commandApprove);
+          const matched = matchSshApprovePatterns(command, serverName, server.commandApprove);
+          return {
+            needsApproval: matched,
+            risk,
+            reason: matched ? "SSH server commandApprove pattern matched" : undefined,
+          };
         }
       } catch (e) {
-        log.error({ serverName, err: e }, "failed to read SshServerTable for commandApprove checks; failing closed to require approval");
-        return true;
+        log.error(
+          { serverName, err: e },
+          "failed to read SshServerTable for commandApprove checks; failing closed to require approval",
+        );
+        return {
+          needsApproval: true,
+          risk,
+          reason: "Failed to verify SSH commandApprove policy (fail-closed)",
+        };
       }
     }
   }
 
-  return false;
+  return { needsApproval: false, risk };
 }
 
 /**
@@ -205,9 +247,7 @@ export type ApprovalGateResult =
   | { proceed: false; result: { isError: true; message: string } };
 
 /**
- * The approval decision, factored out of {@link wrapToolApproval} so both
- * the legacy wrapper (MCP path) and the agent-pipeline ToolApprovalMiddleware
- * share ONE implementation (identical events / envelopes).
+ * Interactive HITL approval gate invoked by `ToolApprovalMiddleware`.
  *
  * Returns `{ proceed: true }` when no approval is needed OR the user
  * approved; `{ proceed: false, result }` when rejected / timed out /
@@ -230,7 +270,7 @@ export async function runToolApprovalGate(params: {
 }): Promise<ApprovalGateResult> {
   const { toolName, args: toolArgs, approvalMode, runId, userId, mcp, sshPolicy } = params;
 
-  const needsApproval = await evaluateApprovalNeeded(
+  const { needsApproval } = await evaluateApprovalDecision(
     toolName,
     toolArgs,
     approvalMode,
@@ -286,74 +326,4 @@ export async function runToolApprovalGate(params: {
     return { proceed: false, result: { isError: true, message: `Tool execution was rejected or timed out by the user.` } };
   }
   return { proceed: true };
-}
-
-/**
- * Wrap a tool definition with approval interception logic. Thin wrapper
- * over {@link runToolApprovalGate} — retained for the MCP provider path.
- *
- * CONTRACT: does nothing when `approvalMode === "never"`.
- * CONTRACT: caller is responsible for skipping system/exempt tools before
- * calling this — see `APPROVAL_EXEMPT_TOOLS` in `dispatch/builtin.ts`.
- */
-export function wrapToolApproval(
-  tool: ToolDefinition,
-  toolName: string,
-  approvalMode: "always" | "auto" | "never",
-  runId: string,
-  userId: string
-): ToolDefinition {
-  if (approvalMode === "never") return tool;
-  const originalExecute = tool.execute;
-  if (!originalExecute) return tool;
-
-  const originalExecuteTyped = originalExecute as (...args: unknown[]) => unknown;
-
-  return {
-    ...tool,
-    execute: async (...args: unknown[]) => {
-      const gate = await runToolApprovalGate({
-        toolName,
-        args: args[0],
-        toolCallId: (args[1] as { toolCallId?: string } | undefined)?.toolCallId,
-        approvalMode,
-        runId,
-        userId,
-      });
-      if (!gate.proceed) return gate.result;
-      return originalExecuteTyped.apply(tool, args);
-    },
-  };
-}
-
-/**
- * Wrap a GracefulMcpProvider so every tool it exposes is subject to the
- * same approval gate as server-side tools.
- *
- * CONTRACT: only call when `approvalMode !== "never"` — the caller
- * (`dispatch/builtin.ts`) guards this.
- */
-export function createApprovalWrappedMcpProvider(
-  provider: GracefulMcpProvider,
-  approvalMode: "always" | "auto",
-  runId: string,
-  userId: string,
-): GracefulMcpProvider {
-  return {
-    ...provider,
-    async tools() {
-      const rawTools = (await provider.tools()) as Record<string, unknown>;
-      const result: Record<string, unknown> = {};
-      for (const [name, tool] of Object.entries(rawTools)) {
-        result[name] = wrapToolApproval(
-          tool as ToolDefinition,
-          name,
-          approvalMode,
-          runId,
-          userId,
-        );
-      }
-      return result as never;
-    },
-  };
 }

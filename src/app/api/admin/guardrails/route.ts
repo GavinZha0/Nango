@@ -1,12 +1,12 @@
 /**
- * GET   /api/admin/guardrails — read security posture, effective tool risks, safety policies, and interception logs.
- * PATCH /api/admin/guardrails — update global guardrail configs, tool risk overrides, or safety policy rules.
+ * GET   /api/admin/guardrails — read security posture, safety policies, runtime status, and interception logs.
+ * PATCH /api/admin/guardrails — update global guardrail configs or safety policy rules.
  */
 
 import "server-only";
 
 import { NextResponse } from "next/server";
-import { desc, eq, sql } from "drizzle-orm";
+import { desc, eq, gte, sql } from "drizzle-orm";
 import { z } from "zod";
 import vm from "node:vm";
 
@@ -28,14 +28,13 @@ import {
   generateCustomRuleName,
   DEFAULT_SAFETY_POLICIES,
 } from "@/lib/agent-pipeline/guardrail-service";
-import { BUILTIN_TOOL_RISK_MAP, evaluateToolRisk } from "@/lib/agent-pipeline/risk-registry";
 import { getConfigNumber, invalidateConfigCache } from "@/lib/config";
 import { getConfiguredSandboxMode } from "@/lib/sandbox/registry.server";
 import { isLocalShellEnabled } from "@/lib/local-shell/executor.server";
 
 const ROUTE = "/api/admin/guardrails";
 
-// GET handler — load posture, rules, overrides, and logs with robust fallback.
+// GET handler — load posture, rules, runtime status, and logs with robust fallback.
 export const GET = withAdmin(ROUTE, async () => {
   try {
     await loadAllGuardrailConfigs();
@@ -106,16 +105,19 @@ export const GET = withAdmin(ROUTE, async () => {
     console.warn("[guardrails] SafetyInterceptionLogTable query fallback:", err);
   }
 
-  // Format built-in tools list with effective risks
-  const builtinTools = Array.from(BUILTIN_TOOL_RISK_MAP.entries()).map(([toolName, meta]) => {
-    const evaluation = evaluateToolRisk(toolName, undefined, meta);
-    return {
-      toolName,
-      source: "builtin",
-      meta,
-      evaluation,
-    };
-  });
+  let interceptions24h: number | null = null;
+  try {
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const [countRow] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(SafetyInterceptionLogTable)
+      .where(gte(SafetyInterceptionLogTable.createdAt, since));
+    if (countRow && typeof countRow.count === "number") {
+      interceptions24h = countRow.count;
+    }
+  } catch (err) {
+    console.warn("[guardrails] SafetyInterceptionLogTable 24h count fallback:", err);
+  }
 
   // Fallback to default baseline policies if DB policies are empty/uninitialized
   const effectivePolicies =
@@ -141,8 +143,8 @@ export const GET = withAdmin(ROUTE, async () => {
   return NextResponse.json({
     configs: configsMap,
     safetyPolicies: effectivePolicies,
-    builtinTools,
     interceptionLogs: interceptionEvents,
+    interceptions24h,
     runtimeStatus,
   });
 });

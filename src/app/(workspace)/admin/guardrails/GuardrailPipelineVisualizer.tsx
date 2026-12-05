@@ -24,7 +24,6 @@ import {
   MessageSquareText,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -61,6 +60,7 @@ interface CredentialItem {
   name: string;
   provider: string;
   type: string;
+  serviceType?: string;
 }
 
 interface SecurityAgentItem {
@@ -109,10 +109,9 @@ function AiModerationConfigPanel({
           const rawCreds = Array.isArray(credRes) ? credRes : (credRes.items ?? credRes.credentials ?? []);
           const rawAgents = Array.isArray(agentRes) ? agentRes : (agentRes.items ?? agentRes.agents ?? []);
 
-          // Filter LLM / OpenAI Credentials
+          // Filter LLM provider credentials (exclude SSH, DB, calendar, search, etc.)
           const filteredCreds = rawCreds.filter(
-            (c: CredentialItem) =>
-              c.type === "llm" || c.type === "openai" || c.provider === "openai" || c.provider === "anthropic" || true
+            (c: CredentialItem) => c.serviceType === "llm"
           );
 
           // Filter Builtin Agents with role === 'security'
@@ -175,9 +174,8 @@ function AiModerationConfigPanel({
         enabled: true,
         policyConfig,
       });
-      toast.success(`AI Moderation Guard (${scope}) saved successfully!`);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
+    } catch {
+      // Error toast is already displayed by GuardrailsClientShell.
     } finally {
       setSaving(false);
     }
@@ -467,7 +465,10 @@ export function GuardrailPipelineVisualizer({
         stage: "input",
         category: "input_injection",
         enabled: isNodeEnabled("guardrail.input_injection.enabled", true),
-        interceptionCount: countForCategory(["input_injection", "topic_guard", "secret_leak"], "input"),
+        interceptionCount: countForCategory(
+          ["input_injection", "topic_guard", "secret_leak", "output_redaction"],
+          "input",
+        ),
         description: "Scans incoming user prompts against safety_policy regex & keyword rules for prompt injection, prohibited commands, and pasted secrets.",
         icon: ShieldAlert,
         configKey: "guardrail.input_injection.enabled",
@@ -556,7 +557,10 @@ export function GuardrailPipelineVisualizer({
         stage: "output",
         category: "output_redaction",
         enabled: isNodeEnabled("guardrail.output_redaction.enabled", true),
-        interceptionCount: countForCategory("output_redaction"),
+        interceptionCount: countForCategory(
+          ["output_redaction", "secret_leak", "topic_guard"],
+          "output",
+        ),
         description: "Uses a 60-character SlidingWindowRedactor for real-time PII Masking and Secret Redaction on streamed and persisted responses.",
         icon: Eye,
         configKey: "guardrail.output_redaction.enabled",
@@ -856,7 +860,7 @@ export function GuardrailPipelineVisualizer({
                         <strong className="text-foreground">3. secret_leak (Input Secret Pre-Scan):</strong> Pre-scans incoming prompts for accidentally pasted LLM API keys (<code className="text-[10px] bg-muted px-1 rounded">sk-...</code>), AWS keys (<code className="text-[10px] bg-muted px-1 rounded">AKIA...</code>), or SSH private keys. <em className="text-foreground font-semibold">Action: Redact / Warn</em>.
                       </li>
                       <li>
-                        <strong className="text-foreground">4. Policy Configuration:</strong> Rules are configured in the <em className="text-foreground font-semibold">Safety Policies</em> table on the right (categories: <code className="text-[10px] bg-muted px-1 rounded">input_injection</code>, <code className="text-[10px] bg-muted px-1 rounded">topic_guard</code>, <code className="text-[10px] bg-muted px-1 rounded">secret_leak</code>).
+                        <strong className="text-foreground">4. Policy Configuration:</strong> Managed in the <em className="text-foreground font-semibold">Safety Policies</em> table on the right using <code className="text-[10px] bg-muted px-1 rounded">Input</code> or <code className="text-[10px] bg-muted px-1 rounded">Both</code> scope (Prompt Injection, Topic Guard, Secret Leak, or PII Redaction).
                       </li>
                     </ul>
                   )}
@@ -946,7 +950,7 @@ export function GuardrailPipelineVisualizer({
                         <strong className="text-foreground">2. Secret Redaction (secret_leak):</strong> Applies <code className="text-[10px] bg-muted px-1 rounded">global</code> and <code className="text-[10px] bg-muted px-1 rounded">output</code> redact policies to prevent LLM outputs from echoing API keys (<code className="text-[10px] bg-muted px-1 rounded">sk-...</code>), cloud credentials (<code className="text-[10px] bg-muted px-1 rounded">AKIA...</code>), SSH private keys, or Bearer tokens.
                       </li>
                       <li>
-                        <strong className="text-foreground">3. Policy Configuration:</strong> Controlled by this node toggle (<code className="text-[10px] bg-muted px-1 rounded">guardrail.output_redaction.enabled</code>) and the <em className="text-foreground font-semibold">Content Safety</em> table on the right.
+                        <strong className="text-foreground">3. Policy Configuration:</strong> Controlled by this node toggle (<code className="text-[10px] bg-muted px-1 rounded">guardrail.output_redaction.enabled</code>) and <code className="text-[10px] bg-muted px-1 rounded">Output</code> / <code className="text-[10px] bg-muted px-1 rounded">Both</code> scope rules in the <em className="text-foreground font-semibold">Safety Policies</em> table on the right.
                       </li>
                     </ul>
                   )}

@@ -47,7 +47,7 @@ describe("API /api/admin/guardrails", () => {
     getSessionMock.mockResolvedValue(createMockSession(ADMIN_USER));
   });
 
-  it("GET returns posture, builtin tools, runtimeStatus, and interception logs", async () => {
+  it("GET returns posture, runtimeStatus, 24h count, and interception logs", async () => {
     const interceptionLogs = [
       {
         id: 1,
@@ -66,16 +66,16 @@ describe("API /api/admin/guardrails", () => {
 
     dbMock._chain.from.mockResolvedValueOnce([]);
     dbMock._chain.limit.mockResolvedValueOnce(interceptionLogs);
+    dbMock._chain.where.mockResolvedValueOnce([{ count: 73 }]);
 
     const req = createMockRequest("/api/admin/guardrails");
     const res = await GET(req, { params: Promise.resolve({}) });
 
     expect(res.status).toBe(200);
     const data = await res.json();
-    expect(data.builtinTools).toBeDefined();
-    expect(data.builtinTools.length).toBeGreaterThan(0);
     expect(data.interceptionLogs).toHaveLength(1);
     expect(data.interceptionLogs[0].category).toBe("tool_risk");
+    expect(data.interceptions24h).toBe(73);
     expect(data.runtimeStatus).toMatchObject({
       sandboxMode: expect.stringMatching(/^(service|wasm)$/),
       localShellEnabled: expect.any(Boolean),

@@ -283,12 +283,12 @@ export async function runWithAgents(
           runId: input.diag?.runId ?? null,
           userId: input.diag?.userId ?? null,
           stage: "output",
-          category: "output_redaction",
-          policyId: 0,
-          policyName: rule.name,
-          policyType: "regex",
+          category: rule.category ?? "output_redaction",
+          policyId: rule.policyId ?? null,
+          policyName: rule.displayName ?? rule.name,
+          policyType: rule.policyType ?? "regex",
           action: "redact",
-          severity: "high",
+          severity: rule.severity ?? "high",
           payload: { snippet: snippet.slice(0, 100) },
         }).catch(err => log.error({err}, "Failed to record redaction log"));
       });

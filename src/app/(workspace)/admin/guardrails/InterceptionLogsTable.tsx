@@ -53,6 +53,12 @@ function formatContextPreview(payload: Record<string, unknown>): string {
   if (typeof payload.snippet === "string" && payload.snippet.trim()) {
     return payload.snippet;
   }
+  if (typeof payload.reason === "string" && payload.reason.trim()) {
+    return payload.reason;
+  }
+  if (typeof payload.preview === "string" && payload.preview.trim()) {
+    return payload.preview;
+  }
   if (typeof payload.text === "string" && payload.text.trim()) {
     return payload.text;
   }

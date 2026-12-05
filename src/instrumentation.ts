@@ -57,6 +57,17 @@ export async function register(): Promise<void> {
     (async () => {
       await configReady;
       try {
+        const { loadAllGuardrailConfigs } = await import(
+          "@/lib/agent-pipeline/guardrail-service"
+        );
+        await loadAllGuardrailConfigs();
+      } catch (err) {
+        console.error("[nango] guardrail config bootstrap failed:", err);
+      }
+    })(),
+    (async () => {
+      await configReady;
+      try {
         const { canonicalizeSupervisorAgents } = await import(
           "@/lib/builtin-agents/canonicalize-supervisor"
         );

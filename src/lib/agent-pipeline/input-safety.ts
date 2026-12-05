@@ -11,6 +11,7 @@ import vm from "node:vm";
 import { getConfigBoolean } from "@/lib/config";
 import {
   getGuardrailConfigCache,
+  loadAllGuardrailConfigs,
   recordInterceptionLog,
   type SafetyPolicyRule,
 } from "./guardrail-service";
@@ -124,7 +125,11 @@ export async function scanIncomingPrompt(
     return { action: "pass" };
   }
 
-  const cache = getGuardrailConfigCache();
+  let cache = getGuardrailConfigCache();
+  if (cache.loaded === false) {
+    await loadAllGuardrailConfigs();
+    cache = getGuardrailConfigCache();
+  }
   const activeRules = cache.safetyPolicies.filter(
     (p) => p.enabled && (p.scope === "input" || p.scope === "global")
   ) as SafetyPolicyRule[];
@@ -136,7 +141,7 @@ export async function scanIncomingPrompt(
   let modifiedText = text;
   let blocked = false;
   let blockingRule: SafetyPolicyRule | null = null;
-  let wasRedacted = false;
+  const redactedRules: SafetyPolicyRule[] = [];
 
   for (const rule of activeRules) {
     let matched = false;
@@ -161,15 +166,19 @@ export async function scanIncomingPrompt(
         break; // Stop on first block
       } else if (rule.action === "redact") {
         modifiedText = result;
-        wasRedacted = true;
+        redactedRules.push(rule);
       }
-      
+
       if (rule.action === "warn") {
         await recordInterceptionLog({
           runId: runId ?? null,
           userId: userId ?? null,
           stage: "input",
-          category: rule.category as "input_injection" | "secret_leak" | "topic_guard",
+          category: rule.category as
+            | "input_injection"
+            | "secret_leak"
+            | "topic_guard"
+            | "output_redaction",
           policyId: rule.id,
           policyName: rule.displayName,
           policyType: rule.policyType,
@@ -186,7 +195,11 @@ export async function scanIncomingPrompt(
       runId: runId ?? null,
       userId: userId ?? null,
       stage: "input",
-      category: blockingRule.category as "input_injection" | "secret_leak" | "topic_guard",
+      category: blockingRule.category as
+        | "input_injection"
+        | "secret_leak"
+        | "topic_guard"
+        | "output_redaction",
       policyId: blockingRule.id,
       policyName: blockingRule.displayName,
       policyType: blockingRule.policyType,
@@ -201,7 +214,27 @@ export async function scanIncomingPrompt(
     };
   }
 
-  if (wasRedacted) {
+  if (redactedRules.length > 0) {
+    // SECURITY: log the already-redacted preview so masked secrets are never written to audit logs.
+    const safePreview = modifiedText.slice(0, 100);
+    for (const rule of redactedRules) {
+      await recordInterceptionLog({
+        runId: runId ?? null,
+        userId: userId ?? null,
+        stage: "input",
+        category: rule.category as
+          | "input_injection"
+          | "secret_leak"
+          | "topic_guard"
+          | "output_redaction",
+        policyId: rule.id,
+        policyName: rule.displayName,
+        policyType: rule.policyType,
+        action: "redact",
+        severity: rule.severity,
+        payload: { snippet: safePreview, ...(agentId ? { agentId } : {}) },
+      });
+    }
     return { action: "redact", result: modifiedText };
   }
 

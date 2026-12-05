@@ -13,11 +13,13 @@ import "server-only";
 
 import type { childLogger } from "@/lib/observability/logger";
 import { toToolFailure } from "@/lib/runner/tool-failure";
-import { runToolApprovalGate } from "@/lib/runner/tool-approval";
+import {
+  evaluateApprovalDecision,
+  runToolApprovalGate,
+} from "@/lib/runner/tool-approval";
 import { getConfigBoolean } from "@/lib/config";
 
 import { defineToolMiddleware } from "./compose";
-import { buildMcpRiskMeta, evaluateToolRisk } from "./risk-registry";
 import { runToolPrecheck } from "./precheck.server";
 import { toolResultSanitizationMiddleware } from "./sanitizer";
 import { recordInterceptionLog } from "./guardrail-service";
@@ -67,15 +69,20 @@ export function toolApprovalMiddleware(opts: {
       }
 
       // G20 Headless Deny — immediately reject tools requiring manual approval in no-user runs
+      // using the same approval decision as interactive HITL (so headless runs never hang for
+      // timeout, never bypass SSH commandApprove, and honor explicit `never` mode on non-critical tools).
       if (ctx.isHeadless) {
-        const risk = evaluateToolRisk(
+        const decision = await evaluateApprovalDecision(
           call.toolName,
           call.args,
-          buildMcpRiskMeta(call.mcp),
-          "lenient",
-          precheck.sshPolicy ? { sshHasAllowlist: precheck.sshPolicy.hasAllowlist } : undefined,
+          opts.approvalMode,
+          call.mcp,
+          precheck.sshPolicy,
         );
-        if (risk.requiresApproval || !risk.headlessAllowed) {
+        const headlessBlocked =
+          decision.needsApproval ||
+          (!decision.risk.headlessAllowed && opts.approvalMode !== "never");
+        if (headlessBlocked) {
           if (ctx.runId) {
             await recordInterceptionLog({
               runId: ctx.runId,
@@ -87,12 +94,14 @@ export function toolApprovalMiddleware(opts: {
               toolName: call.toolName,
               action: "block",
               severity:
-                risk.riskLevel === "critical" || risk.riskLevel === "high"
-                  ? risk.riskLevel
+                decision.risk.riskLevel === "critical" || decision.risk.riskLevel === "high"
+                  ? decision.risk.riskLevel
                   : "medium",
               payload: {
-                reason: "Tool requires manual approval but was executed headlessly",
-                riskLevel: risk.riskLevel,
+                reason:
+                  decision.reason ??
+                  "Tool requires manual approval but was executed headlessly",
+                riskLevel: decision.risk.riskLevel,
                 ...(call.mcp
                   ? { mcpServerId: call.mcp.mcpServerId, rawToolName: call.mcp.rawToolName }
                   : {}),
@@ -110,6 +119,9 @@ export function toolApprovalMiddleware(opts: {
             },
           };
         }
+
+        // Headless run is allowed to proceed — never fall through to interactive HITL wait.
+        return { action: "pass" };
       }
 
       if (!ctx.runId) return { action: "pass" };

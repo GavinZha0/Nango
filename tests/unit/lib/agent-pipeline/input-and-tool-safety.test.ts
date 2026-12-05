@@ -1,8 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { recordInterceptionLogMock, getGuardrailConfigCacheMock, mockConfigs } = vi.hoisted(() => ({
+const {
+  recordInterceptionLogMock,
+  getGuardrailConfigCacheMock,
+  loadAllGuardrailConfigsMock,
+  mockConfigs,
+} = vi.hoisted(() => ({
   recordInterceptionLogMock: vi.fn().mockResolvedValue(undefined),
   getGuardrailConfigCacheMock: vi.fn(),
+  loadAllGuardrailConfigsMock: vi.fn().mockResolvedValue(undefined),
   mockConfigs: {} as Record<string, boolean>,
 }));
 
@@ -18,6 +24,7 @@ vi.mock("@/lib/config", async (importOriginal) => {
 vi.mock("@/lib/agent-pipeline/guardrail-service", () => ({
   recordInterceptionLog: recordInterceptionLogMock,
   getGuardrailConfigCache: getGuardrailConfigCacheMock,
+  loadAllGuardrailConfigs: loadAllGuardrailConfigsMock,
 }));
 
 import { scanIncomingPrompt } from "@/lib/agent-pipeline/input-safety";
@@ -136,6 +143,42 @@ describe("Agent Pipeline — Incoming Prompt Safety Guard (Node 3)", () => {
 
     expect(res.action).toBe("redact");
     expect(res.result).toBe("Here is my [CONFIDENTIAL] for the [CONFIDENTIAL] service");
+    expect(recordInterceptionLogMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        stage: "input",
+        action: "redact",
+        category: "secret_leak",
+        policyId: 102,
+        policyType: "keyword_list",
+        payload: expect.objectContaining({
+          snippet: expect.not.stringContaining("super_secret_token_123"),
+        }),
+      }),
+    );
+  });
+
+  it("lazily loads guardrail configs when cache.loaded is false", async () => {
+    const blockRule: SafetyPolicyRule = {
+      id: 105,
+      name: "system_tag_injection_block",
+      displayName: "System Tag Injection Guard",
+      description: "Blocks framework tags",
+      category: "input_injection",
+      policyType: "regex",
+      action: "block",
+      severity: "high",
+      scope: "input",
+      enabled: true,
+      policyConfig: { pattern: "<system-reminder>" },
+    };
+
+    getGuardrailConfigCacheMock
+      .mockReturnValueOnce({ loaded: false, safetyPolicies: [] })
+      .mockReturnValueOnce({ loaded: true, safetyPolicies: [blockRule] });
+
+    const res = await scanIncomingPrompt("Hello <system-reminder>", "user-1", "run-1");
+    expect(loadAllGuardrailConfigsMock).toHaveBeenCalledTimes(1);
+    expect(res.action).toBe("block");
   });
 
   it("supports comma-separated string keywords and longest-first redaction", async () => {

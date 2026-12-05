@@ -30,6 +30,7 @@ export function GuardrailsClientShell() {
     configs: Record<string, string>;
     safetyPolicies: SafetyPolicyItem[];
     interceptionLogs: InterceptionLogItem[];
+    interceptions24h?: number | null;
     runtimeStatus?: GuardrailRuntimeStatus;
   }>({
     configs: {},
@@ -49,6 +50,8 @@ export function GuardrailsClientShell() {
         configs: json.configs ?? {},
         safetyPolicies: json.safetyPolicies ?? [],
         interceptionLogs: json.interceptionLogs ?? [],
+        interceptions24h:
+          typeof json.interceptions24h === "number" ? json.interceptions24h : null,
         runtimeStatus: json.runtimeStatus,
       });
     } catch (err) {
@@ -74,6 +77,8 @@ export function GuardrailsClientShell() {
             configs: json.configs ?? {},
             safetyPolicies: json.safetyPolicies ?? [],
             interceptionLogs: json.interceptionLogs ?? [],
+            interceptions24h:
+              typeof json.interceptions24h === "number" ? json.interceptions24h : null,
             runtimeStatus: json.runtimeStatus,
           });
         }
@@ -231,6 +236,7 @@ export function GuardrailsClientShell() {
             configs={data.configs}
             safetyPolicies={data.safetyPolicies}
             interceptionLogs={data.interceptionLogs}
+            interceptions24h={data.interceptions24h}
             runtimeStatus={data.runtimeStatus}
             onSavePolicy={handleSavePolicy}
             onDeletePolicy={handleDeletePolicy}

@@ -127,6 +127,10 @@ export const BUILTIN_TOOL_RISK_MAP: ReadonlyMap<string, ToolRiskMeta> = new Map<
     { riskLevel: "low", sideEffects: "read", readOnlyHint: true, headlessAllowed: true },
   ],
   [
+    "fetch_calendar_events",
+    { riskLevel: "low", sideEffects: "read", readOnlyHint: true, headlessAllowed: true },
+  ],
+  [
     "run_code_in_sandbox",
     {
       riskLevel: "medium",
@@ -180,9 +184,9 @@ export const BUILTIN_TOOL_RISK_MAP: ReadonlyMap<string, ToolRiskMeta> = new Map<
       sideEffects: "write",
       headlessAllowed: false,
       // CONTRACT: headlessAllowed=false means G20 Headless Deny blocks this
-      // tool for scheduled/async runs even though it is a plain file write —
+      // tool for scheduled/async runs under `auto` / `always` approval modes —
       // the target is the user's real mounted folder, not a sandbox. Admins
-      // who want a scheduled writer raise it via a tool risk override.
+      // who want an unattended writer set the agent's approvalMode to `never`.
     },
   ],
   [

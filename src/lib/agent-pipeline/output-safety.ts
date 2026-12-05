@@ -17,6 +17,11 @@ export interface RedactionRule {
   name: string;
   pattern: RegExp;
   replace: string | ((match: string, ...args: string[]) => string);
+  policyId?: number;
+  displayName?: string;
+  category?: "output_redaction" | "secret_leak" | "topic_guard";
+  policyType?: "regex" | "keyword_list";
+  severity?: "low" | "medium" | "high" | "critical";
 }
 
 export const DEFAULT_REDACTION_RULES: RedactionRule[] = [
@@ -111,6 +116,18 @@ export function getActiveRedactionRules(): RedactionRule[] {
         ? config.replacement
         : "[REDACTED]";
 
+    const category: RedactionRule["category"] =
+      r.category === "secret_leak" || r.category === "topic_guard"
+        ? r.category
+        : "output_redaction";
+    const severity: RedactionRule["severity"] =
+      r.severity === "low" ||
+      r.severity === "medium" ||
+      r.severity === "high" ||
+      r.severity === "critical"
+        ? r.severity
+        : "high";
+
     if (r.policyType === "keyword_list") {
       const keywords = normalizeKeywords(config.keywords);
       if (keywords.length === 0) continue;
@@ -119,6 +136,11 @@ export function getActiveRedactionRules(): RedactionRule[] {
         name: r.name,
         pattern: new RegExp(escaped.join("|"), "gi"),
         replace,
+        policyId: r.id,
+        displayName: r.displayName,
+        category,
+        policyType: "keyword_list",
+        severity,
       });
       continue;
     }
@@ -131,6 +153,11 @@ export function getActiveRedactionRules(): RedactionRule[] {
         name: r.name,
         pattern: new RegExp(rawPattern, "g"),
         replace,
+        policyId: r.id,
+        displayName: r.displayName,
+        category,
+        policyType: "regex",
+        severity,
       });
     } catch (e) {
       console.error(`[output-safety] Invalid regex pattern in rule ${r.name}:`, e);

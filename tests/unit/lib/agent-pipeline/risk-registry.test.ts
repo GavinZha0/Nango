@@ -300,6 +300,78 @@ describe("G20 Headless Deny in toolApprovalMiddleware", () => {
 
     expect(result).toBe("search-results");
   });
+
+  it("denies low-risk tools immediately in headless mode when approvalMode is always (never hangs)", async () => {
+    const mw = toolApprovalMiddleware({ approvalMode: "always", exemptTools: new Set() });
+    const ctx: MiddlewareContext = {
+      isHeadless: true,
+      runId: "run-headless-1",
+      userId: "u1",
+      metadata: {},
+    };
+
+    const decision = await mw.wrapToolCall(
+      ctx,
+      { toolName: "read_file", args: { path: "notes.md" } },
+      async () => "file-content",
+    );
+
+    expect(decision).toEqual({
+      isError: true,
+      toolName: "read_file",
+      code: "POLICY_DENIED",
+      message: "Headless execution denied by policy",
+    });
+  });
+
+  it("allows non-critical tools like write_file in headless mode when approvalMode is explicitly never", async () => {
+    const mw = toolApprovalMiddleware({ approvalMode: "never", exemptTools: new Set() });
+    const ctx: MiddlewareContext = {
+      isHeadless: true,
+      runId: "run-headless-2",
+      userId: "u1",
+      metadata: {},
+    };
+
+    const result = await mw.wrapToolCall(
+      ctx,
+      { toolName: "write_file", args: { path: "report.md", content: "ok" } },
+      async () => "written",
+    );
+
+    expect(result).toBe("written");
+  });
+
+  it("still blocks dynamically escalated critical commands in headless mode even when approvalMode is never", async () => {
+    const mw = toolApprovalMiddleware({ approvalMode: "never", exemptTools: new Set() });
+    const ctx: MiddlewareContext = {
+      isHeadless: true,
+      runId: "run-headless-3",
+      userId: "u1",
+      metadata: {},
+    };
+
+    const decision = await mw.wrapToolCall(
+      ctx,
+      { toolName: "run_ssh_command", args: { command: "rm -rf /" } },
+      async () => "ok",
+    );
+
+    expect(decision).toEqual({
+      isError: true,
+      toolName: "run_ssh_command",
+      code: "POLICY_DENIED",
+      message: "Headless execution denied by policy",
+    });
+  });
+
+  it("classifies fetch_calendar_events as low risk and headless-allowed", () => {
+    const res = evaluateToolRisk("fetch_calendar_events");
+    expect(res.riskLevel).toBe("low");
+    expect(res.sideEffects).toBe("read");
+    expect(res.requiresApproval).toBe(false);
+    expect(res.headlessAllowed).toBe(true);
+  });
 });
 
 describe("evaluateToolRisk — run_skill_script_on_ssh", () => {

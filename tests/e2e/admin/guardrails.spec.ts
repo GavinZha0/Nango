@@ -18,8 +18,6 @@ adminTest.describe("Admin Guardrails Control Plane", () => {
     await expect(header.getByRole("button", { name: "Refresh", exact: true })).toBeVisible();
 
     // 2. Verify Stat Overview Metrics in Left Column
-    await expect(page.getByText("Level:", { exact: true })).toBeVisible();
-    await expect(page.getByText("HIGH", { exact: true })).toBeVisible();
     await expect(page.getByText("Active:", { exact: true })).toBeVisible();
     await expect(page.getByText("24h:", { exact: true })).toBeVisible();
 

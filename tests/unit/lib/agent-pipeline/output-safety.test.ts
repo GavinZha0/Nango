@@ -186,7 +186,11 @@ describe("Agent Pipeline — Output Safety & Stream Redaction", () => {
         loaded: true,
         safetyPolicies: [
           {
+            id: 7,
             name: "internal_keywords",
+            displayName: "Internal Keywords",
+            category: "topic_guard",
+            severity: "medium",
             scope: "output",
             action: "redact",
             enabled: true,
@@ -197,7 +201,11 @@ describe("Agent Pipeline — Output Safety & Stream Redaction", () => {
             },
           },
           {
+            id: 8,
             name: "global_keywords",
+            displayName: "Global Keywords",
+            category: "secret_leak",
+            severity: "critical",
             scope: "global",
             action: "redact",
             enabled: true,
@@ -228,6 +236,20 @@ describe("Agent Pipeline — Output Safety & Stream Redaction", () => {
 
       const rules = getActiveRedactionRules();
       expect(rules.map((r) => r.name)).toEqual(["internal_keywords", "global_keywords"]);
+      expect(rules[0]).toMatchObject({
+        policyId: 7,
+        displayName: "Internal Keywords",
+        category: "topic_guard",
+        policyType: "keyword_list",
+        severity: "medium",
+      });
+      expect(rules[1]).toMatchObject({
+        policyId: 8,
+        displayName: "Global Keywords",
+        category: "secret_leak",
+        policyType: "keyword_list",
+        severity: "critical",
+      });
 
       const output = redactSensitiveText(
         "Leaked SECRET_PROD, c++(internal), and Project_Omega in response.",
