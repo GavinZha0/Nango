@@ -299,12 +299,12 @@ collects `sshServerIds`. When that list is non-empty:
   per-dispatch `ToolDefinition[]` (regardless of whether the admin
   ticked them in any UI surface — binding is the signal),
 - when at least one bound enabled host has `sftp_enabled = true`,
-  `ssh_put_file` and `ssh_get_file` are also mounted (local paths are
+  `ssh_push_file` and `ssh_pull_file` are also mounted (local paths are
   jailed to `host.file.root`; calls targeting a host with
   `sftp_enabled = false` return `error: 'SFTP_DISABLED'`). Note that
   `commandAllow` / `commandDeny` do not govern SFTP transfers: `remotePath`
   can target any path writable/readable by the SSH OS user, gated by
-  per-host `sftp_enabled`, `ssh_put_file` HITL approval (`riskLevel: 'high'`),
+  per-host `sftp_enabled`, `ssh_push_file` HITL approval (`riskLevel: 'high'`),
   and `headlessAllowed: false`,
 - `buildSshHostsPromptBlock(sshServerIds)` produces the system-prompt
   injection:
@@ -353,7 +353,7 @@ when needed.
 pre-checks (`evaluateCommandPolicy` for `commandDeny` / `commandAllow`)
 *before* HITL approval so forbidden commands fail fast with
 `POLICY_DENIED` without prompting. Hosts with an explicit `commandAllow`
-allowlist drop non-dangerous commands to `medium` (auto-run in `auto`
+allowlist drop non-dangerous commands to `low` (auto-run in `auto`
 mode), while destructive commands matching `DANGEROUS_SSH_PATTERNS` still
 dynamically escalate to `critical` and require approval.
 
@@ -416,7 +416,7 @@ required for V1 to be useful.
    cause false-positive `HOST_KEY_MISMATCH`. Either store
    `known_host_fingerprints text[]` (any-match), or lock
    `HostKeyAlgorithms` to a single algorithm.
-3. **SFTP file transfer tools.** `ssh_put_file` / `ssh_get_file`,
+3. **SFTP file transfer tools.** `ssh_push_file` / `ssh_pull_file`,
    reusing the same `ssh_server` + credential. node-ssh already
    has the methods.
 4. **Connection pool.** Keep one `NodeSSH` per `ssh_server.id`

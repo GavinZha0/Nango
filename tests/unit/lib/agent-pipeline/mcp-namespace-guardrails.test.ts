@@ -103,8 +103,7 @@ describe("MCP namespace guardrails (B1, B2, B3, D4)", () => {
     );
 
     expect(res.riskLevel).toBe("critical");
-    expect(res.requiresApproval).toBe(true);
-    expect(res.headlessAllowed).toBe(false);
+    expect(res.sideEffects).toBe("destructive");
   });
 
   it("D4: propagates MCP annotations through namespaceMcpProvider into pipeline ToolCall", async () => {
@@ -166,6 +165,6 @@ describe("MCP namespace guardrails (B1, B2, B3, D4)", () => {
       }),
     );
     expect(risk.riskLevel).toBe("critical");
-    expect(risk.requiresApproval).toBe(true);
+    expect(risk.sideEffects).toBe("destructive");
   });
 });

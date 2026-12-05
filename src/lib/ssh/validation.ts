@@ -62,7 +62,7 @@ export const createSshServerSchema = z.object({
 
   /** Wrap commands in `bash -lc '...'`. Defaults to true server-side. */
   loginShell: z.boolean().optional(),
-  /** Enable SFTP upload/download (`ssh_put_file` / `ssh_get_file`). Defaults to false. */
+  /** Enable SFTP upload/download (`ssh_push_file` / `ssh_pull_file`). Defaults to false. */
   sftpEnabled: z.boolean().optional(),
 
   enabled: z.boolean().optional(),

@@ -28,7 +28,7 @@ export function buildMcpRiskMeta(mcp?: McpToolCallMeta): ToolRiskMeta | undefine
   };
 }
 
-export type RiskLevel = "low" | "medium" | "high" | "critical";
+export type RiskLevel = "low" | "high" | "critical";
 export type SideEffects = "none" | "read" | "write" | "destructive";
 export type McpDefaultPolicy = "lenient" | "annotation" | "require";
 
@@ -46,9 +46,6 @@ export interface ToolRiskMeta {
   /** MCP Standard Annotation: Idempotent operation (safe for retries) */
   readonly idempotentHint?: boolean;
 
-  /** Platform Extension: Is this tool allowed to run in headless/scheduled mode? */
-  readonly headlessAllowed?: boolean;
-
   /** Declared risk level and side effects */
   readonly riskLevel?: RiskLevel;
   readonly sideEffects?: SideEffects;
@@ -57,9 +54,7 @@ export interface ToolRiskMeta {
 export interface ToolRiskEvaluation {
   readonly riskLevel: RiskLevel;
   readonly sideEffects: SideEffects;
-  readonly requiresApproval: boolean;
-  readonly headlessAllowed: boolean;
-  /** True when parameter analysis dynamically escalated this call (e.g. destructive command). */
+  /** True when parameter analysis dynamically escalated this call (e.g. destructive shell command). */
   readonly dynamicallyEscalated: boolean;
   readonly reason?: string;
 }
@@ -69,73 +64,69 @@ export interface EvaluateToolRiskOptions {
   sshHasAllowlist?: boolean;
 }
 
-/** Static risk definitions for Built-in tools co-located with tool definitions. */
+/** Static risk definitions for Built-in tools (3 tiers: low / high / critical). */
 export const BUILTIN_TOOL_RISK_MAP: ReadonlyMap<string, ToolRiskMeta> = new Map<string, ToolRiskMeta>([
   [
     "generate_echarts_config",
-    { riskLevel: "low", sideEffects: "none", readOnlyHint: true, headlessAllowed: true },
+    { riskLevel: "low", sideEffects: "none", readOnlyHint: true },
   ],
   [
     "generate_html_page",
-    { riskLevel: "low", sideEffects: "none", readOnlyHint: true, headlessAllowed: true },
+    { riskLevel: "low", sideEffects: "none", readOnlyHint: true },
   ],
   [
     "generate_bento_slides",
-    { riskLevel: "low", sideEffects: "none", readOnlyHint: true, headlessAllowed: true },
+    { riskLevel: "low", sideEffects: "none", readOnlyHint: true },
   ],
   [
     "edit_bento_slides",
-    { riskLevel: "low", sideEffects: "write", headlessAllowed: true },
+    { riskLevel: "low", sideEffects: "write" },
   ],
   [
     "web_search",
-    { riskLevel: "low", sideEffects: "read", readOnlyHint: true, headlessAllowed: true },
+    { riskLevel: "low", sideEffects: "read", readOnlyHint: true },
   ],
   [
     "get_current_datetime",
-    { riskLevel: "low", sideEffects: "none", readOnlyHint: true, headlessAllowed: true },
+    { riskLevel: "low", sideEffects: "none", readOnlyHint: true },
   ],
   [
     "get_skill",
-    { riskLevel: "low", sideEffects: "read", readOnlyHint: true, headlessAllowed: true },
+    { riskLevel: "low", sideEffects: "read", readOnlyHint: true },
   ],
   [
     "list_skill_files",
-    { riskLevel: "low", sideEffects: "read", readOnlyHint: true, headlessAllowed: true },
+    { riskLevel: "low", sideEffects: "read", readOnlyHint: true },
   ],
   [
     "get_skill_file",
-    { riskLevel: "low", sideEffects: "read", readOnlyHint: true, headlessAllowed: true },
+    { riskLevel: "low", sideEffects: "read", readOnlyHint: true },
   ],
   [
     "list_ssh_hosts",
-    { riskLevel: "low", sideEffects: "read", readOnlyHint: true, headlessAllowed: true },
+    { riskLevel: "low", sideEffects: "read", readOnlyHint: true },
   ],
-  // Without these two entries an unannotated tool defaults to `medium` /
-  // `write`, which under a `require` approval policy denies them headless —
-  // see docs/kb.md.
   [
     "list_kb_pages",
-    { riskLevel: "low", sideEffects: "read", readOnlyHint: true, headlessAllowed: true },
+    { riskLevel: "low", sideEffects: "read", readOnlyHint: true },
   ],
   [
     "read_kb_page",
-    { riskLevel: "low", sideEffects: "read", readOnlyHint: true, headlessAllowed: true },
+    { riskLevel: "low", sideEffects: "read", readOnlyHint: true },
   ],
   [
     "repeat_tool",
-    { riskLevel: "low", sideEffects: "read", readOnlyHint: true, headlessAllowed: true },
+    { riskLevel: "low", sideEffects: "read", readOnlyHint: true },
   ],
   [
     "fetch_calendar_events",
-    { riskLevel: "low", sideEffects: "read", readOnlyHint: true, headlessAllowed: true },
+    { riskLevel: "low", sideEffects: "read", readOnlyHint: true },
   ],
   [
     "run_code_in_sandbox",
     {
-      riskLevel: "medium",
+      riskLevel: "low",
       sideEffects: "write",
-      headlessAllowed: true,
       // CONTRACT: guarded by static AST/regex scan + isolated container or
       // Node `--permission` Pyodide WASM worker; auto mode does not prompt.
     },
@@ -143,16 +134,15 @@ export const BUILTIN_TOOL_RISK_MAP: ReadonlyMap<string, ToolRiskMeta> = new Map<
   [
     "run_skill_script",
     {
-      riskLevel: "medium",
+      riskLevel: "low",
       sideEffects: "write",
-      headlessAllowed: true,
       // CONTRACT: reviewed skill script running inside the sandbox; auto mode
       // runs smoothly while `always` mode can still gate it cleanly.
     },
   ],
   [
     "extract_dataset_by_sql",
-    { riskLevel: "low", sideEffects: "read", readOnlyHint: true, headlessAllowed: true },
+    { riskLevel: "low", sideEffects: "read", readOnlyHint: true },
   ],
   [
     "run_skill_sql_script",
@@ -160,33 +150,30 @@ export const BUILTIN_TOOL_RISK_MAP: ReadonlyMap<string, ToolRiskMeta> = new Map<
       riskLevel: "low",
       sideEffects: "read",
       readOnlyHint: true,
-      headlessAllowed: true,
       // CONTRACT: the SQL file is reviewed skill content and the shared
       // extraction path wraps it in COPY (single SELECT), so it is read-only.
     },
   ],
   [
     "read_file",
-    { riskLevel: "low", sideEffects: "read", readOnlyHint: true, headlessAllowed: true },
+    { riskLevel: "low", sideEffects: "read", readOnlyHint: true },
   ],
   [
     "find_files",
-    { riskLevel: "low", sideEffects: "read", readOnlyHint: true, headlessAllowed: true },
+    { riskLevel: "low", sideEffects: "read", readOnlyHint: true },
   ],
   [
     "grep_files",
-    { riskLevel: "low", sideEffects: "read", readOnlyHint: true, headlessAllowed: true },
+    { riskLevel: "low", sideEffects: "read", readOnlyHint: true },
   ],
   [
     "write_file",
     {
       riskLevel: "high",
       sideEffects: "write",
-      headlessAllowed: false,
-      // CONTRACT: headlessAllowed=false means G20 Headless Deny blocks this
-      // tool for scheduled/async runs under `auto` / `always` approval modes —
-      // the target is the user's real mounted folder, not a sandbox. Admins
-      // who want an unattended writer set the agent's approvalMode to `never`.
+      // CONTRACT: targets the user's real mounted folder, so `auto` / `always`
+      // require approval (and block headless). Admins who want an unattended
+      // writer set the agent's approvalMode to `never`.
     },
   ],
   [
@@ -194,11 +181,6 @@ export const BUILTIN_TOOL_RISK_MAP: ReadonlyMap<string, ToolRiskMeta> = new Map<
     {
       riskLevel: "high",
       sideEffects: "write",
-      headlessAllowed: false,
-      // CONTRACT: same posture as write_file — a substring replace rewrites
-      // the same real files, so it must not run unattended under the
-      // default policy either. It is auto-mounted beside write_file and so
-      // has no toggle of its own to override.
     },
   ],
   [
@@ -206,9 +188,6 @@ export const BUILTIN_TOOL_RISK_MAP: ReadonlyMap<string, ToolRiskMeta> = new Map<
     {
       riskLevel: "high",
       sideEffects: "write",
-      headlessAllowed: false,
-      // CONTRACT: same posture as write_file — moves/renames real files
-      // in the mounted folder, so it requires approval and is denied headless.
     },
   ],
   [
@@ -216,9 +195,9 @@ export const BUILTIN_TOOL_RISK_MAP: ReadonlyMap<string, ToolRiskMeta> = new Map<
     {
       riskLevel: "critical",
       sideEffects: "destructive",
-      headlessAllowed: false,
-      // CONTRACT: destructive removal in the user's real mounted folder;
-      // always requires approval and is blocked in headless/scheduled runs.
+      // CONTRACT: destructive removal inside the jailed workspace; requires
+      // approval under `auto` / `always` and runs under `never` for scheduled
+      // cleanup agents confined by `host.file.root` / `extra_roots` (`rw`).
     },
   ],
   [
@@ -226,56 +205,48 @@ export const BUILTIN_TOOL_RISK_MAP: ReadonlyMap<string, ToolRiskMeta> = new Map<
     {
       riskLevel: "high",
       sideEffects: "write",
-      headlessAllowed: false,
-      // CONTRACT: same posture as write_file (it lands bytes in the user's
-      // real folder) plus an outbound request, so it never runs unattended
-      // under the default policy either.
     },
   ],
   [
     "create_folder",
     {
-      riskLevel: "medium",
+      riskLevel: "low",
       sideEffects: "write",
-      headlessAllowed: true,
-      // CONTRACT: mkdir is non-destructive and idempotent, so a scheduled
-      // agent may still lay out a directory. The tools that put content on
-      // disk (write_file, download_file) carry the headless denials.
+      // CONTRACT: mkdir is non-destructive and idempotent.
     },
   ],
   [
     "run_ssh_command",
-    { riskLevel: "high", sideEffects: "write", headlessAllowed: false },
+    { riskLevel: "high", sideEffects: "write" },
   ],
   [
     "run_local_command",
-    { riskLevel: "high", sideEffects: "write", headlessAllowed: false },
+    { riskLevel: "high", sideEffects: "write" },
   ],
   [
     "read_local_command_output",
-    { riskLevel: "low", sideEffects: "read", readOnlyHint: true, headlessAllowed: true },
+    { riskLevel: "low", sideEffects: "read", readOnlyHint: true },
   ],
   [
     "stop_local_command",
-    { riskLevel: "medium", sideEffects: "write", headlessAllowed: true },
+    { riskLevel: "low", sideEffects: "write" },
   ],
   [
-    "ssh_put_file",
-    { riskLevel: "high", sideEffects: "write", headlessAllowed: false },
+    "ssh_push_file",
+    { riskLevel: "high", sideEffects: "write" },
   ],
   [
-    "ssh_get_file",
-    { riskLevel: "medium", sideEffects: "write", headlessAllowed: true },
+    "ssh_pull_file",
+    { riskLevel: "low", sideEffects: "write" },
   ],
   [
     "run_skill_script_on_ssh",
     {
-      riskLevel: "medium",
+      riskLevel: "low",
       sideEffects: "write",
-      headlessAllowed: true,
-      // CONTRACT: base risk is medium + headlessAllowed=true because the script
-      // bytes are reviewed skill content (not LLM-authored); dangerous LLM-supplied
-      // `args` dynamically escalate to critical + requiresApproval below.
+      // CONTRACT: base risk is low because the script bytes are reviewed skill
+      // content (not LLM-authored); dangerous LLM-supplied `args` dynamically
+      // escalate to critical below.
     },
   ],
 ]);
@@ -351,18 +322,16 @@ export function evaluateToolRisk(
     ...meta,
   };
 
-  let riskLevel: RiskLevel = effectiveMeta.riskLevel ?? "medium";
+  let riskLevel: RiskLevel = effectiveMeta.riskLevel ?? "low";
   let sideEffects: SideEffects = effectiveMeta.sideEffects ?? "write";
-  let headlessAllowed = effectiveMeta.headlessAllowed ?? true;
   let dynamicallyEscalated = false;
   let reason: string | undefined;
 
   // When an SSH host explicitly narrows allowed commands via `commandAllow`,
-  // non-dangerous commands drop to `medium` so safe allowlisted commands run
+  // non-dangerous commands drop to `low` so safe allowlisted commands run
   // smoothly in `auto` mode while destructive patterns still escalate to `critical`.
   if (!isMcp && toolName === "run_ssh_command" && opts?.sshHasAllowlist) {
-    riskLevel = "medium";
-    headlessAllowed = true;
+    riskLevel = "low";
     reason = "SSH host has explicit commandAllow allowlist";
   }
 
@@ -370,24 +339,20 @@ export function evaluateToolRisk(
   if (effectiveMeta.destructiveHint === true) {
     riskLevel = "critical";
     sideEffects = "destructive";
-    headlessAllowed = false;
     reason = "MCP destructiveHint is true";
   } else if (effectiveMeta.readOnlyHint === true) {
     riskLevel = "low";
     sideEffects = effectiveMeta.sideEffects ?? "read";
-    headlessAllowed = true;
     reason = "MCP readOnlyHint is true";
   } else if (!builtinMeta && !meta?.riskLevel) {
     // Unannotated tool (e.g. unknown third-party MCP tool)
     if (mcpDefaultPolicy === "lenient") {
-      riskLevel = "medium";
+      riskLevel = "low";
       sideEffects = "write";
-      headlessAllowed = true;
       reason = "unannotated tool under lenient policy";
     } else {
       riskLevel = "high";
       sideEffects = "write";
-      headlessAllowed = false;
       reason = `unannotated tool under ${mcpDefaultPolicy} policy (fail-closed)`;
     }
   }
@@ -398,7 +363,6 @@ export function evaluateToolRisk(
     if (typeof cmd === "string" && DANGEROUS_SSH_PATTERNS.some((p) => p.test(cmd))) {
       riskLevel = "critical";
       sideEffects = "destructive";
-      headlessAllowed = false;
       dynamicallyEscalated = true;
       reason = "SSH command contains dangerous operation";
     }
@@ -407,7 +371,6 @@ export function evaluateToolRisk(
     if (typeof cmd === "string" && DANGEROUS_LOCAL_SHELL_PATTERNS.some((p) => p.test(cmd))) {
       riskLevel = "critical";
       sideEffects = "destructive";
-      headlessAllowed = false;
       dynamicallyEscalated = true;
       reason = "Local shell command contains dangerous operation";
     }
@@ -424,7 +387,6 @@ export function evaluateToolRisk(
     ) {
       riskLevel = "critical";
       sideEffects = "destructive";
-      headlessAllowed = false;
       dynamicallyEscalated = true;
       reason = "SSH skill script argument contains dangerous operation";
     }
@@ -458,13 +420,9 @@ export function evaluateToolRisk(
     }
   }
 
-  const requiresApproval = riskLevel === "high" || riskLevel === "critical";
-
   return {
     riskLevel,
     sideEffects,
-    requiresApproval,
-    headlessAllowed,
     dynamicallyEscalated,
     reason,
   };

@@ -3,8 +3,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   runOnBoundServer,
   buildRunSshCommandTool,
-  buildSshPutFileTool,
-  buildSshGetFileTool,
+  buildSshPushFileTool,
+  buildSshPullFileTool,
 } from "@/lib/ssh/runtime-tools";
 import * as lookup from "@/lib/ssh/lookup";
 import * as policy from "@/lib/ssh/policy";
@@ -410,15 +410,15 @@ describe("run_ssh_command after the runOnBoundServer extraction", () => {
   });
 });
 
-describe("ssh_put_file & ssh_get_file", () => {
+describe("ssh_push_file & ssh_pull_file", () => {
   type Executable = { execute: (args: unknown) => Promise<Record<string, unknown>> };
 
-  it("ssh_put_file returns SFTP_DISABLED when sftpEnabled is false", async () => {
+  it("ssh_push_file returns SFTP_DISABLED when sftpEnabled is false", async () => {
     mockResolve.mockResolvedValue({
       ok: true,
       resolved: { ...server, sftpEnabled: false } as never,
     });
-    const tool = buildSshPutFileTool({
+    const tool = buildSshPushFileTool({
       agentSshServerIds: ["server-1"],
     }) as unknown as Executable;
 
@@ -432,12 +432,12 @@ describe("ssh_put_file & ssh_get_file", () => {
     expect(result.error).toBe("SFTP_DISABLED");
   });
 
-  it("ssh_get_file returns SFTP_DISABLED when sftpEnabled is false", async () => {
+  it("ssh_pull_file returns SFTP_DISABLED when sftpEnabled is false", async () => {
     mockResolve.mockResolvedValue({
       ok: true,
       resolved: { ...server, sftpEnabled: false } as never,
     });
-    const tool = buildSshGetFileTool({
+    const tool = buildSshPullFileTool({
       agentSshServerIds: ["server-1"],
     }) as unknown as Executable;
 
@@ -451,8 +451,8 @@ describe("ssh_put_file & ssh_get_file", () => {
     expect(result.error).toBe("SFTP_DISABLED");
   });
 
-  it("ssh_put_file rejects NUL bytes in remotePath", async () => {
-    const tool = buildSshPutFileTool({
+  it("ssh_push_file rejects NUL bytes in remotePath", async () => {
+    const tool = buildSshPushFileTool({
       agentSshServerIds: ["server-1"],
     }) as unknown as Executable;
 

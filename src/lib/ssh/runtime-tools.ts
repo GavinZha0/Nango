@@ -292,7 +292,7 @@ export function buildListSshHostsTool(opts: {
   });
 }
 
-// SFTP (ssh_put_file / ssh_get_file)
+// SFTP (ssh_push_file / ssh_pull_file)
 
 const SftpPutArgs = z.object({
   serverName: z
@@ -388,12 +388,12 @@ async function prepareSftpTransfer(
   return { ok: true, server, root };
 }
 
-/** Build the `ssh_put_file` tool definition (upload from host-file jail to remote SSH host). */
-export function buildSshPutFileTool(opts: {
+/** Build the `ssh_push_file` tool definition (upload from host-file jail to remote SSH host). */
+export function buildSshPushFileTool(opts: {
   agentSshServerIds: readonly string[];
 }): ToolDefinition {
   return defineTool({
-    name: "ssh_put_file",
+    name: "ssh_push_file",
     description:
       "Upload a file from the local host-file shared folder to a bound SSH host via SFTP. " +
       "Requires the target SSH server to have SFTP enabled (`[sftp]`).",
@@ -476,12 +476,12 @@ export function buildSshPutFileTool(opts: {
   });
 }
 
-/** Build the `ssh_get_file` tool definition (download from remote SSH host to host-file jail). */
-export function buildSshGetFileTool(opts: {
+/** Build the `ssh_pull_file` tool definition (download from remote SSH host to host-file jail). */
+export function buildSshPullFileTool(opts: {
   agentSshServerIds: readonly string[];
 }): ToolDefinition {
   return defineTool({
-    name: "ssh_get_file",
+    name: "ssh_pull_file",
     description:
       "Download a file from a bound SSH host to the local host-file shared folder via SFTP. " +
       "Requires the target SSH server to have SFTP enabled (`[sftp]`).",

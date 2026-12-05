@@ -46,7 +46,7 @@ export async function buildSshHostsPromptBlock(
   });
 
   const sftpNote = hasSftpEnabled
-    ? " Hosts marked `[sftp]` also support `ssh_put_file` / `ssh_get_file` " +
+    ? " Hosts marked `[sftp]` also support `ssh_push_file` / `ssh_pull_file` " +
       "(local paths are confined to the host-file shared folder)."
     : "";
 

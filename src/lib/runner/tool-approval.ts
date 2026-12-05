@@ -101,8 +101,8 @@ export function evaluateApprovalDecision(
     };
   }
 
-  // Auto mode evaluation via Tool Risk Registry
-  if (risk.requiresApproval) {
+  // Auto mode: approve `high` and `critical`, allow `low`.
+  if (risk.riskLevel !== "low") {
     log.info(
       { toolName, reason: risk.reason, riskLevel: risk.riskLevel },
       "auto approval triggered: tool risk registry evaluation",

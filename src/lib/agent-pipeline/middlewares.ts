@@ -68,9 +68,8 @@ export function toolApprovalMiddleware(opts: {
         return { action: "block", result: precheck.result };
       }
 
-      // G20 Headless Deny — immediately reject tools requiring manual approval in no-user runs
-      // using the same approval decision as interactive HITL (so headless runs never hang for
-      // timeout and honor explicit `never` mode on non-critical tools).
+      // G20 Headless Deny — immediately reject any call that requires manual approval
+      // in no-user runs so headless runs never hang waiting on an unreachable HITL gate.
       if (ctx.isHeadless) {
         const decision = evaluateApprovalDecision(
           call.toolName,
@@ -79,10 +78,7 @@ export function toolApprovalMiddleware(opts: {
           call.mcp,
           precheck.sshPolicy,
         );
-        const headlessBlocked =
-          decision.needsApproval ||
-          (!decision.risk.headlessAllowed && opts.approvalMode !== "never");
-        if (headlessBlocked) {
+        if (decision.needsApproval) {
           if (ctx.runId) {
             await recordInterceptionLog({
               runId: ctx.runId,

@@ -195,19 +195,19 @@ describe("local-shell executor & integration", () => {
       command: "git status",
     });
     expect(normalRisk.riskLevel).toBe("high");
-    expect(normalRisk.requiresApproval).toBe(true);
-    expect(normalRisk.headlessAllowed).toBe(false);
+    expect(normalRisk.sideEffects).toBe("write");
 
     const dangerousRisk = evaluateToolRisk("run_local_command", {
       command: "Remove-Item -Recurse -Force ./dist",
     });
     expect(dangerousRisk.riskLevel).toBe("critical");
     expect(dangerousRisk.sideEffects).toBe("destructive");
+    expect(dangerousRisk.dynamicallyEscalated).toBe(true);
 
     const readRisk = evaluateToolRisk("read_local_command_output", {
       task_id: "cmd_123",
     });
     expect(readRisk.riskLevel).toBe("low");
-    expect(readRisk.requiresApproval).toBe(false);
+    expect(readRisk.sideEffects).toBe("read");
   });
 });
