@@ -59,6 +59,7 @@ const {
   getAgentCredentialConfigById,
   getAllAgentCredentials,
   getCredentialTokenById,
+  getEnabledInfrastructureCredentialByProvider,
   onCredentialCacheInvalidated,
 } = await import("@/lib/credentials/lookup");
 const { db } = await import("@/lib/db");
@@ -333,5 +334,40 @@ describe("onCredentialCacheInvalidated", () => {
     onCredentialCacheInvalidated(subscriber);
     invalidateCredentialCache();
     expect(subscriber).toHaveBeenCalledOnce();
+  });
+});
+
+// ── getEnabledInfrastructureCredentialByProvider ────────────────────
+
+describe("getEnabledInfrastructureCredentialByProvider", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("reads fields.key from UI-created api_key credentials", async () => {
+    vi.mocked(db.select).mockReturnValue({
+      from: vi.fn().mockReturnValue({
+        where: vi.fn().mockReturnValue({
+          orderBy: vi.fn().mockReturnValue({
+            limit: vi.fn().mockResolvedValue([
+              {
+                id: "sandbox-cred-1",
+                encryptedPayload: "key-only",
+                restUrl: "http://sandbox:8194",
+                provider: "dify-sandbox",
+              },
+            ]),
+          }),
+        }),
+      }),
+    } as unknown as ReturnType<typeof db.select>);
+
+    const result = await getEnabledInfrastructureCredentialByProvider("dify-sandbox");
+    expect(result).toEqual({
+      id: "sandbox-cred-1",
+      provider: "dify-sandbox",
+      host: "http://sandbox:8194",
+      apiKey: "my-api-key",
+    });
   });
 });

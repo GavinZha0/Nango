@@ -145,17 +145,18 @@ docker compose up -d
 
 This starts:
 
-| Container | Purpose | Port |
-|---|---|---|
-| `nango-app` | Nango Next.js server (auto-runs DB migrations) | `9300` |
-| `nango-db`  | PostgreSQL 18 | `5433` → `5432` |
-| `sandbox`   | dify-sandbox (isolated Python/Node.js code execution) | `8194` |
-| `playwright`| Playwright MCP (browser automation) | `8931` |
-| `sensevoice`| SenseVoice ASR speech-to-text service | `10085` → `8000` |
+| Container | Purpose | Host Port (Loopback) | Docker Internal URL |
+|---|---|---|---|
+| `nango-app` | Nango Next.js server (auto-runs DB migrations) | `9300` | — |
+| `nango-db`  | PostgreSQL 18 | `127.0.0.1:5433` → `5432` | `nango-db:5432` |
+| `sandbox`   | dify-sandbox (isolated Python/Node.js code execution) | `127.0.0.1:8194` | `http://sandbox:8194` |
+| `playwright`| Playwright MCP (browser automation) | `127.0.0.1:8931` | `http://playwright:8931/mcp` |
+| `sensevoice`| SenseVoice ASR speech-to-text service | `127.0.0.1:10085` → `8000` | `http://sensevoice:8000` |
+| `searxng`   | SearXNG self-hosted web search | `127.0.0.1:8680` → `8080` | `http://searxng:8080` |
 
 Open **http://localhost:9300**. The first user to sign up becomes the admin automatically.
 
-> 💡 **Voice Setup**: In Docker mode, set SenseVoice credential Base URL to `http://sensevoice:8000`. In local dev mode, use `http://localhost:10085`.
+> 💡 **Bundled Services Setup**: Credentials and MCP servers are not auto-seeded — register the services you enable in **Admin → Credentials** / **MCP** (use `none` as API key for unauthenticated local services like SenseVoice and SearXNG; `dify-sandbox` for Dify Sandbox). Use the **Docker Internal URL** when `nango-app` runs in Docker, or `http://127.0.0.1:<port>` when running `pnpm dev` on the host.
 
 ---
 

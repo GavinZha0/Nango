@@ -3,9 +3,8 @@ services:
     image: markgzhou/sensevoice-asr-server:latest
     container_name: sensevoice
     ports:
-      - "10085:8000"
+      - "127.0.0.1:10085:8000"
     environment:
-      - SENSEVOICE_API_KEY=MySuperSafeApiKey
       - SENSEVOICE_TIMEOUT=60
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/docs', timeout=5)"]

@@ -118,20 +118,19 @@ docker compose pull && docker compose up -d
 
 这将启动：
 
-| 容器 | 用途 | 端口 |
-|---|---|---|
-| `nango-app` | Nango Next.js 服务器（启动时自动运行 DB 迁移） | `9300` |
-| `nango-db`  | PostgreSQL 18 | `5433` → `5432` |
-| `sandbox`   | dify-sandbox（隔离的 Python/Node.js 代码执行沙箱） | `8194` |
-| `playwright`| Playwright MCP（浏览器自动化） | `8931` |
-| `sensevoice`| SenseVoice ASR 语音识别服务 | `10085` → `8000` |
+| 容器 | 用途 | 宿主机端口（仅回环） | Docker 内网地址 |
+|---|---|---|---|
+| `nango-app` | Nango Next.js 服务器（启动时自动运行 DB 迁移） | `9300` | — |
+| `nango-db`  | PostgreSQL 18 | `127.0.0.1:5433` → `5432` | `nango-db:5432` |
+| `sandbox`   | dify-sandbox（隔离的 Python/Node.js 代码执行沙箱） | `127.0.0.1:8194` | `http://sandbox:8194` |
+| `playwright`| Playwright MCP（浏览器自动化） | `127.0.0.1:8931` | `http://playwright:8931/mcp` |
+| `sensevoice`| SenseVoice ASR 语音识别服务 | `127.0.0.1:10085` → `8000` | `http://sensevoice:8000` |
+| `searxng`   | SearXNG 自托管网页搜索 | `127.0.0.1:8680` → `8080` | `http://searxng:8080` |
 
 然后打开 **http://localhost:9300**。
 
-> 💡 **语音识别 (Voice / STT) 设置说明**：
-> 在 Nango 中添加 **SenseVoice** 凭证时（设置 -> 凭证管理）：
-> - **Docker Compose 模式**（App 与 SenseVoice 均运行在 Docker 容器内）：**Base URL** 设置为 `http://sensevoice:8000`（使用 Docker 内部网络和服务端口 `8000`）。
-> - **本地开发模式**（在宿主机运行 `pnpm dev`）：**Base URL** 设置为 `http://localhost:10085`。
+> 💡 **内置伴生服务注册说明**：
+> 系统不会在启动时自动预注册上述凭证或 MCP，请根据你实际启用的服务在 **管理后台 → 凭证 / MCP** 中自行添加（SenseVoice、SearXNG 无鉴权，密钥填 `none` 即可；Dify Sandbox 默认密钥为 `dify-sandbox`）。`nango-app` 运行在 Docker 内时填写 **Docker 内网地址**；宿主机运行 `pnpm dev` 时填写 `http://127.0.0.1:<端口>`。
 
 **第一个注册的用户自动成为管理员**。从
 管理员用户管理页面，你可以将队友提升为 `editor`

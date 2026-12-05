@@ -26,8 +26,6 @@ export async function register(): Promise<void> {
   // - CONTRACT: Any module imported before `configReady` settles MUST NOT read
   //   `getConfig*` at module evaluation time, or it will pin code defaults into
   //   `globalThis` singletons for the lifetime of the process.
-  // - `seedBuiltinInfrastructure` runs in Phase 1 so background sandbox probing
-  //   sees any newly seeded `NANGO_SEED_SANDBOX_URL` credentials.
   let bootStartedAt: Date | undefined;
 
   const configReady = (async () => {
@@ -56,17 +54,6 @@ export async function register(): Promise<void> {
       }
     })(),
     configReady,
-    (async () => {
-      await configReady;
-      try {
-        const { seedBuiltinInfrastructure } = await import(
-          "@/lib/credentials/seed-infra"
-        );
-        await seedBuiltinInfrastructure();
-      } catch (err) {
-        console.error("[nango] builtin infrastructure seed failed:", err);
-      }
-    })(),
     (async () => {
       await configReady;
       try {

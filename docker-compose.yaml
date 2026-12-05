@@ -39,13 +39,6 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-nango}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nango}
       POSTGRES_DB: ${POSTGRES_DB:-nango}
-      # Pre-seed the bundled compose services so Docker deployments work out of the box
-      # without hardcoding container hostnames or keys in application source.
-      NANGO_SEED_SANDBOX_URL: ${NANGO_SEED_SANDBOX_URL:-http://sandbox:8194}
-      NANGO_SEED_SANDBOX_API_KEY: ${NANGO_SEED_SANDBOX_API_KEY:-dify-sandbox}
-      NANGO_SEED_SENSEVOICE_URL: ${NANGO_SEED_SENSEVOICE_URL:-http://sensevoice:8000}
-      NANGO_SEED_SENSEVOICE_API_KEY: ${NANGO_SEED_SENSEVOICE_API_KEY:-MySuperSafeApiKey}
-      NANGO_SEED_PLAYWRIGHT_MCP_URL: ${NANGO_SEED_PLAYWRIGHT_MCP_URL:-http://playwright:8931/mcp}
     depends_on:
       nango-db:
         condition: service_healthy
@@ -71,7 +64,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nango}
       POSTGRES_DB: ${POSTGRES_DB:-nango}
     ports:
-      - "${POSTGRES_PORT:-5433}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
     volumes:
       # PG 18+ uses major-version subdirectories under /var/lib/postgresql
       - nango-db-data:/var/lib/postgresql
@@ -86,8 +79,9 @@ services:
     container_name: sandbox
     image: langgenius/dify-sandbox:latest
     restart: unless-stopped
+    # Internal Docker network use http://sandbox:8194.
     ports:
-      - "8194:8194"
+      - "127.0.0.1:8194:8194"
     volumes:
       - ./docker/dify-sandbox/config.yaml:/conf/config.yaml:ro
       - ./docker/dify-sandbox/requirements.txt:/dependencies/python-requirements.txt:ro
@@ -109,10 +103,10 @@ services:
   sensevoice:
     container_name: sensevoice
     image: markgzhou/sensevoice-asr-server:latest
+    # Internal Docker network use http://sensevoice:8000.
     ports:
-      - "10085:8000"
+      - "127.0.0.1:10085:8000"
     environment:
-      - SENSEVOICE_API_KEY=MySuperSafeApiKey
       - SENSEVOICE_TIMEOUT=60
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/docs', timeout=5)"]
@@ -146,8 +140,9 @@ services:
       "--output-dir", "/app/.output",
       "--output-max-size", "1073741824"
     ]
+    # Internal Docker network use http://playwright:8931/mcp.
     ports:
-      - "8931:8931"
+      - "127.0.0.1:8931:8931"
     volumes:
       - ./nango_space/playwright:/app/.output:U
     healthcheck:
@@ -170,10 +165,8 @@ services:
     # releases. Bump deliberately after checking the release notes.
     image: docker.io/searxng/searxng:latest
     restart: unless-stopped
+    # Internal Docker network use http://searxng:8080.
     ports:
-      # Loopback-only: SearXNG's /search endpoint has no request
-      # authentication. The Nango app reaches it over the compose network
-      # at http://searxng:8080; this host binding is only for local UI/debug.
       - "127.0.0.1:8680:8080"
     environment:
       # server.secret_key — signs session/CSRF cookies. This is NOT an API

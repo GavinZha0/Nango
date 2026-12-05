@@ -23,18 +23,16 @@ docker compose up -d searxng
 SearXNG is reachable:
 
 - from the `nango-app` container: `http://searxng:8080`
-- from the host: `http://127.0.0.1:8680`
+- from the host (loopback only): `http://127.0.0.1:8680`
 
 Use the first URL in the Nango credential only when the app runs in Docker;
-a host-run `pnpm dev` process must use `127.0.0.1`.
+a host-run `pnpm dev` process must use `http://127.0.0.1:8680`.
 
 ### Standalone (host-based development)
 
 ```bash
 cd docker/searxng
-# Compose reads .env from this directory; reuse the repository root
-# file (which contains SEARXNG_SECRET) or export the variable inline.
-docker compose --env-file ../../.env up -d
+docker compose up -d
 ```
 
 SearXNG is then reachable from the host at `http://127.0.0.1:8680`.

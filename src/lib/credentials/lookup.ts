@@ -643,7 +643,9 @@ export async function getEnabledInfrastructureCredentialByProvider(
       ? fields.apiKey
       : typeof fields.token === "string"
         ? fields.token
-        : null;
+        : typeof fields.key === "string"
+          ? fields.key
+          : null;
 
   return {
     id: row.id,

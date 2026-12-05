@@ -1,5 +1,6 @@
 import "server-only";
 
+import { isAnonymousPlaceholder } from "@/lib/credentials/crypto";
 import {getEnabledVoiceCredentialById, type VoiceCredentialConfig} from "@/lib/credentials/lookup";
 import {getUserVoiceSettings} from "@/lib/voice/user-voice-settings";
 import {childLogger} from "@/lib/observability/logger";
@@ -15,12 +16,16 @@ async function synthesizeOpenAI(
 ): Promise<Response> {
     const baseUrl = config.host || "https://api.openai.com/v1";
     
+    const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+    };
+    if (config.apiKey && !isAnonymousPlaceholder(config.apiKey)) {
+        headers["Authorization"] = `Bearer ${config.apiKey}`;
+    }
+
     const res = await fetch(`${baseUrl}/audio/speech`, {
         method: "POST",
-        headers: {
-            "Content-Type": "application/json",
-            "Authorization": `Bearer ${config.apiKey}`,
-        },
+        headers,
         body: JSON.stringify({
             model: model || "tts-1",
             input: text,

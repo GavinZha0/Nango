@@ -6,7 +6,7 @@ services:
     container_name: sandbox
     restart: always
     ports:
-      - "8194:8194"
+      - "127.0.0.1:8194:8194"
     volumes:
       # mount config.yaml
       - ./config.yaml:/conf/config.yaml:ro

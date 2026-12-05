@@ -1,6 +1,7 @@
 import "server-only";
 
 import { TranscriptionService, type TranscribeFileOptions } from "@/lib/copilot/index.server";
+import { isAnonymousPlaceholder } from "@/lib/credentials/crypto";
 import { getEnabledVoiceCredentialById, type VoiceCredentialConfig } from "@/lib/credentials/lookup";
 import { getUserVoiceSettings } from "@/lib/voice/user-voice-settings";
 import { childLogger } from "@/lib/observability/logger";
@@ -25,11 +26,14 @@ class WhisperTranscriptionService extends TranscriptionService {
             form.append("language", this.language);
         }
 
+        const headers: Record<string, string> = {};
+        if (this.config.apiKey && !isAnonymousPlaceholder(this.config.apiKey)) {
+            headers["Authorization"] = `Bearer ${this.config.apiKey}`;
+        }
+
         const res = await fetch(`${baseUrl}/audio/transcriptions`, {
             method: "POST",
-            headers: {
-                "Authorization": `Bearer ${this.config.apiKey}`,
-            },
+            headers,
             body: form,
         });
         if (!res.ok) {
@@ -63,7 +67,7 @@ class FunASRTranscriptionService extends TranscriptionService {
 
         return new Promise((resolve, reject) => {
             const wsUrl = new URL(this.config.host!.replace(/^http/, "ws"));
-            if (this.config.apiKey) {
+            if (this.config.apiKey && !isAnonymousPlaceholder(this.config.apiKey)) {
                 wsUrl.searchParams.append("token", this.config.apiKey);
             }
             const ws = new WebSocket(wsUrl.toString());
@@ -177,7 +181,7 @@ class SenseVoiceFastAPITranscriptionService extends TranscriptionService {
         }
 
         const headers: Record<string, string> = {};
-        if (this.config.apiKey) {
+        if (this.config.apiKey && !isAnonymousPlaceholder(this.config.apiKey)) {
             headers["x-api-key"] = this.config.apiKey;
         }
 
