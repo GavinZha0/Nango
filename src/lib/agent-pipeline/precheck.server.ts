@@ -5,7 +5,7 @@
  *
  * Covers:
  *  - `run_ssh_command`: SSH server `commandDeny` / `commandAllow` policy + returns
- *    host `hasAllowlist` & `commandApprove` metadata for downstream risk evaluation.
+ *    host `hasAllowlist` metadata for downstream risk evaluation.
  *  - `run_local_command`: `checkSensitiveCommand` and `validateLocalShellCwd`.
  *  - `run_code_in_sandbox`: static AST/regex scan (`scanCodeStatic`).
  */
@@ -29,7 +29,6 @@ import type { MiddlewareContext, ToolCall } from "./types";
 
 export interface ResolvedSshHostPolicy {
   hasAllowlist: boolean;
-  commandApprove: readonly string[] | null;
 }
 
 export type ToolPrecheckOutcome =
@@ -43,7 +42,6 @@ async function lookupSshPolicyRow(
   id: string;
   commandAllow: string[] | null;
   commandDeny: string[];
-  commandApprove: string[] | null;
 } | null> {
   try {
     const rows = await db
@@ -51,7 +49,6 @@ async function lookupSshPolicyRow(
         id: SshServerTable.id,
         commandAllow: SshServerTable.commandAllow,
         commandDeny: SshServerTable.commandDeny,
-        commandApprove: SshServerTable.commandApprove,
       })
       .from(SshServerTable)
       .where(eq(SshServerTable.name, serverName))
@@ -67,7 +64,6 @@ async function lookupSshPolicyRow(
       id: row.id,
       commandAllow: Array.isArray(row.commandAllow) ? row.commandAllow : null,
       commandDeny: Array.isArray(row.commandDeny) ? row.commandDeny : [],
-      commandApprove: Array.isArray(row.commandApprove) ? row.commandApprove : null,
     };
   } catch {
     return null;
@@ -133,7 +129,6 @@ export async function runToolPrecheck(
       blocked: false,
       sshPolicy: {
         hasAllowlist: server.commandAllow !== null,
-        commandApprove: server.commandApprove,
       },
     };
   }

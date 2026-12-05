@@ -516,8 +516,8 @@ export async function seedBaseSshServer(adminEmail: string): Promise<void> {
 
     // 4. Insert base SSH server (enabled: false for zero side effects, public visibility)
     await client.query(
-      `INSERT INTO ssh_server (name, description, credential_id, host, port, known_host_fingerprint, command_allow, command_deny, command_approve, login_shell, enabled, visibility, created_by)
-       VALUES ($1, $2, $3, 'localhost', 22, 'SHA256:dGVzdGZpbmdlcnByaW50ZXhhbXBsZTEyMzQ1Njc4OTA=', NULL, '[]'::jsonb, '[]'::jsonb, true, false, 'public', $4)`,
+      `INSERT INTO ssh_server (name, description, credential_id, host, port, known_host_fingerprint, command_allow, command_deny, login_shell, enabled, visibility, created_by)
+       VALUES ($1, $2, $3, 'localhost', 22, 'SHA256:dGVzdGZpbmdlcnByaW50ZXhhbXBsZTEyMzQ1Njc4OTA=', NULL, '[]'::jsonb, true, false, 'public', $4)`,
       [
         BASE_NAMES.sshServer,
         "Base SSH server for E2E testing",

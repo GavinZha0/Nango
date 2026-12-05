@@ -58,7 +58,7 @@ The credential **reuses existing types** — Nango deliberately does not mint an
 | `credential_id` | FK to `credential`. |
 | `host`, `port` | Default port 22. |
 | `known_host_fingerprint` | Pinned host key. |
-| `command_allow`, `command_deny`, `command_approve` | JSON arrays of regex patterns (`allow` / `deny` for execution policy; `approve` for HITL approval triggers). |
+| `command_allow`, `command_deny` | JSON arrays of regex patterns (`allow` / `deny` for execution policy). |
 | `enabled`, `visibility` | RBAC/UI toggles. |
 
 **`builtin_agent_tool` Table**
@@ -87,7 +87,6 @@ API-layer (`lib/ssh/validation.ts`):
 | `knownHostFingerprint` | regex `^SHA256:[A-Za-z0-9+/=]+$` (trailing `=` padding stripped on save). **Optional on create** — server runs auto-verify and pins when missing (§4) |
 | `credentialId` | must reference a row whose `type ∈ {'basic_auth', 'private_key'}` (cross-checked at POST/PATCH) |
 | `commandAllow` | `string[] | null`, valid JS regex patterns; null = unrestricted |
-| `commandApprove` | `string[]`, valid JS regex patterns; commands requiring manual approval in `auto` mode |
 | `commandDeny`  | `string[]`, valid JS regex patterns; takes precedence over allow |
 
 `/api/ssh-credentials` (the editor's credential picker) filters by
@@ -350,13 +349,13 @@ tag instead — while `list_ssh_hosts` returns `commandAllow` and
 `commandDeny` on each listing so the LLM can inspect constraints
 when needed.
 
-**Approval ordering (`commandApprove`)**: in `auto` approval mode,
-`toolApprovalMiddleware` (`lib/runner/tool-approval.ts`) evaluates
-`commandApprove` regexes *before* `run_ssh_command.execute` runs
-`evaluateCommandPolicy`. Consequently, a command matching both
-`commandApprove` and `commandDeny` will prompt for human approval
-first and then be rejected with `POLICY_DENIED` if approved. Malformed
-`commandApprove` regexes fail closed (requiring approval).
+**Risk & approval ordering**: `toolApprovalMiddleware` runs Layer 1
+pre-checks (`evaluateCommandPolicy` for `commandDeny` / `commandAllow`)
+*before* HITL approval so forbidden commands fail fast with
+`POLICY_DENIED` without prompting. Hosts with an explicit `commandAllow`
+allowlist drop non-dangerous commands to `medium` (auto-run in `auto`
+mode), while destructive commands matching `DANGEROUS_SSH_PATTERNS` still
+dynamically escalate to `critical` and require approval.
 
 ## 6. API surface
 

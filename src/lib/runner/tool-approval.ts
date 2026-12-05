@@ -1,10 +1,7 @@
 import "server-only";
 
 import crypto from "crypto";
-import { eq } from "drizzle-orm";
 
-import { db } from "@/lib/db";
-import { SshServerTable } from "@/lib/db/schema";
 import { recordEvent, readEvents } from "@/lib/runner/event-store";
 import { subscribe, publish, type RunnerEvent } from "@/lib/runner/event-bus";
 import { RunSequenceRegistry } from "./sequence-registry";
@@ -30,11 +27,6 @@ interface ToolCallPayload {
   toolCallId?: string;
   args?: Record<string, unknown>;
   content?: string;
-}
-
-interface SshArgs {
-  serverName?: string;
-  command?: string;
 }
 
 /**
@@ -65,27 +57,6 @@ async function resolveToolCallId(runId: string, toolName: string): Promise<strin
   return "";
 }
 
-function matchSshApprovePatterns(
-  command: string,
-  serverName: string,
-  patterns: readonly string[],
-): boolean {
-  for (const pattern of patterns) {
-    if (!pattern) continue;
-    try {
-      if (new RegExp(pattern).test(command)) {
-        log.info({ toolName: "run_ssh_command", command, pattern }, "auto approval triggered: ssh server specific pattern matched");
-        return true;
-      }
-    } catch (regexErr) {
-      // SECURITY: fail-closed — a malformed commandApprove regex must trigger approval rather than silently skipping it.
-      log.warn({ serverName, pattern, err: regexErr }, "invalid commandApprove regex; failing closed to require approval");
-      return true;
-    }
-  }
-  return false;
-}
-
 export interface ApprovalDecision {
   needsApproval: boolean;
   risk: ToolRiskEvaluation;
@@ -93,18 +64,17 @@ export interface ApprovalDecision {
 }
 
 /**
- * Single source of truth for whether a tool call requires human approval.
+ * Pure single source of truth for whether a tool call requires human approval.
  * Shared by both interactive HITL (`runToolApprovalGate`) and G20 Headless
- * Deny (`toolApprovalMiddleware`) so headless runs never hang for timeout
- * or silently bypass `commandApprove`.
+ * Deny (`toolApprovalMiddleware`) so headless runs never hang for timeout.
  */
-export async function evaluateApprovalDecision(
+export function evaluateApprovalDecision(
   toolName: string,
   args: unknown,
   approvalMode: "always" | "auto" | "never",
   mcp?: McpToolCallMeta,
   sshPolicy?: ResolvedSshHostPolicy,
-): Promise<ApprovalDecision> {
+): ApprovalDecision {
   const risk = evaluateToolRisk(
     toolName,
     args,
@@ -138,52 +108,6 @@ export async function evaluateApprovalDecision(
       "auto approval triggered: tool risk registry evaluation",
     );
     return { needsApproval: true, risk, reason: risk.reason };
-  }
-
-  // Per-SSH-server commandApprove list matching
-  if (toolName === "run_ssh_command" && args && typeof args === "object") {
-    const sshArgs = args as SshArgs;
-    const command = sshArgs.command;
-    const serverName = sshArgs.serverName;
-    if (typeof command === "string" && typeof serverName === "string") {
-      if (sshPolicy) {
-        if (sshPolicy.commandApprove && sshPolicy.commandApprove.length > 0) {
-          const matched = matchSshApprovePatterns(command, serverName, sshPolicy.commandApprove);
-          return {
-            needsApproval: matched,
-            risk,
-            reason: matched ? "SSH server commandApprove pattern matched" : undefined,
-          };
-        }
-        return { needsApproval: false, risk };
-      }
-      try {
-        const servers = await db
-          .select()
-          .from(SshServerTable)
-          .where(eq(SshServerTable.name, serverName))
-          .limit(1);
-        const server = servers[0] ?? null;
-        if (server && server.commandApprove && Array.isArray(server.commandApprove)) {
-          const matched = matchSshApprovePatterns(command, serverName, server.commandApprove);
-          return {
-            needsApproval: matched,
-            risk,
-            reason: matched ? "SSH server commandApprove pattern matched" : undefined,
-          };
-        }
-      } catch (e) {
-        log.error(
-          { serverName, err: e },
-          "failed to read SshServerTable for commandApprove checks; failing closed to require approval",
-        );
-        return {
-          needsApproval: true,
-          risk,
-          reason: "Failed to verify SSH commandApprove policy (fail-closed)",
-        };
-      }
-    }
   }
 
   return { needsApproval: false, risk };
@@ -270,7 +194,7 @@ export async function runToolApprovalGate(params: {
 }): Promise<ApprovalGateResult> {
   const { toolName, args: toolArgs, approvalMode, runId, userId, mcp, sshPolicy } = params;
 
-  const { needsApproval } = await evaluateApprovalDecision(
+  const { needsApproval } = evaluateApprovalDecision(
     toolName,
     toolArgs,
     approvalMode,

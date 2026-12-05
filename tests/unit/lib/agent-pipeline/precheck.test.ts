@@ -53,7 +53,6 @@ describe("Risk Guard — Layer 1 Pre-Check before HITL Approval", () => {
         id: "ssh-1",
         commandAllow: ["^uptime$", "^rm "],
         commandDeny: ["^rm\\s+-rf"],
-        commandApprove: null,
       },
     ];
 
@@ -85,13 +84,12 @@ describe("Risk Guard — Layer 1 Pre-Check before HITL Approval", () => {
     );
   });
 
-  it("forwards resolved sshPolicy (hasAllowlist + commandApprove) to HITL gate when allow/deny passes", async () => {
+  it("forwards resolved sshPolicy (hasAllowlist) to HITL gate when allow/deny passes", async () => {
     mockDbRows.current = [
       {
         id: "ssh-1",
         commandAllow: ["^systemctl\\s+"],
         commandDeny: [],
-        commandApprove: ["^systemctl\\s+restart"],
       },
     ];
 
@@ -108,7 +106,7 @@ describe("Risk Guard — Layer 1 Pre-Check before HITL Approval", () => {
       ctx,
       {
         toolName: "run_ssh_command",
-        args: { serverName: "prod", command: "systemctl restart nginx" },
+        args: { serverName: "prod", command: "systemctl status nginx" },
       },
       next,
     );
@@ -118,7 +116,6 @@ describe("Risk Guard — Layer 1 Pre-Check before HITL Approval", () => {
         toolName: "run_ssh_command",
         sshPolicy: {
           hasAllowlist: true,
-          commandApprove: ["^systemctl\\s+restart"],
         },
       }),
     );

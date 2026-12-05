@@ -70,9 +70,9 @@ export function toolApprovalMiddleware(opts: {
 
       // G20 Headless Deny — immediately reject tools requiring manual approval in no-user runs
       // using the same approval decision as interactive HITL (so headless runs never hang for
-      // timeout, never bypass SSH commandApprove, and honor explicit `never` mode on non-critical tools).
+      // timeout and honor explicit `never` mode on non-critical tools).
       if (ctx.isHeadless) {
-        const decision = await evaluateApprovalDecision(
+        const decision = evaluateApprovalDecision(
           call.toolName,
           call.args,
           opts.approvalMode,

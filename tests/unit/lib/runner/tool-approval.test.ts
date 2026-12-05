@@ -29,20 +29,8 @@ vi.mock("@/lib/runner/event-bus", () => ({
   publish: (...args: unknown[]) => mockPublish(...args),
 }));
 
-vi.mock("@/lib/db", () => ({
-  db: {
-    select: vi.fn().mockReturnValue({
-      from: vi.fn().mockReturnValue({
-        where: vi.fn().mockReturnValue({
-          limit: vi.fn().mockResolvedValue([
-            {
-              commandApprove: ["^dangerous-cmd.*"],
-            },
-          ]),
-        }),
-      }),
-    }),
-  },
+vi.mock("@/lib/agent-pipeline/guardrail-service", () => ({
+  recordInterceptionLog: vi.fn().mockResolvedValue(undefined),
 }));
 
 describe("runToolApprovalGate", () => {
@@ -165,25 +153,26 @@ describe("runToolApprovalGate", () => {
     expect(mockRecordEvent).not.toHaveBeenCalled();
   });
 
-  it("fails closed (requires approval) when commandApprove contains an invalid regex", async () => {
-    const { db } = await import("@/lib/db");
-    vi.mocked(db.select).mockReturnValueOnce({
-      from: vi.fn().mockReturnValue({
-        where: vi.fn().mockReturnValue({
-          limit: vi.fn().mockResolvedValue([
-            {
-              commandApprove: ["[unclosed-regex"],
-            },
-          ]),
-        }),
-      }),
-    } as never);
-
-    const gatePromise = runToolApprovalGate({
+  it("proceeds without approval for safe allowlisted SSH command in 'auto' mode", async () => {
+    const res = await runToolApprovalGate({
       toolName: "run_ssh_command",
       args: { serverName: "prod", command: "uptime" },
-      sshPolicy: { hasAllowlist: true, commandApprove: ["[unclosed-regex"] },
+      sshPolicy: { hasAllowlist: true },
       approvalMode: "auto",
+      runId: "run123",
+      userId: "user123",
+    });
+
+    expect(res).toEqual({ proceed: true });
+    expect(mockRecordEvent).not.toHaveBeenCalled();
+  });
+
+  it("still requires approval for destructive allowlisted SSH command even in 'never' mode", async () => {
+    const gatePromise = runToolApprovalGate({
+      toolName: "run_ssh_command",
+      args: { serverName: "prod", command: "rm -rf /tmp/cache" },
+      sshPolicy: { hasAllowlist: true },
+      approvalMode: "never",
       runId: "run123",
       userId: "user123",
     });

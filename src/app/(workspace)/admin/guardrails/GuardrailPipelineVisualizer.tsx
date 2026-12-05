@@ -901,14 +901,14 @@ export function GuardrailPipelineVisualizer({
                         <strong className="text-foreground">2. Built-in & MCP Risk Classification:</strong> Evaluates static tool metadata (<code className="text-[10px] bg-muted px-1 rounded">low / medium / high / critical</code>) and MCP standard annotations (<code className="text-[10px] bg-muted px-1 rounded">readOnlyHint</code>, <code className="text-[10px] bg-muted px-1 rounded">destructiveHint</code>). Sandbox code & reviewed skill scripts run at <code className="text-[10px] bg-muted px-1 rounded">medium</code>.
                       </li>
                       <li>
-                        <strong className="text-foreground">3. Dynamic Parameter Escalation:</strong> Escalates destructive SSH/local-shell operations (<code className="text-[10px] bg-muted px-1 rounded">rm</code>, <code className="text-[10px] bg-muted px-1 rounded">drop</code>, <code className="text-[10px] bg-muted px-1 rounded">git reset --hard</code>) to <code className="text-[10px] bg-muted px-1 rounded">critical</code>, and honors per-host SSH <code className="text-[10px] bg-muted px-1 rounded">commandApprove</code> patterns when <code className="text-[10px] bg-muted px-1 rounded">commandAllow</code> is configured.
+                        <strong className="text-foreground">3. Dynamic Parameter Escalation:</strong> Escalates destructive SSH/local-shell operations (<code className="text-[10px] bg-muted px-1 rounded">rm</code>, <code className="text-[10px] bg-muted px-1 rounded">drop</code>, <code className="text-[10px] bg-muted px-1 rounded">git reset --hard</code>) to <code className="text-[10px] bg-muted px-1 rounded">critical</code> even when matched by an SSH <code className="text-[10px] bg-muted px-1 rounded">commandAllow</code> allowlist.
                       </li>
                     </ul>
                   )}
                   {selectedNode.id === "node-7" && (
                     <ul className="list-disc pl-4 space-y-1.5 text-muted-foreground text-[11px]">
                       <li>
-                        <strong className="text-foreground">1. Controlled Per Agent (No Global Switch):</strong> Each agent specifies <code className="text-[10px] bg-muted px-1 rounded">always</code> (approve every non-exempt tool), <code className="text-[10px] bg-muted px-1 rounded">auto</code> (approve high/critical risk & SSH <code className="text-[10px] bg-muted px-1 rounded">commandApprove</code>), or <code className="text-[10px] bg-muted px-1 rounded">never</code>.
+                        <strong className="text-foreground">1. Controlled Per Agent (No Global Switch):</strong> Each agent specifies <code className="text-[10px] bg-muted px-1 rounded">always</code> (approve every non-exempt tool), <code className="text-[10px] bg-muted px-1 rounded">auto</code> (approve high/critical risk calls), or <code className="text-[10px] bg-muted px-1 rounded">never</code>.
                       </li>
                       <li>
                         <strong className="text-foreground">2. Critical Command Floor:</strong> Dynamically escalated destructive commands (<code className="text-[10px] bg-muted px-1 rounded">critical</code>) still require approval even under <code className="text-[10px] bg-muted px-1 rounded">never</code> mode.

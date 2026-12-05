@@ -499,11 +499,6 @@ export const SshServerTable = pgTable("ssh_server", {
     .$type<string[]>()
     .notNull()
     .default(sql`'[]'::jsonb`),
-  /** Regex patterns for commands that require user approval. Anchor with `^` for prefix matches. */
-  commandApprove: jsonb("command_approve")
-    .$type<string[]>()
-    .notNull()
-    .default(sql`'[]'::jsonb`),
 
   // Execution
   /** When true (default), commands are wrapped as `bash -lc '...'`

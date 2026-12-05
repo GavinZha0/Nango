@@ -358,8 +358,8 @@ export function evaluateToolRisk(
   let reason: string | undefined;
 
   // When an SSH host explicitly narrows allowed commands via `commandAllow`,
-  // non-dangerous commands drop to `medium` so `commandApprove` and destructive
-  // patterns selectively trigger approval instead of prompting on every command.
+  // non-dangerous commands drop to `medium` so safe allowlisted commands run
+  // smoothly in `auto` mode while destructive patterns still escalate to `critical`.
   if (!isMcp && toolName === "run_ssh_command" && opts?.sshHasAllowlist) {
     riskLevel = "medium";
     headlessAllowed = true;

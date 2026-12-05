@@ -47,7 +47,6 @@ export interface SshServerDetail {
   port: number;
   knownHostFingerprint: string;
   commandAllow: string[] | null;
-  commandApprove: string[];
   commandDeny: string[];
   loginShell: boolean;
   sftpEnabled: boolean;
@@ -94,7 +93,6 @@ interface FormState {
   port: string;
   fingerprint: string;
   commandAllowText: string;
-  commandApproveText: string;
   commandDenyText: string;
   loginShell: boolean;
   sftpEnabled: boolean;
@@ -109,7 +107,6 @@ function buildInitialForm(detail: SshServerDetail | undefined): FormState {
     port: String(detail?.port ?? 22),
     fingerprint: detail?.knownHostFingerprint ?? "",
     commandAllowText: formatCommandList(detail?.commandAllow ?? null),
-    commandApproveText: formatCommandList(detail?.commandApprove ?? []),
     commandDenyText: formatCommandList(detail?.commandDeny ?? []),
     loginShell: detail?.loginShell ?? true,
     sftpEnabled: detail?.sftpEnabled ?? false,
@@ -158,7 +155,6 @@ export function SshServerEditor({
         parseCommandList(form.commandAllowText).length > 0
           ? parseCommandList(form.commandAllowText)
           : null,
-      commandApprove: parseCommandList(form.commandApproveText),
       commandDeny: parseCommandList(form.commandDenyText),
       loginShell: form.loginShell,
       sftpEnabled: form.sftpEnabled,
@@ -187,14 +183,6 @@ export function SshServerEditor({
       } else if (draft.commandAllow === null) {
         next.commandAllowText = "";
         applied.push("commandAllow");
-      }
-
-      if (Array.isArray(draft.commandApprove)) {
-        next.commandApproveText = (draft.commandApprove as string[]).join("\n");
-        applied.push("commandApprove");
-      } else if (typeof draft.commandApproveText === "string") {
-        next.commandApproveText = draft.commandApproveText;
-        applied.push("commandApprove");
       }
 
       if (Array.isArray(draft.commandDeny)) {
@@ -307,7 +295,6 @@ export function SshServerEditor({
 
   function buildPayload(forCreate: boolean): Record<string, unknown> {
     const allowParsed = parseCommandList(form.commandAllowText);
-    const approveParsed = parseCommandList(form.commandApproveText);
     const denyParsed = parseCommandList(form.commandDenyText);
     const fp = form.fingerprint.trim();
     const base: Record<string, unknown> = {
@@ -320,7 +307,6 @@ export function SshServerEditor({
       // CONTRACT: An empty allowlist means unrestricted (`null`), whereas `[]`
       // means deny-all at runtime. Never submit `[]` from a blank textarea.
       commandAllow: allowParsed.length > 0 ? allowParsed : null,
-      commandApprove: approveParsed,
       commandDeny: denyParsed,
       loginShell: form.loginShell,
       sftpEnabled: form.sftpEnabled,
@@ -817,19 +803,6 @@ export function SshServerEditor({
                 onChange={(e) => update("commandAllowText", e.target.value)}
                 placeholder={"^ls\n^cat\n^tail\n// One regex per line. Anchor with ^ for prefix matches."}
                 rows={5}
-                className="font-mono text-xs"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="ssh-approve">
-                Require Approval List (Auto Mode)
-              </Label>
-              <Textarea
-                id="ssh-approve"
-                value={form.commandApproveText}
-                onChange={(e) => update("commandApproveText", e.target.value)}
-                placeholder={"^rm\n^drop"}
-                rows={3}
                 className="font-mono text-xs"
               />
             </div>

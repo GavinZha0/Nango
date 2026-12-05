@@ -101,7 +101,6 @@ export const SshServerDraftSchema = z.object({
   port: z.number().int().min(1).max(65535).optional().describe("SSH port (default: 22)"),
   knownHostFingerprint: z.string().nullable().optional().describe("Public host key fingerprint"),
   commandAllow: z.array(z.string()).optional().describe("List of permitted command regex patterns"),
-  commandApprove: z.array(z.string()).optional().describe("List of commands requiring manual approval"),
   commandDeny: z.array(z.string()).optional().describe("List of strictly denied command patterns"),
   loginShell: z.string().optional().describe("Login shell (e.g. /bin/bash, /bin/sh)"),
 }).strict();
