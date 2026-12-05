@@ -5,7 +5,6 @@ import {
   getByDotPath,
 } from "@/lib/repeater/runtime-tools";
 import { composePipelinedMcpProvider } from "@/lib/agent-pipeline/compose";
-import { loopDetectionMiddleware } from "@/lib/agent-pipeline/loop-detection";
 import type { MiddlewareContext } from "@/lib/agent-pipeline/types";
 import type { GracefulMcpProvider } from "@/lib/mcp/client-providers";
 
@@ -353,7 +352,7 @@ describe("buildRepeatTool", () => {
     expect(states).toEqual(["query_job", undefined, "query_job", undefined]);
   });
 
-  it("successfully repeats an MCP tool 3 times through loopDetectionMiddleware without triggering loop detection", async () => {
+  it("successfully repeats an MCP tool 3 times through the pipeline", async () => {
     const pipelineCtx: MiddlewareContext = {
       userId: "u1",
       isHeadless: false,
@@ -380,7 +379,7 @@ describe("buildRepeatTool", () => {
     };
 
     const pipelinedProviders = [
-      composePipelinedMcpProvider(fakeMcpProvider, [loopDetectionMiddleware(3)], pipelineCtx),
+      composePipelinedMcpProvider(fakeMcpProvider, [], pipelineCtx),
     ];
 
     const sleepMock = vi.fn().mockResolvedValue(undefined);

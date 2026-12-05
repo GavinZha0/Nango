@@ -1,13 +1,12 @@
 /**
- * Agent pipeline — the N1-A tool middleware set.
+ * Agent pipeline — ordered tool middleware chain.
  *
- * Behavior-preserving extraction of the two decorators previously applied
- * ad-hoc in `dispatch/builtin.ts`:
- *   order 40  ToolApprovalMiddleware   (← wrapToolApproval, via runToolApprovalGate)
- *   order 50  ToolErrorHandlingMiddleware (← wrapToolExecute, via toToolFailure)
+ *   order 40  ToolApprovalMiddleware      (Risk Guard pre-check + G20 Headless Deny + HITL gate)
+ *   order 50  ToolErrorHandlingMiddleware (converts thrown errors into `{ isError: true, ... }`)
+ *   order 55  ToolResultSanitizationMiddleware (strips framework tags from external outputs)
  *
- * Lower order = outer, so approval gates BEFORE error-handling wraps the
- * execute — identical nesting to the previous `wrapToolApproval(wrapToolExecute(t))`.
+ * Lower order = outer, so Risk Guard & HITL approval run before error-handling
+ * wraps the tool execution.
  */
 
 import "server-only";
@@ -15,17 +14,15 @@ import "server-only";
 import type { childLogger } from "@/lib/observability/logger";
 import { toToolFailure } from "@/lib/runner/tool-failure";
 import { runToolApprovalGate } from "@/lib/runner/tool-approval";
-import { getConfigBoolean, getConfigNumber } from "@/lib/config";
+import { getConfigBoolean } from "@/lib/config";
 
 import { defineToolMiddleware } from "./compose";
-import { loopDetectionMiddleware } from "./loop-detection";
-import { toolSafetyPolicyMiddleware } from "./tool-safety";
 import { buildMcpRiskMeta, evaluateToolRisk } from "./risk-registry";
+import { runToolPrecheck } from "./precheck.server";
 import { toolResultSanitizationMiddleware } from "./sanitizer";
-import { getGuardrailConfigCache, recordInterceptionLog } from "./guardrail-service";
+import { recordInterceptionLog } from "./guardrail-service";
 import type { ToolMiddleware } from "./types";
 
-export { loopDetectionMiddleware } from "./loop-detection";
 export { toolResultSanitizationMiddleware } from "./sanitizer";
 
 /** order 50 — innermost: turn any throw into the structured isError envelope. */
@@ -46,9 +43,10 @@ export function toolErrorHandlingMiddleware(
   });
 }
 
-/** order 40 — outer: HITL approval gate. No-op without a runId or for
- *  exempt tools (matches the previous dispatch-site guards). Also enforces
- *  G20 Headless Deny when ctx.isHeadless is true. */
+/**
+ * order 40 — Risk Guard (hard pre-check + risk evaluation + G20 Headless Deny)
+ * followed by HITL approval gate.
+ */
 export function toolApprovalMiddleware(opts: {
   approvalMode: "always" | "auto" | "never";
   exemptTools: ReadonlySet<string>;
@@ -61,22 +59,37 @@ export function toolApprovalMiddleware(opts: {
       // tool name happens to collide with a built-in exempt tool.
       if (!call.mcp && opts.exemptTools.has(call.toolName)) return { action: "pass" };
 
+      // Layer 1: Hard policy / static pre-check BEFORE headless or HITL gates
+      // so forbidden commands or code fail fast without prompting the user.
+      const precheck = await runToolPrecheck(ctx, call);
+      if (precheck.blocked) {
+        return { action: "block", result: precheck.result };
+      }
+
       // G20 Headless Deny — immediately reject tools requiring manual approval in no-user runs
       if (ctx.isHeadless) {
-        const risk = evaluateToolRisk(call.toolName, call.args, buildMcpRiskMeta(call.mcp));
+        const risk = evaluateToolRisk(
+          call.toolName,
+          call.args,
+          buildMcpRiskMeta(call.mcp),
+          "lenient",
+          precheck.sshPolicy ? { sshHasAllowlist: precheck.sshPolicy.hasAllowlist } : undefined,
+        );
         if (risk.requiresApproval || !risk.headlessAllowed) {
-          // Log the Headless Deny event
           if (ctx.runId) {
             await recordInterceptionLog({
               runId: ctx.runId,
               userId: ctx.userId,
-              stage: "input",
+              stage: "tool_call",
               category: "tool_risk",
               policyName: "G20 - Headless Deny",
               policyType: "builtin_rule",
               toolName: call.toolName,
               action: "block",
-              severity: risk.riskLevel === "critical" || risk.riskLevel === "high" ? risk.riskLevel : "medium",
+              severity:
+                risk.riskLevel === "critical" || risk.riskLevel === "high"
+                  ? risk.riskLevel
+                  : "medium",
               payload: {
                 reason: "Tool requires manual approval but was executed headlessly",
                 riskLevel: risk.riskLevel,
@@ -105,6 +118,7 @@ export function toolApprovalMiddleware(opts: {
         args: call.args,
         toolCallId: call.toolCallId,
         mcp: call.mcp,
+        sshPolicy: precheck.sshPolicy,
         approvalMode: opts.approvalMode,
         runId: ctx.runId,
         userId: ctx.userId,
@@ -116,35 +130,17 @@ export function toolApprovalMiddleware(opts: {
 
 /**
  * The server-tool middleware chain applied in built-in dispatch.
- * Includes HITL approval (order 35-40), error handling (order 50),
- * result sanitization (order 55), loop detection (order 60),
- * and input safety policy (order 35).
- *
- * Middlewares are conditionally added based on guardrail.* config toggles.
  */
 export function buildServerToolMiddlewares(opts: {
   approvalMode: "always" | "auto" | "never";
   exemptTools: ReadonlySet<string>;
   log?: ReturnType<typeof childLogger>;
-  loopThreshold?: number;
 }): ToolMiddleware[] {
   const middlewares: ToolMiddleware[] = [];
 
-  // Order 35: Input safety policy (if enabled and rules exist)
-  const inputSafetyEnabled = getConfigBoolean("guardrail.input_safety.enabled", true);
-  if (inputSafetyEnabled) {
-    const cache = getGuardrailConfigCache();
-    const inputRules = cache.safetyPolicies.filter(
-      (p) => p.enabled && (p.scope === "input" || p.scope === "global")
-    ) as import("./tool-safety").SafetyPolicyRule[];
-    if (inputRules.length > 0) {
-      middlewares.push(toolSafetyPolicyMiddleware(inputRules));
-    }
-  }
-
-  // Order 40: HITL approval gate (always present)
+  // Order 40: Risk Guard pre-check + G20 Headless Deny + HITL approval gate
   middlewares.push(
-    toolApprovalMiddleware({ approvalMode: opts.approvalMode, exemptTools: opts.exemptTools })
+    toolApprovalMiddleware({ approvalMode: opts.approvalMode, exemptTools: opts.exemptTools }),
   );
 
   // Order 50: Error handling (always present)
@@ -154,13 +150,6 @@ export function buildServerToolMiddlewares(opts: {
   const sanitizationEnabled = getConfigBoolean("guardrail.result_sanitization.enabled", true);
   if (sanitizationEnabled) {
     middlewares.push(toolResultSanitizationMiddleware());
-  }
-
-  // Order 60: Loop detection (if enabled)
-  const loopDetectionEnabled = getConfigBoolean("guardrail.loop_detection.enabled", true);
-  if (loopDetectionEnabled) {
-    const threshold = getConfigNumber("guardrail.loop_detection.threshold", 3);
-    middlewares.push(loopDetectionMiddleware(threshold));
   }
 
   return middlewares;

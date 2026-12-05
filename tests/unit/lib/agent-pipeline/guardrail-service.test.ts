@@ -2,14 +2,13 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   DEFAULT_SAFETY_POLICIES,
   getGuardrailConfigCache,
-  getToolRiskOverride,
   invalidateGuardrailCache,
   loadAllGuardrailConfigs,
   recordInterceptionLog,
   seedSafetyPolicies,
 } from "@/lib/agent-pipeline/guardrail-service";
 import { db } from "@/lib/db";
-import { SafetyPolicyTable, ToolRiskOverrideTable } from "@/lib/db/schema";
+import { SafetyPolicyTable } from "@/lib/db/schema";
 
 vi.mock("@/lib/db", () => {
   return {
@@ -38,7 +37,7 @@ describe("guardrail-service", () => {
   it("seeds policies when they do not exist", async () => {
     const mockFrom = vi.fn().mockReturnValue({
       where: vi.fn().mockReturnValue({
-        limit: vi.fn().mockResolvedValue([]), // none exist
+        limit: vi.fn().mockResolvedValue([]),
       }),
     });
     const mockValues = vi.fn().mockResolvedValue(undefined);
@@ -51,17 +50,7 @@ describe("guardrail-service", () => {
     expect(db.insert).toHaveBeenCalledTimes(DEFAULT_SAFETY_POLICIES.length);
   });
 
-  it("loads and caches tool overrides and safety policies", async () => {
-    const fakeOverride = {
-      id: 10,
-      source: "mcp",
-      mcpServerId: "srv-1",
-      toolName: "delete_db",
-      riskLevel: "critical",
-      requireApproval: "always",
-      headlessAllowed: false,
-      enabled: true,
-    };
+  it("loads and caches safety policies", async () => {
     const fakePolicy = {
       id: 20,
       name: "custom_rule_1",
@@ -77,14 +66,6 @@ describe("guardrail-service", () => {
 
     vi.mocked(db.select).mockImplementation(() => ({
       from: vi.fn().mockImplementation((table: unknown) => {
-        if (table === ToolRiskOverrideTable) {
-          const res = [fakeOverride];
-          return Object.assign(Promise.resolve(res), {
-            where: vi.fn().mockReturnValue({
-              limit: vi.fn().mockResolvedValue([{ id: 1 }]),
-            }),
-          });
-        }
         if (table === SafetyPolicyTable) {
           const res = [fakePolicy];
           return Object.assign(Promise.resolve(res), {
@@ -107,10 +88,6 @@ describe("guardrail-service", () => {
     expect(cache.loaded).toBe(true);
     expect(cache.safetyPolicies.length).toBe(1);
     expect(cache.safetyPolicies[0].name).toBe("custom_rule_1");
-
-    const override = getToolRiskOverride("mcp", "srv-1", "delete_db");
-    expect(override).toBeDefined();
-    expect(override?.requireApproval).toBe("always");
   });
 
   it("clears cache on invalidateGuardrailCache", () => {
@@ -118,7 +95,6 @@ describe("guardrail-service", () => {
     const cache = getGuardrailConfigCache();
     expect(cache.loaded).toBe(false);
     expect(cache.safetyPolicies.length).toBe(0);
-    expect(cache.toolOverrides.size).toBe(0);
   });
 
   it("records interception audit log into SafetyInterceptionLogTable", async () => {

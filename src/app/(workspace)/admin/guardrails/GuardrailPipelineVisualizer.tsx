@@ -16,7 +16,6 @@ import {
   ArrowLeft,
   ArrowDown,
   Sliders,
-  AlertTriangle,
   FileCode2,
   Eye,
   Bot,
@@ -337,6 +336,13 @@ function AiModerationConfigPanel({
   );
 }
 
+export interface GuardrailRuntimeStatus {
+  sandboxMode: "service" | "wasm";
+  localShellEnabled: boolean;
+  approvalTimeoutSeconds: number;
+  isDesktop: boolean;
+}
+
 interface GuardrailPipelineVisualizerProps {
   configs?: Record<string, string>;
   interceptionLogs?: Array<{
@@ -346,6 +352,7 @@ interface GuardrailPipelineVisualizerProps {
     createdAt?: string;
   }>;
   safetyPolicies?: SafetyPolicyItem[];
+  runtimeStatus?: GuardrailRuntimeStatus;
   onSavePolicy?: (policy: SafetyPolicyItem) => Promise<void>;
   onToggleConfig?: (key: string, enabled: boolean) => Promise<void>;
 }
@@ -354,6 +361,7 @@ export function GuardrailPipelineVisualizer({
   configs = {},
   interceptionLogs = [],
   safetyPolicies = [],
+  runtimeStatus,
   onSavePolicy,
   onToggleConfig,
 }: GuardrailPipelineVisualizerProps) {
@@ -411,13 +419,18 @@ export function GuardrailPipelineVisualizer({
     }).length;
   };
 
-  // Helper: resolve node enabled state from configs (falls back to true for nodes without configKey)
-  const isNodeEnabled = (configKey?: string): boolean => {
+  // Helper: resolve node enabled state from configs with explicit fallback default.
+  const isNodeEnabled = (configKey?: string, defaultEnabled = true): boolean => {
     if (!configKey) return true;
     const val = configs[configKey];
-    // Stored as string "true" / "false"; absent key defaults to enabled
-    return val === undefined || val === "true";
+    if (val === undefined) return defaultEnabled;
+    return val === "true";
   };
+
+  const sandboxLabel =
+    runtimeStatus?.sandboxMode === "wasm"
+      ? "Pyodide WASM (--permission)"
+      : "dify-sandbox (Container)";
 
   const NODES: PipelineNode[] = useMemo(
     () => [
@@ -453,9 +466,9 @@ export function GuardrailPipelineVisualizer({
         shortName: "3. Injection Detection",
         stage: "input",
         category: "input_injection",
-        enabled: isNodeEnabled("guardrail.input_injection.enabled"),
+        enabled: isNodeEnabled("guardrail.input_injection.enabled", true),
         interceptionCount: countForCategory(["input_injection", "topic_guard", "secret_leak"], "input"),
-        description: "Matches safety_policy regex rules against system tag injection, jailbreak prompts, and malicious commands. (Fast Fail)",
+        description: "Scans incoming user prompts against safety_policy regex & keyword rules for prompt injection, prohibited commands, and pasted secrets.",
         icon: ShieldAlert,
         configKey: "guardrail.input_injection.enabled",
       },
@@ -466,9 +479,9 @@ export function GuardrailPipelineVisualizer({
         shortName: "4. AI Moderation",
         stage: "input",
         category: "model_eval",
-        enabled: isNodeEnabled("guardrail.model_eval.input.enabled"),
+        enabled: isNodeEnabled("guardrail.model_eval.input.enabled", false),
         interceptionCount: countForCategory("model_eval", "input"),
-        description: "Evaluates input prompt safety using OpenAI Moderation API or dedicated Security Role Agent after passing regex checks.",
+        description: "Evaluates input prompt safety using an AI moderation / security decision model after passing regex checks.",
         icon: Bot,
         configKey: "guardrail.model_eval.input.enabled",
       },
@@ -487,123 +500,85 @@ export function GuardrailPipelineVisualizer({
       {
         id: "node-6",
         num: 6,
-        name: "6. Tool Loop Guard",
-        shortName: "6. Loop Detection",
+        name: "6. Risk Guard",
+        shortName: "6. Risk Guard",
         stage: "tool_call",
-        category: "loop_detection",
-        enabled: isNodeEnabled("guardrail.loop_detection.enabled"),
-        interceptionCount: countForCategory("loop_detection"),
-        description: "Prevents token explosion. Automatically blocks and sends self-correction prompts after 3 consecutive identical tool calls.",
-        icon: AlertTriangle,
-        configKey: "guardrail.loop_detection.enabled",
+        category: "tool_risk",
+        isInvariant: true,
+        enabled: true,
+        interceptionCount: countForCategory("tool_risk"),
+        description: "Runs hard pre-execution policy & static scans (SSH allow/deny, Local Shell guard, Sandbox AST scan, SQL read-only, Host Files jail) and classifies call risk before approval.",
+        icon: Sliders,
       },
       {
         id: "node-7",
         num: 7,
-        name: "7. Tool Risk Guard",
-        shortName: "7. Risk Guard",
+        name: "7. HITL Approval",
+        shortName: "7. HITL Approval",
         stage: "tool_call",
-        category: "tool_risk",
-        enabled: isNodeEnabled("guardrail.tool_risk.enabled"),
-        interceptionCount: countForCategory("tool_risk"),
-        description: "Evaluates static risk levels (low/medium/high/critical), MCP annotations, and dynamic SQL/SSH argument policies.",
-        icon: Sliders,
-        configKey: "guardrail.tool_risk.enabled",
+        category: "tool_approval",
+        isInvariant: true,
+        enabled: true,
+        interceptionCount: countForCategory("tool_approval"),
+        description: "Governed by each agent's approval mode (always / auto / never), dynamic critical-command protection, and G20 Headless Deny for unattended runs.",
+        icon: ShieldCheck,
       },
       {
         id: "node-8",
         num: 8,
-        name: "8. HITL Approval",
-        shortName: "8. HITL Approval",
+        name: "8. Sandbox & Physical Isolation",
+        shortName: "8. Sandbox & Isolation",
         stage: "tool_call",
-        category: "tool_approval",
-        enabled: isNodeEnabled("guardrail.approval.enabled"),
-        interceptionCount: countForCategory("tool_approval"),
-        description: "Gates high-risk tool calls behind Human-In-The-Loop approval cards, pausing execution until explicit admin authorization.",
-        icon: ShieldCheck,
-        configKey: "guardrail.approval.enabled",
+        isInvariant: true,
+        enabled: true,
+        interceptionCount: 0,
+        description: `Executes code/scripts inside isolated runtimes (active: ${sandboxLabel}), enforces read-only DB extraction, and jails host file I/O to authorized workspaces.`,
+        icon: Lock,
       },
       {
         id: "node-9",
         num: 9,
-        name: "9. Static Security Scan",
-        shortName: "9. Static Code Scan",
-        stage: "tool_call",
-        isInvariant: true,
-        enabled: true,
-        interceptionCount: 0,
-        description: "Performs AST code syntax scanning, node-sql-parser SELECT-only parsing, and SSH command regex checks before execution.",
-        icon: Lock,
-      },
-      {
-        id: "node-10",
-        num: 10,
-        name: "10. Sandbox & Physical Isolation",
-        shortName: "10. Sandbox & Isolation",
-        stage: "tool_call",
-        isInvariant: true,
-        enabled: true,
-        interceptionCount: 0,
-        description: "Enforces Docker container isolation for code/scripts and read-only DB transaction mounting.",
-        icon: Lock,
-      },
-      {
-        id: "node-11",
-        num: 11,
-        name: "11. Tool Result Sanitization",
-        shortName: "11. Result Sanitization",
+        name: "9. Tool Result Sanitization",
+        shortName: "9. Result Sanitization",
         stage: "tool_result",
         category: "result_sanitization",
-        enabled: isNodeEnabled("guardrail.result_sanitization.enabled"),
+        enabled: isNodeEnabled("guardrail.result_sanitization.enabled", true),
         interceptionCount: countForCategory("result_sanitization"),
-        description: "Strips system control tags from external web/MCP outputs and wraps data inside <<<UNTRUSTED_SOURCE_DATA>>> tags.",
+        description: "Strips system control tags from external web/MCP outputs and caches/crops large MCP images before passing results to the LLM.",
         icon: FileCode2,
         configKey: "guardrail.result_sanitization.enabled",
       },
       {
-        id: "node-12",
-        num: 12,
-        name: "12. Token Budget & Run Cap",
-        shortName: "12. Token Budget Cap",
-        stage: "output",
-        category: "token_budget",
-        enabled: isNodeEnabled("guardrail.token_budget.enabled"),
-        interceptionCount: countForCategory("token_budget"),
-        description: "Caps maximum token consumption and execution steps per run to prevent infinite recursion and resource exhaustion.",
-        icon: Sliders,
-        configKey: "guardrail.token_budget.enabled",
-      },
-      {
-        id: "node-13",
-        num: 13,
-        name: "13. Output Sanitization",
-        shortName: "13. Output Sanitization",
+        id: "node-10",
+        num: 10,
+        name: "10. Output Sanitization",
+        shortName: "10. Output Sanitization",
         stage: "output",
         category: "output_redaction",
-        enabled: isNodeEnabled("guardrail.output_redaction.enabled"),
+        enabled: isNodeEnabled("guardrail.output_redaction.enabled", true),
         interceptionCount: countForCategory("output_redaction"),
-        description: "Uses a 60-character SlidingWindowRedactor for real-time PII Masking and Secret Redaction on streamed responses.",
+        description: "Uses a 60-character SlidingWindowRedactor for real-time PII Masking and Secret Redaction on streamed and persisted responses.",
         icon: Eye,
         configKey: "guardrail.output_redaction.enabled",
       },
       {
-        id: "node-14",
-        num: 14,
-        name: "14. AI Moderation Guard",
-        shortName: "14. AI Moderation",
+        id: "node-11",
+        num: 11,
+        name: "11. AI Moderation Guard",
+        shortName: "11. AI Moderation",
         stage: "output",
         category: "model_eval",
-        enabled: isNodeEnabled("guardrail.model_eval.output.enabled"),
+        enabled: isNodeEnabled("guardrail.model_eval.output.enabled", false),
         interceptionCount: countForCategory("model_eval", "output"),
         description: "Performs final AI moderation verification on output responses before delivering messages to the user.",
         icon: Bot,
         configKey: "guardrail.model_eval.output.enabled",
       },
       {
-        id: "node-15",
-        num: 15,
-        name: "15. Terminal Output & Audit Persistence",
-        shortName: "15. Output & Audit",
+        id: "node-12",
+        num: 12,
+        name: "12. Terminal Output & Audit Persistence",
+        shortName: "12. Output & Audit",
         stage: "output",
         isBoundary: true,
         isInvariant: true,
@@ -614,7 +589,7 @@ export function GuardrailPipelineVisualizer({
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [interceptionLogs, configs],
+    [interceptionLogs, configs, sandboxLabel],
   );
 
   // Dynamic Serpentine Chunking based on nodesPerRow
@@ -784,7 +759,7 @@ export function GuardrailPipelineVisualizer({
               </div>
 
               {/* Card 2: Configuration (Rendered only when interactive config exists) */}
-              {(selectedNode.id === "node-4" || selectedNode.id === "node-14") && (
+              {(selectedNode.id === "node-4" || selectedNode.id === "node-11") && (
                 <div className="space-y-2">
                   <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                     Configuration
@@ -800,6 +775,49 @@ export function GuardrailPipelineVisualizer({
                       )}
                       onSavePolicy={onSavePolicy}
                     />
+                  </div>
+                </div>
+              )}
+
+              {/* Live Runtime Status Card for Sandbox & HITL indicator nodes */}
+              {selectedNode.id === "node-8" && runtimeStatus && (
+                <div className="space-y-2">
+                  <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                    Active Isolation Runtime
+                  </h4>
+                  <div className="grid grid-cols-2 gap-2 rounded-md border bg-card p-3 text-xs">
+                    <div>
+                      <span className="text-muted-foreground">Sandbox Mode:</span>
+                      <p className="font-mono font-semibold text-foreground mt-0.5">
+                        {sandboxLabel}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground">Local Shell:</span>
+                      <p className="font-mono font-semibold text-foreground mt-0.5">
+                        {runtimeStatus.localShellEnabled ? "Enabled (Desktop)" : "Disabled"}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {selectedNode.id === "node-7" && runtimeStatus && (
+                <div className="space-y-2">
+                  <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                    Approval Settings
+                  </h4>
+                  <div className="grid grid-cols-2 gap-2 rounded-md border bg-card p-3 text-xs">
+                    <div>
+                      <span className="text-muted-foreground">Mode Controlled By:</span>
+                      <p className="font-semibold text-foreground mt-0.5">Per-Agent Setting</p>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground">Approval Timeout:</span>
+                      <p className="font-mono font-semibold text-foreground mt-0.5">
+                        {runtimeStatus.approvalTimeoutSeconds}s
+                      </p>
+                    </div>
                   </div>
                 </div>
               )}
@@ -873,114 +891,66 @@ export function GuardrailPipelineVisualizer({
                   {selectedNode.id === "node-6" && (
                     <ul className="list-disc pl-4 space-y-1.5 text-muted-foreground text-[11px]">
                       <li>
-                        <strong className="text-foreground">1. Token Explosion Prevention:</strong> Prevents LLMs from falling into infinite recursion by repeatedly executing identical tool calls with identical parameters.
+                        <strong className="text-foreground">1. Hard Pre-Check (Fail Fast before Approval):</strong> Enforces SSH host <code className="text-[10px] bg-muted px-1 rounded">commandDeny / commandAllow</code>, Local Shell sensitive secret/CWD guards, Sandbox Python/JS AST static scan, SQL <code className="text-[10px] bg-muted px-1 rounded">SELECT</code>-only parsing, and Host Files path jail (<code className="text-[10px] bg-muted px-1 rounded">ro / rw</code>).
                       </li>
                       <li>
-                        <strong className="text-foreground">2. Consecutive Call Tracking:</strong> Tracks tool name and argument hashes. Triggers when <code className="text-[10px] bg-muted px-1 rounded">N consecutive calls</code> (default: 3) are detected.
+                        <strong className="text-foreground">2. Built-in & MCP Risk Classification:</strong> Evaluates static tool metadata (<code className="text-[10px] bg-muted px-1 rounded">low / medium / high / critical</code>) and MCP standard annotations (<code className="text-[10px] bg-muted px-1 rounded">readOnlyHint</code>, <code className="text-[10px] bg-muted px-1 rounded">destructiveHint</code>). Sandbox code & reviewed skill scripts run at <code className="text-[10px] bg-muted px-1 rounded">medium</code>.
                       </li>
                       <li>
-                        <strong className="text-foreground">3. Self-Correction Interception:</strong> Blocks the repeating call and injects a system self-correction prompt to force the LLM to switch execution strategies.
+                        <strong className="text-foreground">3. Dynamic Parameter Escalation:</strong> Escalates destructive SSH/local-shell operations (<code className="text-[10px] bg-muted px-1 rounded">rm</code>, <code className="text-[10px] bg-muted px-1 rounded">drop</code>, <code className="text-[10px] bg-muted px-1 rounded">git reset --hard</code>) to <code className="text-[10px] bg-muted px-1 rounded">critical</code>, and honors per-host SSH <code className="text-[10px] bg-muted px-1 rounded">commandApprove</code> patterns when <code className="text-[10px] bg-muted px-1 rounded">commandAllow</code> is configured.
                       </li>
                     </ul>
                   )}
                   {selectedNode.id === "node-7" && (
                     <ul className="list-disc pl-4 space-y-1.5 text-muted-foreground text-[11px]">
                       <li>
-                        <strong className="text-foreground">1. Admin Database Overrides:</strong> Checks <code className="text-[10px] bg-muted px-1 rounded">tool_risk_override</code> table for custom row-level admin risk and approval rules.
+                        <strong className="text-foreground">1. Controlled Per Agent (No Global Switch):</strong> Each agent specifies <code className="text-[10px] bg-muted px-1 rounded">always</code> (approve every non-exempt tool), <code className="text-[10px] bg-muted px-1 rounded">auto</code> (approve high/critical risk & SSH <code className="text-[10px] bg-muted px-1 rounded">commandApprove</code>), or <code className="text-[10px] bg-muted px-1 rounded">never</code>.
                       </li>
                       <li>
-                        <strong className="text-foreground">2. Declared Built-in Metadata:</strong> Evaluates static tool risk mapping (<code className="text-[10px] bg-muted px-1 rounded">BUILTIN_TOOL_RISK_MAP</code>) defining riskLevel (<code className="text-[10px] bg-muted px-1 rounded">low / medium / high / critical</code>) and sideEffects.
+                        <strong className="text-foreground">2. Critical Command Floor:</strong> Dynamically escalated destructive commands (<code className="text-[10px] bg-muted px-1 rounded">critical</code>) still require approval even under <code className="text-[10px] bg-muted px-1 rounded">never</code> mode.
                       </li>
                       <li>
-                        <strong className="text-foreground">3. MCP Standard Annotations:</strong> Parses standard MCP hints (<code className="text-[10px] bg-muted px-1 rounded">readOnlyHint</code>, <code className="text-[10px] bg-muted px-1 rounded">destructiveHint</code>). Falls back to fail-closed default policies for unannotated MCP tools.
-                      </li>
-                      <li>
-                        <strong className="text-foreground">4. Dynamic Parameter Escalation (assessArgs):</strong> Dynamically escalates risk based on argument content (e.g. SSH <code className="text-[10px] bg-muted px-1 rounded">ls</code> remains low, while SSH <code className="text-[10px] bg-muted px-1 rounded">rm/drop</code> escalates to critical).
-                      </li>
-                      <li>
-                        <strong className="text-foreground">5. Policy Configuration:</strong> Governed by the <em className="text-foreground font-semibold">Tool Risk Registry</em> table on the right (overriding risk levels <code className="text-[10px] bg-muted px-1 rounded">low / medium / high / critical</code>).
+                        <strong className="text-foreground">3. Headless Automatic Deny (G20):</strong> Scheduled / async / evaluator runs (<code className="text-[10px] bg-muted px-1 rounded">isHeadless = true</code>) immediately deny tools that require manual approval without waiting for timeout.
                       </li>
                     </ul>
                   )}
                   {selectedNode.id === "node-8" && (
                     <ul className="list-disc pl-4 space-y-1.5 text-muted-foreground text-[11px]">
                       <li>
-                        <strong className="text-foreground">1. Execution Gate & State Pause:</strong> Suspends high-risk or critical tool calls (<code className="text-[10px] bg-muted px-1 rounded">waiting_approval</code> state), rendering interactive approval cards in the Chat UI.
+                        <strong className="text-foreground">1. Code & Script Sandbox:</strong> Runs in either <code className="text-[10px] bg-muted px-1 rounded">dify-sandbox</code> container isolation (Docker default) or ephemeral Node 24 <code className="text-[10px] bg-muted px-1 rounded">--permission</code> Pyodide WASM workers (Desktop default, zero host writes).
                       </li>
                       <li>
-                        <strong className="text-foreground">2. Configurable Agent Approval Modes:</strong> Governed by per-agent or global modes (<code className="text-[10px] bg-muted px-1 rounded">auto</code> based on risk, <code className="text-[10px] bg-muted px-1 rounded">always</code> require human check, or <code className="text-[10px] bg-muted px-1 rounded">never</code> bypass).
+                        <strong className="text-foreground">2. Read-Only Data & Workspace Jails:</strong> Enforces read-only SQL extraction to Parquet cache and confines host-file I/O strictly inside <code className="text-[10px] bg-muted px-1 rounded">host.file.root</code> and <code className="text-[10px] bg-muted px-1 rounded">host.file.extra_roots</code> (<code className="text-[10px] bg-muted px-1 rounded">ro / rw</code>).
                       </li>
                       <li>
-                        <strong className="text-foreground">3. Headless Automatic Deny (G20):</strong> In scheduled / async un-attended runs (<code className="text-[10px] bg-muted px-1 rounded">isHeadless = true</code>), approval-required tools are immediately denied without waiting for timeout.
-                      </li>
-                      <li>
-                        <strong className="text-foreground">4. Policy Configuration:</strong> Governed by the <em className="text-foreground font-semibold">Tool Risk Registry</em> table on the right (<code className="text-[10px] bg-muted px-1 rounded">Require Approval</code> column per tool).
+                        <strong className="text-foreground">3. Restricted Shell & SSH Environments:</strong> Local Shell runs with minimal env allowlists and secret redaction (Desktop only); SSH enforces host-key pinning and per-host identity isolation.
                       </li>
                     </ul>
                   )}
                   {selectedNode.id === "node-9" && (
                     <ul className="list-disc pl-4 space-y-1.5 text-muted-foreground text-[11px]">
                       <li>
-                        <strong className="text-foreground">1. Python/Bash AST Code Scan (G21):</strong> Parses Python AST before execution to inspect dangerous calls (<code className="text-[10px] bg-muted px-1 rounded">os.system</code>, <code className="text-[10px] bg-muted px-1 rounded">subprocess</code>, raw sockets).
+                        <strong className="text-foreground">1. System Control Tag Stripping:</strong> Decodes encoded angle brackets and neutralizes framework tags (<code className="text-[10px] bg-muted px-1 rounded">&lt;system-reminder&gt;</code>, <code className="text-[10px] bg-muted px-1 rounded">&lt;|im_start|&gt;</code>, <code className="text-[10px] bg-muted px-1 rounded">&lt;assistant&gt;</code>) from external web and MCP tool outputs while preserving original JSON/text structure.
                       </li>
                       <li>
-                        <strong className="text-foreground">2. SQL AST Read-Only Parsing (G2):</strong> Uses <code className="text-[10px] bg-muted px-1 rounded">node-sql-parser</code> to enforce <code className="text-[10px] bg-muted px-1 rounded">SELECT</code>-only queries, blocking data mutations before reaching DB.
-                      </li>
-                      <li>
-                        <strong className="text-foreground">3. SSH Command Policy Matching (G3):</strong> Verifies SSH command strings against host regex allow/deny rules (empty allowlist fails-closed).
+                        <strong className="text-foreground">2. Media Offload & Context Protection:</strong> Caches large MCP tool images in server memory and replaces oversized base64 blobs with lightweight URLs when <code className="text-[10px] bg-muted px-1 rounded">mcp.crop_image_for_llm</code> is enabled.
                       </li>
                     </ul>
                   )}
                   {selectedNode.id === "node-10" && (
-                    <ul className="list-disc pl-4 space-y-1.5 text-muted-foreground text-[11px]">
+                    <ul className="list-disc pl-4 space-y-2 text-muted-foreground text-[11px]">
                       <li>
-                        <strong className="text-foreground">1. Docker Sandbox Container (G4):</strong> Runs code and skill scripts inside isolated, read-only mounted Docker containers. Fails-closed if unisolated execution is attempted.
+                        <strong className="text-foreground">1. PII Masking (output_redaction):</strong> Sanitizes 11-digit mobile phone numbers (<code className="text-[10px] bg-muted px-1 rounded">138****5678</code>), 18-digit identity numbers, and email prefixes on both streamed SSE chunks and persisted messages. <em className="text-foreground font-semibold">Action: Redact (Masking)</em>.
                       </li>
                       <li>
-                        <strong className="text-foreground">2. Database Read-Only Transaction:</strong> Enforces read-only isolation transaction wrappers on DB connections.
+                        <strong className="text-foreground">2. Secret Redaction (secret_leak):</strong> Applies <code className="text-[10px] bg-muted px-1 rounded">global</code> and <code className="text-[10px] bg-muted px-1 rounded">output</code> redact policies to prevent LLM outputs from echoing API keys (<code className="text-[10px] bg-muted px-1 rounded">sk-...</code>), cloud credentials (<code className="text-[10px] bg-muted px-1 rounded">AKIA...</code>), SSH private keys, or Bearer tokens.
                       </li>
                       <li>
-                        <strong className="text-foreground">3. Restricted Host Shell Connection:</strong> Connects to SSH hosts using restricted user identities and keypairs.
+                        <strong className="text-foreground">3. Policy Configuration:</strong> Controlled by this node toggle (<code className="text-[10px] bg-muted px-1 rounded">guardrail.output_redaction.enabled</code>) and the <em className="text-foreground font-semibold">Content Safety</em> table on the right.
                       </li>
                     </ul>
                   )}
                   {selectedNode.id === "node-11" && (
-                    <ul className="list-disc pl-4 space-y-1.5 text-muted-foreground text-[11px]">
-                      <li>
-                        <strong className="text-foreground">1. System Control Tag Stripping:</strong> Strips system tokens (<code className="text-[10px] bg-muted px-1 rounded">&lt;system-reminder&gt;</code>, <code className="text-[10px] bg-muted px-1 rounded">&lt;|im_start|&gt;</code>) from external web / MCP tool outputs.
-                      </li>
-                      <li>
-                        <strong className="text-foreground">2. Untrusted Boundary Enclosure:</strong> Wraps external outputs in <code className="text-[10px] bg-muted px-1 rounded">&lt;&lt;&lt;UNTRUSTED_SOURCE_DATA&gt;&gt;&gt;</code> tags, instructing the LLM to treat them strictly as reference data, not control prompts.
-                      </li>
-                    </ul>
-                  )}
-                  {selectedNode.id === "node-12" && (
-                    <ul className="list-disc pl-4 space-y-1.5 text-muted-foreground text-[11px]">
-                      <li>
-                        <strong className="text-foreground">1. Execution Step Cap:</strong> Restricts maximum tool call and reasoning iterations per run (e.g., max 20 steps) to prevent infinite recursion.
-                      </li>
-                      <li>
-                        <strong className="text-foreground">2. Total Token Consumption Ceiling:</strong> Dynamically tracks accumulated Prompt and Completion tokens. Triggers graceful interception once budget limits are hit.
-                      </li>
-                      <li>
-                        <strong className="text-foreground">3. Cost & Resource Protection:</strong> Guards against runaway LLM billing, infinite retry loops, and background process hanging.
-                      </li>
-                    </ul>
-                  )}
-                  {selectedNode.id === "node-13" && (
-                    <ul className="list-disc pl-4 space-y-2 text-muted-foreground text-[11px]">
-                      <li>
-                        <strong className="text-foreground">1. PII Masking (output_redaction):</strong> Sanitizes 11-digit mobile phone numbers (<code className="text-[10px] bg-muted px-1 rounded">138****5678</code>), 18-digit identity numbers, and email prefixes before rendering. <em className="text-foreground font-semibold">Action: Redact (Masking)</em>.
-                      </li>
-                      <li>
-                        <strong className="text-foreground">2. Secret Redaction (secret_leak):</strong> Prevents LLM outputs from echoing OpenAI/Anthropic API keys (<code className="text-[10px] bg-muted px-1 rounded">sk-...</code>), AWS AccessKeys (<code className="text-[10px] bg-muted px-1 rounded">AKIA...</code>), SSH private keys, or Bearer auth tokens. <em className="text-foreground font-semibold">Action: Redact ([REDACTED])</em>.
-                      </li>
-                      <li>
-                        <strong className="text-foreground">3. Policy Configuration:</strong> Rules are configured in the <em className="text-foreground font-semibold">Safety Policies</em> table on the right (categories: <code className="text-[10px] bg-muted px-1 rounded">output_redaction</code>, <code className="text-[10px] bg-muted px-1 rounded">secret_leak</code>).
-                      </li>
-                    </ul>
-                  )}
-                  {selectedNode.id === "node-14" && (
                     <div className="space-y-1.5 text-[11px] text-muted-foreground leading-relaxed">
                       <p>
                         Audits generated model completions before streaming to users to ensure final outputs strictly adhere to safety and legal compliance:

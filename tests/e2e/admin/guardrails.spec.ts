@@ -9,7 +9,7 @@ adminTest.describe("Admin Guardrails Control Plane", () => {
     });
   });
 
-  adminTest("should display the default Config tab with stats, pipeline visualizer, and registries", async ({ page }) => {
+  adminTest("should display the default Config tab with stats, pipeline visualizer, and safety policies", async ({ page }) => {
     // 1. Verify Top Header and Tab Switchers (scoped to header bar via data-testid)
     const header = page.getByTestId("guardrails-header");
     await expect(header.getByRole("heading", { name: "Guardrails" })).toBeVisible();
@@ -23,18 +23,14 @@ adminTest.describe("Admin Guardrails Control Plane", () => {
     await expect(page.getByText("Active:", { exact: true })).toBeVisible();
     await expect(page.getByText("24h:", { exact: true })).toBeVisible();
 
-    // 3. Verify Tool Risk Registry Table in Right Column
-    await expect(page.getByText("Tool Risk Registry", { exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Add tool" })).toBeVisible();
-    await expect(page.getByRole("columnheader", { name: "Tool Name" })).toBeVisible();
-    await expect(page.getByRole("columnheader", { name: "Risk Level" })).toBeVisible();
-    await expect(page.getByRole("columnheader", { name: "Approval" })).toBeVisible();
-
-    // 4. Verify Safety Policies Table in Right Column
+    // 3. Verify Safety Policies Table in Right Column
     await expect(page.getByText("Safety Policies", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Add policy" })).toBeVisible();
     await expect(page.getByRole("columnheader", { name: "Policy Name" })).toBeVisible();
     await expect(page.getByRole("columnheader", { name: "Category" })).toBeVisible();
+    await expect(page.getByRole("columnheader", { name: "Scope" })).toBeVisible();
+    await expect(page.getByRole("columnheader", { name: "Action", exact: true })).toBeVisible();
+    await expect(page.getByRole("columnheader", { name: "Severity" })).toBeVisible();
   });
 
   adminTest("should switch to Audit tab and display interception logs table with filters", async ({ page }) => {
@@ -61,6 +57,6 @@ adminTest.describe("Admin Guardrails Control Plane", () => {
 
     // 5. Switch back to Config tab and verify return to default view
     await header.getByRole("button", { name: "Config", exact: true }).click();
-    await expect(page.getByText("Tool Risk Registry", { exact: true })).toBeVisible();
+    await expect(page.getByText("Safety Policies", { exact: true })).toBeVisible();
   });
 });

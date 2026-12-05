@@ -5,22 +5,18 @@
  *
  * Manages URL query param `?tab=config` (default) vs `?tab=logs`,
  * direct data fetching from /api/admin/guardrails API, and PATCH updates.
- * Uses sonner `toast` for clean notification messages.
  */
 
 import { useState, useEffect, useCallback } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
-import {
-  ShieldAlert,
-  RefreshCw,
-} from "lucide-react";
+import { ShieldAlert, RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { GuardrailDashboard } from "./GuardrailDashboard";
 import { InterceptionLogsTable, type InterceptionLogItem } from "./InterceptionLogsTable";
-import type { ToolRiskItem } from "./ToolRiskTable";
 import type { SafetyPolicyItem } from "./ContentSafetyTable";
+import type { GuardrailRuntimeStatus } from "./GuardrailPipelineVisualizer";
 
 export function GuardrailsClientShell() {
   const searchParams = useSearchParams();
@@ -32,15 +28,12 @@ export function GuardrailsClientShell() {
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<{
     configs: Record<string, string>;
-    toolOverrides: ToolRiskItem[];
     safetyPolicies: SafetyPolicyItem[];
-    builtinTools: unknown[];
     interceptionLogs: InterceptionLogItem[];
+    runtimeStatus?: GuardrailRuntimeStatus;
   }>({
     configs: {},
-    toolOverrides: [],
     safetyPolicies: [],
-    builtinTools: [],
     interceptionLogs: [],
   });
 
@@ -54,10 +47,9 @@ export function GuardrailsClientShell() {
       const json = await res.json();
       setData({
         configs: json.configs ?? {},
-        toolOverrides: json.toolOverrides ?? [],
         safetyPolicies: json.safetyPolicies ?? [],
-        builtinTools: json.builtinTools ?? [],
         interceptionLogs: json.interceptionLogs ?? [],
+        runtimeStatus: json.runtimeStatus,
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -80,10 +72,9 @@ export function GuardrailsClientShell() {
         if (!ignore) {
           setData({
             configs: json.configs ?? {},
-            toolOverrides: json.toolOverrides ?? [],
             safetyPolicies: json.safetyPolicies ?? [],
-            builtinTools: json.builtinTools ?? [],
             interceptionLogs: json.interceptionLogs ?? [],
+            runtimeStatus: json.runtimeStatus,
           });
         }
       } catch (err) {
@@ -108,54 +99,9 @@ export function GuardrailsClientShell() {
     if (val === "logs") {
       params.set("tab", "logs");
     } else {
-      params.delete("tab"); // Default is config
+      params.delete("tab");
     }
     router.push(`${pathname}?${params.toString()}`);
-  };
-
-  const handleSaveOverride = async (item: ToolRiskItem) => {
-    try {
-      const res = await fetch("/api/admin/guardrails", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          toolOverride: {
-            source: item.source,
-            mcpServerId: item.mcpServerId,
-            toolName: item.toolName,
-            riskLevel: item.riskLevel,
-            requireApproval: item.requireApproval,
-            headlessAllowed: item.headlessAllowed,
-            enabled: item.enabled,
-          },
-        }),
-      });
-      if (!res.ok) {
-        throw new Error(`Failed to save tool override (${res.status})`);
-      }
-      toast.success(`Updated risk override for ${item.toolName}`);
-      await fetchData();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const handleDeleteOverride = async (item: ToolRiskItem) => {
-    if (!item.id) return;
-    try {
-      const res = await fetch("/api/admin/guardrails", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ deleteOverrideId: item.id }),
-      });
-      if (!res.ok) {
-        throw new Error(`Failed to delete tool override (${res.status})`);
-      }
-      toast.success(`Deleted risk override for ${item.toolName}`);
-      await fetchData();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
-    }
   };
 
   const handleSavePolicy = async (policy: SafetyPolicyItem) => {
@@ -168,12 +114,18 @@ export function GuardrailsClientShell() {
         }),
       });
       if (!res.ok) {
-        throw new Error(`Failed to save policy (${res.status})`);
+        const errBody = await res.json().catch(() => null);
+        const msg =
+          errBody?.error?.message ??
+          errBody?.message ??
+          `Failed to save policy (${res.status})`;
+        throw new Error(msg);
       }
       toast.success(`Saved safety policy: ${policy.displayName}`);
       await fetchData();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
+      throw err;
     }
   };
 
@@ -208,7 +160,7 @@ export function GuardrailsClientShell() {
       if (!res.ok) {
         throw new Error(`Failed to update config (${res.status})`);
       }
-      toast.success(`Updated node configuration`);
+      toast.success("Updated node configuration");
       await fetchData();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
@@ -232,7 +184,6 @@ export function GuardrailsClientShell() {
             </h1>
           </div>
 
-          {/* Embedded Header Buttons Switcher */}
           <div className="flex items-center rounded-full border border-border bg-muted p-0.5 shadow-sm">
             <button
               onClick={() => handleTabChange("config")}
@@ -278,11 +229,9 @@ export function GuardrailsClientShell() {
         {currentTab === "config" ? (
           <GuardrailDashboard
             configs={data.configs}
-            toolOverrides={data.toolOverrides}
             safetyPolicies={data.safetyPolicies}
             interceptionLogs={data.interceptionLogs}
-            onSaveOverride={handleSaveOverride}
-            onDeleteOverride={handleDeleteOverride}
+            runtimeStatus={data.runtimeStatus}
             onSavePolicy={handleSavePolicy}
             onDeletePolicy={handleDeletePolicy}
             onToggleConfig={handleToggleConfig}

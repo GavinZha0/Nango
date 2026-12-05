@@ -167,10 +167,9 @@ export const CONFIG_DEFAULTS: readonly ConfigDefault[] = [
   { key: "web_search.searxng.include_thumbnails", value: "false", valueType: "boolean", description: "Forward SearXNG thumbnail URLs as result images (hotlinks origin sites — off by default for privacy)" },
 
   // ── guardrails ───────────────────────────────────────────────────
-  { key: "guardrail.input_safety.enabled", value: "true", valueType: "boolean", description: "Enable input safety policy middleware (regex rules on tool arguments)" },
-  { key: "guardrail.result_sanitization.enabled", value: "true", valueType: "boolean", description: "Enable tool result sanitization middleware (neutralize framework tags in external tool outputs)" },
-  { key: "guardrail.loop_detection.enabled", value: "true", valueType: "boolean", description: "Enable loop detection middleware (break consecutive identical tool calls)" },
-  { key: "guardrail.loop_detection.threshold", value: "3", valueType: "number", description: "Number of consecutive identical tool calls before blocking" },
+  { key: "guardrail.input_injection.enabled", value: "true", valueType: "boolean", description: "Enable incoming user prompt injection & safety policy scanning (Node 3)." },
+  { key: "guardrail.result_sanitization.enabled", value: "true", valueType: "boolean", description: "Enable tool result sanitization middleware (neutralize framework tags in external tool outputs)." },
+  { key: "guardrail.output_redaction.enabled", value: "true", valueType: "boolean", description: "Enable output redaction & PII/secret masking on streamed and persisted responses." },
 
   // ── generative ui ────────────────────────────────────────────────
   { key: GENERATIVE_UI_CONFIG_KEY, value: DEFAULT_GENERATIVE_UI_COMPONENTS.join(","), valueType: "string", description: "Comma-separated standard A2UI components available to agents with Generative UI enabled" },

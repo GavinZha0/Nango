@@ -11,6 +11,8 @@ import { recordEvent, readEvents } from "@/lib/runner/event-store";
 import { subscribe, publish, type RunnerEvent } from "@/lib/runner/event-bus";
 import { RunSequenceRegistry } from "./sequence-registry";
 import { getConfigMs } from "@/lib/config";
+import { recordInterceptionLog } from "@/lib/agent-pipeline/guardrail-service";
+import type { ResolvedSshHostPolicy } from "@/lib/agent-pipeline/precheck.server";
 import { buildMcpRiskMeta, evaluateToolRisk } from "@/lib/agent-pipeline/risk-registry";
 import type { McpToolCallMeta } from "@/lib/agent-pipeline/types";
 import { childLogger } from "@/lib/observability/logger";
@@ -61,6 +63,27 @@ async function resolveToolCallId(runId: string, toolName: string): Promise<strin
   return "";
 }
 
+function matchSshApprovePatterns(
+  command: string,
+  serverName: string,
+  patterns: readonly string[],
+): boolean {
+  for (const pattern of patterns) {
+    if (!pattern) continue;
+    try {
+      if (new RegExp(pattern).test(command)) {
+        log.info({ toolName: "run_ssh_command", command, pattern }, "auto approval triggered: ssh server specific pattern matched");
+        return true;
+      }
+    } catch (regexErr) {
+      // SECURITY: fail-closed — a malformed commandApprove regex must trigger approval rather than silently skipping it.
+      log.warn({ serverName, pattern, err: regexErr }, "invalid commandApprove regex; failing closed to require approval");
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Determine if approval is needed based on mode, toolName, arguments, and ToolRiskRegistry.
  */
@@ -69,12 +92,24 @@ async function evaluateApprovalNeeded(
   args: unknown,
   approvalMode: "always" | "auto" | "never",
   mcp?: McpToolCallMeta,
+  sshPolicy?: ResolvedSshHostPolicy,
 ): Promise<boolean> {
-  if (approvalMode === "never") return false;
+  const evalResult = evaluateToolRisk(
+    toolName,
+    args,
+    buildMcpRiskMeta(mcp),
+    "lenient",
+    sshPolicy ? { sshHasAllowlist: sshPolicy.hasAllowlist } : undefined,
+  );
+
+  // SECURITY: dynamically escalated destructive commands (e.g. `rm -rf`, `Format-Volume`)
+  // cannot be bypassed even when an agent runs in `never` approval mode.
+  if (approvalMode === "never") {
+    return evalResult.dynamicallyEscalated && evalResult.riskLevel === "critical";
+  }
   if (approvalMode === "always") return true;
 
   // Auto mode evaluation via Tool Risk Registry
-  const evalResult = evaluateToolRisk(toolName, args, buildMcpRiskMeta(mcp), "lenient");
   if (evalResult.requiresApproval) {
     log.info({ toolName, reason: evalResult.reason, riskLevel: evalResult.riskLevel }, "auto approval triggered: tool risk registry evaluation");
     return true;
@@ -86,6 +121,12 @@ async function evaluateApprovalNeeded(
     const command = sshArgs.command;
     const serverName = sshArgs.serverName;
     if (typeof command === "string" && typeof serverName === "string") {
+      if (sshPolicy) {
+        if (sshPolicy.commandApprove && sshPolicy.commandApprove.length > 0) {
+          return matchSshApprovePatterns(command, serverName, sshPolicy.commandApprove);
+        }
+        return false;
+      }
       try {
         const servers = await db
           .select()
@@ -94,19 +135,7 @@ async function evaluateApprovalNeeded(
           .limit(1);
         const server = servers[0] ?? null;
         if (server && server.commandApprove && Array.isArray(server.commandApprove)) {
-          for (const pattern of server.commandApprove) {
-            if (!pattern) continue;
-            try {
-              if (new RegExp(pattern).test(command)) {
-                log.info({ toolName, command, pattern }, "auto approval triggered: ssh server specific pattern matched");
-                return true;
-              }
-            } catch (regexErr) {
-              // SECURITY: fail-closed — a malformed commandApprove regex must trigger approval rather than silently skipping it.
-              log.warn({ serverName, pattern, err: regexErr }, "invalid commandApprove regex; failing closed to require approval");
-              return true;
-            }
-          }
+          return matchSshApprovePatterns(command, serverName, server.commandApprove);
         }
       } catch (e) {
         log.error({ serverName, err: e }, "failed to read SshServerTable for commandApprove checks; failing closed to require approval");
@@ -194,14 +223,20 @@ export async function runToolApprovalGate(params: {
    *  event lookup to avoid retry race conditions. */
   toolCallId?: string;
   mcp?: McpToolCallMeta;
+  sshPolicy?: ResolvedSshHostPolicy;
   approvalMode: "always" | "auto" | "never";
   runId: string;
   userId: string;
 }): Promise<ApprovalGateResult> {
-  const { toolName, args: toolArgs, approvalMode, runId, userId, mcp } = params;
-  if (approvalMode === "never") return { proceed: true };
+  const { toolName, args: toolArgs, approvalMode, runId, userId, mcp, sshPolicy } = params;
 
-  const needsApproval = await evaluateApprovalNeeded(toolName, toolArgs, approvalMode, mcp);
+  const needsApproval = await evaluateApprovalNeeded(
+    toolName,
+    toolArgs,
+    approvalMode,
+    mcp,
+    sshPolicy,
+  );
   if (!needsApproval) return { proceed: true };
 
   const approvalId = crypto.randomUUID();
@@ -233,6 +268,21 @@ export async function runToolApprovalGate(params: {
 
   const approved = await waitForApproval(runId, approvalId, userId);
   if (!approved) {
+    await recordInterceptionLog({
+      runId,
+      userId,
+      stage: "tool_call",
+      category: "tool_approval",
+      policyName: "HITL Approval Gate",
+      policyType: "builtin_rule",
+      toolName,
+      action: "block",
+      severity: "high",
+      payload: {
+        approvalId,
+        reason: "Tool execution was rejected or timed out by the user",
+      },
+    });
     return { proceed: false, result: { isError: true, message: `Tool execution was rejected or timed out by the user.` } };
   }
   return { proceed: true };

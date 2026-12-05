@@ -16,8 +16,13 @@ import type {
 } from "@/lib/copilot/index.server";
 
 import { childLogger } from "@/lib/observability/logger";
+import { getConfigBoolean } from "@/lib/config";
 import { scanIncomingPrompt } from "@/lib/agent-pipeline/input-safety";
-import { SseStreamRedactor, type RedactionRule } from "@/lib/agent-pipeline/output-safety";
+import {
+  getActiveRedactionRules,
+  SseStreamRedactor,
+  type RedactionRule,
+} from "@/lib/agent-pipeline/output-safety";
 import { recordInterceptionLog } from "@/lib/agent-pipeline/guardrail-service";
 import { ApiError } from "@/lib/http/route-handlers";
 import {
@@ -262,8 +267,18 @@ export async function runWithAgents(
     );
     
     // OUTBOUND SSE INTERCEPTION
-    if (res.body && res.headers.get("content-type")?.includes("text/event-stream")) {
-      const redactor = new SseStreamRedactor(null, (rule: RedactionRule, snippet: string) => {
+    if (
+      res.body &&
+      res.headers.get("content-type")?.includes("text/event-stream") &&
+      getConfigBoolean("guardrail.output_redaction.enabled", true)
+    ) {
+      const activeRedactionRules = getActiveRedactionRules();
+      if (activeRedactionRules.length === 0) {
+        return res;
+      }
+      const redactor = new SseStreamRedactor(
+        activeRedactionRules,
+        (rule: RedactionRule, snippet: string) => {
         recordInterceptionLog({
           runId: input.diag?.runId ?? null,
           userId: input.diag?.userId ?? null,

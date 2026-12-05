@@ -1,16 +1,13 @@
 /**
  * Agent pipeline — Tool Risk Registry and Evaluation Engine.
  *
- * Implements N1-B.1 risk-based tool classification, MCP annotation mapping
- * (readOnlyHint, destructiveHint, idempotentHint), parameter-level risk
- * escalation (assessArgs for SSH/SQL), and fail-closed / lenient MCP default policy.
- *
- * See docs/architecture-improvements.md "P1 — Safety Guardrails".
+ * Implements risk-based tool classification, MCP annotation mapping
+ * (readOnlyHint, destructiveHint, idempotentHint), and parameter-level risk
+ * escalation (assessArgs for SSH/local-shell/SQL/slides).
  */
 
 import "server-only";
 
-import { getToolRiskOverride } from "./guardrail-service";
 import type { McpToolCallMeta } from "./types";
 
 export function buildMcpRiskMeta(mcp?: McpToolCallMeta): ToolRiskMeta | undefined {
@@ -62,7 +59,14 @@ export interface ToolRiskEvaluation {
   readonly sideEffects: SideEffects;
   readonly requiresApproval: boolean;
   readonly headlessAllowed: boolean;
+  /** True when parameter analysis dynamically escalated this call (e.g. destructive command). */
+  readonly dynamicallyEscalated: boolean;
   readonly reason?: string;
+}
+
+export interface EvaluateToolRiskOptions {
+  /** True when the target SSH server defines an explicit `commandAllow` allowlist. */
+  sshHasAllowlist?: boolean;
 }
 
 /** Static risk definitions for Built-in tools co-located with tool definitions. */
@@ -124,11 +128,23 @@ export const BUILTIN_TOOL_RISK_MAP: ReadonlyMap<string, ToolRiskMeta> = new Map<
   ],
   [
     "run_code_in_sandbox",
-    { riskLevel: "high", sideEffects: "write", headlessAllowed: true },
+    {
+      riskLevel: "medium",
+      sideEffects: "write",
+      headlessAllowed: true,
+      // CONTRACT: guarded by static AST/regex scan + isolated container or
+      // Node `--permission` Pyodide WASM worker; auto mode does not prompt.
+    },
   ],
   [
     "run_skill_script",
-    { riskLevel: "high", sideEffects: "write", headlessAllowed: true },
+    {
+      riskLevel: "medium",
+      sideEffects: "write",
+      headlessAllowed: true,
+      // CONTRACT: reviewed skill script running inside the sandbox; auto mode
+      // runs smoothly while `always` mode can still gate it cleanly.
+    },
   ],
   [
     "extract_dataset_by_sql",
@@ -311,24 +327,17 @@ const WRITE_SQL_PATTERNS = [
   /\breplace\b/i,
 ];
 
-/** Risk level ordering for comparison (higher value = higher risk) */
-const RISK_ORDER: Record<RiskLevel, number> = {
-  low: 0,
-  medium: 1,
-  high: 2,
-  critical: 3,
-};
-
 /**
  * Evaluate the effective risk and approval requirement for a tool call.
  * Combines static metadata, MCP standard annotations, global MCP fallback policy,
- * and parameter-level dynamic escalation (SSH/SQL).
+ * and parameter-level dynamic escalation (SSH/local-shell/SQL/slides).
  */
 export function evaluateToolRisk(
   toolName: string,
   args?: unknown,
   meta?: ToolRiskMeta,
   mcpDefaultPolicy: McpDefaultPolicy = "lenient",
+  opts?: EvaluateToolRiskOptions,
 ): ToolRiskEvaluation {
   const isMcp = meta?.source === "mcp" || Boolean(meta?.mcpServerId);
   // 1. Built-in tool lookup (never match MCP tools against built-in names)
@@ -341,7 +350,17 @@ export function evaluateToolRisk(
   let riskLevel: RiskLevel = effectiveMeta.riskLevel ?? "medium";
   let sideEffects: SideEffects = effectiveMeta.sideEffects ?? "write";
   let headlessAllowed = effectiveMeta.headlessAllowed ?? true;
+  let dynamicallyEscalated = false;
   let reason: string | undefined;
+
+  // When an SSH host explicitly narrows allowed commands via `commandAllow`,
+  // non-dangerous commands drop to `medium` so `commandApprove` and destructive
+  // patterns selectively trigger approval instead of prompting on every command.
+  if (!isMcp && toolName === "run_ssh_command" && opts?.sshHasAllowlist) {
+    riskLevel = "medium";
+    headlessAllowed = true;
+    reason = "SSH host has explicit commandAllow allowlist";
+  }
 
   // 2. Resolve MCP standard annotations if present
   if (effectiveMeta.destructiveHint === true) {
@@ -376,6 +395,7 @@ export function evaluateToolRisk(
       riskLevel = "critical";
       sideEffects = "destructive";
       headlessAllowed = false;
+      dynamicallyEscalated = true;
       reason = "SSH command contains dangerous operation";
     }
   } else if (!isMcp && toolName === "run_local_command" && args && typeof args === "object") {
@@ -384,6 +404,7 @@ export function evaluateToolRisk(
       riskLevel = "critical";
       sideEffects = "destructive";
       headlessAllowed = false;
+      dynamicallyEscalated = true;
       reason = "Local shell command contains dangerous operation";
     }
   } else if (!isMcp && toolName === "run_skill_script_on_ssh" && args && typeof args === "object") {
@@ -400,6 +421,7 @@ export function evaluateToolRisk(
       riskLevel = "critical";
       sideEffects = "destructive";
       headlessAllowed = false;
+      dynamicallyEscalated = true;
       reason = "SSH skill script argument contains dangerous operation";
     }
   } else if (!isMcp && toolName === "extract_dataset_by_sql" && args && typeof args === "object") {
@@ -407,6 +429,7 @@ export function evaluateToolRisk(
     if (typeof sql === "string" && WRITE_SQL_PATTERNS.some((p) => p.test(sql))) {
       riskLevel = "high";
       sideEffects = "write";
+      dynamicallyEscalated = true;
       reason = "SQL query contains write operation";
     }
   } else if (!isMcp && toolName === "edit_bento_slides") {
@@ -426,45 +449,19 @@ export function evaluateToolRisk(
     if (action === "delete") {
       riskLevel = "high";
       sideEffects = "destructive";
+      dynamicallyEscalated = true;
       reason = "Deleting slides from presentation";
     }
   }
 
-  // 4. Apply DB tool risk overrides if present
-  // SECURITY: Override cannot lower dynamically-escalated risk from parameter analysis
-  const source = isMcp ? "mcp" : builtinMeta ? "builtin" : "mcp";
-  const overrideToolName = isMcp && meta?.rawToolName ? meta.rawToolName : toolName;
-  const override = getToolRiskOverride(source, meta?.mcpServerId, overrideToolName);
-  if (override && override.enabled) {
-    if (override.riskLevel) {
-      // Only allow override if it does not lower the current risk level
-      const overrideLevel = override.riskLevel as RiskLevel;
-      if (RISK_ORDER[overrideLevel] >= RISK_ORDER[riskLevel]) {
-        riskLevel = overrideLevel;
-      }
-      // If override tries to lower risk, ignore the riskLevel change but keep other overrides
-    }
-    if (typeof override.headlessAllowed === "boolean") {
-      headlessAllowed = override.headlessAllowed;
-    }
-    reason = "admin database override applied";
-  }
-
-  // Approval required when risk is high/critical, or overridden by admin
-  let requiresApproval = riskLevel === "high" || riskLevel === "critical";
-  if (override && override.enabled) {
-    if (override.requireApproval === "always") {
-      requiresApproval = true;
-    } else if (override.requireApproval === "never") {
-      requiresApproval = false;
-    }
-  }
+  const requiresApproval = riskLevel === "high" || riskLevel === "critical";
 
   return {
     riskLevel,
     sideEffects,
     requiresApproval,
     headlessAllowed,
+    dynamicallyEscalated,
     reason,
   };
 }

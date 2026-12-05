@@ -6,7 +6,7 @@
 import "server-only";
 
 import { NextResponse } from "next/server";
-import { desc, eq, and, sql } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import vm from "node:vm";
 
@@ -14,7 +14,6 @@ import { db } from "@/lib/db";
 import {
   SafetyInterceptionLogTable,
   SafetyPolicyTable,
-  ToolRiskOverrideTable,
   ConfigTable,
   EntityRunTable,
   BuiltinAgentTable,
@@ -30,7 +29,9 @@ import {
   DEFAULT_SAFETY_POLICIES,
 } from "@/lib/agent-pipeline/guardrail-service";
 import { BUILTIN_TOOL_RISK_MAP, evaluateToolRisk } from "@/lib/agent-pipeline/risk-registry";
-import { invalidateConfigCache } from "@/lib/config";
+import { getConfigNumber, invalidateConfigCache } from "@/lib/config";
+import { getConfiguredSandboxMode } from "@/lib/sandbox/registry.server";
+import { isLocalShellEnabled } from "@/lib/local-shell/executor.server";
 
 const ROUTE = "/api/admin/guardrails";
 
@@ -130,12 +131,19 @@ export const GET = withAdmin(ROUTE, async () => {
           updatedAt: new Date(),
         }));
 
+  const runtimeStatus = {
+    sandboxMode: getConfiguredSandboxMode(),
+    localShellEnabled: isLocalShellEnabled(),
+    approvalTimeoutSeconds: getConfigNumber("agent.approval_timeout", 300),
+    isDesktop: process.env.NANGO_DESKTOP === "1",
+  };
+
   return NextResponse.json({
     configs: configsMap,
-    toolOverrides: Array.from(cache.toolOverrides.values()),
     safetyPolicies: effectivePolicies,
     builtinTools,
     interceptionLogs: interceptionEvents,
+    runtimeStatus,
   });
 });
 
@@ -151,18 +159,6 @@ const patchSchema = z
       )
       .optional(),
 
-    toolOverride: z
-      .object({
-        source: z.enum(["builtin", "mcp"]),
-        mcpServerId: z.string().uuid().nullable().optional(),
-        toolName: z.string().min(1),
-        riskLevel: z.enum(["low", "medium", "high", "critical"]).nullable().optional(),
-        requireApproval: z.enum(["inherit", "always", "never"]).default("inherit"),
-        headlessAllowed: z.boolean().nullable().optional(),
-        enabled: z.boolean().default(true),
-      })
-      .optional(),
-
     safetyPolicy: z
       .object({
         id: z.number().optional(),
@@ -175,8 +171,6 @@ const patchSchema = z
           "secret_leak",
           "topic_guard",
           "model_eval",
-          "input_blacklist",
-          "output_blacklist",
         ]),
         policyType: z.enum(["regex", "model_eval", "keyword_list"]).default("regex"),
         action: z.enum(["redact", "block", "warn"]).default("redact"),
@@ -188,7 +182,6 @@ const patchSchema = z
       .optional(),
 
     deletePolicyId: z.number().optional(),
-    deleteOverrideId: z.number().optional(),
   })
   .strict();
 
@@ -225,65 +218,64 @@ export const PATCH = withAdmin(ROUTE, async ({ req, session }) => {
       invalidateConfigCache();
     }
 
-    // 2. Upsert Tool Risk Override if provided
-    if (body.toolOverride) {
-      const { source, mcpServerId, toolName, riskLevel, requireApproval, headlessAllowed, enabled } =
-        body.toolOverride;
-
-      const existing = await db
-        .select({ id: ToolRiskOverrideTable.id })
-        .from(ToolRiskOverrideTable)
-        .where(
-          and(
-            eq(ToolRiskOverrideTable.source, source),
-            mcpServerId
-              ? eq(ToolRiskOverrideTable.mcpServerId, mcpServerId)
-              : sql`${ToolRiskOverrideTable.mcpServerId} IS NULL`,
-            eq(ToolRiskOverrideTable.toolName, toolName),
-          ),
-        )
-        .limit(1);
-
-      if (existing.length > 0) {
-        await db
-          .update(ToolRiskOverrideTable)
-          .set({
-            riskLevel,
-            requireApproval,
-            headlessAllowed,
-            enabled,
-            updatedBy: userId,
-            updatedAt: new Date(),
-          })
-          .where(eq(ToolRiskOverrideTable.id, existing[0].id));
-      } else {
-        await db.insert(ToolRiskOverrideTable).values({
-          source,
-          mcpServerId: mcpServerId ?? null,
-          toolName,
-          riskLevel,
-          requireApproval,
-          headlessAllowed,
-          enabled,
-          createdBy: userId,
-          updatedBy: userId,
-        });
-      }
-    }
-
-    // 3. Upsert Safety Policy if provided
+    // 2. Upsert Safety Policy if provided
     if (body.safetyPolicy) {
       const p = body.safetyPolicy;
-      
+
+      // Prompt injection detection only applies to user input.
+      if (p.category === "input_injection" && p.scope !== "input") {
+        throw new ApiError(
+          "BAD_REQUEST",
+          400,
+          "Prompt injection policies must use 'input' scope",
+        );
+      }
+
+      // Streaming output redaction only supports `redact`; reject block/warn on output/global policies.
+      if (
+        p.policyType !== "model_eval" &&
+        (p.scope === "output" || p.scope === "global") &&
+        p.action !== "redact"
+      ) {
+        throw new ApiError(
+          "BAD_REQUEST",
+          400,
+          "Output and global safety policies only support the 'redact' action",
+        );
+      }
+
+      let normalizedConfig: Record<string, unknown> = { ...p.policyConfig };
+
+      if (p.policyType === "keyword_list") {
+        const rawKeywords = normalizedConfig.keywords;
+        const list = Array.isArray(rawKeywords)
+          ? rawKeywords.filter((v): v is string => typeof v === "string")
+          : typeof rawKeywords === "string"
+            ? rawKeywords.split(/[,\r\n]+/)
+            : [];
+        const keywords = Array.from(new Set(list.map((s) => s.trim()).filter((s) => s.length > 0)));
+        if (keywords.length === 0) {
+          throw new ApiError(
+            "BAD_REQUEST",
+            400,
+            "Keyword list policy must include at least one keyword",
+          );
+        }
+        normalizedConfig = {
+          ...normalizedConfig,
+          keywords,
+        };
+      }
+
       // Validate regex pattern against ReDoS if it's a regex policy
-      if (p.policyType === "regex" && p.policyConfig.pattern) {
+      if (p.policyType === "regex" && normalizedConfig.pattern) {
         try {
           const testText = "a".repeat(100000) + "X!"; // Dummy long string that might trigger catastrophic backtracking
           const context = vm.createContext({ text: testText });
-          const script = new vm.Script(`new RegExp(${JSON.stringify(p.policyConfig.pattern)}, 'gi').test(text)`);
+          const script = new vm.Script(`new RegExp(${JSON.stringify(normalizedConfig.pattern)}, 'gi').test(text)`);
           script.runInContext(context, { timeout: 100 });
         } catch (err) {
-          if (err instanceof Error && err.message.includes('timeout')) {
+          if (err instanceof Error && err.message.includes("timeout")) {
             throw new ApiError("BAD_REQUEST", 400, `Regex pattern is vulnerable to ReDoS (execution timeout)`);
           } else {
             throw new ApiError("BAD_REQUEST", 400, `Invalid regex pattern: ${err instanceof Error ? err.message : String(err)}`);
@@ -303,14 +295,14 @@ export const PATCH = withAdmin(ROUTE, async ({ req, session }) => {
             severity: p.severity,
             scope: p.scope,
             enabled: p.enabled,
-            policyConfig: p.policyConfig,
+            policyConfig: normalizedConfig,
             updatedBy: userId,
             updatedAt: new Date(),
           })
           .where(eq(SafetyPolicyTable.id, p.id));
       } else {
         const rawName = p.name?.trim();
-        const name = (rawName && rawName.length > 0) ? rawName : generateCustomRuleName(p.displayName);
+        const name = rawName && rawName.length > 0 ? rawName : generateCustomRuleName(p.displayName);
         await db.insert(SafetyPolicyTable).values({
           name,
           displayName: p.displayName,
@@ -321,23 +313,16 @@ export const PATCH = withAdmin(ROUTE, async ({ req, session }) => {
           severity: p.severity,
           scope: p.scope,
           enabled: p.enabled,
-          policyConfig: p.policyConfig,
+          policyConfig: normalizedConfig,
           createdBy: userId,
           updatedBy: userId,
         });
       }
     }
 
-    // 4. Delete policy if requested
+    // 3. Delete policy if requested
     if (body.deletePolicyId) {
       await db.delete(SafetyPolicyTable).where(eq(SafetyPolicyTable.id, body.deletePolicyId));
-    }
-
-    // 5. Delete override if requested
-    if (body.deleteOverrideId) {
-      await db
-        .delete(ToolRiskOverrideTable)
-        .where(eq(ToolRiskOverrideTable.id, body.deleteOverrideId));
     }
 
     // Invalidate in-process cache so all workers pick up changes immediately
@@ -346,6 +331,7 @@ export const PATCH = withAdmin(ROUTE, async ({ req, session }) => {
 
     return NextResponse.json({ success: true });
   } catch (err) {
+    if (err instanceof ApiError) throw err;
     console.error("[guardrails] PATCH error:", err);
     throw new ApiError(
       "INTERNAL",

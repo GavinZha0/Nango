@@ -8,8 +8,12 @@
 
 import "server-only";
 import vm from "node:vm";
-import { getGuardrailConfigCache, recordInterceptionLog } from "./guardrail-service";
-import type { SafetyPolicyRule } from "./tool-safety";
+import { getConfigBoolean } from "@/lib/config";
+import {
+  getGuardrailConfigCache,
+  recordInterceptionLog,
+  type SafetyPolicyRule,
+} from "./guardrail-service";
 
 export interface ScanResult {
   action: "pass" | "block" | "redact";
@@ -63,26 +67,41 @@ function applyRegexRule(text: string, rule: SafetyPolicyRule): { matched: boolea
 }
 
 /**
+ * Normalize keyword_list config into trimmed, deduplicated, non-empty strings.
+ * Sorted longest-first so compound terms match before shorter substrings.
+ */
+function normalizeKeywords(raw: unknown): string[] {
+  const list = Array.isArray(raw)
+    ? raw.filter((v): v is string => typeof v === "string")
+    : typeof raw === "string"
+      ? raw.split(/[,\r\n]+/)
+      : [];
+
+  return Array.from(new Set(list.map((s) => s.trim()).filter((s) => s.length > 0))).sort(
+    (a, b) => b.length - a.length,
+  );
+}
+
+/**
  * Apply a keyword list safety policy rule to text.
  */
 function applyKeywordRule(text: string, rule: SafetyPolicyRule): { matched: boolean; result: string } {
-  const keywords = rule.policyConfig.keywords;
-  if (!Array.isArray(keywords) || keywords.length === 0) return { matched: false, result: text };
+  const keywords = normalizeKeywords(rule.policyConfig.keywords);
+  if (keywords.length === 0) return { matched: false, result: text };
 
   let matched = false;
   let result = text;
   const replacement = (rule.policyConfig.replacement as string) || "[REDACTED]";
 
   for (const kw of keywords) {
-    if (typeof kw !== "string") continue;
     const lowerText = result.toLowerCase();
     const lowerKw = kw.toLowerCase();
-    
+
     if (lowerText.includes(lowerKw)) {
       matched = true;
       if (rule.action === "redact") {
-        const escapedKw = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        result = result.replace(new RegExp(escapedKw, 'gi'), replacement);
+        const escapedKw = kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        result = result.replace(new RegExp(escapedKw, "gi"), replacement);
       } else {
         break;
       }
@@ -101,6 +120,10 @@ export async function scanIncomingPrompt(
   runId?: string,
   agentId?: string,
 ): Promise<ScanResult> {
+  if (!getConfigBoolean("guardrail.input_injection.enabled", true)) {
+    return { action: "pass" };
+  }
+
   const cache = getGuardrailConfigCache();
   const activeRules = cache.safetyPolicies.filter(
     (p) => p.enabled && (p.scope === "input" || p.scope === "global")

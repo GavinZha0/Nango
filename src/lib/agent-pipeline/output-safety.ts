@@ -10,6 +10,7 @@
  */
 
 import "server-only";
+import { getConfigBoolean } from "@/lib/config";
 import { getGuardrailConfigCache } from "./guardrail-service";
 
 export interface RedactionRule {
@@ -61,36 +62,82 @@ export const DEFAULT_REDACTION_RULES: RedactionRule[] = [
   },
 ];
 
+function normalizeKeywords(raw: unknown): string[] {
+  const list = Array.isArray(raw)
+    ? raw.filter((v): v is string => typeof v === "string")
+    : typeof raw === "string"
+      ? raw.split(/[,\r\n]+/)
+      : [];
+
+  return Array.from(new Set(list.map((s) => s.trim()).filter((s) => s.length > 0))).sort(
+    (a, b) => b.length - a.length,
+  );
+}
+
 /**
- * Get active redaction rules dynamically from the DB cache, falling back
- * to DEFAULT_REDACTION_RULES if none are configured.
+ * Get active redaction rules dynamically from the DB cache.
+ *
+ * - Returns `[]` immediately when `guardrail.output_redaction.enabled` is false.
+ * - Falls back to `DEFAULT_REDACTION_RULES` only when the DB cache has not been
+ *   loaded yet (boot / DB unavailable), so explicitly disabling all rules in
+ *   Admin → Guardrails is respected instead of silently re-enabling defaults.
+ * - Includes both `scope === "output"` and `scope === "global"` redact rules
+ *   (both `regex` and `keyword_list`) so secret-leak and keyword masking rules
+ *   are always honored on outbound responses.
  */
 export function getActiveRedactionRules(): RedactionRule[] {
-  const cache = getGuardrailConfigCache();
-  const activeRules = cache.safetyPolicies.filter(
-    (p) => p.enabled && p.scope === "output" && p.policyType === "regex"
-  );
+  if (!getConfigBoolean("guardrail.output_redaction.enabled", true)) {
+    return [];
+  }
 
-  if (activeRules.length === 0) {
+  const cache = getGuardrailConfigCache();
+  if (!cache.loaded) {
     return DEFAULT_REDACTION_RULES;
   }
 
-  return activeRules.map((r) => {
-    let pattern: RegExp;
+  const activeRules = cache.safetyPolicies.filter(
+    (p) =>
+      p.enabled &&
+      (p.scope === "output" || p.scope === "global") &&
+      (p.policyType === "regex" || p.policyType === "keyword_list") &&
+      (!p.action || p.action === "redact"),
+  );
+
+  const compiled: RedactionRule[] = [];
+  for (const r of activeRules) {
     const config = (r.policyConfig || {}) as Record<string, unknown>;
+    const replace =
+      typeof config.replacement === "string" && config.replacement.length > 0
+        ? config.replacement
+        : "[REDACTED]";
+
+    if (r.policyType === "keyword_list") {
+      const keywords = normalizeKeywords(config.keywords);
+      if (keywords.length === 0) continue;
+      const escaped = keywords.map((kw) => kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+      compiled.push({
+        name: r.name,
+        pattern: new RegExp(escaped.join("|"), "gi"),
+        replace,
+      });
+      continue;
+    }
+
+    const rawPattern = typeof config.pattern === "string" ? config.pattern : "";
+    if (!rawPattern) continue;
+
     try {
-      pattern = new RegExp(config.pattern as string, "g");
+      compiled.push({
+        name: r.name,
+        pattern: new RegExp(rawPattern, "g"),
+        replace,
+      });
     } catch (e) {
       console.error(`[output-safety] Invalid regex pattern in rule ${r.name}:`, e);
-      // Fallback if invalid regex in DB
-      pattern = /(?!)/;
     }
-    return {
-      name: r.name,
-      pattern,
-      replace: (config.replacement as string) || "[REDACTED]",
-    };
-  });
+  }
+
+  return compiled;
 }
 
 /**

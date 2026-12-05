@@ -1,11 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
-const { mockRunToolApprovalGate, mockGetToolRiskOverride } = vi.hoisted(() => ({
+const { mockRunToolApprovalGate } = vi.hoisted(() => ({
   mockRunToolApprovalGate: vi.fn(async () => ({
     proceed: false as const,
     result: { isError: true, message: "approval_required" },
   })),
-  mockGetToolRiskOverride: vi.fn(),
 }));
 
 vi.mock("@/lib/runner/tool-approval", () => ({
@@ -13,8 +12,7 @@ vi.mock("@/lib/runner/tool-approval", () => ({
 }));
 
 vi.mock("@/lib/agent-pipeline/guardrail-service", () => ({
-  getToolRiskOverride: mockGetToolRiskOverride,
-  getGuardrailConfigCache: () => ({ safetyPolicies: [], riskOverrides: [] }),
+  getGuardrailConfigCache: () => ({ safetyPolicies: [] }),
   recordInterceptionLog: vi.fn(async () => {}),
 }));
 
@@ -93,36 +91,17 @@ describe("MCP namespace guardrails (B1, B2, B3, D4)", () => {
     ).toBe(true);
   });
 
-  it("B3: evaluates MCP risk overrides using mcpServerId + rawToolName and ignores BUILTIN_TOOL_RISK_MAP", () => {
-    mockGetToolRiskOverride.mockReset();
-    mockGetToolRiskOverride.mockImplementation(
-      (source: string, serverId: string | undefined, toolName: string) => {
-        if (source === "mcp" && serverId === "srv-1" && toolName === "get_current_datetime") {
-          return {
-            enabled: true,
-            riskLevel: "critical",
-            headlessAllowed: false,
-            requireApproval: "always",
-          };
-        }
-        return undefined;
-      },
-    );
-
+  it("B3: evaluates MCP tools independently of BUILTIN_TOOL_RISK_MAP even on name collision", () => {
     const res = evaluateToolRisk(
       "Hal9000_vw-mcp_get_current_datetime",
       {},
       buildMcpRiskMeta({
         mcpServerId: "srv-1",
         rawToolName: "get_current_datetime",
+        annotations: { destructiveHint: true },
       }),
     );
 
-    expect(mockGetToolRiskOverride).toHaveBeenCalledWith(
-      "mcp",
-      "srv-1",
-      "get_current_datetime",
-    );
     expect(res.riskLevel).toBe("critical");
     expect(res.requiresApproval).toBe(true);
     expect(res.headlessAllowed).toBe(false);

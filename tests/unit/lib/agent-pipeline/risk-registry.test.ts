@@ -20,11 +20,43 @@ describe("evaluateToolRisk — Builtin tools", () => {
     expect(res.requiresApproval).toBe(false);
   });
 
-  it("evaluates run_code_in_sandbox as high risk with headlessAllowed", () => {
+  it("evaluates run_code_in_sandbox as medium risk with headlessAllowed", () => {
     const res = evaluateToolRisk("run_code_in_sandbox");
-    expect(res.riskLevel).toBe("high");
-    expect(res.requiresApproval).toBe(true);
+    expect(res.riskLevel).toBe("medium");
+    expect(res.requiresApproval).toBe(false);
     expect(res.headlessAllowed).toBe(true);
+  });
+
+  it("evaluates run_skill_script as medium risk with headlessAllowed", () => {
+    const res = evaluateToolRisk("run_skill_script");
+    expect(res.riskLevel).toBe("medium");
+    expect(res.requiresApproval).toBe(false);
+    expect(res.headlessAllowed).toBe(true);
+  });
+
+  it("lowers run_ssh_command base risk to medium when SSH host has commandAllow, while still escalating dangerous commands to critical", () => {
+    const normalAllowed = evaluateToolRisk(
+      "run_ssh_command",
+      { serverName: "web-1", command: "uptime" },
+      undefined,
+      "lenient",
+      { sshHasAllowlist: true },
+    );
+    expect(normalAllowed.riskLevel).toBe("medium");
+    expect(normalAllowed.requiresApproval).toBe(false);
+    expect(normalAllowed.headlessAllowed).toBe(true);
+
+    const destructiveAllowed = evaluateToolRisk(
+      "run_ssh_command",
+      { serverName: "web-1", command: "rm -rf /tmp/foo" },
+      undefined,
+      "lenient",
+      { sshHasAllowlist: true },
+    );
+    expect(destructiveAllowed.riskLevel).toBe("critical");
+    expect(destructiveAllowed.dynamicallyEscalated).toBe(true);
+    expect(destructiveAllowed.requiresApproval).toBe(true);
+    expect(destructiveAllowed.headlessAllowed).toBe(false);
   });
 
   it("evaluates generate_bento_slides as low risk with none sideEffects", () => {

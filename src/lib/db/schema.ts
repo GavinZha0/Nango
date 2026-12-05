@@ -2299,53 +2299,7 @@ export type EvalCaseResultStatus =
   | "errored"
   | "skipped";
 
-// Security Admin Guardrails — Policy & Tool Risk Tables
-
-/**
- * ToolRiskOverrideTable — admin per-tool risk & approval policy overrides.
- *
- * Primary key: `bigint generated always as identity`.
- * Business unique index: (source, mcp_server_id, tool_name) ensures no duplicate
- * rules for the same tool per server.
- */
-export const ToolRiskOverrideTable = pgTable(
-  "tool_risk_override",
-  {
-    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
-    source: text("source").notNull(), // 'builtin' | 'mcp'
-    mcpServerId: uuid("mcp_server_id").references(() => McpServerTable.id, {
-      onDelete: "cascade",
-    }),
-    toolName: text("tool_name").notNull(),
-    riskLevel: text("risk_level"), // 'low' | 'medium' | 'high' | 'critical'
-    requireApproval: text("require_approval").notNull().default("inherit"), // 'inherit' | 'always' | 'never'
-    headlessAllowed: boolean("headless_allowed"),
-    enabled: boolean("enabled").notNull().default(true),
-
-    createdBy: uuid("created_by").references(() => UserTable.id, {
-      onDelete: "set null",
-    }),
-    createdAt: timestamp("created_at")
-      .notNull()
-      .default(sql`CURRENT_TIMESTAMP`),
-    updatedBy: uuid("updated_by").references(() => UserTable.id, {
-      onDelete: "set null",
-    }),
-    updatedAt: timestamp("updated_at")
-      .notNull()
-      .default(sql`CURRENT_TIMESTAMP`),
-  },
-  (t) => [
-    uniqueIndex("tool_risk_override_builtin_idx")
-      .on(t.source, t.toolName)
-      .where(sql`${t.mcpServerId} IS NULL`),
-    uniqueIndex("tool_risk_override_mcp_idx")
-      .on(t.source, t.mcpServerId, t.toolName)
-      .where(sql`${t.mcpServerId} IS NOT NULL`),
-  ],
-);
-
-export type ToolRiskOverrideEntity = typeof ToolRiskOverrideTable.$inferSelect;
+// Security Admin Guardrails — Policy & Audit Tables
 
 /**
  * SafetyPolicyTable — dynamic pattern & model evaluation guardrail rules.

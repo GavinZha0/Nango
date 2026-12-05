@@ -1,8 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { getGuardrailConfigCacheMock } = vi.hoisted(() => ({
+const { getGuardrailConfigCacheMock, mockConfigs } = vi.hoisted(() => ({
   getGuardrailConfigCacheMock: vi.fn(),
+  mockConfigs: {} as Record<string, boolean>,
 }));
+
+vi.mock("@/lib/config", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/config")>();
+  return {
+    ...actual,
+    getConfigBoolean: (key: string, defaultValue: boolean) =>
+      key in mockConfigs ? mockConfigs[key]! : defaultValue,
+  };
+});
 
 vi.mock("@/lib/agent-pipeline/guardrail-service", () => ({
   getGuardrailConfigCache: getGuardrailConfigCacheMock,
@@ -20,8 +30,10 @@ import {
 describe("Agent Pipeline — Output Safety & Stream Redaction", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    for (const k of Object.keys(mockConfigs)) delete mockConfigs[k];
     getGuardrailConfigCacheMock.mockReturnValue({
       safetyPolicies: [],
+      loaded: false,
     });
   });
 
@@ -75,29 +87,59 @@ describe("Agent Pipeline — Output Safety & Stream Redaction", () => {
   });
 
   describe("Dynamic DB Rule Loading (getActiveRedactionRules)", () => {
-    it("falls back to DEFAULT_REDACTION_RULES when no output rules in DB", () => {
+    it("falls back to DEFAULT_REDACTION_RULES when DB cache is not loaded yet", () => {
       getGuardrailConfigCacheMock.mockReturnValue({
-        safetyPolicies: [
-          {
-            name: "input_rule",
-            scope: "input",
-            enabled: true,
-            policyType: "regex",
-            policyConfig: {},
-          },
-        ],
+        loaded: false,
+        safetyPolicies: [],
       });
 
       const rules = getActiveRedactionRules();
       expect(rules).toEqual(DEFAULT_REDACTION_RULES);
     });
 
-    it("loads custom output regex rules from guardrail DB cache", () => {
+    it("returns empty array when DB cache is loaded and all output/global redact rules are disabled", () => {
       getGuardrailConfigCacheMock.mockReturnValue({
+        loaded: true,
+        safetyPolicies: [
+          {
+            name: "chinese_phone_redact",
+            scope: "output",
+            action: "redact",
+            enabled: false,
+            policyType: "regex",
+            policyConfig: { pattern: "\\d{11}", replacement: "***" },
+          },
+          {
+            name: "input_rule",
+            scope: "input",
+            action: "block",
+            enabled: true,
+            policyType: "regex",
+            policyConfig: { pattern: "bad" },
+          },
+        ],
+      });
+
+      expect(getActiveRedactionRules()).toEqual([]);
+      expect(redactSensitiveText("Call 13812345678")).toBe("Call 13812345678");
+    });
+
+    it("returns empty array when guardrail.output_redaction.enabled is false", () => {
+      mockConfigs["guardrail.output_redaction.enabled"] = false;
+      expect(getActiveRedactionRules()).toEqual([]);
+      expect(redactSensitiveText("My key sk-proj-123456789012345678901234")).toBe(
+        "My key sk-proj-123456789012345678901234",
+      );
+    });
+
+    it("loads both output and global redact regex rules while ignoring global block rules", () => {
+      getGuardrailConfigCacheMock.mockReturnValue({
+        loaded: true,
         safetyPolicies: [
           {
             name: "custom_token_redact",
             scope: "output",
+            action: "redact",
             enabled: true,
             policyType: "regex",
             policyConfig: {
@@ -105,15 +147,93 @@ describe("Agent Pipeline — Output Safety & Stream Redaction", () => {
               replacement: "[CONFIDENTIAL_TOKEN]",
             },
           },
+          {
+            name: "llm_api_key_redact",
+            scope: "global",
+            action: "redact",
+            enabled: true,
+            policyType: "regex",
+            policyConfig: {
+              pattern: "sk-[a-zA-Z0-9_-]{20,}",
+              replacement: "[REDACTED_API_KEY]",
+            },
+          },
+          {
+            name: "default_prohibited_terms",
+            scope: "global",
+            action: "block",
+            enabled: true,
+            policyType: "regex",
+            policyConfig: {
+              pattern: "rm -rf /",
+            },
+          },
         ],
       });
 
       const rules = getActiveRedactionRules();
-      expect(rules.length).toBe(1);
-      expect(rules[0].name).toBe("custom_token_redact");
+      expect(rules.map((r) => r.name)).toEqual(["custom_token_redact", "llm_api_key_redact"]);
 
-      const result = redactSensitiveText("Token is SECRET_ABC12345", rules);
-      expect(result).toBe("Token is [CONFIDENTIAL_TOKEN]");
+      const result = redactSensitiveText(
+        "Token SECRET_ABC12345 and sk-proj-123456789012345678901234",
+        rules,
+      );
+      expect(result).toBe("Token [CONFIDENTIAL_TOKEN] and [REDACTED_API_KEY]");
+    });
+
+    it("compiles keyword_list output and global redact rules with regex escaping and longest-first matching", () => {
+      getGuardrailConfigCacheMock.mockReturnValue({
+        loaded: true,
+        safetyPolicies: [
+          {
+            name: "internal_keywords",
+            scope: "output",
+            action: "redact",
+            enabled: true,
+            policyType: "keyword_list",
+            policyConfig: {
+              keywords: ["secret", "secret_prod", "c++(internal)"],
+              replacement: "[INTERNAL]",
+            },
+          },
+          {
+            name: "global_keywords",
+            scope: "global",
+            action: "redact",
+            enabled: true,
+            policyType: "keyword_list",
+            policyConfig: {
+              keywords: "project_omega, project_zeta",
+              replacement: "[CODENAME]",
+            },
+          },
+          {
+            name: "empty_regex_skipped",
+            scope: "output",
+            action: "redact",
+            enabled: true,
+            policyType: "regex",
+            policyConfig: { pattern: "" },
+          },
+          {
+            name: "empty_keywords_skipped",
+            scope: "output",
+            action: "redact",
+            enabled: true,
+            policyType: "keyword_list",
+            policyConfig: { keywords: [] },
+          },
+        ],
+      });
+
+      const rules = getActiveRedactionRules();
+      expect(rules.map((r) => r.name)).toEqual(["internal_keywords", "global_keywords"]);
+
+      const output = redactSensitiveText(
+        "Leaked SECRET_PROD, c++(internal), and Project_Omega in response.",
+        rules,
+      );
+      expect(output).toBe("Leaked [INTERNAL], [INTERNAL], and [CODENAME] in response.");
     });
   });
 

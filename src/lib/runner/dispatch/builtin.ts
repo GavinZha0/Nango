@@ -723,11 +723,10 @@ export async function buildBuiltinAgents(
       "list_kb_pages",
       "read_kb_page",
       "get_trace_details",
-      // Skill system tools (read-only metadata or reviewed code)
+      // Skill metadata tools (read-only; `run_skill_script` is risk-classified as `medium` in Risk Guard)
       "get_skill",
       "list_skill_files",
       "get_skill_file",
-      "run_skill_script",
       // Repeater coordinator tool
       "repeat_tool",
     ]);
@@ -755,7 +754,9 @@ export async function buildBuiltinAgents(
       userId: ctx?.userId ?? "",
       agentId,
       isHeadless,
-      metadata: {},
+      metadata: {
+        agentSshServerIds: runnableSshIds,
+      },
     };
     const toolPipeline = composeToolPipeline(pipelineMiddlewares, pipelineCtx);
 
@@ -766,13 +767,6 @@ export async function buildBuiltinAgents(
     let repeatTool: ToolDefinition | undefined;
     if (hasRepeatTool) {
       repeatTool = buildRepeatTool({
-        setActiveRepeatTool: (toolName) => {
-          if (toolName) {
-            pipelineCtx.metadata.__activeRepeatTool = toolName;
-          } else {
-            delete pipelineCtx.metadata.__activeRepeatTool;
-          }
-        },
         getTool: async (name: string) => {
           for (const provider of pipelinedProviders) {
             const tools = (await provider.tools()) as Record<

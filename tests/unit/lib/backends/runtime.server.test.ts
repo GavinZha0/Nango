@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   processChunkMock: vi.fn(),
   flushMock: vi.fn(),
   SseStreamRedactorMock: vi.fn(),
+  getActiveRedactionRulesMock: vi.fn(),
   recordInterceptionLogMock: vi.fn(),
   // Captures the onRedact callback passed to SseStreamRedactor so tests
   // can exercise the recordInterceptionLog + .catch branch (lines 201-212).
@@ -47,6 +48,7 @@ vi.mock("@/lib/agent-pipeline/input-safety", () => ({
 
 vi.mock("@/lib/agent-pipeline/output-safety", () => ({
   SseStreamRedactor: mocks.SseStreamRedactorMock,
+  getActiveRedactionRules: mocks.getActiveRedactionRulesMock,
   DEFAULT_REDACTION_RULES: [],
 }));
 
@@ -105,6 +107,9 @@ beforeEach(() => {
   // mockImplementation works with `new SseStreamRedactor(...)`. We also
   // capture the onRedact callback so the SSE test can drive it.
   mocks.capturedOnRedact = null;
+  mocks.getActiveRedactionRulesMock.mockReturnValue([
+    { name: "test-rule", pattern: /leak-snippet/g, replace: "[REDACTED]" },
+  ]);
   mocks.SseStreamRedactorMock.mockImplementation(function (
     _rules: unknown,
     onRedact?: (rule: { name: string }, snippet: string) => void,
@@ -437,13 +442,32 @@ describe("RuntimeServerTest", () => {
       expect(res.status).toBe(200);
       expect(res.headers.get("content-type")).toBe("text/event-stream");
       expect(res.headers.get("cache-control")).toBe("no-cache");
-      // SseStreamRedactor was constructed with (null, onRedact).
+      // SseStreamRedactor was constructed with (activeRedactionRules, onRedact).
       expect(mocks.SseStreamRedactorMock).toHaveBeenCalledTimes(1);
-      expect(mocks.SseStreamRedactorMock.mock.calls[0][0]).toBeNull();
+      expect(mocks.SseStreamRedactorMock.mock.calls[0][0]).toEqual([
+        expect.objectContaining({ name: "test-rule" }),
+      ]);
       // Consuming the stream drives processChunk + flush.
       await res.text();
       expect(mocks.processChunkMock).toHaveBeenCalled();
       expect(mocks.flushMock).toHaveBeenCalled();
+    });
+
+    it("returns SSE response directly without wrapping when no active redaction rules exist", async () => {
+      mocks.getActiveRedactionRulesMock.mockReturnValueOnce([]);
+      const sseBody = 'data: {"type":"TEXT_MESSAGE_CONTENT","messageId":"m1","delta":"hello"}\n\n';
+      mocks.handlerMock.mockResolvedValueOnce(
+        new Response(sseBody, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        }),
+      );
+      const req = makeRequest(`${BASE_URL}/api/copilotkit/info`);
+      const res = await runWithAgents(req, makeInput());
+
+      expect(res.status).toBe(200);
+      expect(await res.text()).toBe(sseBody);
+      expect(mocks.SseStreamRedactorMock).not.toHaveBeenCalled();
     });
 
     it("returns non-SSE response directly without wrapping", async () => {

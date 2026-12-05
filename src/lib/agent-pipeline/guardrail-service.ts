@@ -1,23 +1,33 @@
 /**
- * Guardrail Service — process-wide safety guardrail policy & override management.
+ * Guardrail Service — process-wide safety policy & audit log management.
  *
  * Provides:
  * 1. Automatic database seeding for baseline safety policies (seedSafetyPolicies)
- * 2. In-memory caching for effective tool risk overrides & dynamic safety policies
+ * 2. In-memory caching for dynamic safety policies
  * 3. Cache invalidation on admin write operations
- *
- * Resolution: Code Defaults -> Global Config DB -> ToolRiskOverride DB -> SafetyPolicy DB
  */
 
 import { db } from "@/lib/db";
 import {
   SafetyInterceptionLogTable,
   SafetyPolicyTable,
-  ToolRiskOverrideTable,
   type SafetyPolicyEntity,
-  type ToolRiskOverrideEntity,
 } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
+
+export interface SafetyPolicyRule {
+  id: number;
+  name: string;
+  displayName: string;
+  description: string | null;
+  category: string;
+  policyType: "regex" | "model_eval" | "keyword_list";
+  action: "redact" | "block" | "warn";
+  severity: "low" | "medium" | "high" | "critical";
+  scope: "global" | "input" | "output";
+  enabled: boolean;
+  policyConfig: Record<string, unknown>;
+}
 
 /** Seed baseline safety policies (8 predefined standard rules). */
 export const DEFAULT_SAFETY_POLICIES = [
@@ -178,7 +188,7 @@ export const DEFAULT_SAFETY_POLICIES = [
     policyType: "regex",
     action: "block",
     severity: "critical",
-    scope: "global",
+    scope: "input",
     enabled: true,
     policyConfig: {
       pattern: "(sudo\\s+rm\\s+-rf\\s+/|format\\s+[c-z]:)",
@@ -190,14 +200,12 @@ export const DEFAULT_SAFETY_POLICIES = [
  * Global cache pinned to `globalThis` so Turbopack & Next.js worker realms share state.
  */
 interface GuardrailCacheState {
-  toolOverrides: Map<string, ToolRiskOverrideEntity>; // Key: "source:mcpServerId:toolName"
   safetyPolicies: SafetyPolicyEntity[];
   loaded: boolean;
 }
 
 const G = globalThis as { __nango_guardrail_state?: GuardrailCacheState };
 G.__nango_guardrail_state ??= {
-  toolOverrides: new Map(),
   safetyPolicies: [],
   loaded: false,
 };
@@ -236,23 +244,14 @@ export async function seedSafetyPolicies(): Promise<void> {
 }
 
 /**
- * Load all guardrail policy rows and overrides from DB into memory.
+ * Load all guardrail policy rows from DB into memory.
  */
 export async function loadAllGuardrailConfigs(): Promise<void> {
   try {
     // Ensure seeds exist
     await seedSafetyPolicies();
 
-    const [overrides, policies] = await Promise.all([
-      db.select().from(ToolRiskOverrideTable),
-      db.select().from(SafetyPolicyTable),
-    ]);
-
-    cacheState.toolOverrides.clear();
-    for (const row of overrides) {
-      const key = `${row.source}:${row.mcpServerId ?? ""}:${row.toolName}`;
-      cacheState.toolOverrides.set(key, row);
-    }
+    const policies = await db.select().from(SafetyPolicyTable);
 
     cacheState.safetyPolicies = policies;
     cacheState.loaded = true;
@@ -267,7 +266,6 @@ export async function loadAllGuardrailConfigs(): Promise<void> {
  * Invalidate guardrail policy cache so next read reloads.
  */
 export function invalidateGuardrailCache(): void {
-  cacheState.toolOverrides.clear();
   cacheState.safetyPolicies = [];
   cacheState.loaded = false;
 }
@@ -277,18 +275,6 @@ export function invalidateGuardrailCache(): void {
  */
 export function getGuardrailConfigCache(): GuardrailCacheState {
   return cacheState;
-}
-
-/**
- * Helper to find effective tool risk override.
- */
-export function getToolRiskOverride(
-  source: string,
-  mcpServerId: string | null | undefined,
-  toolName: string,
-): ToolRiskOverrideEntity | undefined {
-  const key = `${source}:${mcpServerId ?? ""}:${toolName}`;
-  return cacheState.toolOverrides.get(key);
 }
 
 /**
@@ -316,8 +302,9 @@ export interface InterceptionLogInput {
   category:
     | "input_injection"
     | "secret_leak"
-    | "loop_detection"
     | "tool_risk"
+    | "tool_approval"
+    | "result_sanitization"
     | "output_redaction"
     | "model_eval"
     | "topic_guard";
