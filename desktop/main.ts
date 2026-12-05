@@ -245,6 +245,15 @@ export class DesktopAppCoordinator {
   async bootstrap(): Promise<boolean> {
     const { app } = this.electron;
 
+    // QUIRK: Unsigned/ad-hoc macOS builds lack a stable Developer ID signature,
+    // so Chromium's OSCrypt Keychain access prompts/fails across launches or
+    // rebuilds and discards persisted session cookies. Must be set before
+    // `app.whenReady()`; remove alongside `usePlaintextDarwinStorage` below
+    // once signed with a Developer ID certificate.
+    if (process.platform === "darwin") {
+      app.commandLine?.appendSwitch("use-mock-keychain");
+    }
+
     // SECURITY / CONTRACT: Acquire the single-instance lock before touching
     // `<userData>/pgdata` so a second launch can never race or corrupt the
     // embedded PostgreSQL data directory. Dev mode skips the lock because it
@@ -573,6 +582,14 @@ export class DesktopAppCoordinator {
       this.mainWindow.setProgressBar?.(2);
     }
     this.shutdownPromise = (async () => {
+      try {
+        if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+          await this.mainWindow.webContents?.session?.cookies?.flushStore();
+        }
+      } catch {
+        // Ignore cookie flush errors during shutdown
+      }
+
       try {
         if (this.serverManager) {
           await this.serverManager.stop();

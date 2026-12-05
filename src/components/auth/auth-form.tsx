@@ -1,10 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { ChangeEvent, FormEvent, ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth/client";
+import {
+  clearRememberedEmail,
+  persistRememberedEmail,
+} from "@/lib/auth/remembered-email";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -30,6 +34,8 @@ interface AuthContent {
 
 export interface AuthFormProps {
   mode: AuthMode;
+  /** Pre-filled last signed-in email (sign-in mode only). */
+  initialEmail?: string;
 }
 
 const INITIAL_FORM_VALUES: AuthFormValues = {
@@ -100,9 +106,17 @@ async function submitSignUp(values: AuthFormValues): Promise<string | null> {
   }
 }
 
-export function AuthForm({ mode }: AuthFormProps): ReactNode {
+export function AuthForm({ mode, initialEmail = "" }: AuthFormProps): ReactNode {
   const router = useRouter();
-  const [formValues, setFormValues] = useState<AuthFormValues>(INITIAL_FORM_VALUES);
+  const emailInputRef = useRef<HTMLInputElement>(null);
+  const prefilledEmail = mode === "sign-in" ? initialEmail : "";
+  const [formValues, setFormValues] = useState<AuthFormValues>({
+    ...INITIAL_FORM_VALUES,
+    email: prefilledEmail,
+  });
+  const [hasRememberedEmail, setHasRememberedEmail] = useState<boolean>(
+    prefilledEmail.length > 0,
+  );
   const [errorMessage, setErrorMessage] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const content: AuthContent = AUTH_CONTENT[mode];
@@ -117,6 +131,13 @@ export function AuthForm({ mode }: AuthFormProps): ReactNode {
         [field]: nextValue,
       }));
     };
+
+  const handleSwitchAccount = (): void => {
+    clearRememberedEmail();
+    setHasRememberedEmail(false);
+    setFormValues((prev) => ({ ...prev, email: "", password: "" }));
+    emailInputRef.current?.focus();
+  };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -134,6 +155,7 @@ export function AuthForm({ mode }: AuthFormProps): ReactNode {
       return;
     }
 
+    persistRememberedEmail(formValues.email);
     router.push("/");
     router.refresh();
     setIsSubmitting(false);
@@ -161,8 +183,20 @@ export function AuthForm({ mode }: AuthFormProps): ReactNode {
         ) : null}
 
         <div className="space-y-1.5">
-          <Label htmlFor="email">Email</Label>
+          <div className="flex items-center justify-between">
+            <Label htmlFor="email">Email</Label>
+            {mode === "sign-in" && hasRememberedEmail ? (
+              <button
+                type="button"
+                onClick={handleSwitchAccount}
+                className="text-xs text-muted-foreground hover:text-foreground hover:underline"
+              >
+                Switch account
+              </button>
+            ) : null}
+          </div>
           <Input
+            ref={emailInputRef}
             id="email"
             type="email"
             placeholder="you@example.com"
@@ -184,6 +218,7 @@ export function AuthForm({ mode }: AuthFormProps): ReactNode {
             required
             minLength={shouldShowNameField ? 8 : undefined}
             autoComplete={shouldShowNameField ? "new-password" : "current-password"}
+            autoFocus={mode === "sign-in" && prefilledEmail.length > 0}
           />
         </div>
 

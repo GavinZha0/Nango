@@ -627,4 +627,126 @@ describe("desktop/preload, tray & main coordinator", () => {
     closedListeners[0]!();
     expect(quitMock).toHaveBeenCalledTimes(1);
   });
+
+  it("sets use-mock-keychain before whenReady() on darwin and flushes cookies on shutdown", async () => {
+    const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+    Object.defineProperty(process, "platform", {
+      value: "darwin",
+      configurable: true,
+    });
+    try {
+      const callOrder: string[] = [];
+      const appendSwitchMock = vi.fn((flag: string) => {
+        callOrder.push(`switch:${flag}`);
+      });
+      const flushStoreMock = vi.fn(async () => {
+        callOrder.push("flushStore");
+      });
+
+      class FakeBrowserWindow {
+        webContents = {
+          reload: vi.fn(),
+          reloadIgnoringCache: vi.fn(),
+          toggleDevTools: vi.fn(),
+          setWindowOpenHandler: vi.fn(),
+          on: vi.fn(),
+          session: { cookies: { flushStore: flushStoreMock } },
+        };
+        loadURL = vi.fn(async () => {});
+        show = vi.fn();
+        hide = vi.fn();
+        focus = vi.fn();
+        isMinimized = () => false;
+        restore = vi.fn();
+        isDestroyed = () => false;
+        removeMenu = vi.fn();
+        on = vi.fn();
+      }
+
+      const coordinator = new DesktopAppCoordinator({
+        resourcesPath: "/nonexistent-resources",
+        devServerUrl: "http://localhost:9300",
+        electron: {
+          app: {
+            commandLine: { appendSwitch: appendSwitchMock },
+            requestSingleInstanceLock: () => true,
+            quit: vi.fn(),
+            getVersion: () => "0.39.1",
+            getPath: () => os.tmpdir(),
+            whenReady: async () => {
+              callOrder.push("whenReady");
+            },
+            on: vi.fn(),
+          },
+          BrowserWindow: FakeBrowserWindow as unknown as never,
+          Tray: vi.fn() as unknown as never,
+          Menu: { buildFromTemplate: vi.fn() },
+          dialog: { showOpenDialog: vi.fn(), showErrorBox: vi.fn() },
+          shell: { openPath: vi.fn(async () => "") },
+          ipcMain: { handle: vi.fn() },
+          safeStorage: {
+            isEncryptionAvailable: () => false,
+            encryptString: () => Buffer.alloc(0),
+            decryptString: () => "",
+          },
+        },
+      });
+
+      await coordinator.bootstrap();
+      expect(appendSwitchMock).toHaveBeenCalledWith("use-mock-keychain");
+      expect(callOrder.indexOf("switch:use-mock-keychain")).toBeLessThan(
+        callOrder.indexOf("whenReady"),
+      );
+
+      await coordinator.shutdownServicesOnly();
+      expect(flushStoreMock).toHaveBeenCalledTimes(1);
+    } finally {
+      if (originalPlatform) {
+        Object.defineProperty(process, "platform", originalPlatform);
+      }
+    }
+  });
+
+  it("does not append use-mock-keychain on win32", async () => {
+    const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+    Object.defineProperty(process, "platform", {
+      value: "win32",
+      configurable: true,
+    });
+    try {
+      const appendSwitchMock = vi.fn();
+      const coordinator = new DesktopAppCoordinator({
+        resourcesPath: "/resources",
+        electron: {
+          app: {
+            commandLine: { appendSwitch: appendSwitchMock },
+            requestSingleInstanceLock: () => false,
+            quit: vi.fn(),
+            getVersion: () => "1.0.0",
+            getPath: () => os.tmpdir(),
+            whenReady: async () => {},
+            on: vi.fn(),
+          },
+          BrowserWindow: vi.fn() as unknown as never,
+          Tray: vi.fn() as unknown as never,
+          Menu: { buildFromTemplate: vi.fn() },
+          dialog: { showOpenDialog: vi.fn(), showErrorBox: vi.fn() },
+          shell: { openPath: vi.fn(async () => "") },
+          ipcMain: { handle: vi.fn() },
+          safeStorage: {
+            isEncryptionAvailable: () => false,
+            encryptString: () => Buffer.alloc(0),
+            decryptString: () => "",
+          },
+        },
+      });
+
+      await coordinator.bootstrap();
+      expect(appendSwitchMock).not.toHaveBeenCalled();
+    } finally {
+      if (originalPlatform) {
+        Object.defineProperty(process, "platform", originalPlatform);
+      }
+    }
+  });
 });

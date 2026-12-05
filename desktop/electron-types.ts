@@ -51,11 +51,18 @@ export interface ElectronInputEvent {
   alt?: boolean;
 }
 
+export interface ElectronSession {
+  cookies?: {
+    flushStore(): Promise<void>;
+  };
+}
+
 export interface ElectronWebContents {
   reload(): void;
   reloadIgnoringCache(): void;
   toggleDevTools?: () => void;
   executeJavaScript?: (code: string) => Promise<unknown>;
+  session?: ElectronSession;
   setWindowOpenHandler?: (
     handler: (details: { url: string }) => { action: "allow" | "deny" },
   ) => void;
@@ -129,7 +136,12 @@ export interface ElectronTrayConstructor {
   new (iconPath: string): ElectronTray;
 }
 
+export interface ElectronCommandLine {
+  appendSwitch(switchName: string, value?: string): void;
+}
+
 export interface ElectronApp {
+  commandLine?: ElectronCommandLine;
   requestSingleInstanceLock(): boolean;
   quit(): void;
   getVersion(): string;
