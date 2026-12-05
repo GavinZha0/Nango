@@ -277,7 +277,7 @@ The CopilotKit provider is mounted inside `RightPanel` (not the root layout) on 
 | `orchestration/modes.ts` | Mode registry: `auto | tool-call | handoff | async`. Each mode contributes a `promptDirective` merged into the supervisor prompt at dispatch time. |
 | `orchestration/display-name.ts` | Stable `${sourceLabel} / ${name}` rendering shared between server (catalog block) and client (panels, editors). |
 | `observability/logger.ts` | pino structured logging with automatic secret redaction |
-| `agent-pipeline/` | Safety guardrail interceptor pipeline (`composeToolPipeline`), Tool Risk Registry, tag sanitization, loop detection, input/output inspection (see [docs/guardrails.md](file:///d:/AI/nango/docs/guardrails.md)) |
+| `agent-pipeline/` | Safety guardrail interceptor pipeline (`composeToolPipeline`), Layer 1 hard pre-checks, 3-tier Tool Risk Registry, tag sanitization, and input/output content inspection (see [docs/guardrails.md](file:///d:/AI/nango/docs/guardrails.md)) |
 | `outcomes/` | Transient outcomes management, pure reducer `applySlideEdit`, and thread replay rebuilders (see [docs/outcomes.md](file:///d:/AI/nango/docs/outcomes.md), [docs/bento-slides.md](file:///d:/AI/nango/docs/bento-slides.md)) |
 | `bento/` | Bento Presentation Slides templates, HTML compiler, and export assets (see [docs/bento-slides.md](file:///d:/AI/nango/docs/bento-slides.md)) |
 | `kb/` (see `docs/kb.md`) | Knowledge Base: `paths.ts` folder algebra over page paths, service (budget + collision rules as typed errors, plus `importCollection` — one folder as one collection in one transaction), `import-policy.ts` + `digest.ts` (what an imported file becomes, and the description it derives from its own first paragraph), `lookup.ts` agent-side reads, `prompt-block.server.ts` derived index, `runtime-tools.ts` (`list_kb_pages` / `read_kb_page`). Deliberately uncached — the binding is the grant and every read goes to the DB. |
@@ -510,7 +510,7 @@ Tool table deletes use `SET NULL` (so orphaned bindings can be surfaced to the u
 | Injection | Incoming IDs (`X-Credential-Id`, `agentId`) are matched against strict regex patterns; `entityKind` is server-derived from EntityCatalog so cannot be tampered |
 | Log leakage | pino redacts `headers.authorization` / `headers.cookie` / `headers['x-credential-id']` etc. automatically |
 | MCP failures | `GracefulMcpProvider` wraps tool calls: 5s timeout, errors degrade to readable text — never abort the LLM run |
-| Execution safety & prompt injection | Safety Guardrails & Agent Middleware Pipeline: Tool Risk Registry with fail-closed defaults, HITL tool approval, tag sanitization, loop detection, and regex content inspection (see [docs/guardrails.md](file:///d:/AI/nango/docs/guardrails.md)) |
+| Execution safety & prompt injection | Safety Guardrails & Agent Middleware Pipeline: Layer 1 hard pre-checks, 3-tier Tool Risk Registry (`low`/`high`/`critical`), unified HITL & G20 headless approval, tag sanitization, and regex/keyword content inspection (see [docs/guardrails.md](file:///d:/AI/nango/docs/guardrails.md)) |
 
 ---
 

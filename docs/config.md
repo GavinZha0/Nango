@@ -249,13 +249,14 @@ prompt — there is no mount byte budget (see `docs/kb.md`).
 | `kb.max_pages` | 50 | number | Max pages per knowledge collection |
 | `kb.max_folders` | 20 | number | Max folders per knowledge collection. A folder is a path prefix its pages share, and each one costs an injected index line in every agent that binds the collection |
 
-### host (9)
+### host (10)
 
 Everything that reaches the machine Nango runs on — host-file tools (`host.file.*`) and Desktop-only local shell execution (`host.shell.*`, see `docs/desktop-architecture.md` §4.8).
 
 | Key | Default | Type | Description |
 |---|---|---|---|
-| `host.file.root` | `/nango_space` (Docker) / `<Documents>/nango_space` (Desktop) | string | Host/container directory that the host-file tools (`read_file` / `write_file` / `edit_file` / `create_folder` / `download_file`) may touch; empty or unmounted fails every call |
+| `host.file.root` | `/nango_space` (Docker) / `<Documents>/nango_space` (Desktop) | string | Primary host/container directory that host-file tools (`read_file` / `write_file` / `edit_file` / `move_file` / `delete_file` / `create_folder` / `download_file`) use as default workspace; empty or unmounted disables the primary root |
+| `host.file.extra_roots` | `[]` | string (JSON) | Additional authorized workspace directories as a JSON array of `{path, access: 'ro' \| 'rw', label?}`; agents reach them via absolute paths and `'ro'` blocks writes/deletes |
 | `host.file.read_max_bytes` | 1048576 | number | Max bytes `read_file` returns per call (a `raw` read, which pages by byte from it, included); `edit_file` is capped by it too. Floors at 1 byte |
 | `host.file.write_max_bytes` | 1048576 | number | Max bytes `write_file` accepts as one call payload — a whole body or an appended chunk; `edit_file` checks its result against it. Floors at 1 byte |
 | `host.shell.enabled` | `true` (Desktop) / `false` (Docker) | boolean | Enable `run_local_command` on the local host (Desktop only; Docker always refuses it) |
@@ -300,6 +301,16 @@ Budgets for the `download_file` tool. The destination jail is `host.file.root` (
 | Key | Default | Type | Description |
 |---|---|---|---|
 | `observability.langfuse.targets` | builtin,frontend,proxy_errors | string | Comma-separated Langfuse trace targets |
+
+### guardrail (3)
+
+Runtime toggles for the configurable Guardrails pipeline nodes (see `docs/guardrails.md`). Also manageable directly from `/admin/guardrails`.
+
+| Key | Default | Type | Description |
+|---|---|---|---|
+| `guardrail.input_injection.enabled` | `true` | boolean | Enable incoming user prompt injection & safety policy scanning (Node 3) |
+| `guardrail.result_sanitization.enabled` | `true` | boolean | Enable tool result sanitization middleware (neutralize framework tags in external tool outputs, Node 9) |
+| `guardrail.output_redaction.enabled` | `true` | boolean | Enable output redaction & PII/secret masking on streamed and persisted responses (Node 10) |
 
 ---
 

@@ -199,7 +199,7 @@ knowledge.
 | `src/lib/kb/prompt-block.server.ts` | `buildKbPromptBlock(collectionIds) → { promptBlock }`. |
 | `src/lib/kb/runtime-tools.ts` | `buildListKbPagesTool` / `buildReadKbPageTool` + line windowing. |
 | `src/lib/runner/dispatch/builtin.ts` | Kind branch, block call, tool construction, approval-exempt set. |
-| `src/lib/agent-pipeline/risk-registry.ts` | `low` / `read` / `readOnlyHint` / `headlessAllowed` for both tools. |
+| `src/lib/agent-pipeline/risk-registry.ts` | `low` / `read` / `readOnlyHint` for both tools. |
 | `src/lib/types/kb.ts` | Client shapes + `kbTopTally`, the one tally rule. |
 | `src/components/left-panels/KbPanel.tsx`, `src/components/main-panels/KbEditor.tsx`, `src/components/main-panels/kb/*` | Editor UI (§15). |
 | `src/app/(workspace)/kb/**` | Routes; `layout.tsx` guards with `requireEditor`. |
@@ -330,12 +330,11 @@ runner identity fails closed), then:
    ([src/lib/runner/dispatch/builtin.ts:619](file:///d:/AI/nango/src/lib/runner/dispatch/builtin.ts#L619)):
    read-only over operator-curated content, so gating them would only train users
    to click through.
-4. Both are annotated `low` / `read` / `readOnlyHint: true` / `headlessAllowed: true`
+4. Both are annotated `low` / `read` / `readOnlyHint: true`
    in `BUILTIN_TOOL_RISK_MAP`
-   ([src/lib/agent-pipeline/risk-registry.ts:87](file:///d:/AI/nango/src/lib/agent-pipeline/risk-registry.ts#L87)).
-   CONTRACT: without that entry an unannotated tool defaults to `medium` / `write`,
-   which is wrong for a read and makes the tool fail `require`/`annotation`
-   approval policies and headless runs.
+   ([src/lib/agent-pipeline/risk-registry.ts](file:///d:/AI/nango/src/lib/agent-pipeline/risk-registry.ts)).
+   CONTRACT: without that entry an unannotated tool defaults to `write` and
+   fails `require`/`annotation` MCP fallback policies.
 
 Prompt slot: the block sits after the Calendar block and before the Chart block, at
 slot 6 of the regular-agent order and slot 7 of the supervisor order
@@ -614,8 +613,8 @@ one path nobody asked to read, and arrive as a side effect of a mistake.
 Failures also short-circuit reads: `resolveKbCollectionForAgent` runs before the
 index or page query, and returns `null` without querying for an empty binding set.
 
-Risk classification: `low` / `sideEffects: "read"` / `readOnlyHint` /
-`headlessAllowed`, and both are approval-exempt (§6).
+Risk classification: `low` / `sideEffects: "read"` / `readOnlyHint`, and both
+are approval-exempt (§6).
 
 ## 13. Access model
 

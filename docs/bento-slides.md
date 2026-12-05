@@ -90,7 +90,7 @@ export function applySlideEdit(
   - `title` (`string`, required): Deck presentation title.
   - `description` (`string`, optional): Deck summary.
   - `doc` (`object`, required): Document containing `format: "bento/slides"`, `version: 1`, `size: { width: 1280, height: 720 }`, and `slides: Slide[]`.
-- **Risk Classification**: `{ riskLevel: "low", sideEffects: "none", readOnlyHint: true, headlessAllowed: true }`.
+- **Risk Classification**: `{ riskLevel: "low", sideEffects: "none", readOnlyHint: true }`.
 
 ### 3.2 `edit_bento_slides`
 - **Purpose**: Incremental delta editing of an existing deck.
@@ -99,7 +99,7 @@ export function applySlideEdit(
   - `action` (`"delete" | "replace" | "insert"`, required): The delta action to execute.
   - `target_slide_ids` (`string[]`, optional): Target slide IDs for deletion/replacement, or the anchor slide ID for insertion.
   - `slides` (`object[]`, optional): Array of new slide definitions (required for `insert` and `replace`).
-- **Risk Classification**: Default `{ riskLevel: "low", sideEffects: "write", headlessAllowed: true }`. Escapes dynamically to `{ riskLevel: "high", sideEffects: "destructive", requiresApproval: true }` when `action === "delete"`.
+- **Risk Classification**: Default `{ riskLevel: "low", sideEffects: "write" }`. Escalates dynamically to `{ riskLevel: "high", sideEffects: "destructive" }` when `action === "delete"`.
 
 ### 3.3 Slide ID Immutability Contract
 A primary failure mode in LLM presentation editing is **ID drift** (e.g. LLM generates a slide with ID `market-analysis`, but system renames it to `market-analysis-p1`, causing subsequent replace/delete operations to miss).

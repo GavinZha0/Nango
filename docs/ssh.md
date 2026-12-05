@@ -304,8 +304,8 @@ collects `sshServerIds`. When that list is non-empty:
   `sftp_enabled = false` return `error: 'SFTP_DISABLED'`). Note that
   `commandAllow` / `commandDeny` do not govern SFTP transfers: `remotePath`
   can target any path writable/readable by the SSH OS user, gated by
-  per-host `sftp_enabled`, `ssh_push_file` HITL approval (`riskLevel: 'high'`),
-  and `headlessAllowed: false`,
+  per-host `sftp_enabled` and `ssh_push_file` HITL approval (`riskLevel: 'high'`,
+  denied headlessly under `auto` / `always`; `ssh_pull_file` is `low`),
 - `buildSshHostsPromptBlock(sshServerIds)` produces the system-prompt
   injection:
 

@@ -3,9 +3,9 @@
 > Audience: operators who mount a folder into the Nango container, and engineers extending the host-reach surface
 > See also: `docs/config.md` §9 (`host` and `download` groups), `docs/docker-deployment.md`, `docs/guardrails.md`
 
-**Status:** Shipped — code lives under `src/lib/host-files/` (`schema.ts`, `jail.server.ts`, `fs-error.ts`, `runtime-tools.ts`, `ssrf-guard.server.ts`, `download.server.ts`, `download-runtime-tools.ts`), surfaced as the built-in tools `read_file`, `write_file`, `download_file` (`src/lib/builtin-tools/catalog.ts`) plus the auto-mounted `create_folder` and `edit_file`.
+**Status:** Shipped — code lives under `src/lib/host-files/` (`schema.ts`, `extra-roots.ts`, `jail.server.ts`, `prompt-block.server.ts`, `fs-error.ts`, `runtime-tools.ts`, `ssrf-guard.server.ts`, `download.server.ts`, `download-runtime-tools.ts`), surfaced as the built-in tools `read_file`, `write_file`, `download_file` (`src/lib/builtin-tools/catalog.ts`) plus the auto-mounted `find_files`, `grep_files`, `create_folder`, `edit_file`, `move_file`, and `delete_file`.
 
-Nango can give agents a narrow, jail-confined view of one directory on the machine it runs on. The use case is a local-first deployment where an agent reads notes or data dropped into a folder, writes reports back into it, and pulls public files down into it — without ever being able to name a path outside that folder.
+Nango gives agents a narrow, jail-confined view of operator-authorized directories on the machine it runs on: a primary workspace (`host.file.root`) plus optional additional directories (`host.file.extra_roots`, each marked `ro` or `rw`). The use case is a local-first deployment where an agent reads/searches notes or code dropped into authorized folders, writes reports back into writable roots, and pulls public files down — without ever being able to name a path outside the configured roots.
 
 ---
 
@@ -13,19 +13,18 @@ Nango can give agents a narrow, jail-confined view of one directory on the machi
 
 ### Goals
 
-- **One operator-chosen directory**, nothing else. The jail is `host.file.root`, defaulted to the `/nango_space` mountpoint that `docker-compose.yaml` ships.
-- **Per-agent read/write split.** `read_file`, `write_file` and `download_file` are separate catalog toggles, so an admin can give an agent eyes without hands. `create_folder` and `edit_file` are not toggles: they are mounted automatically beside a write-side tool.
+- **Operator-chosen workspace roots**, nothing else. The primary jail is `host.file.root` (defaulted to `/nango_space` in Docker and `<Documents>/nango_space` in Desktop), optionally extended with `host.file.extra_roots` (`{path, access: 'ro' | 'rw', label?}`, matched by deepest-prefix containment on absolute paths).
+- **Per-agent read/write split.** `read_file`, `write_file` and `download_file` are separate catalog toggles, so an admin can give an agent eyes without hands. Auxiliary tools are mounted automatically (`find_files` / `grep_files` beside text tools; `create_folder` beside either write-side tool; `edit_file` / `move_file` / `delete_file` beside `write_file` only).
 - **Text files in and out.** `read_file` / `write_file` / `edit_file` are UTF-8 only, no binary. Anything that arrives as bytes — a `.dsc`, an archive — comes through `download_file` and stays on disk.
-- **Hard containment enforced in code**, independent of the OS mount: path neutralization, symlink refusal, and a `realpath` containment check.
-- **An optional OS-level guarantee.** Mounting the volume `:ro` makes writes impossible at the kernel, regardless of which agents hold `write_file`.
+- **Hard containment enforced in code**, independent of the OS mount: path neutralization, `ro`/`rw` root enforcement (`READ_ONLY_ROOT`), symlink refusal, single-file/empty-dir-only deletion, and a `realpath` containment check.
+- **An optional OS-level guarantee.** Mounting a Docker volume `:ro` makes writes impossible at the kernel, regardless of which agents hold `write_file`.
 
 ### Non-goals
 
-- Deleting, renaming or moving files or directories. `write_file` and `download_file` create or replace, `edit_file` rewrites a substring, `create_folder` adds a directory. Nothing else. To retire a file, overwrite it with a short deprecation note.
-- Globbing, search, or recursive listing. An agent discovers paths by listing one directory at a time.
-- Versioned history or rollback of what an agent wrote. Writes are final; the operator's own backup of the mounted directory is the recovery path.
+- Recursive directory deletion (`rm -rf`). `delete_file` removes one file or an already-empty directory and refuses roots, symlinks, and non-empty directories.
+- Versioned history or rollback of what an agent wrote. Writes are final; the operator's own backup or git history of the mounted directory is the recovery path.
 - Streaming downloaded content into the conversation. `download_file` returns metadata only — `read_file` is the way to look at text.
-- Multi-root or per-agent roots. There is exactly one jail for the whole process.
+- Per-agent root subsets. The configured root list (`host.file.root` + `host.file.extra_roots`) is process-wide across agents that hold host-file tools.
 
 ---
 
@@ -33,7 +32,8 @@ Nango can give agents a narrow, jail-confined view of one directory on the machi
 
 | Key | Default | Meaning |
 |---|---|---|
-| `host.file.root` | `/nango_space` | The one directory the tools may touch, as a **container** path. Empty or unreachable makes every call fail with `ROOT_NOT_CONFIGURED`. |
+| `host.file.root` | `/nango_space` (Docker) / `<Documents>/nango_space` (Desktop) | Primary workspace directory for relative paths, screenshots, and default shell cwd. Empty or unreachable disables the primary root (`ROOT_NOT_CONFIGURED`). |
+| `host.file.extra_roots` | `[]` | JSON array of additional authorized directories (`{path, access: 'ro' \| 'rw', label?}`). Reached by absolute path; `'ro'` refuses all writes, moves, and deletes with `READ_ONLY_ROOT`. |
 | `host.file.read_max_bytes` | 1048576 | Bytes `read_file` may return per call. Files above it are streamed in line windows rather than buffered whole. |
 | `host.file.write_max_bytes` | 1048576 | Bytes `write_file` accepts as one complete file body. |
 
