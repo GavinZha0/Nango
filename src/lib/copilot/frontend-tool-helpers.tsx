@@ -17,14 +17,12 @@
  *     `WildcardToolRenderer` so the user gets a red badge + inline
  *     diagnostic.
  *
- *   - {@link useHitlTool} — pure DX shrink-wrap for the four
- *     Human-In-The-Loop tools (`ask_user_choice`, `_confirmation`,
- *     `_input`, `_datetime`). Encapsulates the FIFO resolver queue,
- *     hook-level unmount cleanup (resolves outstanding prompts with
- *     a {@link HITL_CANCELLED} sentinel), the `respond` callback, and
- *     the `adaptRenderProps` boundary. Each HITL tool collapses from
- *     ~30 lines (handler + queue + callback + render adapter) to a
- *     single 5-line declaration.
+ *   - {@link useHitlTool} — pure DX shrink-wrap for the Human-In-The-Loop
+ *     tools (`ask_user_choice`, `_confirmation`, `_datetime`). Encapsulates
+ *     the `toolCallId`-keyed {@link HitlPendingRegistry}, cooperative
+ *     `AbortSignal` cancellation on Stop, hook-level unmount cleanup
+ *     (resolves outstanding prompts with {@link HITL_CANCELLED}), the
+ *     per-call `respond` callback, and the `adaptRenderProps` boundary.
  *
  * Both helpers MUST be called inside `<CopilotKitProvider>` — they
  * internally call `useFrontendTool` / `useRenderTool` which depend
@@ -34,33 +32,25 @@
  * @see docs/diagrams/frontend-tool-flow.html
  */
 
-import React, { useCallback, useEffect, useRef, type ReactElement } from "react";
+import React, { useEffect, useState, type ReactElement } from "react";
 import type { ZodType } from "zod";
 
-import { useFrontendTool, useRenderTool } from "@/lib/copilot/client";
+import {
+  useFrontendTool,
+  useRenderTool,
+  type FrontendToolHandlerContext,
+} from "@/lib/copilot/client";
+import {
+  HITL_CANCELLED,
+  HITL_CANCELLED_NOTE,
+  HitlPendingRegistry,
+} from "@/lib/copilot/hitl-registry";
 import { formatZodIssues } from "@/lib/copilot/zod-format";
 import type { HitlRenderProps } from "@/components/chat-interactive/types";
 
 // Re-export so existing imports keep working. New code can import
-// directly from `@/lib/copilot/zod-format`.
-export { formatZodIssues };
-
-// ---------------------------------------------------------------------------
-// Sentinel / prompt block — public so tools can reference these from
-// their `description` strings (e.g. CANCELLED_NOTE appended after the
-// tool-specific copy).
-// ---------------------------------------------------------------------------
-
-/** Sentinel resolved on the handler's Promise when the user navigates
- *  away without answering (HITL tools only). The unusual `__` prefix
- *  makes accidental collision with legitimate user input
- *  vanishingly unlikely. */
-export const HITL_CANCELLED = "__hitl_cancelled__";
-
-/** Prompt fragment appended to every HITL tool description, telling
- *  the LLM how to interpret the cancellation sentinel. */
-export const HITL_CANCELLED_NOTE =
-  ` If the result is "${HITL_CANCELLED}", the user navigated away without answering — treat it as "declined to answer" and proceed with a sensible default or ask again.`;
+// directly from `@/lib/copilot/zod-format` or `@/lib/copilot/hitl-registry`.
+export { formatZodIssues, HITL_CANCELLED, HITL_CANCELLED_NOTE, HitlPendingRegistry };
 
 // ---------------------------------------------------------------------------
 // useValidatedFrontendTool
@@ -89,8 +79,8 @@ export interface ValidatedFrontendToolConfig<
   name: string;
   description: string;
   parameters: ZodType<T>;
-  /** Handler receives ALREADY-PARSED args. No need to safeParse again. */
-  handler: (args: T) => Promise<unknown>;
+  /** Handler receives ALREADY-PARSED args and CopilotKit's handler context. */
+  handler: (args: T, context: FrontendToolHandlerContext) => Promise<unknown>;
   /** Optional inline renderer. When provided, behaves identically to
    *  `useFrontendTool({ render })` — same `addHookRenderToolCall`
    *  registration, same exact-name-over-wildcard matcher precedence. */
@@ -121,7 +111,10 @@ export function useValidatedFrontendTool<T extends Record<string, unknown>>(
     name: config.name,
     description: config.description,
     parameters: config.parameters,
-    handler: async (rawArgs: T): Promise<unknown> => {
+    handler: async (
+      rawArgs: T,
+      context: FrontendToolHandlerContext,
+    ): Promise<unknown> => {
       const parsed = config.parameters.safeParse(rawArgs);
       if (!parsed.success) {
         const validationError: FrontendToolValidationError = {
@@ -131,7 +124,7 @@ export function useValidatedFrontendTool<T extends Record<string, unknown>>(
         };
         return validationError;
       }
-      return config.handler(parsed.data);
+      return config.handler(parsed.data, context);
     },
     ...(config.render !== undefined ? { render: config.render } : {}),
     ...(config.available !== undefined ? { available: config.available } : {}),
@@ -208,32 +201,17 @@ export interface HitlToolConfig<T extends Record<string, unknown>> {
 /**
  * One-line HITL tool registration.
  *
- * Wraps three CopilotKit hooks and bundles the FIFO resolver queue +
- * unmount cleanup so the call site only declares WHAT the tool is,
- * never HOW the handler/render plumbing works. See file-level
- * docstring for the design rationale.
+ * Wraps `useValidatedFrontendTool` + `useRenderTool` and correlates each
+ * pending call by `toolCallId` through {@link HitlPendingRegistry}, with
+ * cooperative `AbortSignal` cancellation on Stop and hook-level cleanup on
+ * unmount (agent switch / CopilotKitProvider teardown).
  *
- * The handler returns a Promise that the helper resolves later via
- * the queue's `respond` callback — wired to the same render's UI
- * (chips / buttons / input / picker) by name match.
- *
- * Cleanup: on unmount (agent switch / CopilotKitProvider teardown),
- * any still-pending Promise is resolved with the {@link HITL_CANCELLED}
- * sentinel so the LLM sees a structured "declined" result instead of
- * a hung tool call.
- *
- * See docs/chat-interactive-ui.md. — why handler/render are
- *      split across two hooks instead of using `useHumanInTheLoop`.
+ * See docs/chat-interactive-ui.md.
  */
 export function useHitlTool<T extends Record<string, unknown>>(
   config: HitlToolConfig<T>,
 ): void {
-  // FIFO: handler.push, respond.shift. A Map<toolCallId, resolver>
-  // would be cleaner but CopilotKit's handler signature does NOT
-  // pass toolCallId. FIFO works because CopilotKit dispatches
-  // handlers and renders in the same order within a single agent
-  // turn — see useInteractiveTools.tsx history for the discovery.
-  const queue = useRef<Array<(v: unknown) => void>>([]);
+  const [registry] = useState(() => new HitlPendingRegistry());
 
   // CONTRACT: cancellation lives at the HOOK level, not component
   // level — React 19 strict mode double-mounts trigger
@@ -242,37 +220,34 @@ export function useHitlTool<T extends Record<string, unknown>>(
   // CopilotKitProvider teardown / agent switch.
   useEffect(
     () => () => {
-      for (const resolve of queue.current) resolve(HITL_CANCELLED);
-      queue.current = [];
+      registry.cancelAll();
     },
-    [],
+    [registry],
   );
 
-  const respond = useCallback(async (value: unknown): Promise<void> => {
-    queue.current.shift()?.(value);
-  }, []);
-
-  // Handler half — schema-validated, returns the pending Promise.
+  // Handler half — Zod schema-validated, keyed by `context.toolCall.id`,
+  // and cooperatively cancelled when `context.signal` aborts.
   useValidatedFrontendTool<T>({
     name: config.name,
     description: config.description + HITL_CANCELLED_NOTE,
     parameters: config.parameters,
-    handler: async (): Promise<unknown> =>
-      new Promise((resolve) => {
-        queue.current.push(resolve);
-      }),
+    handler: async (_args, context): Promise<unknown> =>
+      registry.register(context.toolCall.id, context.signal),
   });
 
-  // Render half — wires the same name back to `component` and feeds
-  // `respond` only while the tool is in `executing` state.
+  // Render half — wires the same name back to `component` and feeds a
+  // `toolCallId`-bound `respond` callback while the tool is executing.
   useRenderTool({
     name: config.name,
     parameters: config.parameters,
     render: (props): ReactElement => {
-      const adapted = adaptRenderProps<T>(
-        props,
-        props.status === "executing" ? respond : undefined,
-      );
+      const respondForCall =
+        props.status === "executing"
+          ? async (value: unknown): Promise<void> => {
+              registry.respond(props.toolCallId, value);
+            }
+          : undefined;
+      const adapted = adaptRenderProps<T>(props, respondForCall);
       return React.createElement(config.component, adapted);
     },
   });

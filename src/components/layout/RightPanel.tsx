@@ -11,6 +11,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { History, MessagesSquare, RefreshCw, Hospital } from "lucide-react";
+import { toast } from "sonner";
 import {
   CopilotKitProvider,
   useAgent,
@@ -18,6 +19,7 @@ import {
   useRenderTool,
 } from "@/lib/copilot/client";
 import { buildGenerativeUiConfig } from "@/lib/copilot/generative-ui";
+import { resolveProviderErrorMessage } from "@/lib/copilot/classify-error";
 import { filterBackendMessages } from "@/lib/copilot/message-filter";
 import {
   DEFAULT_GENERATIVE_UI_COMPONENTS,
@@ -101,6 +103,17 @@ function buildChatHeaders(): Record<string, string> {
   }
   return h;
 }
+function handleCopilotProviderError(event: {
+  error: Error;
+  code: string;
+  context: Record<string, unknown>;
+}): void {
+  const message = resolveProviderErrorMessage(event);
+  if (!message) return;
+  console.error("[CopilotKit]", event.code, event.error);
+  toast.error(message);
+}
+
 const STABLE_ACTIVITY_RENDERERS: ReactActivityMessageRenderer<ErrorActivityContent>[] = Object.freeze([
   {
     activityType: "error_card",
@@ -519,6 +532,7 @@ export function RightPanel(): ReactNode {
           generativeUI={generativeUiConfig}
           defaultThrottleMs={32}
           enableInspector={false}
+          onError={handleCopilotProviderError}
           renderActivityMessages={STABLE_ACTIVITY_RENDERERS}
         >
           {isAgentKnown && (

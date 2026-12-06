@@ -5,6 +5,7 @@
 "use client";
 
 export {
+  CopilotKitCoreErrorCode,
   CopilotKitProvider,
   CopilotChat,
   CopilotChatInput,
@@ -32,6 +33,7 @@ export type {
   CopilotChatReasoningMessageProps,
   CopilotChatToolCallsViewProps,
   CopilotKitMessageFilter,
+  FrontendToolHandlerContext,
   ReactActivityMessageRenderer,
 } from "@copilotkit/react-core/v2";
 

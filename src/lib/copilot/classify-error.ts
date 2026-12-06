@@ -89,3 +89,50 @@ export function classifyError(
     rawMessage,
   };
 }
+
+/** Error codes already rendered by `ChatPanel`'s per-agent run subscriber. */
+const RUN_SUBSCRIBER_HANDLED_CODES = new Set<string>([
+  "agent_run_failed",
+  "agent_run_failed_event",
+  "agent_run_error_event",
+]);
+
+/**
+ * Map a `CopilotKitProvider.onError` event to a user-facing toast message, or
+ * `null` when the error is already surfaced elsewhere or benign.
+ */
+export function resolveProviderErrorMessage(event: {
+  code: string;
+  error: unknown;
+}): string | null {
+  const { code, error } = event;
+  if (RUN_SUBSCRIBER_HANDLED_CODES.has(code) || code === "tool_not_found") {
+    return null;
+  }
+
+  switch (code) {
+    case "agent_thread_locked":
+      return "This conversation is already running. Please wait for the current response to finish.";
+    case "agent_connect_failed": {
+      const classified = classifyError(error);
+      return classified.scope === "system"
+        ? classified.message
+        : "Failed to load conversation history. Please try again.";
+    }
+    case "runtime_info_fetch_failed":
+      return classifyError(error).message;
+    case "agent_not_found":
+      return "The selected agent is unavailable. Please choose another agent.";
+    case "header_resolution_failed":
+      return "Failed to prepare chat request headers. Please refresh and try again.";
+    case "tool_argument_parse_failed":
+    case "tool_handler_failed":
+      return "A client tool failed while handling the agent request.";
+    case "subscriber_callback_failed":
+      return null;
+    default: {
+      const classified = classifyError(error);
+      return classified.scope === "system" ? classified.message : null;
+    }
+  }
+}
