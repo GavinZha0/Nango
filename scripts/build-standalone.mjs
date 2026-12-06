@@ -57,13 +57,12 @@ export function archiveStandaloneBundle(rootDir = process.cwd()) {
     // Ignored
   }
 
-  tar.c(
+  tar.createSync(
     {
-      sync: true,
       file: tarPath,
       cwd: standaloneDir,
       onWriteEntry(entry) {
-        if (entry.type === "SymbolicLink" && entry.linkpath) {
+        if (entry.type === "SymbolicLink" && entry.linkpath && entry.absolute) {
           entry.linkpath = normalizeTarSymlinkTarget(
             entry.absolute,
             entry.linkpath,

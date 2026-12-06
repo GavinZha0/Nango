@@ -1,9 +1,3 @@
-<!-- BEGIN:nextjs-agent-rules -->
-# This is NOT the Next.js you know
-
-This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` before writing any code. Heed deprecation notices.
-<!-- END:nextjs-agent-rules -->
-
 # Nango Frontend — Agent Guidelines
 
 > **Runtime boundary (v1) — read this first.** Nango runs as a **single long-running Node process** (Docker / VM / bare metal). Do **not** refactor toward multi-replica auto-scaling, and do **not** deploy to serverless runtimes (Vercel / Netlify / Cloudflare Workers) — the in-process caches, the `setTimeout`-based scheduler, in-flight async run Promises, and the SSE event-bus all assume long-lived process semantics. Positioning is **single-node multi-tenant** for personal and small-team usage; heavy / distributed work is delegated outward to backend agent platforms (agno / Mastra / Dify / …); built-in agents are a lightweight orchestration complement, not a distributed execution engine. See `docs/architecture.md` §"Runtime boundary", `docs/backend-integration.md`, and `docs/orchestrator.md` for the same statement at each entry point.

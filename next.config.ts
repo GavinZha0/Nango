@@ -3,6 +3,7 @@ import packageJson from "./package.json";
 
 const nextConfig: NextConfig = {
   // Turbopack is default in Next.js 16 — no flag needed
+  agentRules: false,
 
   // Docker builds set NEXT_STANDALONE_OUTPUT=true to produce a self-contained
   // server.js that doesn't need node_modules at runtime.
@@ -12,6 +13,7 @@ const nextConfig: NextConfig = {
     // authInterrupts allows forbidden()/unauthorized() in Server Components
     authInterrupts: true,
     turbopackPluginRuntimeStrategy: "workerThreads",
+    agentUpgrade: false,
   },
 
   turbopack: {

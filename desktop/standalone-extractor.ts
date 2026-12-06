@@ -20,7 +20,23 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { Parser, type ReadEntry } from "tar";
+import { pipeline } from "node:stream/promises";
+import { entries as tarEntries } from "tar";
+
+async function* readWebStream(
+  stream: ReadableStream<Uint8Array>,
+): AsyncGenerator<Uint8Array> {
+  const reader = stream.getReader();
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      if (value) yield value;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
 
 export interface ExtractStandaloneOptions {
   userDataDir: string;
@@ -71,60 +87,32 @@ export async function ensureStandaloneExtracted(
 
   const runtimeRoot = path.resolve(runtimeDir);
   const deferredSymlinks: Array<{ destPath: string; linkpath: string }> = [];
-  const fileWrites: Array<Promise<void>> = [];
 
-  await new Promise<void>((resolve, reject) => {
-    const stream = fs.createReadStream(tarPath);
-    const parser = new Parser({
-      onReadEntry(entry: ReadEntry) {
-        const destPath = path.resolve(runtimeRoot, entry.path);
-        // SECURITY: Guard against path traversal / zip-slip entries escaping runtimeDir.
-        if (
-          destPath !== runtimeRoot &&
-          !destPath.startsWith(runtimeRoot + path.sep)
-        ) {
-          entry.resume();
-          stream.destroy();
-          reject(
-            new Error(`Refusing tar entry outside runtimeDir: ${entry.path}`),
-          );
-          return;
+  const stream = fs.createReadStream(tarPath);
+  try {
+    for await (const entry of tarEntries(stream)) {
+      const destPath = path.resolve(runtimeRoot, entry.path);
+      // SECURITY: Guard against path traversal / zip-slip entries escaping runtimeDir.
+      if (
+        destPath !== runtimeRoot &&
+        !destPath.startsWith(runtimeRoot + path.sep)
+      ) {
+        throw new Error(`Refusing tar entry outside runtimeDir: ${entry.path}`);
+      }
+      if (entry.type === "Directory") {
+        fs.mkdirSync(destPath, { recursive: true });
+      } else if (entry.type === "File") {
+        fs.mkdirSync(path.dirname(destPath), { recursive: true });
+        await pipeline(readWebStream(entry.body), fs.createWriteStream(destPath));
+      } else if (entry.type === "SymbolicLink") {
+        if (entry.linkpath) {
+          deferredSymlinks.push({ destPath, linkpath: entry.linkpath });
         }
-        if (entry.type === "Directory") {
-          fs.mkdirSync(destPath, { recursive: true });
-          entry.resume();
-        } else if (entry.type === "File") {
-          fs.mkdirSync(path.dirname(destPath), { recursive: true });
-          const out = fs.createWriteStream(destPath);
-          fileWrites.push(
-            new Promise<void>((res, rej) => {
-              out.on("finish", res);
-              out.on("error", rej);
-            }),
-          );
-          entry.pipe(out);
-        } else if (entry.type === "SymbolicLink") {
-          if (entry.linkpath) {
-            deferredSymlinks.push({ destPath, linkpath: entry.linkpath });
-          }
-          entry.resume();
-        } else {
-          entry.resume();
-        }
-      },
-    });
-
-    stream.on("error", reject);
-    parser.on("error", reject);
-    parser.on("finish", () => {
-      resolve();
-    });
-
-    stream.pipe(parser);
-  });
-
-  // Wait for all streamed file writes to finish flush to disk
-  await Promise.all(fileWrites);
+      }
+    }
+  } finally {
+    stream.destroy();
+  }
 
   // Two-pass symlink materialization: all target files/directories exist now.
   if (process.platform === "win32") {

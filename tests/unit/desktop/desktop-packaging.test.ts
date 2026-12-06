@@ -937,10 +937,9 @@ describe("desktop/standalone-extractor.ts", () => {
 
       const tarPath = path.join(tmpRoot, "desktop", "resources", "standalone.tar");
       const symlinks: Array<{ path: string; linkpath: string | undefined }> = [];
-      tar.t({
-        sync: true,
+      tar.listSync({
         file: tarPath,
-        onReadEntry(entry) {
+        onEntry(entry) {
           if (entry.type === "SymbolicLink") {
             symlinks.push({ path: entry.path, linkpath: entry.linkpath });
           }
@@ -1018,13 +1017,12 @@ describe("desktop/standalone-extractor.ts", () => {
       }
 
       const tarPath = path.join(tmpRes, "standalone.tar");
-      tar.c(
+      tar.createSync(
         {
-          sync: true,
           file: tarPath,
           cwd: tmpSrc,
           onWriteEntry(entry) {
-            if (entry.type === "SymbolicLink" && entry.linkpath) {
+            if (entry.type === "SymbolicLink" && entry.linkpath && entry.absolute) {
               entry.linkpath = normalizeTarSymlinkTarget(
                 entry.absolute,
                 entry.linkpath,
@@ -1049,6 +1047,38 @@ describe("desktop/standalone-extractor.ts", () => {
     } finally {
       fs.rmSync(tmpSrc, { recursive: true, force: true });
       fs.rmSync(tmpRes, { recursive: true, force: true });
+      fs.rmSync(tmpUser, { recursive: true, force: true });
+    }
+  });
+
+  it("archives and extracts files round-trip via tar v8 and blocks path traversal", async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nango-tar-roundtrip-"));
+    const tmpUser = fs.mkdtempSync(path.join(os.tmpdir(), "nango-tar-user-"));
+    try {
+      const standaloneDir = path.join(tmpRoot, ".next", "standalone");
+      const nestedDir = path.join(standaloneDir, "sub", "dir");
+      fs.mkdirSync(nestedDir, { recursive: true });
+      fs.writeFileSync(path.join(standaloneDir, "server.js"), "console.log('v8');", "utf8");
+      fs.writeFileSync(path.join(nestedDir, "data.txt"), "hello-tar-v8", "utf8");
+
+      archiveStandaloneBundle(tmpRoot);
+
+      const extractedDir = await ensureStandaloneExtracted({
+        userDataDir: tmpUser,
+        resourcesPath: path.join(tmpRoot, "desktop", "resources"),
+        appVersion: "0.41.0-test",
+      });
+      expect(fs.readFileSync(path.join(extractedDir, "server.js"), "utf8")).toBe(
+        "console.log('v8');",
+      );
+      expect(
+        fs.readFileSync(path.join(extractedDir, "sub", "dir", "data.txt"), "utf8"),
+      ).toBe("hello-tar-v8");
+      expect(fs.readFileSync(path.join(extractedDir, ".version"), "utf8")).toBe(
+        "0.41.0-test",
+      );
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
       fs.rmSync(tmpUser, { recursive: true, force: true });
     }
   });

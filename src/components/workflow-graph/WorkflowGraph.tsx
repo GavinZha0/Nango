@@ -288,7 +288,7 @@ function GraphCanvas({
   const handleInit = useCallback(
     (instance: ReactFlowInstance<Node<WorkflowNodeData>>) => {
       requestAnimationFrame(() => {
-        instance.fitView({ padding: 0.2 });
+        instance.fitView({ padding: "20%" });
         requestAnimationFrame(() => setReady(true));
       });
     },
@@ -308,7 +308,7 @@ function GraphCanvas({
         edges={edges}
         nodeTypes={nodeTypes}
         defaultEdgeOptions={defaultEdgeOptions}
-        colorMode={resolvedTheme === "dark" ? "dark" : "light"}
+        forceColorMode={resolvedTheme === "dark" ? "dark" : "light"}
         onInit={handleInit}
         onNodeClick={onNodeClick}
         onPaneClick={onPaneClick}

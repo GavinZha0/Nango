@@ -267,7 +267,7 @@ Implemented under `src/lib/local-shell/` (`executor.server.ts`, `command-guard.s
 ### 6.1 Prerequisites
 
 - Node.js >= 24
-- pnpm >= 10 (`pnpm@12.23.0`)
+- pnpm >= 12
 - Operating System: Windows 10/11 x64 or macOS 13+
 
 ### 6.2 Development & Packaging Commands

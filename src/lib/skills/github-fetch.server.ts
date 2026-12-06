@@ -2,15 +2,16 @@
  * Fetch a skill folder from a public GitHub repository tarball in memory.
  *
  * Streams `codeload.github.com/<owner>/<repo>/tar.gz/<ref>` directly into
- * `tar.Parser` — no `git` binary, no `npx`, and no host temp directory.
+ * `tar.entries` — no `git` binary, no `npx`, and no host temp directory.
  * Returns `LocalSkillDirectoryRead` so callers feed straight into
  * `executeSkillImport`. See docs/skills.md.
  */
 
 import "server-only";
 
+import { Readable } from "node:stream";
 import zlib from "node:zlib";
-import { Parser as TarParser, type ReadEntry } from "tar";
+import { entries as tarEntries, type ReadEntry } from "tar";
 
 import { ApiError } from "@/lib/http/route-handlers";
 import { noiseReason, validateTextBytes } from "@/lib/folder-import/manifest";
@@ -64,98 +65,79 @@ export interface TarballParseOptions {
   maxCandidates?: number;
 }
 
+function* sliceBuffer(buf: Buffer, chunkSize = 64 * 1024): Generator<Buffer> {
+  for (let offset = 0; offset < buf.byteLength; offset += chunkSize) {
+    yield buf.subarray(offset, offset + chunkSize);
+  }
+}
+
 /**
- * Stream a `.tar.gz` or raw `.tar` buffer through `tar.Parser` with a hard
+ * Yield raw tar chunks from a `.tar.gz` or `.tar` buffer while enforcing a
+ * hard decompressed-byte cap before tar parsing.
+ */
+async function* boundedTarChunks(
+  tarBuffer: Buffer,
+  maxDecompressedBytes: number,
+): AsyncGenerator<Uint8Array> {
+  const isGzip =
+    tarBuffer.byteLength >= 2 && tarBuffer[0] === 0x1f && tarBuffer[1] === 0x8b;
+
+  if (!isGzip) {
+    if (tarBuffer.byteLength > maxDecompressedBytes) {
+      throw new ApiError(
+        "BAD_REQUEST",
+        413,
+        `Decompressed GitHub archive exceeds ${Math.round(maxDecompressedBytes / 1024 / 1024)} MB limit.`,
+      );
+    }
+    yield* sliceBuffer(tarBuffer);
+    return;
+  }
+
+  // SECURITY: bound inflated bytes before tar parsing so a small gzip bomb
+  // cannot OOM the single Node process.
+  const source = Readable.from(sliceBuffer(tarBuffer));
+  const gunzip = zlib.createGunzip();
+  source.pipe(gunzip);
+
+  let decompressedBytes = 0;
+  try {
+    for await (const chunk of gunzip as AsyncIterable<Buffer>) {
+      decompressedBytes += chunk.byteLength;
+      if (decompressedBytes > maxDecompressedBytes) {
+        throw new ApiError(
+          "BAD_REQUEST",
+          413,
+          `Decompressed GitHub archive exceeds ${Math.round(maxDecompressedBytes / 1024 / 1024)} MB limit.`,
+        );
+      }
+      yield chunk;
+    }
+  } finally {
+    source.unpipe(gunzip);
+    source.destroy();
+    gunzip.destroy();
+  }
+}
+
+/**
+ * Stream a `.tar.gz` or raw `.tar` buffer through `tar.entries` with a hard
  * decompressed-byte cap and immediate abort on fatal errors.
  */
 async function parseTarBuffer(
   tarBuffer: Buffer,
   maxDecompressedBytes: number,
-  onReadEntry: (entry: ReadEntry, abort: (err: ApiError) => void) => void,
+  onEntry: (entry: ReadEntry) => Promise<void> | void,
 ): Promise<void> {
-  const isGzip =
-    tarBuffer.byteLength >= 2 && tarBuffer[0] === 0x1f && tarBuffer[1] === 0x8b;
-
-  if (!isGzip && tarBuffer.byteLength > maxDecompressedBytes) {
-    throw new ApiError(
-      "BAD_REQUEST",
-      413,
-      `Decompressed GitHub archive exceeds ${Math.round(maxDecompressedBytes / 1024 / 1024)} MB limit.`,
-    );
-  }
-
-  await new Promise<void>((resolve, reject) => {
-    let settled = false;
-    let gunzip: zlib.Gunzip | null = null;
-    let decompressedBytes = 0;
-
-    const parser = new TarParser({
-      onReadEntry(entry: ReadEntry) {
-        if (settled) {
-          entry.resume();
-          return;
-        }
-        onReadEntry(entry, abortWith);
-      },
-    });
-
-    function finishResolve(): void {
-      if (settled) return;
-      settled = true;
-      resolve();
+  try {
+    for await (const entry of tarEntries(boundedTarChunks(tarBuffer, maxDecompressedBytes))) {
+      await onEntry(entry);
     }
-
-    function abortWith(err: unknown): void {
-      if (settled) return;
-      settled = true;
-      gunzip?.destroy();
-      try {
-        parser.abort(err instanceof Error ? err : new Error(String(err)));
-      } catch {
-        // Parser may already be aborted or ended.
-      }
-      reject(err);
-    }
-
-    parser.on("error", (err: Error) => abortWith(err));
-    parser.on("end", () => finishResolve());
-
-    if (isGzip) {
-      // SECURITY: bound inflated bytes before tar parsing so a small gzip bomb
-      // cannot OOM the single Node process.
-      gunzip = zlib.createGunzip();
-      gunzip.on("data", (chunk: Buffer) => {
-        if (settled) return;
-        decompressedBytes += chunk.byteLength;
-        if (decompressedBytes > maxDecompressedBytes) {
-          abortWith(
-            new ApiError(
-              "BAD_REQUEST",
-              413,
-              `Decompressed GitHub archive exceeds ${Math.round(maxDecompressedBytes / 1024 / 1024)} MB limit.`,
-            ),
-          );
-          return;
-        }
-        parser.write(chunk);
-      });
-      gunzip.on("error", (err: Error) => abortWith(err));
-      gunzip.on("end", () => {
-        if (!settled) parser.end();
-      });
-      gunzip.end(tarBuffer);
-    } else {
-      const CHUNK_SIZE = 64 * 1024;
-      for (let offset = 0; offset < tarBuffer.byteLength && !settled; offset += CHUNK_SIZE) {
-        parser.write(tarBuffer.subarray(offset, offset + CHUNK_SIZE));
-      }
-      if (!settled) parser.end();
-    }
-  }).catch((err: unknown) => {
+  } catch (err: unknown) {
     if (err instanceof ApiError) throw err;
     const msg = err instanceof Error ? err.message : "Failed to extract tarball";
     throw new ApiError("BAD_GATEWAY", 502, `Failed to unpack GitHub archive: ${msg}`);
-  });
+  }
 }
 
 /**
@@ -187,58 +169,34 @@ export async function extractSkillFromTarball(
 
   const collector = createSkillImportCollector();
 
-  await parseTarBuffer(tarBuffer, maxDecompressedBytes, (entry, abort) => {
+  await parseTarBuffer(tarBuffer, maxDecompressedBytes, async (entry) => {
     const repoRel = stripTarTopDir(entry.path);
-    if (!repoRel) {
-      entry.resume();
-      return;
-    }
+    if (!repoRel) return;
 
     let relPath: string;
     if (packPrefix) {
-      if (!repoRel.startsWith(packPrefix)) {
-        entry.resume();
-        return;
-      }
+      if (!repoRel.startsWith(packPrefix)) return;
       relPath = repoRel.slice(packPrefix.length);
     } else {
       relPath = repoRel;
     }
 
-    if (!relPath) {
-      entry.resume();
-      return;
-    }
+    if (!relPath) return;
 
     // SECURITY: never follow symlinks or hard links from remote tarballs.
     if (entry.type === "SymbolicLink" || entry.type === "Link") {
-      entry.resume();
       collector.addSymlink(relPath);
       return;
     }
 
-    if (entry.type !== "File") {
-      entry.resume();
-      return;
-    }
+    if (entry.type !== "File") return;
 
     const plan = collector.prepareFile(relPath, entry.size);
-    if (plan.kind === "fatal") {
-      abort(plan.error);
-      entry.resume();
-      return;
-    }
-    if (plan.kind !== "read") {
-      entry.resume();
-      return;
-    }
+    if (plan.kind === "fatal") throw plan.error;
+    if (plan.kind !== "read") return;
 
-    const chunks: Buffer[] = [];
-    entry.on("data", (chunk: Buffer) => chunks.push(chunk));
-    entry.on("end", () => {
-      const contentErr = plan.accept(Buffer.concat(chunks));
-      if (contentErr) abort(contentErr);
-    });
+    const contentErr = plan.accept(Buffer.from(await entry.bytes()));
+    if (contentErr) throw contentErr;
   });
 
   return collector.finish();
@@ -264,60 +222,42 @@ export async function discoverSkillsInTarball(
   const maxCandidates = opts.maxCandidates ?? DEFAULT_MAX_DISCOVERED_SKILLS;
   const candidatesByDir = new Map<string, DiscoveredGitHubSkill>();
 
-  await parseTarBuffer(tarBuffer, maxDecompressedBytes, (entry, abort) => {
-    if (entry.type !== "File") {
-      entry.resume();
-      return;
-    }
+  await parseTarBuffer(tarBuffer, maxDecompressedBytes, async (entry) => {
+    if (entry.type !== "File") return;
     const repoRel = stripTarTopDir(entry.path);
     if (!repoRel || (repoRel !== "SKILL.md" && !repoRel.endsWith("/SKILL.md"))) {
-      entry.resume();
       return;
     }
 
     const packDir =
       repoRel === "SKILL.md" ? "" : repoRel.slice(0, -"/SKILL.md".length);
-    if (packDir && noiseReason(packDir)) {
-      entry.resume();
-      return;
-    }
-    if (entry.size > maxFileBytes) {
-      entry.resume();
-      return;
-    }
+    if (packDir && noiseReason(packDir)) return;
+    if (entry.size > maxFileBytes) return;
     if (!candidatesByDir.has(packDir) && candidatesByDir.size >= maxCandidates) {
-      abort(
-        new ApiError(
-          "BAD_REQUEST",
-          413,
-          `Repository exceeds ${maxCandidates} discovered skills limit.`,
-        ),
+      throw new ApiError(
+        "BAD_REQUEST",
+        413,
+        `Repository exceeds ${maxCandidates} discovered skills limit.`,
       );
-      entry.resume();
-      return;
     }
 
-    const chunks: Buffer[] = [];
-    entry.on("data", (chunk: Buffer) => chunks.push(chunk));
-    entry.on("end", () => {
-      const buf = Buffer.concat(chunks);
-      if (buf.byteLength > maxFileBytes) return;
-      const fallbackName =
-        packDir.split("/").filter(Boolean).pop() || "skill";
-      let name = fallbackName;
-      let description = "";
-      if (!validateTextBytes(buf)) {
-        try {
-          const parsed = parseSkillMd(buf.toString("utf-8"));
-          name = parsed.frontmatter.name;
-          description = parsed.frontmatter.description;
-        } catch {
-          // Keep fallback folder name so the user can still see the entry
-          // and get the real parse error if they choose to import it.
-        }
+    const buf = Buffer.from(await entry.bytes());
+    if (buf.byteLength > maxFileBytes) return;
+    const fallbackName =
+      packDir.split("/").filter(Boolean).pop() || "skill";
+    let name = fallbackName;
+    let description = "";
+    if (!validateTextBytes(buf)) {
+      try {
+        const parsed = parseSkillMd(buf.toString("utf-8"));
+        name = parsed.frontmatter.name;
+        description = parsed.frontmatter.description;
+      } catch {
+        // Keep fallback folder name so the user can still see the entry
+        // and get the real parse error if they choose to import it.
       }
-      candidatesByDir.set(packDir, { packDir, name, description });
-    });
+    }
+    candidatesByDir.set(packDir, { packDir, name, description });
   });
 
   const candidates = Array.from(candidatesByDir.values());
