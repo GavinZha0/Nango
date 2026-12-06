@@ -166,9 +166,18 @@ export const POST = withEditor(ROUTE, async ({ req, session }) => {
     ? SUPERVISOR_PROMPT
     : body.prompt ?? null;
 
+  // Default newly created non-supervisor agents to `read_file` when the caller
+  // omits `tools` entirely; an explicit `tools: []` is honored as empty.
+  const rawTools =
+    body.tools !== undefined
+      ? body.tools
+      : isSupervisor
+        ? []
+        : [{ toolType: "builtin_tool" as const, builtinTool: "read_file" }];
+
   // Strip supervisor-injected builtin tool names from client input. The KB
   // bind filter runs inside the transaction below (docs/kb.md).
-  const userTools = (body.tools ?? []).filter(
+  const userTools = rawTools.filter(
     (t) =>
       t.toolType !== "builtin_tool"
       || (t.builtinTool !== null

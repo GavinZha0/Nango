@@ -151,6 +151,7 @@ export async function runWithAgents(
         const transformed = transformBuiltinChatAttachments(
           body.messages,
           getChatAttachmentLimits(),
+          { userId: input.diag?.userId },
         );
         if (transformed.changed) {
           body.messages = transformed.messages as RunRequestBody["messages"];

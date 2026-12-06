@@ -9,6 +9,7 @@
 
 import "server-only";
 
+import { parseSessionFileId } from "@/lib/chat/attachments";
 import { childLogger } from "@/lib/observability/logger";
 
 const log = childLogger({ component: "extract-run-input" });
@@ -38,6 +39,8 @@ export interface RunInputPeek {
   triggeringToolResults: ReadonlyArray<{ toolCallId: string; content: string }>;
   /** Read-only snapshot of the user's active editor page context (if present). */
   pageContext?: PageContextSnapshot | null;
+  /** Session-file grant IDs (`nango-session-file://<id>`) referenced in user messages. */
+  sessionFileIds?: string[];
 }
 
 /** Format a page context snapshot into a clean Markdown block for agent prompt injection. */
@@ -128,6 +131,28 @@ function readUserMessage(
   return null;
 }
 
+/** Collect all `nango-session-file://<id>` references across user messages. */
+function extractSessionFileIds(
+  messages: ReadonlyArray<{ role?: string; content?: unknown }>,
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const m of messages) {
+    if (m?.role !== "user" || !Array.isArray(m.content)) continue;
+    for (const p of m.content) {
+      if (!p || typeof p !== "object") continue;
+      const source = (p as { source?: { type?: unknown; value?: unknown } }).source;
+      if (source?.type !== "url" || typeof source.value !== "string") continue;
+      const id = parseSessionFileId(source.value);
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+    }
+  }
+  return out;
+}
+
 /** Extract from a pre-parsed body. */
 export function extractRunInputFromBody(body: {
   threadId?: unknown;
@@ -167,6 +192,10 @@ export function extractRunInputFromBody(body: {
     };
   }
 
+  const sessionFileIds = extractSessionFileIds(messages);
+  const sessionFilesField =
+    sessionFileIds.length > 0 ? { sessionFileIds } : {};
+
   // Tool-tail = continuation run: trigger is the tool result, not the
   // (stale) last user message.
   const triggeringToolResults = extractTrailingToolResults(messages);
@@ -178,6 +207,7 @@ export function extractRunInputFromBody(body: {
       userMessageId: undefined,
       triggeringToolResults,
       pageContext,
+      ...sessionFilesField,
     };
   }
 
@@ -192,10 +222,18 @@ export function extractRunInputFromBody(body: {
         userMessageId: parsed.userMessageId,
         triggeringToolResults: [],
         pageContext,
+        ...sessionFilesField,
       };
     }
   }
-  return { task: "", threadId, userMessageId: undefined, triggeringToolResults: [], pageContext };
+  return {
+    task: "",
+    threadId,
+    userMessageId: undefined,
+    triggeringToolResults: [],
+    pageContext,
+    ...sessionFilesField,
+  };
 }
 
 /**

@@ -326,10 +326,15 @@ describe("desktop/preload, tray & main coordinator", () => {
         },
       },
       { invoke: invokeMock },
+      { getPathForFile: (f: unknown) => (f as { _p?: string })._p ?? "" },
     );
 
     expect(exposed.nangoDesktop).toBeDefined();
     expect(await bridge.selectFolder()).toBe("D:\\nango_space");
+    expect(bridge.getPathForFile({ _p: "C:\\Users\\me\\report.pdf" })).toBe(
+      "C:\\Users\\me\\report.pdf",
+    );
+    expect(bridge.getPathForFile({})).toBeNull();
     expect(
       await bridge.selectFolder({
         title: "Select Skill Folder",

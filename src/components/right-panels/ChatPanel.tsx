@@ -35,6 +35,7 @@ import { cn } from "@/lib/utils";
 import {
   CHAT_ATTACHMENT_ACCEPT,
   DEFAULT_CHAT_ATTACHMENT_LIMITS,
+  INLINE_TEXT_ATTACHMENT_THRESHOLD_BYTES,
   classifyChatAttachment,
   formatAttachmentByteLimit,
   resolveChatAttachmentMimeType,
@@ -621,24 +622,39 @@ const MemoChat = memo(function MemoChat({
       maxSize: Math.max(
         attachmentLimits.imageMaxBytes,
         attachmentLimits.textMaxBytes,
+        attachmentLimits.sessionFileMaxBytes,
       ),
       onUpload: async (file: File) => {
         const kind = classifyChatAttachment(file.name, file.type);
         if (!kind) {
           throw new Error(
-            `Unsupported file "${file.name}". Only text/code files and images (PNG, JPG, WebP, GIF) are allowed.`,
+            `Unsupported file "${file.name}". Supported: images (PNG, JPG, WebP, GIF), text/code files, and PDF/Office documents.`,
           );
         }
-        const limit =
-          kind === "image"
-            ? attachmentLimits.imageMaxBytes
-            : attachmentLimits.textMaxBytes;
-        if (file.size > limit) {
-          throw new Error(
-            `"${file.name}" exceeds the ${formatAttachmentByteLimit(limit)} ${kind} limit.`,
-          );
+
+        if (kind === "image") {
+          if (file.size > attachmentLimits.imageMaxBytes) {
+            throw new Error(
+              `"${file.name}" exceeds the ${formatAttachmentByteLimit(attachmentLimits.imageMaxBytes)} image limit.`,
+            );
+          }
+          const value = await readFileAsBase64Local(file);
+          const mimeType = resolveChatAttachmentMimeType(file.name, file.type, kind);
+          return {
+            type: "data",
+            value,
+            mimeType,
+            metadata: { filename: file.name, attachmentKind: kind },
+          };
         }
-        if (kind === "text") {
+
+        // Small plain-text files stay inline for 1-turn speed; large text files
+        // and PDF/Office documents go through dual-mode session file grants.
+        const inlineLimit = Math.min(
+          INLINE_TEXT_ATTACHMENT_THRESHOLD_BYTES,
+          attachmentLimits.textMaxBytes,
+        );
+        if (kind === "text" && file.size <= inlineLimit) {
           const bytes = new Uint8Array(await file.arrayBuffer());
           if (bytes.includes(0)) {
             throw new Error(`"${file.name}" is not a valid UTF-8 text file.`);
@@ -648,14 +664,79 @@ const MemoChat = memo(function MemoChat({
           } catch {
             throw new Error(`"${file.name}" is not a valid UTF-8 text file.`);
           }
+          const value = await readFileAsBase64Local(file);
+          const mimeType = resolveChatAttachmentMimeType(file.name, file.type, kind);
+          return {
+            type: "data",
+            value,
+            mimeType,
+            metadata: { filename: file.name, attachmentKind: kind },
+          };
         }
-        const value = await readFileAsBase64Local(file);
-        const mimeType = resolveChatAttachmentMimeType(file.name, file.type, kind);
+
+        if (file.size > attachmentLimits.sessionFileMaxBytes) {
+          throw new Error(
+            `"${file.name}" exceeds the ${formatAttachmentByteLimit(attachmentLimits.sessionFileMaxBytes)} file limit.`,
+          );
+        }
+
+        const desktopBridge =
+          typeof window !== "undefined"
+            ? (
+                window as {
+                  nangoDesktop?: {
+                    getPathForFile?: (target: File) => string | null;
+                  };
+                }
+              ).nangoDesktop
+            : undefined;
+        const localPath = desktopBridge?.getPathForFile?.(file) ?? null;
+
+        let res: Response;
+        if (localPath) {
+          res = await fetch("/api/chat/session-files/link", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ path: localPath, mimeType: file.type }),
+          });
+        } else {
+          const formData = new FormData();
+          formData.append("file", file);
+          res = await fetch("/api/chat/session-files/upload", {
+            method: "POST",
+            body: formData,
+          });
+        }
+
+        if (!res.ok) {
+          let errMsg = `Failed to attach "${file.name}".`;
+          try {
+            const errJson = (await res.json()) as { message?: string };
+            if (errJson?.message) errMsg = errJson.message;
+          } catch {
+            // Keep generic message
+          }
+          throw new Error(errMsg);
+        }
+
+        const linked = (await res.json()) as {
+          id: string;
+          url: string;
+          filename: string;
+          mimeType: string;
+          kind: "text" | "document";
+          source: "desktop-link" | "web-upload";
+        };
         return {
-          type: "data",
-          value,
-          mimeType,
-          metadata: { filename: file.name, attachmentKind: kind },
+          type: "url",
+          value: linked.url,
+          mimeType: linked.mimeType,
+          metadata: {
+            filename: linked.filename,
+            attachmentKind: linked.kind,
+            sessionFileId: linked.id,
+            source: linked.source,
+          },
         };
       },
       onUploadFailed: ({ message }) => {
@@ -702,6 +783,10 @@ export function ChatPanelBody(): ReactNode {
           setAttachmentLimits({
             imageMaxBytes: data.imageMaxBytes,
             textMaxBytes: data.textMaxBytes,
+            sessionFileMaxBytes:
+              typeof data.sessionFileMaxBytes === "number"
+                ? data.sessionFileMaxBytes
+                : DEFAULT_CHAT_ATTACHMENT_LIMITS.sessionFileMaxBytes,
             maxAttachmentsPerMessage:
               typeof data.maxAttachmentsPerMessage === "number"
                 ? data.maxAttachmentsPerMessage

@@ -11,6 +11,7 @@
 import type {
   ElectronContextBridge,
   ElectronIpcRenderer,
+  ElectronWebUtils,
 } from "./electron-types";
 
 export const IPC_CHANNELS = {
@@ -28,6 +29,8 @@ export interface NangoDesktopBridge {
   selectFolder: (options?: SelectFolderOptions) => Promise<string | null>;
   /** Return the Nango Desktop application version string. */
   getAppVersion: () => Promise<string>;
+  /** Resolve a dropped/selected DOM File object to its real local host path (Electron webUtils). */
+  getPathForFile: (file: unknown) => string | null;
 }
 
 /**
@@ -35,6 +38,7 @@ export interface NangoDesktopBridge {
  */
 export function createPreloadBridge(
   ipcRenderer: ElectronIpcRenderer,
+  webUtils?: ElectronWebUtils,
 ): NangoDesktopBridge {
   return {
     selectFolder: async (options?: SelectFolderOptions): Promise<string | null> => {
@@ -61,6 +65,19 @@ export function createPreloadBridge(
       const result = await ipcRenderer.invoke(IPC_CHANNELS.GET_APP_VERSION);
       return typeof result === "string" ? result : "";
     },
+    getPathForFile: (file: unknown): string | null => {
+      if (!webUtils || typeof webUtils.getPathForFile !== "function") {
+        return null;
+      }
+      try {
+        const resolved = webUtils.getPathForFile(file);
+        return typeof resolved === "string" && resolved.trim().length > 0
+          ? resolved.trim()
+          : null;
+      } catch {
+        return null;
+      }
+    },
   };
 }
 
@@ -70,8 +87,9 @@ export function createPreloadBridge(
 export function registerPreloadBridge(
   contextBridge: ElectronContextBridge,
   ipcRenderer: ElectronIpcRenderer,
+  webUtils?: ElectronWebUtils,
 ): NangoDesktopBridge {
-  const bridge = createPreloadBridge(ipcRenderer);
+  const bridge = createPreloadBridge(ipcRenderer, webUtils);
   contextBridge.exposeInMainWorld(
     "nangoDesktop",
     bridge as unknown as Record<string, unknown>,
@@ -92,9 +110,14 @@ if (
     const electron = require("electron") as {
       contextBridge?: ElectronContextBridge;
       ipcRenderer?: ElectronIpcRenderer;
+      webUtils?: ElectronWebUtils;
     };
     if (electron?.contextBridge && electron?.ipcRenderer) {
-      registerPreloadBridge(electron.contextBridge, electron.ipcRenderer);
+      registerPreloadBridge(
+        electron.contextBridge,
+        electron.ipcRenderer,
+        electron.webUtils,
+      );
     }
   } catch {
     // Ignore when imported outside an Electron preload context

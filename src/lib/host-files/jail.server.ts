@@ -389,6 +389,8 @@ export interface MultiRootResolveOptions {
   primaryRoot?: string | null;
   /** Override `host.file.extra_roots` (tests). */
   extraRoots?: readonly HostFileExtraRoot[];
+  /** Ephemeral single-file read-only grants attached to the current chat session. */
+  sessionFiles?: readonly string[];
   /** Override Nango desktop `<userData>` dir (tests). */
   desktopUserDataDir?: string | null;
 }
@@ -527,7 +529,9 @@ async function resolveAcrossRootsInternal(
       : []),
   ];
 
-  if (candidates.length === 0) {
+  const sessionFiles = opts.sessionFiles ?? [];
+
+  if (candidates.length === 0 && sessionFiles.length === 0) {
     return unconfiguredRootErr();
   }
 
@@ -540,6 +544,74 @@ async function resolveAcrossRootsInternal(
   }
 
   if (isAbsoluteHostPath(trimmed)) {
+    // Check single-file session grants first (exact file match, strictly read-only).
+    if (sessionFiles.length > 0 && mode === "path") {
+      const lexicalTarget = path.resolve(/*turbopackIgnore: true*/ trimmed);
+      let realTarget: string | null = null;
+      let isSymlink = false;
+      try {
+        const st = await lstat(/*turbopackIgnore: true*/ lexicalTarget);
+        if (st.isSymbolicLink()) {
+          isSymlink = true;
+        } else {
+          realTarget = await realpath(/*turbopackIgnore: true*/ lexicalTarget);
+        }
+      } catch {
+        realTarget = null;
+      }
+
+      const normLex = normalizeForCompare(lexicalTarget);
+      const normReal = realTarget ? normalizeForCompare(realTarget) : null;
+      let matchedSessionFile: string | null = null;
+      for (const granted of sessionFiles) {
+        const normGrant = normalizeForCompare(granted);
+        if (normLex === normGrant || (normReal && normReal === normGrant)) {
+          matchedSessionFile = granted;
+          break;
+        }
+      }
+
+      if (matchedSessionFile) {
+        if (isSymlink) {
+          return {
+            ok: false,
+            error: "PATH_ESCAPE",
+            message: `Cannot ${action} "${trimmed}": symbolic links are not allowed.`,
+          };
+        }
+        if (
+          await overlapsDesktopUserData(
+            matchedSessionFile,
+            opts.desktopUserDataDir,
+          )
+        ) {
+          return {
+            ok: false,
+            error: "PATH_ESCAPE",
+            message:
+              `Cannot ${action} "${trimmed}": path overlaps Nango's protected ` +
+              "application data directory.",
+          };
+        }
+        if (action === "write") {
+          return {
+            ok: false,
+            error: "READ_ONLY_MOUNT",
+            message:
+              `Cannot write "${trimmed}": session-attached chat files are read-only.`,
+          };
+        }
+        const resolvedAbs = realTarget ?? matchedSessionFile;
+        return {
+          ok: true,
+          absPath: resolvedAbs,
+          relPath: toPosixPath(resolvedAbs),
+          rootRelativePath: path.basename(resolvedAbs),
+          isRootSelf: false,
+        };
+      }
+    }
+
     const matched = await matchAuthorizedRoot(trimmed, candidates);
     if (matched) {
       const { root, relInside } = matched;

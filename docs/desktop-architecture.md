@@ -207,9 +207,10 @@ Implemented in [`desktop/postgres-manager.ts`](file:///d:/AI/nango/desktop/postg
 1. **Documents Redirection Support**:
    - Resolves `<app.getPath("documents")>/nango_space` dynamically, accommodating Windows OneDrive folder redirection.
    - Creates the directory on startup and seeds `host.file.root` into `system_config` if not already set.
-2. **Native Folder Picker IPC**:
-   - Securely exposed via `preload.ts` (`contextBridge.exposeInMainWorld("nangoDesktop", { selectFolder: (opts?) => ... })`).
-   - Invokes Electron's `dialog.showOpenDialog({ properties: ["openDirectory"] })` with optional `title` and `defaultPath` (walking up to the nearest existing ancestor when `defaultPath` no longer exists), consumed by both Admin settings (`host.file.root`) and the Skills panel (`POST /api/skills/import-local`).
+2. **Native Folder Picker & Session File Path Bridge**:
+   - Securely exposed via `preload.ts` (`contextBridge.exposeInMainWorld("nangoDesktop", { selectFolder, getAppVersion, getPathForFile })`).
+   - `selectFolder` invokes Electron's `dialog.showOpenDialog({ properties: ["openDirectory"] })` (consumed by Admin settings, Skills import, and KB import).
+   - `getPathForFile` wraps Electron's `webUtils.getPathForFile(file)` so large text files (>64 KiB) and Office/PDF files attached or dropped into chat link zero-copy via `POST /api/chat/session-files/link` (while Web/Docker deployments upload to per-user isolated temp storage via `POST /api/chat/session-files/upload`), granting temporary single-file read-only access scoped to the authenticated user.
 
 ### 4.7 System Tray & Window Presentation
 

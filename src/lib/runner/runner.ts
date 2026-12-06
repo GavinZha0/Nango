@@ -28,6 +28,7 @@ import {
   listVisibleAgentIds,
 } from "@/lib/access/agent-visibility";
 import { resolveAuthContext } from "@/lib/auth/permissions";
+import { resolveSessionFilePathsForUser } from "@/lib/chat/session-files.server";
 import { getConfigMs } from "@/lib/config";
 import { childLogger } from "@/lib/observability/logger";
 import { flushLangfuse, withTrace } from "@/lib/observability/langfuse";
@@ -436,6 +437,10 @@ class RunnerImpl implements Runner {
       args.isAdmin || args.isEditor
         ? parseToolApprovalMode(request.headers.get(TOOL_APPROVAL_MODE_HEADER))
         : undefined;
+    const sessionReadOnlyFiles = resolveSessionFilePathsForUser(
+      userId,
+      peek?.sessionFileIds ?? [],
+    );
     let agents: Record<string, BuiltInAgent>;
     let borrowed: BorrowRecord[];
     let degradations: Map<string, CapabilityDegradation[]>;
@@ -450,6 +455,7 @@ class RunnerImpl implements Runner {
           approvalModeOverride,
           runId: runId ?? undefined,
           pageContext: peek?.pageContext,
+          sessionReadOnlyFiles,
         }));
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

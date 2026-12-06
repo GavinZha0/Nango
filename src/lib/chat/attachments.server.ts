@@ -13,17 +13,22 @@ import { getConfigNumber } from "@/lib/config";
 import { ApiError } from "@/lib/http/route-handlers";
 import {
   CHAT_ATTACHMENT_IMAGE_MAX_BYTES_KEY,
+  CHAT_ATTACHMENT_SESSION_FILE_MAX_BYTES_KEY,
   CHAT_ATTACHMENT_TEXT_MAX_BYTES_KEY,
   DEFAULT_CHAT_ATTACHMENT_IMAGE_MAX_BYTES,
+  DEFAULT_CHAT_ATTACHMENT_SESSION_FILE_MAX_BYTES,
   DEFAULT_CHAT_ATTACHMENT_TEXT_MAX_BYTES,
   MAX_CHAT_ATTACHMENTS_PER_MESSAGE,
   classifyChatAttachment,
   estimateBase64ByteLength,
   formatAttachmentByteLimit,
   formatInlineTextAttachment,
+  formatSessionFileReference,
+  parseSessionFileId,
   resolveChatAttachmentMimeType,
   type ChatAttachmentLimits,
 } from "./attachments";
+import { getSessionFileGrantForUser } from "./session-files.server";
 
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 
@@ -41,6 +46,13 @@ export function getChatAttachmentLimits(): ChatAttachmentLimits {
       getConfigNumber(
         CHAT_ATTACHMENT_TEXT_MAX_BYTES_KEY,
         DEFAULT_CHAT_ATTACHMENT_TEXT_MAX_BYTES,
+      ),
+    ),
+    sessionFileMaxBytes: Math.max(
+      1024,
+      getConfigNumber(
+        CHAT_ATTACHMENT_SESSION_FILE_MAX_BYTES_KEY,
+        DEFAULT_CHAT_ATTACHMENT_SESSION_FILE_MAX_BYTES,
       ),
     ),
     maxAttachmentsPerMessage: MAX_CHAT_ATTACHMENTS_PER_MESSAGE,
@@ -116,6 +128,10 @@ function validateAndDecodeTextBase64(
   }
 }
 
+export interface TransformChatAttachmentsOptions {
+  userId?: string;
+}
+
 /**
  * Validate and normalize user message attachments in an AG-UI `/run` payload.
  * Throws `ApiError(400)` if any attachment violates type, size, count, or UTF-8 rules.
@@ -123,6 +139,7 @@ function validateAndDecodeTextBase64(
 export function transformBuiltinChatAttachments(
   messages: RawChatMessage[],
   limits: ChatAttachmentLimits = getChatAttachmentLimits(),
+  opts: TransformChatAttachmentsOptions = {},
 ): { messages: RawChatMessage[]; changed: boolean } {
   let changed = false;
 
@@ -159,18 +176,48 @@ export function transformBuiltinChatAttachments(
       const source = part.source;
       if (
         !source ||
-        source.type !== "data" ||
+        (source.type !== "data" && source.type !== "url") ||
         typeof source.value !== "string"
       ) {
         throw new ApiError(
           "VALIDATION_FAILED",
           400,
-          "Only inline uploaded image and text files are supported.",
+          "Only uploaded image, text, and session-attached files are supported.",
         );
       }
 
       const rawMime =
         typeof source.mimeType === "string" ? source.mimeType : "";
+
+      if (source.type === "url") {
+        const sessionFileId = parseSessionFileId(source.value);
+        if (!sessionFileId) {
+          throw new ApiError(
+            "VALIDATION_FAILED",
+            400,
+            "Unsupported attachment URL reference.",
+          );
+        }
+        const grant = getSessionFileGrantForUser(opts.userId, sessionFileId);
+        if (!grant) {
+          throw new ApiError(
+            "VALIDATION_FAILED",
+            400,
+            "Attached file expired or is no longer accessible. Please re-attach it.",
+          );
+        }
+        msgChanged = true;
+        nextParts.push({
+          type: "text",
+          text: formatSessionFileReference({
+            filename: grant.filename,
+            absPath: grant.absPath,
+            sizeBytes: grant.sizeBytes,
+            kind: grant.kind,
+          }),
+        });
+        continue;
+      }
 
       if (part.type === "image") {
         const filename = readFilename(part, "image.png");

@@ -7,22 +7,31 @@ export const CHAT_ATTACHMENT_IMAGE_MAX_BYTES_KEY =
   "chat.attachment.image_max_bytes" as const;
 export const CHAT_ATTACHMENT_TEXT_MAX_BYTES_KEY =
   "chat.attachment.text_max_bytes" as const;
+export const CHAT_ATTACHMENT_SESSION_FILE_MAX_BYTES_KEY =
+  "chat.attachment.session_file_max_bytes" as const;
 
-export const DEFAULT_CHAT_ATTACHMENT_IMAGE_MAX_BYTES = 3 * 1024 * 1024; // 3 MiB
+export const DEFAULT_CHAT_ATTACHMENT_IMAGE_MAX_BYTES = 5 * 1024 * 1024; // 5 MiB
 export const DEFAULT_CHAT_ATTACHMENT_TEXT_MAX_BYTES = 256 * 1024; // 256 KiB
+export const DEFAULT_CHAT_ATTACHMENT_SESSION_FILE_MAX_BYTES = 20 * 1024 * 1024; // 20 MiB
+/** Text files up to 64 KiB stay inline for 1-turn speed; larger text files use session-file references. */
+export const INLINE_TEXT_ATTACHMENT_THRESHOLD_BYTES = 64 * 1024;
 export const MAX_CHAT_ATTACHMENTS_PER_MESSAGE = 5;
 
-export type ChatAttachmentKind = "image" | "text";
+export const SESSION_FILE_URL_PREFIX = "nango-session-file://" as const;
+
+export type ChatAttachmentKind = "image" | "text" | "document";
 
 export interface ChatAttachmentLimits {
   imageMaxBytes: number;
   textMaxBytes: number;
+  sessionFileMaxBytes: number;
   maxAttachmentsPerMessage: number;
 }
 
 export const DEFAULT_CHAT_ATTACHMENT_LIMITS: ChatAttachmentLimits = {
   imageMaxBytes: DEFAULT_CHAT_ATTACHMENT_IMAGE_MAX_BYTES,
   textMaxBytes: DEFAULT_CHAT_ATTACHMENT_TEXT_MAX_BYTES,
+  sessionFileMaxBytes: DEFAULT_CHAT_ATTACHMENT_SESSION_FILE_MAX_BYTES,
   maxAttachmentsPerMessage: MAX_CHAT_ATTACHMENTS_PER_MESSAGE,
 };
 
@@ -72,9 +81,24 @@ export const ALLOWED_TEXT_EXTENSIONS = [
   ".h",
 ] as const;
 
+export const ALLOWED_DOCUMENT_EXTENSIONS = [
+  ".pdf",
+  ".doc",
+  ".docx",
+  ".xls",
+  ".xlsx",
+  ".ppt",
+  ".pptx",
+  ".rtf",
+  ".odt",
+  ".ods",
+  ".odp",
+] as const;
+
 const IMAGE_MIME_SET: ReadonlySet<string> = new Set(ALLOWED_IMAGE_MIME_TYPES);
 const IMAGE_EXT_SET: ReadonlySet<string> = new Set(ALLOWED_IMAGE_EXTENSIONS);
 const TEXT_EXT_SET: ReadonlySet<string> = new Set(ALLOWED_TEXT_EXTENSIONS);
+const DOCUMENT_EXT_SET: ReadonlySet<string> = new Set(ALLOWED_DOCUMENT_EXTENSIONS);
 
 const EXT_TO_IMAGE_MIME: Record<string, string> = {
   ".png": "image/png",
@@ -117,6 +141,7 @@ export const CHAT_ATTACHMENT_ACCEPT: string = [
   ...ALLOWED_IMAGE_MIME_TYPES,
   ...ALLOWED_IMAGE_EXTENSIONS,
   ...ALLOWED_TEXT_EXTENSIONS,
+  ...ALLOWED_DOCUMENT_EXTENSIONS,
 ].join(",");
 
 function getLowerExtension(filename: string | null | undefined): string {
@@ -128,8 +153,8 @@ function getLowerExtension(filename: string | null | undefined): string {
 }
 
 /**
- * Classify a file into `"image"`, `"text"`, or `null` (rejected).
- * Rejects SVG images and non-whitelisted binary/archive/document types.
+ * Classify a file into `"image"`, `"text"`, `"document"`, or `null` (rejected).
+ * Rejects SVG images and non-whitelisted executable/archive types.
  */
 export function classifyChatAttachment(
   filename: string | null | undefined,
@@ -144,6 +169,7 @@ export function classifyChatAttachment(
   }
 
   if (ext && TEXT_EXT_SET.has(ext)) return "text";
+  if (ext && DOCUMENT_EXT_SET.has(ext)) return "document";
   // Allow extensionless plain-text pastes if MIME is explicitly text/plain.
   if (!ext && mime === "text/plain") return "text";
 
@@ -164,9 +190,37 @@ export function resolveChatAttachmentMimeType(
     return EXT_TO_IMAGE_MIME[ext] ?? "image/png";
   }
 
+  if (kind === "document") {
+    if (mime && mime !== "application/octet-stream") return mime;
+    if (ext === ".pdf") return "application/pdf";
+    return "application/octet-stream";
+  }
+
   if (mime.startsWith("text/")) return mime;
   if (mime === "application/json" || mime === "application/xml") return mime;
   return "text/plain";
+}
+
+/** Parse the grant ID from a `nango-session-file://<id>` attachment URL. */
+export function parseSessionFileId(url: string | null | undefined): string | null {
+  if (!url || !url.startsWith(SESSION_FILE_URL_PREFIX)) return null;
+  const id = url.slice(SESSION_FILE_URL_PREFIX.length).trim();
+  return /^[a-zA-Z0-9_-]{8,64}$/.test(id) ? id : null;
+}
+
+/** Compact prompt reference for session-attached files (avoids inlining large bodies). */
+export function formatSessionFileReference(info: {
+  filename: string;
+  absPath: string;
+  sizeBytes: number;
+  kind: "text" | "document";
+}): string {
+  const sizeLabel = formatAttachmentByteLimit(info.sizeBytes);
+  const hint =
+    info.kind === "text"
+      ? "Use `read_file` (with `offset`/`limit` pagination) or `grep_files` on this path to inspect it."
+      : "This is a binary/office document. Pass this path to an enabled document MCP server (e.g. MarkItDown / Excel) or document skill to read it.";
+  return `[Attached file (read-only): "${info.filename}" (${sizeLabel}) at path: ${info.absPath}. ${hint}]`;
 }
 
 /** Compute exact decoded byte length of a base64 string without allocating a Buffer. */

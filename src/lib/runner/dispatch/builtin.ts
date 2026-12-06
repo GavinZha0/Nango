@@ -155,6 +155,8 @@ export interface BuiltinBuildContext {
   pageContext?: PageContextSnapshot | null;
   /** Context for programmatic run start (e.g. expectedDimensionIds for evaluator tools, delegated pageContext). */
   context?: Record<string, unknown>;
+  /** Ephemeral read-only file paths granted via chat attachments for this run. */
+  sessionReadOnlyFiles?: readonly string[];
 }
 
 /**
@@ -532,7 +534,11 @@ export async function buildBuiltinAgents(
     // `repeat_tool` is context-dependent (binds to active toolkit) and built below.
     const hasRepeatTool = builtinToolNames.has("repeat_tool");
     const otherBuiltinToolNames = [...builtinToolNames].filter((n) => n !== "repeat_tool");
-    const builtinTools: ToolDefinition[] = buildBuiltinTools(otherBuiltinToolNames);
+    const builtinTools: ToolDefinition[] = ctx?.sessionReadOnlyFiles?.length
+      ? buildBuiltinTools(otherBuiltinToolNames, {
+          sessionReadOnlyFiles: ctx.sessionReadOnlyFiles,
+        })
+      : buildBuiltinTools(otherBuiltinToolNames);
 
     // Chart prompt block — usage policy for the opt-in
     // `generate_echarts_config` server tool. Skipped for supervisor

@@ -177,7 +177,12 @@ export interface ElectronMainModule {
   safeStorage: SafeStorageAdapter;
 }
 
+export interface ElectronWebUtils {
+  getPathForFile(file: unknown): string;
+}
+
 export interface ElectronPreloadModule {
   contextBridge: ElectronContextBridge;
   ipcRenderer: ElectronIpcRenderer;
+  webUtils?: ElectronWebUtils;
 }

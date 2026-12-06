@@ -94,16 +94,26 @@ function maxFileBytes(): number {
   return testMaxBytesOverride ?? HOST_FILE_MAX_BYTES;
 }
 
+export interface HostFileToolOptions {
+  /** Ephemeral single-file read-only paths attached to the current chat session. */
+  sessionFiles?: readonly string[];
+}
+
 /**
- * Resolve across `host.file.root` and `host.file.extra_roots`, funneling every
- * pre-flight failure (including `READ_ONLY_MOUNT` on `ro` extra roots) into
- * the standard error envelope. Shared with `download_file`.
+ * Resolve across `host.file.root`, `host.file.extra_roots`, and optional
+ * read-only session files, funneling every pre-flight failure into the standard
+ * error envelope. Shared with `download_file`.
  */
 export async function jailResolve(
   path: string,
   action: "read" | "write",
+  opts?: HostFileToolOptions,
 ): Promise<JailPathOk | HostFileErr> {
-  return resolveAcrossRoots(path, action);
+  return resolveAcrossRoots(
+    path,
+    action,
+    opts?.sessionFiles?.length ? { sessionFiles: opts.sessionFiles } : undefined,
+  );
 }
 
 /** Same, for `create_folder`: missing parents are the expected case. */
@@ -115,7 +125,7 @@ async function folderResolve(
 
 // read_file
 
-export function buildReadFileTool(): ToolDefinition {
+export function buildReadFileTool(opts?: HostFileToolOptions): ToolDefinition {
   return defineTool({
     name: "read_file",
     description:
@@ -148,7 +158,7 @@ export function buildReadFileTool(): ToolDefinition {
     parameters: readFileArgsSchema,
     execute: async (args): Promise<ReadFileEnvelope> => {
       const { path, offset, limit, raw } = args;
-      const resolved = await jailResolve(path, "read");
+      const resolved = await jailResolve(path, "read", opts);
       if (!resolved.ok) return resolved;
 
       let st: Stats;
@@ -910,7 +920,7 @@ export function buildFindFilesTool(): ToolDefinition {
  * Search UTF-8 text files inside `host.file.root` for matching lines.
  * Auto-mounted whenever `read_file` or `write_file` is enabled.
  */
-export function buildGrepFilesTool(): ToolDefinition {
+export function buildGrepFilesTool(opts?: HostFileToolOptions): ToolDefinition {
   return defineTool({
     name: "grep_files",
     description:
@@ -921,7 +931,7 @@ export function buildGrepFilesTool(): ToolDefinition {
     parameters: grepFilesArgsSchema,
     execute: async (args): Promise<GrepFilesEnvelope> => {
       const targetSubpath = args.path?.trim() || ".";
-      const resolved = await jailResolve(targetSubpath, "read");
+      const resolved = await jailResolve(targetSubpath, "read", opts);
       if (!resolved.ok) return resolved;
 
       let st: Stats;

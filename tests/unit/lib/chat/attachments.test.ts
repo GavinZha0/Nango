@@ -11,8 +11,9 @@ import { transformBuiltinChatAttachments } from "@/lib/chat/attachments.server";
 import { ApiError } from "@/lib/http/route-handlers";
 
 const TEST_LIMITS: ChatAttachmentLimits = {
-  imageMaxBytes: 3 * 1024 * 1024,
+  imageMaxBytes: 5 * 1024 * 1024,
   textMaxBytes: 256 * 1024,
+  sessionFileMaxBytes: 20 * 1024 * 1024,
   maxAttachmentsPerMessage: 5,
 };
 
@@ -25,10 +26,17 @@ describe("chat attachment policy", () => {
     expect(classifyChatAttachment("query.sql", "application/octet-stream")).toBe("text");
     expect(classifyChatAttachment("paste", "text/plain")).toBe("text");
 
+    // Allowed Office/PDF documents (handled via session-file references)
+    expect(classifyChatAttachment("report.pdf", "application/pdf")).toBe("document");
+    expect(
+      classifyChatAttachment(
+        "sheet.xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      ),
+    ).toBe("document");
+
     // Rejected types
     expect(classifyChatAttachment("icon.svg", "image/svg+xml")).toBeNull();
-    expect(classifyChatAttachment("report.pdf", "application/pdf")).toBeNull();
-    expect(classifyChatAttachment("sheet.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")).toBeNull();
     expect(classifyChatAttachment("archive.zip", "application/zip")).toBeNull();
     expect(classifyChatAttachment("app.exe", "application/octet-stream")).toBeNull();
   });

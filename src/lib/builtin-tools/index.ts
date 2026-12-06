@@ -15,6 +15,7 @@ import {
   buildFindFilesTool,
   buildGrepFilesTool,
   buildMoveFileTool,
+  buildReadFileTool,
 } from "@/lib/host-files/runtime-tools";
 import {
   buildReadLocalCommandOutputTool,
@@ -88,13 +89,32 @@ function auxiliaryTools(names: readonly string[]): string[] {
  * `ToolDefinition`s. Unknown slugs are dropped silently (a junction
  * row pointing at a retired tool name should not crash the run).
  */
-export function buildBuiltinTools(names: readonly string[]): ToolDefinition[] {
+export interface BuildBuiltinToolsOptions {
+  /** Ephemeral read-only single-file paths granted for the current chat turn. */
+  sessionReadOnlyFiles?: readonly string[];
+}
+
+export function buildBuiltinTools(
+  names: readonly string[],
+  opts?: BuildBuiltinToolsOptions,
+): ToolDefinition[] {
   if (names.length === 0) return [];
+  const hostFileOpts = opts?.sessionReadOnlyFiles?.length
+    ? { sessionFiles: opts.sessionReadOnlyFiles }
+    : undefined;
   const seen = new Set<string>();
   const out: ToolDefinition[] = [];
   for (const name of [...names, ...auxiliaryTools(names)]) {
     if (seen.has(name)) continue;
     seen.add(name);
+    if (name === "read_file" && hostFileOpts) {
+      out.push(buildReadFileTool(hostFileOpts));
+      continue;
+    }
+    if (name === "grep_files" && hostFileOpts) {
+      out.push(buildGrepFilesTool(hostFileOpts));
+      continue;
+    }
     const auxiliary = AUXILIARY_TOOLS[name];
     if (auxiliary) {
       out.push(auxiliary());

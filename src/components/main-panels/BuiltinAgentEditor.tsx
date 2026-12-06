@@ -253,6 +253,18 @@ const EMPTY_TOOLS: ToolSelections = {
   knowledge: new Set(),
 };
 
+function defaultNewAgentTools(): ToolSelections {
+  return {
+    mcp: new Set(),
+    skills: new Set(),
+    builtinTools: new Set(["read_file"]),
+    dataSources: new Set(),
+    sshServers: new Set(),
+    calendars: new Set(),
+    knowledge: new Set(),
+  };
+}
+
 function toolsFromBoundRows(rows: BoundToolRow[]): ToolSelections {
   const mcp = new Set<string>();
   const skills = new Set<string>();
@@ -346,7 +358,11 @@ export function BuiltinAgentEditor({ agentId, onBack, onSaved, onCreated, onDele
   );
 
   // Tool selections — grouped into one object (5 Sets).
-  const [tools, setTools] = useState<ToolSelections>(EMPTY_TOOLS);
+  // Newly created agents default to `read_file` enabled so chat file attachments
+  // can be inspected out of the box (still explicitly toggleable in the editor).
+  const [tools, setTools] = useState<ToolSelections>(() =>
+    isNew ? defaultNewAgentTools() : EMPTY_TOOLS,
+  );
   const [savedTools, setSavedTools] = useState<ToolSelections>(EMPTY_TOOLS);
   function toggleTool(category: keyof ToolSelections, id: string): void {
     setTools((prev) => {
