@@ -31,6 +31,7 @@ export type {
   CopilotChatViewProps,
   CopilotChatUserMessageProps,
   CopilotChatReasoningMessageProps,
+  CopilotChatToolCallGroupProps,
   CopilotChatToolCallsViewProps,
   CopilotKitMessageFilter,
   FrontendToolHandlerContext,

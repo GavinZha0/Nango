@@ -10,7 +10,7 @@
  * supervisor schedule tools, and anything new added later).
  *
  * Replaces CopilotKit's built-in `DefaultToolCallRenderer` (registered
- * via `useDefaultRenderTool()` with `render: WildcardToolRenderer`).
+ * via `useRenderTool({ name: "*", group: true })` in `RightPanel.tsx`).
  * The visual style intentionally mirrors the vendor default — low-key
  * grey-themed card — so the only user-visible behavioural difference
  * is the badge colour reacting to result content:

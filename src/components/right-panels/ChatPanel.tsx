@@ -8,7 +8,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type ReactElement,
   type ReactNode,
 } from "react";
 import { toast } from "sonner";
@@ -16,13 +15,11 @@ import {
   CopilotChat,
   CopilotChatAssistantMessage,
   CopilotChatReasoningMessage,
-  CopilotChatToolCallsView,
   CopilotChatUserMessage,
   CopilotChatView,
   type AttachmentsConfig,
   type CopilotChatAssistantMessageProps,
   type CopilotChatReasoningMessageProps,
-  type CopilotChatToolCallsViewProps,
   type CopilotChatUserMessageProps,
   type CopilotChatViewProps,
   useAgent,
@@ -42,6 +39,7 @@ import {
 
 import { useWorkspaceStore } from "@/store/workspace";
 import { ChatComposerInput } from "@/components/right-panels/ChatComposerInput";
+import { NangoToolCallGroup } from "@/components/copilotkit/NangoToolCallGroup";
 import { useElapsedSeconds } from "@/components/copilotkit/use-elapsed-seconds";
 import { useRegenerate } from "@/hooks/useRegenerate";
 import { useInjectHandoffContext } from "@/hooks/useHandoff";
@@ -212,33 +210,9 @@ function CollapsibleUserMessage(props: CopilotChatUserMessageProps): ReactNode {
 
 // ── Custom Tool Calls View (Grouped + Pending Approval Guard) ────
 
-/**
- * Collapses consecutive wildcard tool calls into a compact summary line
- * (`display="line"`), while falling back to `display="separate"` whenever
- * any tool call in the message has a pending approval so HITL approval
- * buttons are never hidden inside a collapsed group.
- */
-function GroupedToolCallsView(props: CopilotChatToolCallsViewProps): ReactElement | null {
-  const pendingApprovals = useWorkspaceStore((s) => s.pendingApprovals);
-  const toolCalls = props.message.toolCalls;
-  const hasPendingApproval =
-    pendingApprovals.length > 0 &&
-    Array.isArray(toolCalls) &&
-    toolCalls.some((tc) =>
-      pendingApprovals.some(
-        (a) =>
-          (a.toolCallId && a.toolCallId === tc.id) ||
-          a.toolName === tc.function.name,
-      ),
-    );
-
-  return (
-    <CopilotChatToolCallsView
-      {...props}
-      display={hasPendingApproval ? "separate" : "line"}
-    />
-  );
-}
+const STATIC_TOOL_CALLS_VIEW = {
+  group: NangoToolCallGroup,
+};
 
 // ── Custom Assistant Message with Turn-End Button Logic ──────────
 
@@ -293,7 +267,7 @@ function ConnectedAssistantMessage(
   return (
     <CopilotChatAssistantMessage
       {...props}
-      toolCallsView={GroupedToolCallsView}
+      toolCallsView={STATIC_TOOL_CALLS_VIEW}
       onRegenerate={isEndOfTurn ? regenerate : undefined}
       onReadAloud={isEndOfTurn && hasTts ? readAloud : undefined}
       additionalToolbarItems={
@@ -392,6 +366,7 @@ function CollapsibleReasoningMessage({
 /** Top-level static messageView object — zero references changes across turns,
  *  preventing CopilotChatView from unmounting/remounting the entire list and resetting scroll. */
 const STATIC_MESSAGE_VIEW = {
+  toolCallDisplay: "line" as const,
   userMessage: CollapsibleUserMessage as unknown as typeof CopilotChatUserMessage,
   assistantMessage: ConnectedAssistantMessage as unknown as typeof CopilotChatAssistantMessage,
   reasoningMessage: CollapsibleReasoningMessage as unknown as typeof CopilotChatReasoningMessage,
