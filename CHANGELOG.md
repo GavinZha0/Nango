@@ -5,16 +5,16 @@
 
 ### Features
 
-* **host-files:** support multi-directory workspaces via host.file.extra_roots ([7cf3651](https://github.com/GavinZha0/Nango/commit/7cf36510c1a53d960aba4c2e2fdb8d0ca5d64bf1))
-* **sandbox:** expand default Python packages and drop WASM package aliases ([73c39bd](https://github.com/GavinZha0/Nango/commit/73c39bd07a9053e448be00563f8f15c788db5a3b))
+* **host-files:** support multi-directory workspaces via host.file.extra_roots ([7cf3651](https://github.com/GavinZha0/Nango/commit/7cf36510c1a53d960aba4c2e2fdb8d0ca5d64bf1)) by @GavinZha0
+* **sandbox:** expand default Python packages and drop WASM package aliases ([73c39bd](https://github.com/GavinZha0/Nango/commit/73c39bd07a9053e448be00563f8f15c788db5a3b)) by @GavinZha0
 
 
 ### Bug Fixes
 
-* **auth:** persist desktop macOS cookies, align 7-day session, and remember email ([05c7984](https://github.com/GavinZha0/Nango/commit/05c7984ff8a01fe7f6aa069acb2fd5adafd6dd82))
-* **desktop:** use proper 18x18/[@2x](https://github.com/2x) macOS tray template icons ([1f2980d](https://github.com/GavinZha0/Nango/commit/1f2980dc04823179c872c9c44bbcc97b639f08a7))
-* **guardrails:** bootstrap policy cache, unify headless approval, and clean up UI ([592a858](https://github.com/GavinZha0/Nango/commit/592a858c0f3fa92e47e1641fb659add99470b115))
-* **guardrails:** unify precheck, finalize blocked runs, align approval ([8d096e4](https://github.com/GavinZha0/Nango/commit/8d096e4b70cdf32515472c8c654dfccf532a3324))
+* **auth:** persist desktop macOS cookies, align 7-day session, and remember email ([05c7984](https://github.com/GavinZha0/Nango/commit/05c7984ff8a01fe7f6aa069acb2fd5adafd6dd82)) by @GavinZha0
+* **desktop:** use proper 18x18/[@2x](https://github.com/2x) macOS tray template icons ([1f2980d](https://github.com/GavinZha0/Nango/commit/1f2980dc04823179c872c9c44bbcc97b639f08a7)) by @GavinZha0
+* **guardrails:** bootstrap policy cache, unify headless approval, and clean up UI ([592a858](https://github.com/GavinZha0/Nango/commit/592a858c0f3fa92e47e1641fb659add99470b115)) by @GavinZha0
+* **guardrails:** unify precheck, finalize blocked runs, align approval ([8d096e4](https://github.com/GavinZha0/Nango/commit/8d096e4b70cdf32515472c8c654dfccf532a3324)) by @GavinZha0
 
 ## [0.41.0](https://github.com/GavinZha0/Nango/compare/v0.40.0...v0.41.0) (2026-11-29)
 
