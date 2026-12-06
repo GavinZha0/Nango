@@ -18,9 +18,9 @@ Nango supports **A2UI v1.0** (`generative-ui-surface`) via CopilotKit's `render_
 
 ## 2. Configuration & Agent Wiring
 
-- **Admin component allowlist**: `parseGenerativeUiComponents` / `serializeGenerativeUiComponents` (`src/lib/generative-ui/catalog.ts`) filter standard A2UI components. `buildGenerativeUiConfig` (`src/lib/copilot/generative-ui.ts`) builds a `"nango/workspace@1"` catalog passed to `<CopilotKitProvider generativeUI={...}>` in `src/components/layout/RightPanel.tsx`.
+- **Admin component allowlist**: `GENERATIVE_UI_COMPONENT_GROUPS` (`src/lib/generative-ui/catalog.ts`) partitions all 68 `standardUI` components into 9 selectable groups (default 2 core display groups: `Layout & Typography` and `Tables, Lists & Charts`, 31 components). `ConfigManagement` saves via `serializeGenerativeUiGroups` into the comma-separated `generative_ui.enabled_components` key and bumps `useWorkspaceStore.genUiConfigVersion` so `RightPanel` hot-reloads `/api/config/generative-ui` and updates `buildGenerativeUiConfig` (`"nango/workspace@1"`) in place without remounting `<CopilotKitProvider>`.
 - **Per-agent toggle**: `builtin_agent.generative_ui_enabled` (`src/lib/db/schema.ts`, exposed via `BuiltinAgentEditor.tsx` and `/api/builtin-agents`).
-- **Prompt priority guidance**: In `src/lib/runner/dispatch/builtin.ts`, when `spec.generativeUiEnabled` is true alongside `generate_echarts_config` or `generate_html_page`, a `## UI & Visualization Tool Priority` block instructs the model to prefer `render_ui` first for structured layouts, cards, tables, tabs, reports, and standard charts.
+- **Dynamic prompt priority guidance**: In `src/lib/runner/dispatch/builtin.ts`, `buildGenerativeUiPriorityBlock` generates the `## UI & Visualization Tool Priority` block from the currently enabled A2UI groups alongside `generate_echarts_config` / `generate_html_page` (e.g., routing charts directly to `generate_echarts_config` when `Tables, Lists & Charts` is disabled, and omitting the block when no A2UI groups are enabled).
 
 ---
 
@@ -54,7 +54,7 @@ Both paths use the isomorphic helpers in `src/lib/generative-ui/surface.ts` and 
 
 | Path | Source | `outcomeId` | `revision` |
 |---|---|---|---|
-| **Live tap** (`src/hooks/useA2UiOutcomeTap.ts`) | `agent.subscribe({ onMessagesChanged })` for `generative-ui-surface` messages with `status === "ready"` | `genui:<surfaceId>` | `String(surface.operations.length)` |
+| **Live tap** (`src/hooks/useA2UiOutcomeTap.ts`, mounted inside `ChatViewShellBody`) | Syncs existing `agent.messages` on mount and subscribes via `agent.subscribe({ onMessagesChanged })` on the live per-thread clone for `generative-ui-surface` messages with `status === "ready"` | `genui:<surfaceId>` | `String(surface.operations.length)` |
 | **Replay** (`GET /api/threads/[threadId]/outcomes`) | `entity_run_event` rows (`activity_snapshot` + `activity_delta`), folded via `applySurfaceDelta` and `rebuildA2UiOutcome` | `genui:<surfaceId>` | `String(surface.operations.length)` |
 
 - **Multi-turn updates**: By A2UI protocol, `createSurface` establishes a unique `surfaceId` (with deterministic `messageId = genui:<surfaceId>`), and follow-up turns emit `ACTIVITY_DELTA` on the same `messageId` to append `updateComponents` / `updateDataModel`. Upserting by `genui:<surfaceId>` updates the existing Outcome card in place.
@@ -69,7 +69,7 @@ Both paths use the isomorphic helpers in `src/lib/generative-ui/surface.ts` and 
 2. Instantiates a local `GenerativeUISurfaceManager(ui)` and ingests `block.surface`.
 3. Provides `GenerativeUIRuntimeContext.Provider` with `createGenerativeUIDispatcher` and `theme` synced to `next-themes` (`DARK_THEME` when dark).
 4. Renders `<SurfaceView surface={surface} />`.
-5. Displays an amber warning banner (including `rejected[0].reason`) if `block.surface.rejected` or `surface.clientRejected` is non-empty.
+5. Displays an expandable amber warning banner listing every rejected operation (`#index (server|client): reason`) if `block.surface.rejected` or `surface.clientRejected` is non-empty.
 
 ---
 
@@ -93,13 +93,14 @@ Both paths use the isomorphic helpers in `src/lib/generative-ui/surface.ts` and 
 | File | Responsibility |
 |---|---|
 | `src/lib/generative-ui/surface.ts` | Isomorphic `applySurfaceDelta`, `parseSurfaceContent`, `extractSurfaceTitle`, `normalizeRenderUiArgsJson` |
-| `src/lib/generative-ui/catalog.ts` | Standard component list & admin config serialization |
+| `src/lib/generative-ui/catalog.ts` | Standard 68-component list, 9-group partition, config serialization & dynamic priority prompt |
 | `src/lib/copilot/generative-ui.ts` | `buildGenerativeUiConfig` for `CopilotKitProvider` |
 | `src/lib/runner/persisting-agent.ts` | `wrapWithRenderUiNormalizer` + `GenerativeUIMiddleware` tee |
 | `src/components/right-panels/A2uiPreviewCard.tsx` | Compact inline chat card linking to `/outcomes` |
 | `src/hooks/useA2UiOutcomeTap.ts` | Live client capture into `outcomeStore` |
 | `src/lib/outcomes/replay-rebuilders.ts` | `rebuildA2UiOutcome` for thread history replay |
-| `src/components/workspace/blocks/A2uiBlock.tsx` | Standalone `SurfaceView` + `standardUI` renderer |
+| `src/components/workspace/blocks/A2uiBlock.tsx` | Standalone `SurfaceView` + `standardUI` renderer with expandable rejected diagnostics |
 | `src/lib/artifacts/save-artifact.ts` | `saveA2uiArtifact` snapshot reconstruction & refresh |
 | `src/components/main-panels/ArtifactDetail.tsx` | Renders saved `type === "a2ui"` snapshot artifacts |
+| `tests/unit/lib/generative-ui/catalog.test.ts` | Unit tests for 9-group partition, serialization, and priority prompts |
 | `tests/unit/lib/generative-ui/surface.test.ts` | Unit tests for delta folding, replay, and arg repair |

@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import type { InterruptRenderProps } from "@/lib/copilot/client";
 import {
   buildConfirmPayload,
+  isInterruptExpiredAt,
   normalizeInterruptItems,
   type NormalizedInterruptItem,
 } from "@/lib/copilot/interrupt-helpers";
@@ -39,6 +40,11 @@ function InterruptItemCard({
   ): Promise<void> => {
     setSubmitting(true);
     try {
+      if (kind === "resolved" && isInterruptExpiredAt(item.expiresAt)) {
+        toast.error("This prompt has expired.");
+        await onCancel(targetId);
+        return;
+      }
       await fn();
       if (isBatch) {
         setAnswered(kind);

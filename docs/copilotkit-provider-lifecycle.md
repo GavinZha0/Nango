@@ -10,9 +10,9 @@
 
 ## 1. Current shape
 
-The `CopilotKitProvider` is mounted inside `RightPanel` and uses a composite key (`copilotKey` = `agentId::agentSource::credentialId`). 
+The `CopilotKitProvider` is mounted inside `RightPanel` and uses a composite key (`copilotKey` = `agentId::agentSource::credentialId::gui?`).
 - **Deferred mount**: The provider only mounts after an agent is selected. Until then, no CopilotKitCoreReact instance exists.
-- **Forced remount**: The `key` forces a full subtree remount on agent, source, or credential change. This unmounts the old provider, GCs the instance, and cleanly mounts a fresh one.
+- **Forced remount**: The `key` forces a full subtree remount on agent, source, credential, or per-agent `generativeUiEnabled` change. (Admin edits to `generative_ui.enabled_components` hot-reload `generativeUiConfig` in place via `genUiConfigVersion` without remounting the provider.)
 
 ## 2. What `key={copilotKey}` actually buys
 
@@ -25,7 +25,7 @@ state management.
 | **No state bleed between agents** (messages, in-flight runs, scroll position, half-typed input, expanded tool cards) | Whole subtree re-evaluates from scratch. | Manually reset `ChatPanel` local state, call `agent.setMessages([])` on the carried-over instance, force a `<CopilotChat>` re-key, clear any per-thread Zustand slices. |
 | **Welcome / empty-state re-appears for the new agent** | New `CopilotKitCoreReact` instance has no cached `messages` for the new `agentId`, so `messages.length === 0` is true and `<CopilotChat>` renders its empty UI. | Detect "agent changed → reset the per-agent `agents` Map entry" inside CopilotKit's internal store, OR conditionally pass `explicitThreadId=null` AND drop CopilotKit's cached messages for that agent. |
 | **Lazy `runtimeThreadId` capture starts clean** | A fresh `onAgentRunStarted` subscriber sees the very first run for that `CopilotKitCoreReact` instance. | Track per-agent capture state explicitly in the Zustand store and reset it on agent change. |
-| **In-flight HTTP / SSE / HITL Promises are abandoned** | React unmount cascade GCs the subscriber, the abort controller is released, unresolved HITL resolvers go out of scope. | For each: track the abort controller in a ref, call it on agent change; for HITL FIFO queues, reject pending resolvers with a sentinel; ensure no late-arriving SSE event lands on the new agent's UI. |
+| **In-flight HTTP / SSE / HITL Promises are abandoned** | React unmount cascade GCs the subscriber, aborts in-flight signals, and `HitlPendingRegistry.cancelAll()` resolves pending HITL Promises with `HITL_CANCELLED`. | For each: track the abort controller in a ref, call it on agent change; manually cancel keyed HITL registries; ensure no late-arriving SSE event lands on the new agent's UI. |
 
 The cost of the remount itself — re-running 6 `useFrontendTool` calls
 each pushing to a `_tools[]` array — is sub-millisecond. The cost of
@@ -41,7 +41,7 @@ The remount approach ensures everything resets together cleanly.
 ## 4. Why `<CopilotKitProvider>` is inside RightPanel
 
 We want to remount the chat surface, not the entire application chrome.
-- **Inside the provider (remounts on agent change):** `ChatProviderHooks`, `<CopilotChat>`, History panel.
+- **Inside the provider (remounts on agent change):** `KnownAgentProviderHooks`, `<CopilotChat>`, History panel.
 - **Outside the provider (stable):** `RightPanelToolbar`, resizable panel widths, Header, LeftToolbar.
 `WorkspaceProvider` does not wrap the chat provider to avoid full-page flashes.
 
@@ -64,10 +64,12 @@ route changes — only `{children}` swaps.
 To keep that guarantee, the following four invariants are
 **non-negotiable**:
 
-1. **Do not add a `usePathname()` watcher inside `RightPanel` or
-   anything it imports** (`right-panels/*`, `WorkspaceProvider`,
-   `useWorkspaceStore`, the chat hooks). The right panel must be
-   route-agnostic.
+1. **Do not let `usePathname()` drive `copilotKey` or remount `RightPanel`.**
+   `useCopilotSharedStateSync` reads `usePathname()` inside
+   `KnownAgentProviderHooks` solely to publish read-only workspace page
+   context (`useAgentContext`) and view-scoped starter suggestions
+   (`useConfigureSuggestions`); route changes must never alter `copilotKey`
+   or reset the active chat session.
 
 2. **Do not call `setActiveAgent` from any `page.tsx` mount effect**
    (or any `useEffect` that fires on route change). Today the only

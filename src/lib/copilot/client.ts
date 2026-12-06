@@ -13,15 +13,12 @@ export {
   CopilotChatAssistantMessage,
   CopilotChatUserMessage,
   CopilotChatReasoningMessage,
-  CopilotChatToolCallsView,
   useCopilotKit,
   useAgent,
   useAgentContext,
   useConfigureSuggestions,
   useFrontendTool,
-  useHumanInTheLoop,
   useInterrupt,
-  useDefaultRenderTool,
   useRenderTool,
 } from "@copilotkit/react-core/v2";
 
@@ -33,7 +30,6 @@ export type {
   CopilotChatUserMessageProps,
   CopilotChatReasoningMessageProps,
   CopilotChatToolCallGroupProps,
-  CopilotChatToolCallsViewProps,
   CopilotKitMessageFilter,
   FrontendToolHandlerContext,
   Interrupt,

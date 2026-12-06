@@ -35,7 +35,7 @@ structured tool result.
 │  → handler returns Promise (does NOT resolve yet)                 │
 │  → useRenderTool renders interactive UI (status: "executing")     │
 │  → user clicks                                                    │
-│  → respond(selection) resolves the Promise via shared ref         │
+│  → respond(selection) resolves the Promise via HitlPendingRegistry│
 │  → tool result returns to Agent                                   │
 │  → Agent continues with the user's choice                         │
 │  → render shows completed state (status: "complete")              │
@@ -50,20 +50,24 @@ structured tool result.
 ### 3.0 Why not `useHumanInTheLoop`?
 
 `useHumanInTheLoop` internally calls `useFrontendTool` **with** a
-`render` prop, which conflicts with `useDefaultRenderTool("*")` —
-both fire for the same tool call, producing duplicate-key React
-elements. The fix: register handler and render through **separate**
-hooks (`useFrontendTool` handler-only + `useRenderTool` render-only)
-connected by a shared `useRef` for the Promise `resolve` callback.
+`render` prop, which conflicts with the wildcard renderer
+(`useRenderTool({ name: "*", group: true })`) — both fire for the same
+tool call, producing duplicate-key React elements. The fix: `useHitlTool`
+(`src/lib/copilot/frontend-tool-helpers.tsx`) registers handler and render
+through **separate** hooks (`useValidatedFrontendTool` handler-only with
+Zod runtime validation + `useRenderTool` render-only) connected by a
+per-hook `HitlPendingRegistry` (`src/lib/copilot/hitl-registry.ts`) keyed
+by `context.toolCall.id` with cooperative `context.signal` (`AbortSignal`)
+cancellation on Stop.
 
-Cancellation lives at the **hook level** (`useInteractiveTools`), not
+Unmount cancellation lives at the **hook level** (`useHitlTool`), not
 component level, to avoid React 19 strict-mode double-mount firing
 cleanup immediately.
 
 ### 3.1 Tool Signatures
 
 Three tools are registered in `src/hooks/useInteractiveTools.tsx` and
-called in `ChatProviderHooks`. Free-text answers use the main chat
+called in `KnownAgentProviderHooks`. Free-text answers use the main chat
 input — no dedicated tool.
 
 #### `ask_user_choice` — Single-choice selection
@@ -113,13 +117,15 @@ Render (`DateTimePicker.tsx`): native `<input type="datetime-local">`.
 
 | File | Description |
 |---|---|
-| `src/hooks/useInteractiveTools.tsx` | Hook registering 3 HITL tools via `useFrontendTool` + `useRenderTool` split; hook-level cancellation |
+| `src/hooks/useInteractiveTools.tsx` | Hook registering 3 HITL tools via `useHitlTool` |
+| `src/lib/copilot/frontend-tool-helpers.tsx` | `useValidatedFrontendTool` (Zod validation) and `useHitlTool` (split handler + render) |
+| `src/lib/copilot/hitl-registry.ts` | `HitlPendingRegistry` keyed by `toolCallId` with `AbortSignal` and unmount cancellation |
 | `src/components/chat-interactive/types.ts` | `HitlRenderProps<T>` discriminated union type |
 | `src/components/chat-interactive/ChoiceSelector.tsx` | Single-choice render — chips with green check on complete |
 | `src/components/chat-interactive/ConfirmationButtons.tsx` | Approve/reject render — Check/X icons on complete |
 | `src/components/chat-interactive/DateTimePicker.tsx` | Date/time picker — native `datetime-local`, single/range modes |
-| `src/components/layout/RightPanel.tsx` | Calls `useInteractiveTools()` in `ChatProviderHooks` |
-| `src/lib/copilot/client.ts` | Exports `useFrontendTool`, `useHumanInTheLoop`, `useRenderTool` from vendor barrel |
+| `src/components/layout/RightPanel.tsx` | Calls `useInteractiveTools()` in `KnownAgentProviderHooks` |
+| `src/lib/copilot/client.ts` | Exports `useFrontendTool`, `useRenderTool`, `useInterrupt`, etc. from vendor barrel |
 
 ---
 
