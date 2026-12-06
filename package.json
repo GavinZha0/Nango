@@ -2,8 +2,8 @@
   "name": "nango",
   "version": "0.41.0",
   "private": true,
-  "description": "AI-powered agent workspace",
-  "author": "Nango Contributors",
+  "description": "AI-powered agentic workbench",
+  "author": "Gavin Zhao",
   "main": "desktop/dist/index.js",
   "packageManager": "pnpm@12.26.0",
   "engines": {

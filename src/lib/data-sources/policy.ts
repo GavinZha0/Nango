@@ -32,6 +32,8 @@ export type PolicyViolationCode =
 
 export interface PolicyOk {
   ok: true;
+  /** True when the parsed SQL contains any non-SELECT (write/DDL) operation. */
+  isWrite: boolean;
 }
 export interface PolicyFail {
   ok: false;
@@ -63,16 +65,14 @@ export function validateSqlAgainstPolicy(
     };
   }
 
-  if (opts.singleStatement) {
-    const statements = Array.isArray(astResult) ? astResult : [astResult];
-    if (statements.length > 1) {
-      return {
-        ok: false,
-        code: "MULTIPLE_STATEMENTS",
-        message:
-          "Only a single SQL statement is supported; split the script into separate queries.",
-      };
-    }
+  const statements = Array.isArray(astResult) ? astResult : [astResult];
+  if (opts.singleStatement && statements.length > 1) {
+    return {
+      ok: false,
+      code: "MULTIPLE_STATEMENTS",
+      message:
+        "Only a single SQL statement is supported; split the script into separate queries.",
+    };
   }
 
   const cteNames = collectCteNames(astResult);
@@ -80,6 +80,7 @@ export function validateSqlAgainstPolicy(
     ? new Set(policy.tableAllowlist)
     : null;
   const denySet = new Set(policy.tableDenylist);
+  let hasWrite = statements.some((stmt) => stmt.type !== "select");
 
   for (const entry of entries) {
     // Format: "<type>::<db>::<table>", e.g. "select::null::users".
@@ -89,6 +90,10 @@ export function validateSqlAgainstPolicy(
     // CTE names appear as fake table refs; skip — the inner SELECT
     // body's actual tables are listed separately.
     if (cteNames.has(table)) continue;
+
+    if (type !== "select") {
+      hasWrite = true;
+    }
 
     if (policy.readOnly && type !== "select") {
       return {
@@ -118,7 +123,46 @@ export function validateSqlAgainstPolicy(
     }
   }
 
-  return { ok: true };
+  if (policy.readOnly && hasWrite) {
+    return {
+      ok: false,
+      code: "WRITE_NOT_ALLOWED",
+      message:
+        "[Security Check Failed]: Data source is read-only; write or DDL statements are not permitted.",
+    };
+  }
+
+  return { ok: true, isWrite: hasWrite };
+}
+
+const LEADING_WRITE_SQL_RE =
+  /^\s*(?:insert|update|delete|drop|alter|create|truncate|replace|merge|grant|revoke)\b/i;
+
+/**
+ * Determine via SQL AST whether a query contains any write/DDL operation.
+ * Avoids false positives on read-only queries like `SELECT REPLACE(...)` or
+ * string literals containing write keywords.
+ */
+export function isWriteSqlStatement(
+  sql: string,
+  provider: DataSourceId = "postgres",
+): boolean {
+  const cleaned = sql.trim().replace(/;\s*$/, "");
+  if (!cleaned) return false;
+  const dialect = dialectFor(provider);
+  try {
+    const astResult = parser.astify(cleaned, { database: dialect });
+    const statements = Array.isArray(astResult) ? astResult : [astResult];
+    if (statements.some((stmt) => stmt.type !== "select")) return true;
+    const cteNames = collectCteNames(astResult);
+    const entries = parser.tableList(cleaned, { database: dialect });
+    return entries.some((entry) => {
+      const [type, , table] = entry.split("::");
+      return Boolean(table) && !cteNames.has(table) && type !== "select";
+    });
+  } catch {
+    return LEADING_WRITE_SQL_RE.test(cleaned);
+  }
 }
 
 // Internals

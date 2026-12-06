@@ -42,7 +42,6 @@ describe("evaluateToolRisk — Builtin tools", () => {
       "run_ssh_command",
       { serverName: "web-1", command: "uptime" },
       undefined,
-      "lenient",
       { sshHasAllowlist: true },
     );
     expect(normalAllowed.riskLevel).toBe("low");
@@ -51,7 +50,6 @@ describe("evaluateToolRisk — Builtin tools", () => {
       "run_ssh_command",
       { serverName: "web-1", command: "rm -rf /tmp/foo" },
       undefined,
-      "lenient",
       { sshHasAllowlist: true },
     );
     expect(destructiveAllowed.riskLevel).toBe("critical");
@@ -122,6 +120,13 @@ describe("evaluateToolRisk — Builtin tools", () => {
     expect(res.riskLevel).toBe("low");
     expect(res.sideEffects).toBe("write");
   });
+
+  it("evaluates schedule mutation tools as high risk", () => {
+    for (const name of ["create_schedule", "update_schedule", "delete_schedule"]) {
+      const res = evaluateToolRisk(name, {});
+      expect(res.riskLevel).toBe("high");
+    }
+  });
 });
 
 describe("evaluateToolRisk — MCP Annotations", () => {
@@ -137,14 +142,9 @@ describe("evaluateToolRisk — MCP Annotations", () => {
     expect(res.sideEffects).toBe("destructive");
   });
 
-  it("applies lenient default policy for unannotated MCP tools", () => {
-    const res = evaluateToolRisk("unannotated_tool", {}, undefined, "lenient");
+  it("defaults unannotated MCP tools to low risk", () => {
+    const res = evaluateToolRisk("unannotated_tool", {});
     expect(res.riskLevel).toBe("low");
-  });
-
-  it("applies require default policy for unannotated MCP tools", () => {
-    const res = evaluateToolRisk("unannotated_tool", {}, undefined, "require");
-    expect(res.riskLevel).toBe("high");
   });
 });
 
@@ -165,6 +165,33 @@ describe("evaluateToolRisk — Dynamic assessArgs", () => {
   it("keeps SQL SELECT query as low risk", () => {
     const res = evaluateToolRisk("extract_dataset_by_sql", { sql_text: "SELECT * FROM users" });
     expect(res.riskLevel).toBe("low");
+  });
+
+  it("does not falsely escalate read-only SELECT containing REPLACE() or write-keyword literals", () => {
+    const res = evaluateToolRisk("extract_dataset_by_sql", {
+      sql_text: "SELECT REPLACE(name, 'a', 'b') AS clean FROM users WHERE action = 'delete'",
+    });
+    expect(res.riskLevel).toBe("low");
+    expect(res.dynamicallyEscalated).toBe(false);
+  });
+
+  it("honors pre-computed sqlIsWrite option from Layer 1 Pre-Check", () => {
+    const writeRes = evaluateToolRisk(
+      "extract_dataset_by_sql",
+      { sql_text: "SELECT 1" },
+      undefined,
+      { sqlIsWrite: true },
+    );
+    expect(writeRes.riskLevel).toBe("high");
+    expect(writeRes.dynamicallyEscalated).toBe(true);
+
+    const readRes = evaluateToolRisk(
+      "extract_dataset_by_sql",
+      { sql_text: "DELETE FROM users" },
+      undefined,
+      { sqlIsWrite: false },
+    );
+    expect(readRes.riskLevel).toBe("low");
   });
 
   it("treats a reviewed skill SQL script as a low-risk read", () => {
@@ -296,7 +323,7 @@ describe("G20 Headless Deny in toolApprovalMiddleware", () => {
     expect(result).toBe("written");
   });
 
-  it("still blocks dynamically escalated critical commands in headless mode even when approvalMode is never", async () => {
+  it("skips approval and headless deny in never mode even for critical commands (hard policies remain the floor)", async () => {
     const mw = toolApprovalMiddleware({ approvalMode: "never", exemptTools: new Set() });
     const ctx: MiddlewareContext = {
       isHeadless: true,
@@ -305,18 +332,13 @@ describe("G20 Headless Deny in toolApprovalMiddleware", () => {
       metadata: {},
     };
 
-    const decision = await mw.wrapToolCall(
+    const result = await mw.wrapToolCall(
       ctx,
-      { toolName: "run_ssh_command", args: { command: "rm -rf /" } },
+      { toolName: "run_ssh_command", args: { command: "rm -rf /tmp/cache" } },
       async () => "ok",
     );
 
-    expect(decision).toEqual({
-      isError: true,
-      toolName: "run_ssh_command",
-      code: "POLICY_DENIED",
-      message: "Headless execution denied by policy",
-    });
+    expect(result).toBe("ok");
   });
 
   it("allows delete_file in headless mode when approvalMode is explicitly never (scheduled workspace cleanup)", async () => {
@@ -384,13 +406,14 @@ describe("evaluateToolRisk — run_skill_script_on_ssh", () => {
 });
 
 describe("evaluateToolRisk — run_ssh_command patterns (A.2)", () => {
-  it("keeps non-destructive commands with --format, --rm, --cap-drop, or plain compose down at high", () => {
+  it("keeps non-destructive commands with --format, --rm, --cap-drop, mv, or plain compose down at high", () => {
     const safeCmds = [
       "podman ps --format '{{.Names}}'",
       "docker run --rm alpine echo ok",
       "docker run --cap-drop=ALL alpine id",
       "podman compose down",
       "kubectl get pods --format=json",
+      "mv app.log app.log.bak",
     ];
     for (const command of safeCmds) {
       const res = evaluateToolRisk("run_ssh_command", { serverName: "prod-01", command });

@@ -266,6 +266,7 @@ class RunnerImpl implements Runner {
           agentId: ctx.agentId,
           credentialId: ctx.credentialId,
           userId: ctx.userId,
+          runId: run.id,
         },
       });
     } catch (err) {
@@ -540,6 +541,7 @@ class RunnerImpl implements Runner {
           diag: {
             agentId: classified?.agentId,
             userId,
+            runId: runId ?? undefined,
           },
         });
       } catch (err) {

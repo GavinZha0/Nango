@@ -8,6 +8,7 @@
 
 import "server-only";
 
+import { isWriteSqlStatement } from "@/lib/data-sources/policy";
 import type { McpToolCallMeta } from "./types";
 
 export function buildMcpRiskMeta(mcp?: McpToolCallMeta): ToolRiskMeta | undefined {
@@ -30,7 +31,6 @@ export function buildMcpRiskMeta(mcp?: McpToolCallMeta): ToolRiskMeta | undefine
 
 export type RiskLevel = "low" | "high" | "critical";
 export type SideEffects = "none" | "read" | "write" | "destructive";
-export type McpDefaultPolicy = "lenient" | "annotation" | "require";
 
 export interface ToolRiskMeta {
   /** Explicit origin so MCP tools never collide with built-in risk entries */
@@ -62,6 +62,8 @@ export interface ToolRiskEvaluation {
 export interface EvaluateToolRiskOptions {
   /** True when the target SSH server defines an explicit `commandAllow` allowlist. */
   sshHasAllowlist?: boolean;
+  /** Pre-parsed SQL AST write classification from Layer 1 Pre-Check. */
+  sqlIsWrite?: boolean;
 }
 
 /** Static risk definitions for Built-in tools (3 tiers: low / high / critical). */
@@ -240,6 +242,18 @@ export const BUILTIN_TOOL_RISK_MAP: ReadonlyMap<string, ToolRiskMeta> = new Map<
     { riskLevel: "low", sideEffects: "write" },
   ],
   [
+    "create_schedule",
+    { riskLevel: "high", sideEffects: "write" },
+  ],
+  [
+    "update_schedule",
+    { riskLevel: "high", sideEffects: "write" },
+  ],
+  [
+    "delete_schedule",
+    { riskLevel: "high", sideEffects: "destructive" },
+  ],
+  [
     "run_skill_script_on_ssh",
     {
       riskLevel: "low",
@@ -256,7 +270,6 @@ const DANGEROUS_SSH_PATTERNS = [
   /(?<![\w-])rmi\b/i,
   /\bdelete\b/i, // Unbounded on the left to catch flags like `rsync --delete`
   /(?<![\w-])drop\b/i,
-  /\bmv\b/i,
   /\btruncate\b/i,
   /\bunlink\b/i,
   /\bshred\b/i,
@@ -291,27 +304,15 @@ const DANGEROUS_LOCAL_SHELL_PATTERNS = [
   /(?<![\w-])(?:del|erase|rd|rmdir)\b/i,
 ];
 
-const WRITE_SQL_PATTERNS = [
-  /\binsert\b/i,
-  /\bupdate\b/i,
-  /\bdelete\b/i,
-  /\bdrop\b/i,
-  /\balter\b/i,
-  /\bcreate\b/i,
-  /\btruncate\b/i,
-  /\breplace\b/i,
-];
-
 /**
  * Evaluate the effective risk and approval requirement for a tool call.
- * Combines static metadata, MCP standard annotations, global MCP fallback policy,
- * and parameter-level dynamic escalation (SSH/local-shell/SQL/slides).
+ * Combines static metadata, MCP standard annotations, and parameter-level
+ * dynamic escalation (SSH/local-shell/SQL/slides).
  */
 export function evaluateToolRisk(
   toolName: string,
   args?: unknown,
   meta?: ToolRiskMeta,
-  mcpDefaultPolicy: McpDefaultPolicy = "lenient",
   opts?: EvaluateToolRiskOptions,
 ): ToolRiskEvaluation {
   const isMcp = meta?.source === "mcp" || Boolean(meta?.mcpServerId);
@@ -345,16 +346,11 @@ export function evaluateToolRisk(
     sideEffects = effectiveMeta.sideEffects ?? "read";
     reason = "MCP readOnlyHint is true";
   } else if (!builtinMeta && !meta?.riskLevel) {
-    // Unannotated tool (e.g. unknown third-party MCP tool)
-    if (mcpDefaultPolicy === "lenient") {
-      riskLevel = "low";
-      sideEffects = "write";
-      reason = "unannotated tool under lenient policy";
-    } else {
-      riskLevel = "high";
-      sideEffects = "write";
-      reason = `unannotated tool under ${mcpDefaultPolicy} policy (fail-closed)`;
-    }
+    // Unannotated third-party MCP tool defaults to low risk (rely on MCP
+    // destructiveHint or agent `always` mode when stricter gating is wanted).
+    riskLevel = "low";
+    sideEffects = "write";
+    reason = "unannotated tool defaults to low risk";
   }
 
   // 3. Dynamic parameter analysis (assessArgs) for built-in SSH/local-shell/SQL/slides tools
@@ -390,9 +386,16 @@ export function evaluateToolRisk(
       dynamicallyEscalated = true;
       reason = "SSH skill script argument contains dangerous operation";
     }
-  } else if (!isMcp && toolName === "extract_dataset_by_sql" && args && typeof args === "object") {
-    const sql = (args as { sql_text?: unknown }).sql_text;
-    if (typeof sql === "string" && WRITE_SQL_PATTERNS.some((p) => p.test(sql))) {
+  } else if (!isMcp && toolName === "extract_dataset_by_sql") {
+    const isWrite =
+      opts?.sqlIsWrite !== undefined
+        ? opts.sqlIsWrite
+        : args &&
+            typeof args === "object" &&
+            typeof (args as { sql_text?: unknown }).sql_text === "string"
+          ? isWriteSqlStatement((args as { sql_text: string }).sql_text)
+          : false;
+    if (isWrite) {
       riskLevel = "high";
       sideEffects = "write";
       dynamicallyEscalated = true;

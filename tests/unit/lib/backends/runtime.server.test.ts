@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   SseStreamRedactorMock: vi.fn(),
   getActiveRedactionRulesMock: vi.fn(),
   recordInterceptionLogMock: vi.fn(),
+  finalizeRunMock: vi.fn(),
   // Captures the onRedact callback passed to SseStreamRedactor so tests
   // can exercise the recordInterceptionLog + .catch branch (lines 201-212).
   capturedOnRedact: null as ((rule: { name: string }, snippet: string) => void) | null,
@@ -54,6 +55,10 @@ vi.mock("@/lib/agent-pipeline/output-safety", () => ({
 
 vi.mock("@/lib/agent-pipeline/guardrail-service", () => ({
   recordInterceptionLog: mocks.recordInterceptionLogMock,
+}));
+
+vi.mock("@/lib/runner/event-store", () => ({
+  finalizeRun: mocks.finalizeRunMock,
 }));
 
 import { runWithAgents, type RunWithAgentsInput } from "@/lib/backends/runtime.server";
@@ -119,6 +124,7 @@ beforeEach(() => {
   });
   mocks.scanIncomingPromptMock.mockResolvedValue({ action: "pass" });
   mocks.recordInterceptionLogMock.mockResolvedValue(undefined);
+  mocks.finalizeRunMock.mockResolvedValue(undefined);
   // Default handler returns a plain non-SSE response.
   mocks.handlerMock.mockResolvedValue(new Response("ok", { status: 200 }));
   // Default redactor: pass-through, and drive the onRedact callback so
@@ -306,11 +312,34 @@ describe("RuntimeServerTest", () => {
       expect(text).toContain("🚨 [Guardrails] blocked by policy X");
       expect(text).toContain('"type":"TEXT_MESSAGE_END"');
       expect(text).toContain('"type":"RUN_FINISHED"');
-      // Handler is bypassed on block.
+      // Handler is bypassed on block and the persisted run is finalized.
       expect(mocks.handlerMock).not.toHaveBeenCalled();
+      expect(mocks.finalizeRunMock).toHaveBeenCalledWith("run-1", "failed", {
+        errorMessage: "🚨 [Guardrails] blocked by policy X",
+      });
       expect(mocks.logMock.warn).toHaveBeenCalledWith(
         { event: "prompt_blocked" },
         "Incoming prompt blocked by guardrails",
+      );
+    });
+
+    it("still returns SSE block response if finalizeRun rejects", async () => {
+      mocks.scanIncomingPromptMock.mockResolvedValueOnce({
+        action: "block",
+        message: "blocked",
+      });
+      mocks.finalizeRunMock.mockRejectedValueOnce(new Error("db error"));
+      const req = makeRequest(makeRunUrl(), {
+        method: "POST",
+        body: { messages: [{ role: "user", content: "bad" }] },
+      });
+      const res = await runWithAgents(req, makeInput({ diag: { runId: "run-2" } }));
+
+      expect(res.status).toBe(200);
+      expect(await res.text()).toContain("🚨 [Guardrails] blocked");
+      expect(mocks.logMock.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ runId: "run-2", err: expect.any(Error) }),
+        "Failed to finalize blocked run",
       );
     });
 
@@ -331,6 +360,7 @@ describe("RuntimeServerTest", () => {
       // runId/threadId fallbacks start with the documented prefixes.
       expect(text).toMatch(/"runId":"run-\d+"/);
       expect(text).toMatch(/"threadId":"thread-\d+"/);
+      expect(mocks.finalizeRunMock).not.toHaveBeenCalled();
     });
 
     it("rebuilds request with redacted content when scan returns redact", async () => {

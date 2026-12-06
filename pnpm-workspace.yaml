@@ -9,5 +9,3 @@ allowBuilds:
   sharp: false
   unrs-resolver: false
 
-overrides:
-  "@ag-ui/client": "1.0.5"

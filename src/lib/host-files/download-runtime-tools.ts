@@ -198,6 +198,53 @@ export function buildDownloadFileTool(): ToolDefinition {
   });
 }
 
+/**
+ * Deterministic pre-HITL policy check for `download_file`: validates URL
+ * scheme, target jail (`READ_ONLY_MOUNT` / `PATH_ESCAPE` / `INVALID_PATH`),
+ * dot-segments, and `download.allowed_extensions` without making any network
+ * request. Non-policy runtime errors (`ROOT_NOT_CONFIGURED`, `NOT_FOUND`)
+ * pass through to the tool so its standard envelope applies.
+ */
+export async function precheckDownloadPolicy(
+  url: string,
+  targetPath: string,
+): Promise<DownloadEnvelope | null> {
+  const urlError = precheckUrl(url);
+  if (urlError) return urlError;
+
+  const resolved = await jailResolve(targetPath, "write");
+  if (!resolved.ok) {
+    if (
+      resolved.error === "READ_ONLY_MOUNT" ||
+      resolved.error === "PATH_ESCAPE" ||
+      resolved.error === "INVALID_PATH"
+    ) {
+      return resolved;
+    }
+    return null;
+  }
+
+  const rootRel = resolved.rootRelativePath ?? resolved.relPath;
+  if (resolved.isRootSelf || rootRel === "" || hasDotSegment(rootRel)) {
+    return fail(
+      "PATH_ESCAPE",
+      `"${targetPath}" names a dot-prefixed path inside the shared folder. ` +
+        "Dot files and dot-directories are not downloadable targets; " +
+        "choose a plain name.",
+    );
+  }
+  if (!isAllowedExtension(resolved.relPath)) {
+    return fail(
+      "TYPE_DENIED",
+      `The extension of "${resolved.relPath}" is not in ` +
+        "`download.allowed_extensions`. Renaming the destination to slip " +
+        "past the list is not allowed — tell the user which type you " +
+        "need and let an admin widen the list.",
+    );
+  }
+  return null;
+}
+
 /** Parse + scheme check before any fs or network work. */
 function precheckUrl(raw: string): DownloadEnvelope | null {
   let url: URL;

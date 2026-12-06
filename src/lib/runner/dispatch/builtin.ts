@@ -701,10 +701,7 @@ export async function buildBuiltinAgents(
       "delegate_to_agent",
       "delegate_async",
       "get_agent_details",
-      "create_schedule",
       "list_schedules",
-      "update_schedule",
-      "delete_schedule",
       // Evaluator system tool
       "submit_evaluation_scores",
       // Tester execution, discovery & forensic tools
@@ -723,7 +720,7 @@ export async function buildBuiltinAgents(
       "list_kb_pages",
       "read_kb_page",
       "get_trace_details",
-      // Skill metadata tools (read-only; `run_skill_script` is risk-classified as `medium` in Risk Guard)
+      // Skill metadata tools (read-only; `run_skill_script` is risk-classified as `low` in Risk Guard)
       "get_skill",
       "list_skill_files",
       "get_skill_file",
@@ -756,6 +753,7 @@ export async function buildBuiltinAgents(
       isHeadless,
       metadata: {
         agentSshServerIds: runnableSshIds,
+        agentDataSourceIds: runnableDataSourceIds,
       },
     };
     const toolPipeline = composeToolPipeline(pipelineMiddlewares, pipelineCtx);

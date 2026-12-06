@@ -521,7 +521,7 @@ export function GuardrailPipelineVisualizer({
         isInvariant: true,
         enabled: true,
         interceptionCount: countForCategory("tool_approval"),
-        description: "Governed by each agent's approval mode (always / auto / never), dynamic critical-command protection, and G20 Headless Deny for unattended runs.",
+        description: "Governed by each agent's approval mode (always / auto / never) and G20 Headless Deny for unattended runs; hard policies in Risk Guard still run beforehand.",
         icon: ShieldCheck,
       },
       {
@@ -911,7 +911,7 @@ export function GuardrailPipelineVisualizer({
                         <strong className="text-foreground">1. Controlled Per Agent (No Global Switch):</strong> Each agent specifies <code className="text-[10px] bg-muted px-1 rounded">always</code> (approve every non-exempt tool), <code className="text-[10px] bg-muted px-1 rounded">auto</code> (approve high/critical risk calls), or <code className="text-[10px] bg-muted px-1 rounded">never</code>.
                       </li>
                       <li>
-                        <strong className="text-foreground">2. Critical Command Floor:</strong> Dynamically escalated destructive commands (<code className="text-[10px] bg-muted px-1 rounded">critical</code>) still require approval even under <code className="text-[10px] bg-muted px-1 rounded">never</code> mode.
+                        <strong className="text-foreground">2. Never Mode &amp; Hard-Policy Floor:</strong> Setting an agent to <code className="text-[10px] bg-muted px-1 rounded">never</code> skips all manual approval prompts (enabling unattended / scheduled automation), while Layer 1 hard policies in Risk Guard remain non-bypassable.
                       </li>
                       <li>
                         <strong className="text-foreground">3. Headless Automatic Deny (G20):</strong> Scheduled / async / evaluator runs (<code className="text-[10px] bg-muted px-1 rounded">isHeadless = true</code>) immediately deny tools that require manual approval without waiting for timeout.

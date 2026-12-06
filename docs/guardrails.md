@@ -20,8 +20,10 @@ Cross-cutting execution concerns — pre-execution hard policy checks, HITL / he
    - Credential confinement (AES-256-GCM; decrypted strictly within server memory).
    - Pre-HITL hard policy pre-check (`precheck.server.ts`):
      - SSH host `commandDeny` / `commandAllow` regex policy (`lib/ssh/policy.ts`).
-     - Local Shell sensitive command (`.env` / credential stores) and CWD guard (`lib/local-shell/command-guard.server.ts`).
-     - Sandbox static AST / regex scan (`lib/sandbox/static-scan.ts`).
+     - Local Shell enabled check, sensitive command (`.env` / credential stores), and CWD guard (`lib/local-shell/command-guard.server.ts`).
+     - Sandbox static AST / regex scan (`lib/sandbox/static-scan.ts`, memoized across precheck and in-tool defense-in-depth).
+     - DataSource SQL AST policy (`lib/data-sources/policy.ts` — `readOnly`, single-statement, table allow/deny).
+     - Host Files write path jail (`READ_ONLY_MOUNT` / `PATH_ESCAPE` / `INVALID_PATH`) and `download_file` static policy (HTTPS, dot-segments, `download.allowed_extensions`).
    - Execution-time hard jails: Sandbox isolation (`dify-sandbox` container or Node `--permission` Pyodide WASM), SQL AST read-only `SELECT` parsing, and Host Files workspace jail (`host.file.root` + `host.file.extra_roots` with `ro`/`rw` access, no symlinks).
 2. **Layer 2 · 3-Tier Risk Classification (`risk-registry.ts`)**:
    - Classifies every tool call into `low` / `high` / `critical` using static built-in metadata, MCP standard annotations (`readOnlyHint` / `destructiveHint`), SSH allowlist status, and dynamic parameter escalation (`DANGEROUS_SSH_PATTERNS`, `DANGEROUS_LOCAL_SHELL_PATTERNS`, write SQL, slide delete).
@@ -29,7 +31,7 @@ Cross-cutting execution concerns — pre-execution hard policy checks, HITL / he
    - Single pure synchronous decision (`evaluateApprovalDecision`) combining per-agent `approvalMode` (`always` / `auto` / `never`) with `riskLevel`:
      - `always`: approves every non-exempt tool.
      - `auto`: approves `high` and `critical`; passes `low`.
-     - `never`: passes `low` / `high` / static `critical` (e.g. jailed `delete_file` for scheduled workspace cleanup), while still requiring approval for dynamically escalated `critical` shell commands (`rm -rf`, `shutdown`, `Format-Volume`, etc.).
+     - `never`: skips all approval gates (relying on Layer 1 hard policies — SSH allow/deny, SQL AST, Host Files jail, Local Shell guard, Sandbox static scan — as the non-bypassable floor).
    - **G20 Headless Deny**: automated runs (`async` / `schedule` / `evaluator`, `ctx.isHeadless = true`) immediately reject any call with `decision.needsApproval === true` (`POLICY_DENIED`) instead of hanging for timeout.
 4. **Layer 4 · Post-Execution & Content Safety (`sanitizer.ts`, `input-safety.ts`, `output-safety.ts`)**:
    - Incoming prompt scanning (`guardrail.input_injection.enabled`, default `true`).
@@ -108,13 +110,13 @@ export interface ToolRiskEvaluation {
 ### 3.1 Classification Rules
 - **Built-in Map (`BUILTIN_TOOL_RISK_MAP`)**:
   - `low`: read-only tools (`read_file`, `find_files`, `grep_files`, `web_search`, `list_kb_pages`, `read_kb_page`, `fetch_calendar_events`, `extract_dataset_by_sql`, `run_skill_sql_script`, etc.) plus sandboxed/reviewed/idempotent operations (`run_code_in_sandbox`, `run_skill_script`, `run_skill_script_on_ssh`, `create_folder`, `stop_local_command`, `ssh_pull_file`).
-  - `high`: real workspace writes & external mutations (`write_file`, `edit_file`, `move_file`, `download_file`, `ssh_push_file`, unrestricted `run_ssh_command`, `run_local_command`).
+  - `high`: real workspace writes & external mutations (`write_file`, `edit_file`, `move_file`, `download_file`, `ssh_push_file`, unrestricted `run_ssh_command`, `run_local_command`, `create_schedule`, `update_schedule`, `delete_schedule`).
   - `critical`: destructive tools (`delete_file`).
 - **SSH Allowlist Interaction**: When an SSH host defines an explicit `commandAllow` allowlist, non-dangerous commands drop from `high` to `low` (running without approval in `auto` mode), while dangerous patterns still dynamically escalate to `critical`.
-- **MCP Namespace Isolation**: MCP calls carry `ToolCall.mcp` (`mcpServerId`, `rawToolName`, `annotations`). They never match `BUILTIN_TOOL_RISK_MAP` or `APPROVAL_EXEMPT_TOOLS`. `destructiveHint: true` → `critical`; `readOnlyHint: true` → `low`; unannotated MCP tools default to `low` under `lenient` (or `high` under `annotation`/`require`).
+- **MCP Namespace Isolation**: MCP calls carry `ToolCall.mcp` (`mcpServerId`, `rawToolName`, `annotations`). They never match `BUILTIN_TOOL_RISK_MAP` or `APPROVAL_EXEMPT_TOOLS`. `destructiveHint: true` → `critical`; `readOnlyHint: true` → `low`; unannotated MCP tools default to `low`.
 - **Dynamic Parameter Escalation**:
   - `run_ssh_command`, `run_local_command`, and `run_skill_script_on_ssh` (`args` only, never reviewed script bytes) escalate to `critical` (`dynamicallyEscalated: true`) on destructive commands (`rm`, `drop`, `shutdown`, `reboot`, `git reset --hard`, `Format-Volume`, etc.).
-  - `extract_dataset_by_sql` escalates write SQL to `high`; `edit_bento_slides` escalates `action === "delete"` to `high`.
+  - `extract_dataset_by_sql` escalates AST-detected write SQL (on non-read-only sources) to `high`; `edit_bento_slides` escalates `action === "delete"` to `high`.
 
 ---
 

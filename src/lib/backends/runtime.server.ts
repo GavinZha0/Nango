@@ -24,6 +24,7 @@ import {
   type RedactionRule,
 } from "@/lib/agent-pipeline/output-safety";
 import { recordInterceptionLog } from "@/lib/agent-pipeline/guardrail-service";
+import { finalizeRun } from "@/lib/runner/event-store";
 import { ApiError } from "@/lib/http/route-handlers";
 import {
   getChatAttachmentLimits,
@@ -194,6 +195,14 @@ export async function runWithAgents(
               log.warn({ event: "prompt_blocked" }, "Incoming prompt blocked by guardrails");
               const messageId = `msg-blocked-${Date.now()}`;
               const errorMessage = `🚨 [Guardrails] ${scanResult.message || "Request blocked by safety policy."}`;
+
+              if (input.diag?.runId) {
+                try {
+                  await finalizeRun(input.diag.runId, "failed", { errorMessage });
+                } catch (err) {
+                  log.warn({ err, runId: input.diag.runId }, "Failed to finalize blocked run");
+                }
+              }
 
               const runId = input.diag?.runId || `run-${Date.now()}`;
               const threadId = (body.threadId as string) || `thread-${Date.now()}`;

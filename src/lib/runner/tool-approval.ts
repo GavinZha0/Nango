@@ -7,7 +7,10 @@ import { subscribe, publish, type RunnerEvent } from "@/lib/runner/event-bus";
 import { RunSequenceRegistry } from "./sequence-registry";
 import { getConfigMs } from "@/lib/config";
 import { recordInterceptionLog } from "@/lib/agent-pipeline/guardrail-service";
-import type { ResolvedSshHostPolicy } from "@/lib/agent-pipeline/precheck.server";
+import type {
+  ResolvedSqlPolicy,
+  ResolvedSshHostPolicy,
+} from "@/lib/agent-pipeline/precheck.server";
 import {
   buildMcpRiskMeta,
   evaluateToolRisk,
@@ -74,24 +77,25 @@ export function evaluateApprovalDecision(
   approvalMode: "always" | "auto" | "never",
   mcp?: McpToolCallMeta,
   sshPolicy?: ResolvedSshHostPolicy,
+  sqlPolicy?: ResolvedSqlPolicy,
 ): ApprovalDecision {
   const risk = evaluateToolRisk(
     toolName,
     args,
     buildMcpRiskMeta(mcp),
-    "lenient",
-    sshPolicy ? { sshHasAllowlist: sshPolicy.hasAllowlist } : undefined,
+    sshPolicy || sqlPolicy
+      ? {
+          ...(sshPolicy ? { sshHasAllowlist: sshPolicy.hasAllowlist } : {}),
+          ...(sqlPolicy ? { sqlIsWrite: sqlPolicy.isWrite } : {}),
+        }
+      : undefined,
   );
 
-  // SECURITY: dynamically escalated destructive commands (e.g. `rm -rf`, `Format-Volume`)
-  // cannot be bypassed even when an agent runs in `never` approval mode.
+  // `never` skips all interactive/headless approval gates; Layer 1 hard policies
+  // (SSH allow/deny, SQL AST, Host Files jail, Local Shell guard, Sandbox scan)
+  // still run beforehand and remain non-bypassable.
   if (approvalMode === "never") {
-    const escalatedCritical = risk.dynamicallyEscalated && risk.riskLevel === "critical";
-    return {
-      needsApproval: escalatedCritical,
-      risk,
-      reason: escalatedCritical ? risk.reason : undefined,
-    };
+    return { needsApproval: false, risk };
   }
   if (approvalMode === "always") {
     return {
@@ -188,11 +192,12 @@ export async function runToolApprovalGate(params: {
   toolCallId?: string;
   mcp?: McpToolCallMeta;
   sshPolicy?: ResolvedSshHostPolicy;
+  sqlPolicy?: ResolvedSqlPolicy;
   approvalMode: "always" | "auto" | "never";
   runId: string;
   userId: string;
 }): Promise<ApprovalGateResult> {
-  const { toolName, args: toolArgs, approvalMode, runId, userId, mcp, sshPolicy } = params;
+  const { toolName, args: toolArgs, approvalMode, runId, userId, mcp, sshPolicy, sqlPolicy } = params;
 
   const { needsApproval } = evaluateApprovalDecision(
     toolName,
@@ -200,6 +205,7 @@ export async function runToolApprovalGate(params: {
     approvalMode,
     mcp,
     sshPolicy,
+    sqlPolicy,
   );
   if (!needsApproval) return { proceed: true };
 

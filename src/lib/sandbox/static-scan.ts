@@ -65,16 +65,25 @@ const JS_FORBIDDEN_PATTERNS: Array<{ id: string; pattern: RegExp; message: strin
   },
 ];
 
+const STATIC_SCAN_CACHE_MAX = 32;
+const staticScanCache = new Map<string, StaticScanResult>();
+
 /**
  * Perform a fast pre-execution static scan on code text.
  *
  * Security guardrails are evaluated first. If safety rules pass,
  * WASM AST inspection is invoked for syntax and undeclared symbol checks.
+ * Results are memoized in a small bounded cache so pre-HITL precheck and
+ * in-tool defense-in-depth never parse the same AST twice.
  */
 export async function scanCodeStatic(
   codeText: string,
   language: "python" | "javascript" = "python",
 ): Promise<StaticScanResult> {
+  const cacheKey = `${language}\0${codeText}`;
+  const cached = staticScanCache.get(cacheKey);
+  if (cached) return cached;
+
   const violations: StaticScanViolation[] = [];
   const patterns = language === "python" ? PYTHON_FORBIDDEN_PATTERNS : JS_FORBIDDEN_PATTERNS;
 
@@ -91,19 +100,30 @@ export async function scanCodeStatic(
 
   // If security violations are found, abort early (do not run AST check)
   if (violations.length > 0) {
-    return {
-      passed: false,
-      violations,
-    };
+    const result: StaticScanResult = { passed: false, violations };
+    cacheStaticScanResult(cacheKey, result);
+    return result;
   }
 
   // Step 2: WASM AST static syntax & undefined symbol check
   const astViolations = await scanCodeAst(codeText, language);
   violations.push(...astViolations);
 
-  return {
+  const result: StaticScanResult = {
     passed: violations.length === 0,
     violations,
   };
+  if (!violations.some((v) => v.ruleId === "AST_PARSER_ERROR")) {
+    cacheStaticScanResult(cacheKey, result);
+  }
+  return result;
+}
+
+function cacheStaticScanResult(key: string, result: StaticScanResult): void {
+  if (staticScanCache.size >= STATIC_SCAN_CACHE_MAX) {
+    const oldest = staticScanCache.keys().next().value;
+    if (oldest !== undefined) staticScanCache.delete(oldest);
+  }
+  staticScanCache.set(key, result);
 }
 

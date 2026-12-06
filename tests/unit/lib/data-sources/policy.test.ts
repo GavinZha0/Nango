@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { validateSqlAgainstPolicy } from "@/lib/data-sources/policy";
+import {
+  isWriteSqlStatement,
+  validateSqlAgainstPolicy,
+} from "@/lib/data-sources/policy";
 import type { DataSourcePolicy } from "@/lib/data-sources/types";
 
 const open: DataSourcePolicy = {
@@ -216,5 +219,25 @@ describe("validateSqlAgainstPolicy — bad input", () => {
       readOnly,
     );
     expect(r).toMatchObject({ ok: false, code: "PARSE_ERROR" });
+  });
+});
+
+describe("isWriteSqlStatement & PolicyOk.isWrite", () => {
+  it("reports isWrite=false for SELECT including REPLACE() and keyword literals", () => {
+    const sql = "SELECT REPLACE(name, 'a', 'b') FROM users WHERE action = 'delete'";
+    expect(isWriteSqlStatement(sql)).toBe(false);
+    const r = validateSqlAgainstPolicy(sql, "postgres", readOnly);
+    expect(r).toEqual({ ok: true, isWrite: false });
+  });
+
+  it("reports isWrite=true for write statements", () => {
+    expect(isWriteSqlStatement("DELETE FROM users WHERE id = 1")).toBe(true);
+    expect(isWriteSqlStatement("INSERT INTO users (id) VALUES (1)")).toBe(true);
+    const r = validateSqlAgainstPolicy(
+      "INSERT INTO users (id) VALUES (1)",
+      "postgres",
+      open,
+    );
+    expect(r).toEqual({ ok: true, isWrite: true });
   });
 });

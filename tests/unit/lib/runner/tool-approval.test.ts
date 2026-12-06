@@ -167,8 +167,8 @@ describe("runToolApprovalGate", () => {
     expect(mockRecordEvent).not.toHaveBeenCalled();
   });
 
-  it("still requires approval for destructive allowlisted SSH command even in 'never' mode", async () => {
-    const gatePromise = runToolApprovalGate({
+  it("skips approval in 'never' mode even for destructive commands (Layer 1 hard policies remain the floor)", async () => {
+    const res = await runToolApprovalGate({
       toolName: "run_ssh_command",
       args: { serverName: "prod", command: "rm -rf /tmp/cache" },
       sshPolicy: { hasAllowlist: true },
@@ -177,19 +177,7 @@ describe("runToolApprovalGate", () => {
       userId: "user123",
     });
 
-    await new Promise((r) => setTimeout(r, 10));
-    expect(mockRecordEvent).toHaveBeenCalled();
-    const approvalId = (mockRecordEvent.mock.calls[0][3] as Record<string, unknown>).approvalId as string;
-
-    mockPublish("user123", { kind: "tool_approval_resolved", runId: "run123", approvalId, approved: false });
-
-    const res = await gatePromise;
-    expect(res).toEqual({
-      proceed: false,
-      result: {
-        isError: true,
-        message: "Tool execution was rejected or timed out by the user.",
-      },
-    });
+    expect(res).toEqual({ proceed: true });
+    expect(mockRecordEvent).not.toHaveBeenCalled();
   });
 });

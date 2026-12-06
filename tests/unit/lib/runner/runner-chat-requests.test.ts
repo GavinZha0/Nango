@@ -556,6 +556,7 @@ describe("Runner — Execution Kernel & Lifecycle", () => {
       const opts = runWithAgentsMock.mock.calls[0][1] as Record<string, unknown>;
       expect(opts.trimMessages).toBe(true);
       expect(opts.entitySource).toBe("backend");
+      expect((opts.diag as Record<string, unknown>).runId).toBe("run-test-1");
       expect(persistedAgentRunnerCtorMock).toHaveBeenCalledTimes(1);
     });
 
@@ -749,6 +750,7 @@ describe("Runner — Execution Kernel & Lifecycle", () => {
       const opts = runWithAgentsMock.mock.calls[0][1] as Record<string, unknown>;
       expect(opts.trimMessages).toBe(false);
       expect(opts.entitySource).toBe("builtin");
+      expect((opts.diag as Record<string, unknown>).runId).toBe("run-test-1");
       expect((opts.agents as Record<string, unknown>)["agent-1"]).toBe(stubAgent);
     });
 

@@ -77,6 +77,7 @@ export function toolApprovalMiddleware(opts: {
           opts.approvalMode,
           call.mcp,
           precheck.sshPolicy,
+          precheck.sqlPolicy,
         );
         if (decision.needsApproval) {
           if (ctx.runId) {
@@ -127,6 +128,7 @@ export function toolApprovalMiddleware(opts: {
         toolCallId: call.toolCallId,
         mcp: call.mcp,
         sshPolicy: precheck.sshPolicy,
+        sqlPolicy: precheck.sqlPolicy,
         approvalMode: opts.approvalMode,
         runId: ctx.runId,
         userId: ctx.userId,
