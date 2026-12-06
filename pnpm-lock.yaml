@@ -373,9 +373,6 @@ importers:
       tar:
         specifier: ^8.1.2
         version: 8.1.2
-      tree-sitter-wasms:
-        specifier: ^0.1.13
-        version: 0.1.13
       tw-animate-css:
         specifier: ^1.4.0
         version: 1.4.0
@@ -383,8 +380,8 @@ importers:
         specifier: ^1.1.4
         version: 1.1.4
       web-tree-sitter:
-        specifier: 0.22.6
-        version: 0.22.6
+        specifier: 0.27.2
+        version: 0.27.2
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -8061,9 +8058,6 @@ packages:
   tr46@0.0.3:
     resolution: {integrity: sha512-N3WMsuqV66lT30CrXNbEjx4GEwlow3v6rr4mCcv6prnfwhS01rkgyFdjPNBYd9br7LpXV1+Emh01fHnq2Gdgrw==}
 
-  tree-sitter-wasms@0.1.13:
-    resolution: {integrity: sha512-wT+cR6DwaIz80/vho3AvSF0N4txuNx/5bcRKoXouOfClpxh/qqrF4URNLQXbbt8MaAxeksZcZd1j8gcGjc+QxQ==}
-
   trim-lines@3.0.1:
     resolution: {integrity: sha512-kRj8B+YHZCc9kQYdWfJB2/oUl9rA99qbowYYBtr4ui4mZyAQ2JpvVBd/6U2YloATfqBhBTSMhTpgBHtU0Mf3Rg==}
 
@@ -8465,8 +8459,8 @@ packages:
     resolution: {integrity: sha512-d2JWLCivmZYTSIoge9MsgFCZrt571BikcWGYkjC1khllbTeDlGqZ2D8vD8E/lJa8WGWbb7Plm8/XJYV7IJHZZw==}
     engines: {node: '>= 8'}
 
-  web-tree-sitter@0.22.6:
-    resolution: {integrity: sha512-hS87TH71Zd6mGAmYCvlgxeGDjqd9GTeqXNqTT+u0Gs51uIozNIaaq/kUAbV/Zf56jb2ZOyG8BxZs2GG9wbLi6Q==}
+  web-tree-sitter@0.27.2:
+    resolution: {integrity: sha512-ZRo86GKI4aOSBAqOrPmCtriExI3xIzu1sNw/V6v3b4QGxrEmO19FGwbMNdyhw3MJLAZIw0xAV0oSpqX361eAyQ==}
 
   webcrypto-core@1.9.2:
     resolution: {integrity: sha512-gsXecm82UQNlTBURJGuqOWy1Ww08S3kZUcr3aOJS02Pk0xLtkfeUAVC0u0xhgdonFme80edSJUIJyuvL/7250Q==}
@@ -17256,8 +17250,6 @@ snapshots:
 
   tr46@0.0.3: {}
 
-  tree-sitter-wasms@0.1.13: {}
-
   trim-lines@3.0.1: {}
 
   trough@2.2.0: {}
@@ -17686,7 +17678,7 @@ snapshots:
 
   web-streams-polyfill@3.3.3: {}
 
-  web-tree-sitter@0.22.6: {}
+  web-tree-sitter@0.27.2: {}
 
   webcrypto-core@1.9.2:
     dependencies:

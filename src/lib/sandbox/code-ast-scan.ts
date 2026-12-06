@@ -10,17 +10,14 @@
 import "server-only";
 
 import path from "path";
-import Parser from "web-tree-sitter";
+import { Language, Parser, type Node as SyntaxNode } from "web-tree-sitter";
 import type { StaticScanViolation } from "./static-scan";
 
-// QUIRK: web-tree-sitter WASM parsers are initialised lazily per process.
-// Keep web-tree-sitter pinned to 0.22.6: tree-sitter-wasms@0.1.13 ships
-// prebuilt .wasm grammars with the legacy Emscripten "dylink" custom section,
-// whereas web-tree-sitter >= 0.23 strictly requires "dylink.0" in
-// getDylinkMetadata() and fails to load them at runtime.
+// Prebuilt dylink.0 (ABI 15) grammar WASMs from official tree-sitter-python /
+// tree-sitter-javascript GitHub releases live under src/lib/sandbox/grammars/.
 let isParserInitialized = false;
-let pythonLanguage: Parser.Language | null = null;
-let jsLanguage: Parser.Language | null = null;
+let pythonLanguage: Language | null = null;
+let jsLanguage: Language | null = null;
 
 /** Common Python builtins that do not require an import statement. */
 const PYTHON_BUILTINS = new Set([
@@ -119,10 +116,10 @@ async function initAstParsers(): Promise<void> {
   if (!isParserInitialized) {
     await Parser.init({
       locateFile(scriptName: string) {
-        if (scriptName === "tree-sitter.wasm") {
+        if (scriptName === "web-tree-sitter.wasm") {
           return path.resolve(
             process.cwd(),
-            "node_modules/web-tree-sitter/tree-sitter.wasm"
+            "node_modules/web-tree-sitter/web-tree-sitter.wasm"
           );
         }
         return scriptName;
@@ -132,25 +129,25 @@ async function initAstParsers(): Promise<void> {
   }
 }
 
-async function getLanguage(lang: "python" | "javascript"): Promise<Parser.Language> {
+async function getLanguage(lang: "python" | "javascript"): Promise<Language> {
   await initAstParsers();
 
   if (lang === "python") {
     if (!pythonLanguage) {
       const wasmPath = path.resolve(
         process.cwd(),
-        "node_modules/tree-sitter-wasms/out/tree-sitter-python.wasm"
+        "src/lib/sandbox/grammars/tree-sitter-python.wasm"
       );
-      pythonLanguage = await Parser.Language.load(wasmPath);
+      pythonLanguage = await Language.load(wasmPath);
     }
     return pythonLanguage;
   } else {
     if (!jsLanguage) {
       const wasmPath = path.resolve(
         process.cwd(),
-        "node_modules/tree-sitter-wasms/out/tree-sitter-javascript.wasm"
+        "src/lib/sandbox/grammars/tree-sitter-javascript.wasm"
       );
-      jsLanguage = await Parser.Language.load(wasmPath);
+      jsLanguage = await Language.load(wasmPath);
     }
     return jsLanguage;
   }
@@ -166,18 +163,21 @@ export async function scanCodeAst(
   codeText: string,
   language: "python" | "javascript"
 ): Promise<StaticScanViolation[]> {
+  let parser: Parser | null = null;
+  let tree: ReturnType<Parser["parse"]> = null;
   try {
     const lang = await getLanguage(language);
-    const parser = new Parser();
+    parser = new Parser();
     parser.setLanguage(lang);
 
-    const tree = parser.parse(codeText);
+    tree = parser.parse(codeText);
     const violations: StaticScanViolation[] = [];
+    if (!tree) return violations;
 
     // 1. Syntax Error Check
     if (tree.rootNode.hasError) {
       let errorText = "";
-      function findError(node: Parser.SyntaxNode) {
+      function findError(node: SyntaxNode) {
         if (node.type === "ERROR" || node.isError) {
           errorText = node.text;
           return;
@@ -206,7 +206,7 @@ export async function scanCodeAst(
       const declaredNames = new Set<string>(PYTHON_BUILTINS);
       const usedRootIdentifiers = new Set<string>();
 
-      function walkPython(node: Parser.SyntaxNode) {
+      function walkPython(node: SyntaxNode) {
         if (node.type === "import_statement") {
           for (let i = 0; i < node.childCount; i++) {
             const child = node.child(i);
@@ -297,7 +297,7 @@ export async function scanCodeAst(
       const declaredNames = new Set<string>(JS_GLOBALS);
       const usedRootIdentifiers = new Set<string>();
 
-      function walkJS(node: Parser.SyntaxNode) {
+      function walkJS(node: SyntaxNode) {
         if (node.type === "variable_declarator") {
           const name = node.childForFieldName("name");
           if (name && name.type === "identifier") declaredNames.add(name.text);
@@ -352,5 +352,8 @@ export async function scanCodeAst(
         severity: "warning",
       },
     ];
+  } finally {
+    tree?.delete();
+    parser?.delete();
   }
 }

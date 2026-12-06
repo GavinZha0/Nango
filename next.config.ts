@@ -36,7 +36,7 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/**/*": [
       "./node_modules/web-tree-sitter/**/*",
-      "./node_modules/tree-sitter-wasms/**/*",
+      "./src/lib/sandbox/grammars/*.wasm",
       "./src/lib/sandbox/adapters/wasm/wasm-worker.mjs",
     ],
   },
@@ -57,7 +57,6 @@ const nextConfig: NextConfig = {
     "vertica-nodejs",
     "node-ical",
     "web-tree-sitter",
-    "tree-sitter-wasms",
   ],
 
   env: {
