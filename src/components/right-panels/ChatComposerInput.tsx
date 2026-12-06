@@ -240,14 +240,12 @@ export function ChatComposerInput(props: CopilotChatInputProps): ReactNode {
         sendButton,
         cancelTranscribeButton,
         finishTranscribeButton,
-        disclaimer,
         mode,
         onAddFile,
         onCancelTranscribe,
         onFinishTranscribe,
         positioning,
         keyboardHeight = 0,
-        showDisclaimer,
         containerRef,
       }) => {
         const handleCardClick = (e: MouseEvent<HTMLDivElement>) => {
@@ -283,7 +281,12 @@ export function ChatComposerInput(props: CopilotChatInputProps): ReactNode {
                 : {}),
             }}
           >
-            <div className="pointer-events-auto mx-auto max-w-3xl px-4 py-0">
+            <div
+              className={cn(
+                "pointer-events-auto mx-auto max-w-3xl px-4",
+                positioning === "absolute" || bottomAnchored ? "pb-3" : "py-0",
+              )}
+            >
               {/* CONTRACT: keep `.copilotKitInput` and `data-testid="copilot-chat-input"`
                   so `useStreamingASR` and ChatPanel auto-focus locate the textarea. */}
               <div
@@ -334,7 +337,6 @@ export function ChatComposerInput(props: CopilotChatInputProps): ReactNode {
                 </div>
               </div>
             </div>
-            {showDisclaimer && disclaimer}
           </div>
         );
       }}

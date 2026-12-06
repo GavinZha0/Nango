@@ -2,9 +2,17 @@
 
 import { useEffect, useMemo } from "react";
 import { usePathname } from "next/navigation";
-import { useAgent } from "@copilotkit/react-core/v2";
+import {
+  useAgentContext,
+  useConfigureSuggestions,
+  useCopilotKit,
+} from "@/lib/copilot/client";
 import { resolveActivePanel } from "@/components/layout/sidebar-panel-registry";
-import { defaultSharedState, type NangoSharedState } from "@/lib/copilot/shared-state-schema";
+import {
+  WORKSPACE_PAGE_CONTEXT_DESCRIPTION,
+  type WorkspaceView,
+} from "@/lib/copilot/shared-state-schema";
+import { buildViewSuggestionsConfig } from "@/lib/copilot/view-suggestions";
 import { useWorkspaceStore } from "@/store/workspace";
 import { useCopilotStateStore } from "@/store/copilot";
 import { useValidatedFrontendTool } from "@/lib/copilot/frontend-tool-helpers";
@@ -15,21 +23,21 @@ import { z } from "zod";
 
 /**
  * Hook to be used ONLY inside CopilotKitProvider (e.g., RightPanel).
- * It syncs URL context into the CopilotKit Agent State, and mirrors
- * the Agent State into a global Zustand store.
+ * Publishes read-only workspace URL/editor context via CopilotKit's
+ * `useAgentContext` (leaving `agent.state` clean), mirrors it into Zustand,
+ * and registers view-scoped static starter suggestions.
  */
 export function useCopilotSharedStateSync(activeAgentId: string) {
   const builtinAgents = useWorkspaceStore((s) => s.builtinAgents);
-
   const activeAgent = builtinAgents.find((a) => a.id === activeAgentId);
-  
-  const { agent } = useAgent({ agentId: activeAgentId });
   const pathname = usePathname();
 
   const isSharedStateEnabled = resolveSharedStateEnabled(activeAgent);
 
   const setGlobalState = useCopilotStateStore((s) => s.setState);
   const activeResourceData = useCopilotStateStore((s) => s.activeResourceData);
+  const activeEditor = useCopilotStateStore((s) => s.activeEditor);
+  const { copilotkit } = useCopilotKit();
 
   // Infer context from URL
   const { activeUrl, activeView, activeResourceId } = useMemo(() => {
@@ -37,8 +45,8 @@ export function useCopilotSharedStateSync(activeAgentId: string) {
       return { activeUrl: "/", activeView: "none" as const, activeResourceId: null };
     }
 
-    let panelId: NangoSharedState["context"]["activeView"] = resolveActivePanel(pathname) ?? "none";
-    
+    let panelId: WorkspaceView = resolveActivePanel(pathname) ?? "none";
+
     // For toolbar items that are not in the panel registry (notifications, admin routes)
     if (panelId === "none") {
       if (pathname.startsWith("/notifications")) panelId = "notifications";
@@ -49,7 +57,7 @@ export function useCopilotSharedStateSync(activeAgentId: string) {
       else if (pathname.startsWith("/admin/config")) panelId = "config";
       else if (pathname.startsWith("/trace")) panelId = "trace";
     }
-    
+
     // Extract the resource ID (ignoring reserved creation segments)
     let resourceId: string | null = null;
     const parts = pathname.split("/").filter(Boolean);
@@ -66,38 +74,65 @@ export function useCopilotSharedStateSync(activeAgentId: string) {
     return { activeUrl: pathname, activeView: panelId, activeResourceId: resourceId };
   }, [pathname]);
 
-  // Sync context to Agent state (Single Writer) - gate activeResourceData behind isSharedStateEnabled
-  useEffect(() => {
-    if (!agent) return;
-    const currentState = (agent.state as NangoSharedState) ?? defaultSharedState;
-    const currentContext = currentState.context ?? defaultSharedState.context;
-    const effectiveResourceData = isSharedStateEnabled ? activeResourceData : null;
+  const contextPayload = useMemo(
+    () => ({
+      activeUrl,
+      activeView,
+      activeResourceId,
+      activeResourceData: isSharedStateEnabled ? activeResourceData : null,
+    }),
+    [activeUrl, activeView, activeResourceId, activeResourceData, isSharedStateEnabled],
+  );
 
-    if (
-      currentContext.activeUrl !== activeUrl ||
-      currentContext.activeView !== activeView ||
-      currentContext.activeResourceId !== activeResourceId ||
-      currentContext.activeResourceData !== effectiveResourceData
-    ) {
-      agent.setState({
-        ...currentState,
-        context: {
-          ...currentContext,
-          activeUrl,
-          activeView,
-          activeResourceId,
-          activeResourceData: effectiveResourceData,
-        },
-      });
-    }
-  }, [agent, activeUrl, activeView, activeResourceId, activeResourceData, isSharedStateEnabled]);
+  // Publish read-only workspace context through AG-UI `input.context` instead of
+  // `agent.state`, so BuiltInAgent renders it under `## Context from the application`
+  // without advertising state-mutation tools and external agents keep their own state.
+  const serializedContext = useMemo(
+    () => JSON.stringify(contextPayload),
+    [contextPayload],
+  );
+  useAgentContext({
+    description: WORKSPACE_PAGE_CONTEXT_DESCRIPTION,
+    value: serializedContext,
+  });
 
-  // Mirror Agent State into global Zustand store (one-way mirror)
+  // Mirror current context into the global Zustand store for UI consumers.
   useEffect(() => {
-    if (agent?.state) {
-      setGlobalState(agent.state as NangoSharedState);
+    setGlobalState({ context: contextPayload });
+  }, [contextPayload, setGlobalState]);
+
+  // Register view-scoped static starter suggestions (zero LLM cost).
+  const activeEditorResourceType = activeEditor?.resourceType ?? null;
+  const suggestionsConfig = useMemo(
+    () =>
+      buildViewSuggestionsConfig({
+        activeView,
+        activeResourceId,
+        activeEditorResourceType,
+        hasResourceData: activeResourceData !== null,
+        isSharedStateEnabled,
+        agentId: activeAgentId,
+      }),
+    [
+      activeView,
+      activeResourceId,
+      activeEditorResourceType,
+      activeResourceData,
+      isSharedStateEnabled,
+      activeAgentId,
+    ],
+  );
+  useConfigureSuggestions(suggestionsConfig, [suggestionsConfig]);
+
+  // QUIRK: CopilotKit's `useConfigureSuggestions` calls `removeSuggestionsConfig`
+  // when config flips to null, but `SuggestionEngine.removeSuggestionsConfig`
+  // does not clear cached `_suggestions[agentId]`. Clear explicitly on transition
+  // to null so stale detail suggestions disappear when leaving a detail page.
+  useEffect(() => {
+    if (!suggestionsConfig && activeAgentId) {
+      copilotkit.clearSuggestions(activeAgentId);
     }
-  }, [agent?.state, setGlobalState]);
+  }, [copilotkit, suggestionsConfig, activeAgentId]);
 
   // Tool: propose_page_edit
   useValidatedFrontendTool({

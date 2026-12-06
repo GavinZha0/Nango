@@ -821,6 +821,10 @@ export async function buildBuiltinAgents(
       ...(spec.temperature !== null ? { temperature: spec.temperature } : {}),
       toolChoice: "auto",
       maxSteps: hasTools ? spec.maxSteps : 1,
+      // SECURITY: disable CopilotKit's server-side URL downloader so
+      // BuiltInAgent never fetches arbitrary attachment URLs from the network;
+      // Nango enforces its own session-file / download_file SSRF boundaries.
+      urlDownload: "disabled",
       // mcpClients (user-managed lifecycle) — pool owns connections.
       // Pipeline wraps MCP tools identically to serverTools.
       ...(pipelinedProviders.length > 0

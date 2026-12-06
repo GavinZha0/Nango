@@ -565,6 +565,14 @@ describe("Runner Dispatch — Builtin Agents Dispatcher", () => {
         expect(agentArgs().maxSteps).toBe(12);
       });
 
+      it("explicitly disables BuiltInAgent server-side urlDownload", async () => {
+        agentPoolGetMock.mockResolvedValue(makeSpec());
+
+        await buildBuiltinAgents(["agent-1"], mockLogger, { userId: "user-1" });
+
+        expect(agentArgs().urlDownload).toBe("disabled");
+      });
+
       it("builds multiple agents preserving order in the returned map", async () => {
         const spec1 = makeSpec({ agentId: "agent-1", name: "A" });
         const spec2 = makeSpec({ agentId: "agent-2", name: "B", prompt: "Second." });

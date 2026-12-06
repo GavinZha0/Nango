@@ -5,6 +5,7 @@ import {
   extractTrailingToolResults,
   stringifyToolContent,
 } from "@/lib/runner/extract-run-input";
+import { WORKSPACE_PAGE_CONTEXT_DESCRIPTION } from "@/lib/copilot/shared-state-schema";
 
 describe("stringifyToolContent", () => {
   it("passes strings through verbatim", () => {
@@ -255,42 +256,44 @@ describe("extractRunInputFromBody", () => {
     expect(result.triggeringToolResults).toEqual([]);
   });
 
-  it("extracts pageContext from body.state.context", () => {
+  it("extracts pageContext from AG-UI body.context array", () => {
     const result = extractRunInputFromBody({
-      state: {
-        context: {
-          activeUrl: "/agent/123",
-          activeView: "agent-editor",
-          activeResourceId: "123",
-          activeResourceData: { name: "Test Agent", model: "gpt-4o" },
+      context: [
+        { description: "Other context", value: "{}" },
+        {
+          description: WORKSPACE_PAGE_CONTEXT_DESCRIPTION,
+          value: JSON.stringify({
+            activeUrl: "/agent/123",
+            activeView: "agent",
+            activeResourceId: "123",
+            activeResourceData: { name: "Test Agent", model: "gpt-4o" },
+          }),
         },
-      },
+      ],
       messages: [{ role: "user", content: "Review my agent prompt" }],
     });
     expect(result.pageContext).toEqual({
       activeUrl: "/agent/123",
-      activeView: "agent-editor",
+      activeView: "agent",
       activeResourceId: "123",
       activeResourceData: { name: "Test Agent", model: "gpt-4o" },
     });
   });
 
-  it("extracts pageContext from body.context fallback", () => {
-    const result = extractRunInputFromBody({
-      context: {
-        activeUrl: "/datasource/ds-1",
-        activeView: "datasource-editor",
-        activeResourceId: "ds-1",
-        activeResourceData: { name: "Main DB" },
-      },
-      messages: [{ role: "user", content: "Check SQL" }],
-    });
-    expect(result.pageContext).toEqual({
-      activeUrl: "/datasource/ds-1",
-      activeView: "datasource-editor",
-      activeResourceId: "ds-1",
-      activeResourceData: { name: "Main DB" },
-    });
+  it("returns null pageContext when context entry is missing or malformed JSON", () => {
+    expect(
+      extractRunInputFromBody({
+        context: [{ description: "Other", value: "{}" }],
+        messages: [{ role: "user", content: "Hello" }],
+      }).pageContext,
+    ).toBeNull();
+
+    expect(
+      extractRunInputFromBody({
+        context: [{ description: WORKSPACE_PAGE_CONTEXT_DESCRIPTION, value: "{bad-json" }],
+        messages: [{ role: "user", content: "Hello" }],
+      }).pageContext,
+    ).toBeNull();
   });
 });
 

@@ -10,6 +10,7 @@
 import "server-only";
 
 import { parseSessionFileId } from "@/lib/chat/attachments";
+import { WORKSPACE_PAGE_CONTEXT_DESCRIPTION } from "@/lib/copilot/shared-state-schema";
 import { childLogger } from "@/lib/observability/logger";
 
 const log = childLogger({ component: "extract-run-input" });
@@ -153,6 +154,43 @@ function extractSessionFileIds(
   return out;
 }
 
+/** Parse Nango's workspace page context entry from AG-UI `context: Context[]`. */
+function parsePageContextFromAgUiContext(
+  contextEntries: unknown,
+): PageContextSnapshot | null {
+  if (!Array.isArray(contextEntries)) return null;
+  for (const entry of contextEntries) {
+    if (!entry || typeof entry !== "object") continue;
+    const { description, value } = entry as { description?: unknown; value?: unknown };
+    if (description !== WORKSPACE_PAGE_CONTEXT_DESCRIPTION) continue;
+    let parsed: unknown = value;
+    if (typeof value === "string") {
+      try {
+        parsed = JSON.parse(value);
+      } catch {
+        return null;
+      }
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return null;
+    }
+    const raw = parsed as Record<string, unknown>;
+    return {
+      activeUrl: typeof raw.activeUrl === "string" ? raw.activeUrl : undefined,
+      activeView: typeof raw.activeView === "string" ? raw.activeView : undefined,
+      activeResourceId:
+        typeof raw.activeResourceId === "string" || raw.activeResourceId === null
+          ? raw.activeResourceId
+          : undefined,
+      activeResourceData:
+        raw.activeResourceData && typeof raw.activeResourceData === "object"
+          ? (raw.activeResourceData as Record<string, unknown>)
+          : null,
+    };
+  }
+  return null;
+}
+
 /** Extract from a pre-parsed body. */
 export function extractRunInputFromBody(body: {
   threadId?: unknown;
@@ -171,26 +209,7 @@ export function extractRunInputFromBody(body: {
       : undefined;
   const messages = Array.isArray(body.messages) ? body.messages : [];
 
-  let pageContext: PageContextSnapshot | null = null;
-  const rawState = body.state && typeof body.state === "object" ? (body.state as Record<string, unknown>) : undefined;
-  const rawContext =
-    (rawState?.context && typeof rawState.context === "object" ? (rawState.context as Record<string, unknown>) : undefined)
-    ?? (body.context && typeof body.context === "object" ? (body.context as Record<string, unknown>) : undefined);
-
-  if (rawContext) {
-    pageContext = {
-      activeUrl: typeof rawContext.activeUrl === "string" ? rawContext.activeUrl : undefined,
-      activeView: typeof rawContext.activeView === "string" ? rawContext.activeView : undefined,
-      activeResourceId:
-        typeof rawContext.activeResourceId === "string" || rawContext.activeResourceId === null
-          ? rawContext.activeResourceId
-          : undefined,
-      activeResourceData:
-        rawContext.activeResourceData && typeof rawContext.activeResourceData === "object"
-          ? (rawContext.activeResourceData as Record<string, unknown>)
-          : null,
-    };
-  }
+  const pageContext = parsePageContextFromAgUiContext(body.context);
 
   const sessionFileIds = extractSessionFileIds(messages);
   const sessionFilesField =

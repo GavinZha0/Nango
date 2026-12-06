@@ -332,7 +332,7 @@ class RunnerImpl implements Runner {
     if (!classified) {
       const stubAgents: Record<string, BuiltInAgent> = {};
       for (const id of agentIds) {
-        stubAgents[id] = new BuiltInAgent({ model: "stub" });
+        stubAgents[id] = new BuiltInAgent({ model: "stub", urlDownload: "disabled" });
       }
       try {
         return await runWithAgents(request, {

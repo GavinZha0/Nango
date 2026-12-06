@@ -15,6 +15,8 @@ export {
   CopilotChatToolCallsView,
   useCopilotKit,
   useAgent,
+  useAgentContext,
+  useConfigureSuggestions,
   useFrontendTool,
   useHumanInTheLoop,
   useDefaultRenderTool,
@@ -29,6 +31,7 @@ export type {
   CopilotChatUserMessageProps,
   CopilotChatReasoningMessageProps,
   CopilotChatToolCallsViewProps,
+  CopilotKitMessageFilter,
   ReactActivityMessageRenderer,
 } from "@copilotkit/react-core/v2";
 

@@ -1,8 +1,20 @@
 /**
  * Nango Shared State Schema
- * Defines the structure for bidirectional state sharing between the React frontend
- * and the CopilotKit Built-in Agent.
+ * Defines the structure for workspace page context shared between the React
+ * frontend (via CopilotKit `useAgentContext`) and the agent runtime.
  */
+
+/** Canonical AG-UI context entry description used by `useAgentContext` and
+ *  server-side `extractRunInputFromBody`. */
+export const WORKSPACE_PAGE_CONTEXT_DESCRIPTION =
+  "Active Nango workspace page context (read-only)";
+
+export type WorkspaceView =
+  | "dashboard" | "artifact" | "schedules" | "notifications"
+  | "agent" | "mcp" | "skills" | "kb" | "datasource" | "ssh-server"
+  | "verification" | "evaluation" | "outcomes" | "profile"
+  | "user" | "credential" | "config" | "trace"
+  | "none" | "web-auto";
 
 export interface NangoSharedState {
   /**
@@ -12,12 +24,7 @@ export interface NangoSharedState {
    */
   context: {
     activeUrl: string;
-    activeView: 
-      | "dashboard" | "artifact" | "schedules" | "notifications"
-      | "agent" | "mcp" | "skills" | "kb" | "datasource" | "ssh-server" 
-      | "verification" | "evaluation" | "outcomes" | "profile"
-      | "user" | "credential" | "config" | "trace" 
-      | "none" | "web-auto";
+    activeView: WorkspaceView;
     activeResourceId: string | null;
     activeResourceData?: Record<string, unknown> | null;
   };

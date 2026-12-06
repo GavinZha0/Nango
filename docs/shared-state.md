@@ -57,8 +57,8 @@ flowchart TD
     DraftPreview -->|appliedFields.length > 0| SaveBtn
 ```
 
-### 2.1 Single Writer State Model
-`agent.state` contains only read-only `context`. The `useCopilotSharedStateSync` hook is the **sole writer** to `agent.state`, preventing circular state mutations and closure stale state.
+### 2.1 Read-Only Context Channel (`useAgentContext`) & Starter Suggestions
+Workspace page context (`activeUrl`, `activeView`, `activeResourceId`, `activeResourceData`) is published through CopilotKit v2's `useAgentContext` (`RunAgentInput.context`, description `Active Nango workspace page context (read-only)`), keeping `agent.state` untouched for external/bidirectional agent state and avoiding spurious state-mutation prompts in `BuiltInAgent`. `useCopilotSharedStateSync` mirrors the same snapshot into `useCopilotStateStore` and registers view-scoped static starter suggestions via `useConfigureSuggestions` (`available: "before-first-message"`, zero LLM cost) whenever `isSharedStateEnabled` is true and an editor or trace resource is open.
 
 ### 2.2 Registration Stack & Nested Drawer Safety
 The Zustand store maintains an array `editors: EditorRegistration[]`.
