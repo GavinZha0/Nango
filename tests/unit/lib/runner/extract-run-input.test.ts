@@ -295,6 +295,36 @@ describe("extractRunInputFromBody", () => {
       }).pageContext,
     ).toBeNull();
   });
+
+  it("treats standard AG-UI resume arrays as interrupt continuation without duplicating userMessageId", () => {
+    const result = extractRunInputFromBody({
+      threadId: "t-int",
+      resume: [{ interruptId: "int-1", status: "resolved", payload: true }],
+      messages: [
+        { id: "msg-orig", role: "user", content: "Deploy release" },
+        { id: "msg-asst", role: "assistant", content: "Need approval" },
+      ],
+    });
+    expect(result).toEqual({
+      task: "[Interrupt resume] resolved true",
+      threadId: "t-int",
+      userMessageId: undefined,
+      triggeringToolResults: [],
+      isInterruptResume: true,
+      pageContext: null,
+    });
+  });
+
+  it("treats legacy forwardedProps.command.resume as interrupt continuation", () => {
+    const result = extractRunInputFromBody({
+      threadId: "t-lg",
+      forwardedProps: { command: { resume: "yes, proceed" } },
+      messages: [{ id: "msg-orig", role: "user", content: "Run workflow" }],
+    });
+    expect(result.isInterruptResume).toBe(true);
+    expect(result.userMessageId).toBeUndefined();
+    expect(result.task).toBe("[Interrupt resume] yes, proceed");
+  });
 });
 
 describe("formatPageContextSnapshot", () => {

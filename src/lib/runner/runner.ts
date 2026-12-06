@@ -236,6 +236,8 @@ class RunnerImpl implements Runner {
         await recordEvent(run.id, startSeq, "tool_call_result", tr);
         startSeq += 1;
       }
+    } else if (peek.isInterruptResume) {
+      startSeq = 0;
     } else {
       startSeq = await recordUserMessage(
         run.id,

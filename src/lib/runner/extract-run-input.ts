@@ -10,6 +10,7 @@
 import "server-only";
 
 import { parseSessionFileId } from "@/lib/chat/attachments";
+import { extractInterruptResumeTask } from "@/lib/copilot/interrupt-helpers";
 import { WORKSPACE_PAGE_CONTEXT_DESCRIPTION } from "@/lib/copilot/shared-state-schema";
 import { childLogger } from "@/lib/observability/logger";
 
@@ -38,6 +39,9 @@ export interface RunInputPeek {
    *  continuation run; empty for normal chat turns. Persisted as
    *  `tool_call_result` events on the new run. */
   triggeringToolResults: ReadonlyArray<{ toolCallId: string; content: string }>;
+  /** True when the run resumes a server-side AG-UI interrupt (`body.resume`
+   *  or legacy `forwardedProps.command.resume`) with no new user message. */
+  isInterruptResume?: boolean;
   /** Read-only snapshot of the user's active editor page context (if present). */
   pageContext?: PageContextSnapshot | null;
   /** Session-file grant IDs (`nango-session-file://<id>`) referenced in user messages. */
@@ -196,6 +200,8 @@ export function extractRunInputFromBody(body: {
   threadId?: unknown;
   state?: unknown;
   context?: unknown;
+  resume?: unknown;
+  forwardedProps?: unknown;
   messages?: ReadonlyArray<{
     id?: unknown;
     role?: string;
@@ -225,6 +231,20 @@ export function extractRunInputFromBody(body: {
       threadId,
       userMessageId: undefined,
       triggeringToolResults,
+      pageContext,
+      ...sessionFilesField,
+    };
+  }
+
+  // Interrupt resume = continuation run with no new user prompt.
+  const resumeTask = extractInterruptResumeTask(body);
+  if (resumeTask !== null) {
+    return {
+      task: resumeTask,
+      threadId,
+      userMessageId: undefined,
+      triggeringToolResults: [],
+      isInterruptResume: true,
       pageContext,
       ...sessionFilesField,
     };

@@ -81,6 +81,7 @@ import {
   toAgUiUsageEntries,
   type RawAgUiTokenUsageEntry,
 } from "@/lib/copilot/token-usage";
+import { extractActiveInterruptOutcome } from "@/lib/copilot/interrupt-helpers";
 
 /** Caller-supplied inputs. `ownerId` scopes the DB query — never trust
  *  the threadId alone, always intersect with the requesting user. */
@@ -131,12 +132,15 @@ async function* generateEvents(
   // and therefore cannot collide.
   const seenMessageIds: Set<string> = new Set();
 
-  for (const run of runs) {
+  for (let runIdx = 0; runIdx < runs.length; runIdx++) {
+    const run = runs[runIdx]!;
+    const isLastRun = runIdx === runs.length - 1;
     yield buildRunStarted(args.threadId, run.id);
 
     const events = eventsByRun.get(run.id) ?? [];
     const resolvedToolCallIds = collectResolvedToolCalls(events);
     let finishedUsage: RawAgUiTokenUsageEntry[] | undefined;
+    let pendingInterruptOutcome: RunFinishedEvent["outcome"] | undefined;
 
     // The user's prompt event row (if any) lives at seq 0 of HTTP-
     // dispatched runs; the per-row emitter handles it like any other
@@ -144,10 +148,18 @@ async function* generateEvents(
 
     for (const ev of events) {
       if (ev.type === "finished") {
-        const rawUsage = (ev.payload as { usage?: unknown } | null | undefined)
-          ?.usage;
+        const finishedPayload = ev.payload as
+          | { usage?: unknown; outcome?: unknown }
+          | null
+          | undefined;
+        const rawUsage = finishedPayload?.usage;
         if (Array.isArray(rawUsage) && rawUsage.length > 0) {
           finishedUsage = rawUsage as RawAgUiTokenUsageEntry[];
+        }
+        if (isLastRun) {
+          pendingInterruptOutcome = extractActiveInterruptOutcome(
+            finishedPayload?.outcome,
+          ) as RunFinishedEvent["outcome"] | undefined;
         }
         continue;
       }
@@ -201,7 +213,12 @@ async function* generateEvents(
       });
     }
 
-    yield buildRunFinished(args.threadId, run.id, finishedUsage);
+    yield buildRunFinished(
+      args.threadId,
+      run.id,
+      finishedUsage,
+      pendingInterruptOutcome,
+    );
   }
 }
 
@@ -493,12 +510,14 @@ function buildRunFinished(
   threadId: string,
   runId: string,
   usage?: RawAgUiTokenUsageEntry[],
+  outcome?: RunFinishedEvent["outcome"],
 ): RunFinishedEvent {
   return {
     type: EventType.RUN_FINISHED,
     threadId,
     runId,
     ...(usage && usage.length > 0 ? { usage } : {}),
+    ...(outcome ? { outcome } : {}),
   };
 }
 

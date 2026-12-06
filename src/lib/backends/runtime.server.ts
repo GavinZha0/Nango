@@ -17,6 +17,7 @@ import type {
 
 import { childLogger } from "@/lib/observability/logger";
 import { getConfigBoolean } from "@/lib/config";
+import { extractInterruptResumeTask } from "@/lib/copilot/interrupt-helpers";
 import { scanIncomingPrompt } from "@/lib/agent-pipeline/input-safety";
 import {
   getActiveRedactionRules,
@@ -134,6 +135,8 @@ export async function runWithAgents(
   if (request.method === "POST" && /\/agent\/[^/]+\/run\b/.test(new URL(request.url).pathname)) {
     interface RunRequestBody {
       messages?: Array<{ role?: string; content?: unknown; [k: string]: unknown }>;
+      resume?: unknown;
+      forwardedProps?: unknown;
       [k: string]: unknown;
     }
     let body: RunRequestBody | null = null;
@@ -168,7 +171,8 @@ export async function runWithAgents(
         }
       }
 
-      if (lastUserIdx >= 0) {
+      const isInterruptResume = extractInterruptResumeTask(body) !== null;
+      if (lastUserIdx >= 0 && !isInterruptResume) {
         try {
           const lastMsg = messages[lastUserIdx];
           const textToScan =

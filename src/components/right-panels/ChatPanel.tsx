@@ -24,6 +24,7 @@ import {
   type CopilotChatViewProps,
   useAgent,
   useCopilotKit,
+  useInterrupt,
 } from "@/lib/copilot/client";
 
 import { cn } from "@/lib/utils";
@@ -39,6 +40,7 @@ import {
 
 import { useWorkspaceStore } from "@/store/workspace";
 import { ChatComposerInput } from "@/components/right-panels/ChatComposerInput";
+import { BackendInterruptCard } from "@/components/copilotkit/BackendInterruptCard";
 import { NangoToolCallGroup } from "@/components/copilotkit/NangoToolCallGroup";
 import { useElapsedSeconds } from "@/components/copilotkit/use-elapsed-seconds";
 import { useRegenerate } from "@/hooks/useRegenerate";
@@ -396,6 +398,15 @@ function ChatViewShellBody({
   // useAgent here picks up chatConfig.threadId via fallback — same clone
   // the CopilotChat UI is rendering, regardless of the outer threadId prop.
   const { agent, isReady } = useAgent({ agentId });
+  const isBackendAgent = useWorkspaceStore((s) => s.activeAgentSource === "backend");
+
+  // QUIRK: must live inside ChatViewShellBody (not RightPanel) so useInterrupt's
+  // internal useAgent subscribes to the live per-thread clone rather than the template.
+  useInterrupt({
+    agentId,
+    enabled: () => isBackendAgent,
+    render: (props) => <BackendInterruptCard {...props} />,
+  });
 
   // Drain pending handoff context as the first user message once the real
   // runtime-synced agent is ready (avoids dispatching onto the provisional stub).

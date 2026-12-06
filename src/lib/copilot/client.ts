@@ -20,6 +20,7 @@ export {
   useConfigureSuggestions,
   useFrontendTool,
   useHumanInTheLoop,
+  useInterrupt,
   useDefaultRenderTool,
   useRenderTool,
 } from "@copilotkit/react-core/v2";
@@ -35,7 +36,12 @@ export type {
   CopilotChatToolCallsViewProps,
   CopilotKitMessageFilter,
   FrontendToolHandlerContext,
+  Interrupt,
+  InterruptCancelFn,
+  InterruptRenderProps,
+  InterruptResolveFn,
   ReactActivityMessageRenderer,
+  UseInterruptConfig,
 } from "@copilotkit/react-core/v2";
 
 import { useAgent } from "@copilotkit/react-core/v2";
