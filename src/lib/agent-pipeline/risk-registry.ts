@@ -304,6 +304,132 @@ const DANGEROUS_LOCAL_SHELL_PATTERNS = [
   /(?<![\w-])(?:del|erase|rd|rmdir)\b/i,
 ];
 
+// SECURITY: Reject any shell chaining, redirection, pipe, newline, or command
+// substitution before downgrading a local command to low risk so writes cannot
+// be smuggled behind a read-only prefix.
+const SHELL_COMPOUND_OR_REDIRECT_RE = /[;|&><\r\n`]|\$\(|\$\{/;
+
+const READ_ONLY_GIT_SUBCOMMANDS = new Set([
+  "status",
+  "diff",
+  "log",
+  "show",
+  "rev-parse",
+  "describe",
+  "ls-files",
+  "ls-tree",
+  "shortlog",
+  "blame",
+  "reflog",
+  "grep",
+  "merge-base",
+  "cat-file",
+  "rev-list",
+  "name-rev",
+  "check-ignore",
+  "count-objects",
+]);
+
+const READ_ONLY_GIT_BRANCH_FLAGS = new Set([
+  "-a",
+  "--all",
+  "-r",
+  "--remotes",
+  "-v",
+  "-vv",
+  "--verbose",
+  "-l",
+  "--list",
+  "--show-current",
+  "--merged",
+  "--no-merged",
+  "--no-color",
+  "--color",
+]);
+
+const READ_ONLY_LOCAL_EXACT_OR_PREFIX_RE =
+  /^(?:pwd|ls|dir|tree|whoami|hostname|uname|date|uptime|wc|file|stat|du|df|which|where|where\.exe|rg|grep|egrep|fgrep|findstr|Select-String|Get-Location|Get-ChildItem|Get-Command|Get-Date|Resolve-Path|Test-Path)(?:\s|$)/i;
+
+const READ_ONLY_VERSION_CLI_RE =
+  /^(?:(?:node|npm|pnpm|yarn|npx|deno|bun|python|python3|py|pip|pip3|uv|uvx|git|gh|docker|podman|kubectl|helm|go|rustc|cargo|java|javac|mvn|gradle|dotnet|ruby|php|gcc|clang|make|cmake|brew|pwsh|powershell|bash|zsh|curl|wget|ffmpeg|jq|rg|fd|sqlite3|psql)(?:\.exe)?\s+(?:--version|-V|version)|(?:node|npm|pnpm|yarn|npx|deno|bun|rustc|cargo)(?:\.exe)?\s+-v|command\s+-v\s+[\w.+-]+)$/i;
+
+function isReadOnlyGitCommand(tokens: string[]): boolean {
+  // Strip safe global flags before the git subcommand (e.g. `git -C repo status`).
+  let idx = 1;
+  while (idx < tokens.length) {
+    const tok = tokens[idx];
+    if (tok === "--no-pager" || tok === "-P") {
+      idx += 1;
+    } else if (tok === "-C" && idx + 1 < tokens.length) {
+      idx += 2;
+    } else {
+      break;
+    }
+  }
+  const sub = tokens[idx]?.toLowerCase();
+  if (!sub) return false;
+
+  const rest = tokens.slice(idx + 1);
+  if (rest.some((arg) => arg === "--output" || arg.startsWith("--output="))) {
+    return false;
+  }
+  if (READ_ONLY_GIT_SUBCOMMANDS.has(sub)) return true;
+  if (sub === "branch") {
+    return rest.every(
+      (arg) =>
+        READ_ONLY_GIT_BRANCH_FLAGS.has(arg) ||
+        arg.startsWith("--sort=") ||
+        arg.startsWith("--format=") ||
+        arg.startsWith("--color="),
+    );
+  }
+  if (sub === "tag") {
+    return rest.length === 0 || rest[0] === "-l" || rest[0] === "--list";
+  }
+  if (sub === "remote") {
+    return (
+      rest.length === 0 ||
+      rest[0] === "-v" ||
+      rest[0] === "--verbose" ||
+      rest[0] === "show" ||
+      rest[0] === "get-url"
+    );
+  }
+  if (sub === "stash") {
+    return rest[0] === "list" || rest[0] === "show";
+  }
+  if (sub === "config") {
+    return (
+      rest[0] === "--get" ||
+      rest[0] === "--get-all" ||
+      rest[0] === "--get-regexp" ||
+      rest[0] === "-l" ||
+      rest[0] === "--list"
+    );
+  }
+  return false;
+}
+
+/**
+ * Conservative read-only classifier for `run_local_command`.
+ * Returns true only for single, non-chained inspection commands with no side effects.
+ */
+export function isReadOnlyLocalCommand(command: string): boolean {
+  const trimmed = command.trim();
+  if (!trimmed) return false;
+  if (SHELL_COMPOUND_OR_REDIRECT_RE.test(trimmed)) return false;
+  if (DANGEROUS_LOCAL_SHELL_PATTERNS.some((p) => p.test(trimmed))) return false;
+
+  if (READ_ONLY_VERSION_CLI_RE.test(trimmed)) return true;
+  if (READ_ONLY_LOCAL_EXACT_OR_PREFIX_RE.test(trimmed)) return true;
+
+  const tokens = trimmed.split(/\s+/);
+  if (tokens[0] && /^git(?:\.exe)?$/i.test(tokens[0])) {
+    return isReadOnlyGitCommand(tokens);
+  }
+  return false;
+}
+
 /**
  * Evaluate the effective risk and approval requirement for a tool call.
  * Combines static metadata, MCP standard annotations, and parameter-level
@@ -369,6 +495,10 @@ export function evaluateToolRisk(
       sideEffects = "destructive";
       dynamicallyEscalated = true;
       reason = "Local shell command contains dangerous operation";
+    } else if (typeof cmd === "string" && isReadOnlyLocalCommand(cmd)) {
+      riskLevel = "low";
+      sideEffects = "read";
+      reason = "Read-only local shell inspection command";
     }
   } else if (!isMcp && toolName === "run_skill_script_on_ssh" && args && typeof args === "object") {
     // SECURITY: Only scan the LLM-supplied `args` array, never the reviewed

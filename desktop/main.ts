@@ -28,11 +28,15 @@ import { ensureStandaloneExtracted } from "./standalone-extractor";
 import {
   bindCloseToTray,
   createSystemTray,
+  refreshTrayMenu,
   showAndFocusMainWindow,
+  type TrayMenuOptions,
 } from "./tray";
 import {
+  buildGitHubReleaseUrl,
   type AutoUpdaterLike,
   DesktopUpdateController,
+  type UpdateState,
 } from "./updater";
 
 /**
@@ -222,6 +226,7 @@ export class DesktopAppCoordinator {
   private pgManager: PostgresManager | null = null;
   private serverManager: ServerManager | null = null;
   private updateController: DesktopUpdateController | null = null;
+  private updateCheckTimer: ReturnType<typeof setTimeout> | null = null;
   private isQuitting = false;
   private shutdownPromise: Promise<void> | null = null;
 
@@ -491,17 +496,51 @@ export class DesktopAppCoordinator {
       this.mainWindow = win;
       bindCloseToTray(win, () => this.isQuitting);
 
-      this.tray = createSystemTray({
-        iconPath: bundled.trayIconPath,
+      const buildTrayOptions = (updateState?: UpdateState): TrayMenuOptions => ({
         workspaceDir,
         logsDir,
-        TrayClass: Tray,
-        Menu,
         shell,
         getMainWindow: () => this.mainWindow,
         onRequestQuit: () => {
           void this.shutdownAndQuit();
         },
+        ...(this.updateController
+          ? {
+              updateState: updateState ?? this.updateController.getState(),
+              onCheckForUpdates: () => {
+                void this.handleManualUpdateCheck();
+              },
+              onTriggerUpdateAction: () => {
+                void this.handleTrayUpdateAction();
+              },
+            }
+          : {}),
+      });
+
+      if (this.autoUpdater) {
+        this.updateController = new DesktopUpdateController({
+          updater: this.autoUpdater,
+          prepareForInstall: () => this.shutdownServicesOnly(),
+          onStateChange: (nextState) => {
+            if (this.tray) {
+              refreshTrayMenu(this.tray, Menu, buildTrayOptions(nextState));
+            }
+            if (
+              nextState.status === "downloaded" &&
+              process.platform !== "darwin" &&
+              !this.isQuitting
+            ) {
+              void this.promptInstallDownloadedUpdate(nextState.version);
+            }
+          },
+        });
+      }
+
+      this.tray = createSystemTray({
+        iconPath: bundled.trayIconPath,
+        TrayClass: Tray,
+        Menu,
+        ...buildTrayOptions(),
       });
 
       splashWin?.updateStatus("Loading workspace…");
@@ -516,14 +555,17 @@ export class DesktopAppCoordinator {
       win.focus();
       splashWin?.close();
 
-      if (this.autoUpdater) {
-        this.updateController = new DesktopUpdateController({
-          updater: this.autoUpdater,
-          prepareForInstall: () => this.shutdownServicesOnly(),
-        });
-        // Auto-update checks/downloads at boot are intentionally disabled until
-        // an explicit install/restart UI is wired; avoids downloading updates on
-        // every launch only to discard them on exit.
+      if (this.updateController) {
+        // Metadata-only check (`autoDownload = false`); downloads only begin
+        // after an explicit click in the tray menu.
+        const controller = this.updateController;
+        this.updateCheckTimer = setTimeout(() => {
+          this.updateCheckTimer = null;
+          if (!this.isQuitting) {
+            void controller.checkForUpdatesSafely();
+          }
+        }, 5_000);
+        this.updateCheckTimer.unref?.();
       }
     } catch (err) {
       splashWin?.close();
@@ -566,11 +608,109 @@ export class DesktopAppCoordinator {
     });
   }
 
+  private async handleManualUpdateCheck(): Promise<void> {
+    if (!this.updateController) return;
+    const state = await this.updateController.checkForUpdatesSafely();
+    if (this.isQuitting) return;
+    const { dialog } = this.electron;
+    if (state.status === "up-to-date") {
+      await dialog.showMessageBox?.(this.mainWindow, {
+        type: "info",
+        title: "Nango Updates",
+        message: "You are on the latest version.",
+        detail: `Current version: v${this.electron.app.getVersion()}`,
+        buttons: ["OK"],
+      });
+    } else if (state.status === "available") {
+      if (process.platform === "darwin") {
+        const res = await dialog.showMessageBox?.(this.mainWindow, {
+          type: "info",
+          title: "Update Available",
+          message: `Nango v${state.version} is available.`,
+          detail: "Open GitHub Releases to download the latest macOS installer.",
+          buttons: ["Open GitHub Releases", "Later"],
+          defaultId: 0,
+          cancelId: 1,
+        });
+        if (res?.response === 0) {
+          void this.electron.shell.openExternal?.(
+            buildGitHubReleaseUrl(state.version),
+          );
+        }
+      } else {
+        const res = await dialog.showMessageBox?.(this.mainWindow, {
+          type: "info",
+          title: "Update Available",
+          message: `Nango v${state.version} is available.`,
+          detail: "Download the update in the background now?",
+          buttons: ["Download & Install", "Later"],
+          defaultId: 0,
+          cancelId: 1,
+        });
+        if (res?.response === 0) {
+          void this.updateController.downloadUpdateSafely();
+        }
+      }
+    } else if (state.status === "error") {
+      await dialog.showMessageBox?.(this.mainWindow, {
+        type: "warning",
+        title: "Update Check Failed",
+        message: "Could not check for updates.",
+        detail: state.message,
+        buttons: ["OK"],
+      });
+    }
+  }
+
+  private async handleTrayUpdateAction(): Promise<void> {
+    if (!this.updateController) return;
+    const state = this.updateController.getState();
+    if (state.status === "available") {
+      if (process.platform === "darwin") {
+        void this.electron.shell.openExternal?.(
+          buildGitHubReleaseUrl(state.version),
+        );
+      } else {
+        void this.updateController.downloadUpdateSafely();
+      }
+    } else if (state.status === "downloaded") {
+      await this.promptInstallDownloadedUpdate(state.version);
+    }
+  }
+
+  private async promptInstallDownloadedUpdate(version: string): Promise<void> {
+    if (!this.updateController || this.isQuitting) return;
+    const { dialog } = this.electron;
+    if (dialog.showMessageBox) {
+      const res = await dialog.showMessageBox(this.mainWindow, {
+        type: "info",
+        title: "Update Ready to Install",
+        message: `Nango v${version} has been downloaded.`,
+        detail:
+          "Restart Nango now to stop local services cleanly and install the update.",
+        buttons: ["Restart & Install", "Later"],
+        defaultId: 0,
+        cancelId: 1,
+      });
+      if (res.response !== 0) return;
+    }
+    try {
+      await this.updateController.installDownloadedUpdate();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      dialog.showErrorBox("Update Install Failed", msg);
+    }
+  }
+
   /**
    * Stop `server.js` and `postgres` cleanly and destroy the tray without calling
    * `app.quit()` (used by both `shutdownAndQuit` and `DesktopUpdateController.prepareForInstall`).
    */
   async shutdownServicesOnly(): Promise<void> {
+    if (this.updateCheckTimer) {
+      clearTimeout(this.updateCheckTimer);
+      this.updateCheckTimer = null;
+    }
     if (this.shutdownPromise) {
       return this.shutdownPromise;
     }

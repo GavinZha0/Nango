@@ -16,16 +16,23 @@ import type {
   ElectronTray,
   ElectronTrayConstructor,
 } from "./electron-types";
+import type { UpdateState } from "./updater";
 
-export interface TrayControllerOptions {
-  iconPath: string;
+export interface TrayMenuOptions {
   workspaceDir: string;
   logsDir: string;
-  TrayClass: ElectronTrayConstructor;
-  Menu: ElectronMenu;
   shell: ElectronShell;
   getMainWindow: () => ElectronBrowserWindow | null;
   onRequestQuit: () => void;
+  updateState?: UpdateState;
+  onCheckForUpdates?: () => void;
+  onTriggerUpdateAction?: () => void;
+}
+
+export interface TrayControllerOptions extends TrayMenuOptions {
+  iconPath: string;
+  TrayClass: ElectronTrayConstructor;
+  Menu: ElectronMenu;
 }
 
 /**
@@ -59,16 +66,85 @@ export function bindCloseToTray(
   });
 }
 
+function buildUpdateMenuItem(
+  opts: Pick<
+    TrayMenuOptions,
+    "updateState" | "onCheckForUpdates" | "onTriggerUpdateAction"
+  >,
+): ElectronMenuItemConstructorOptions | null {
+  if (!opts.onCheckForUpdates && !opts.onTriggerUpdateAction) {
+    return null;
+  }
+
+  const state: UpdateState = opts.updateState ?? { status: "idle" };
+
+  switch (state.status) {
+    case "checking":
+      return {
+        label: "Checking for Updates…",
+        enabled: false,
+      };
+    case "available": {
+      const label = `Update to v${state.version}`;
+      return {
+        label,
+        enabled: true,
+        click: () => {
+          opts.onTriggerUpdateAction?.();
+        },
+      };
+    }
+    case "downloading": {
+      const pct =
+        state.percent !== undefined ? ` ${state.percent}%` : "";
+      return {
+        label: `Downloading (v${state.version})${pct}…`,
+        enabled: false,
+      };
+    }
+    case "downloaded":
+      return {
+        label: `Restart to Install v${state.version}`,
+        enabled: true,
+        click: () => {
+          opts.onTriggerUpdateAction?.();
+        },
+      };
+    case "up-to-date":
+      return {
+        label: "Check for Updates (Up to Date)",
+        enabled: true,
+        click: () => {
+          opts.onCheckForUpdates?.();
+        },
+      };
+    case "error":
+      return {
+        label: "Check for Updates (Retry)",
+        enabled: true,
+        click: () => {
+          opts.onCheckForUpdates?.();
+        },
+      };
+    case "idle":
+    default:
+      return {
+        label: "Check for Updates…",
+        enabled: true,
+        click: () => {
+          opts.onCheckForUpdates?.();
+        },
+      };
+  }
+}
+
 /**
  * Build the tray context menu template.
  */
 export function buildTrayMenuTemplate(
-  opts: Pick<
-    TrayControllerOptions,
-    "workspaceDir" | "logsDir" | "shell" | "getMainWindow" | "onRequestQuit"
-  >,
+  opts: TrayMenuOptions,
 ): ElectronMenuItemConstructorOptions[] {
-  return [
+  const items: ElectronMenuItemConstructorOptions[] = [
     {
       label: "Open Nango",
       click: () => {
@@ -90,6 +166,14 @@ export function buildTrayMenuTemplate(
         void opts.shell.openPath(opts.logsDir);
       },
     },
+  ];
+
+  const updateItem = buildUpdateMenuItem(opts);
+  if (updateItem) {
+    items.push({ type: "separator" }, updateItem);
+  }
+
+  items.push(
     {
       type: "separator",
     },
@@ -99,7 +183,21 @@ export function buildTrayMenuTemplate(
         opts.onRequestQuit();
       },
     },
-  ];
+  );
+
+  return items;
+}
+
+/**
+ * Rebuild and apply the tray context menu (e.g. when update state changes).
+ */
+export function refreshTrayMenu(
+  tray: ElectronTray,
+  Menu: ElectronMenu,
+  opts: TrayMenuOptions,
+): void {
+  const template = buildTrayMenuTemplate(opts);
+  tray.setContextMenu(Menu.buildFromTemplate(template));
 }
 
 /**
@@ -109,9 +207,7 @@ export function createSystemTray(opts: TrayControllerOptions): ElectronTray {
   const tray = new opts.TrayClass(opts.iconPath);
   tray.setToolTip("Nango AI Agent Workspace");
 
-  const template = buildTrayMenuTemplate(opts);
-  const contextMenu = opts.Menu.buildFromTemplate(template);
-  tray.setContextMenu(contextMenu);
+  refreshTrayMenu(tray, opts.Menu, opts);
 
   tray.on("click", () => {
     showAndFocusMainWindow(opts.getMainWindow());

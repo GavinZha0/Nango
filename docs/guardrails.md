@@ -114,8 +114,9 @@ export interface ToolRiskEvaluation {
   - `critical`: destructive tools (`delete_file`).
 - **SSH Allowlist Interaction**: When an SSH host defines an explicit `commandAllow` allowlist, non-dangerous commands drop from `high` to `low` (running without approval in `auto` mode), while dangerous patterns still dynamically escalate to `critical`.
 - **MCP Namespace Isolation**: MCP calls carry `ToolCall.mcp` (`mcpServerId`, `rawToolName`, `annotations`). They never match `BUILTIN_TOOL_RISK_MAP` or `APPROVAL_EXEMPT_TOOLS`. `destructiveHint: true` → `critical`; `readOnlyHint: true` → `low`; unannotated MCP tools default to `low`.
-- **Dynamic Parameter Escalation**:
+- **Dynamic Parameter Escalation & Read-Only Classification**:
   - `run_ssh_command`, `run_local_command`, and `run_skill_script_on_ssh` (`args` only, never reviewed script bytes) escalate to `critical` (`dynamicallyEscalated: true`) on destructive commands (`rm`, `drop`, `shutdown`, `reboot`, `git reset --hard`, `Format-Volume`, etc.).
+  - `run_local_command` downgrades single, non-chained, side-effect-free inspection commands (`isReadOnlyLocalCommand` — e.g. `git status/diff/log/show`, `ls`/`dir`/`pwd`, `rg`/`grep`, `which`/`where`, CLI `--version`) from `high` to `low` (`sideEffects: "read"`) so routine read-only checks run without prompting under `auto` mode.
   - `extract_dataset_by_sql` escalates AST-detected write SQL (on non-read-only sources) to `high`; `edit_bento_slides` escalates `action === "delete"` to `high`.
 
 ---

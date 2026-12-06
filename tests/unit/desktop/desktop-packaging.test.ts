@@ -42,6 +42,7 @@ import {
   DesktopAppCoordinator,
 } from "../../../desktop/main";
 import {
+  buildGitHubReleaseUrl,
   DesktopUpdateController,
   type AutoUpdaterLike,
   type UpdateState,
@@ -381,21 +382,23 @@ describe("desktop/scripts/after-sign.mjs — Inside-Out Mach-O ordering", () => 
 });
 
 describe("desktop/updater.ts — DesktopUpdateController", () => {
-  it("runs prepareForInstall() graceful shutdown before quitAndInstall()", async () => {
+  it("disables autoDownload, downloads only on explicit call, and runs prepareForInstall() before quitAndInstall()", async () => {
     const listeners = new Map<string, (...args: unknown[]) => void>();
     const callOrder: string[] = [];
 
     const fakeUpdater: AutoUpdaterLike = {
-      autoDownload: false,
+      autoDownload: true,
       autoInstallOnAppQuit: true,
       on: (event, listener) => {
         listeners.set(event, listener);
       },
       checkForUpdates: vi.fn(async () => {
-        listeners.get("update-available")?.({ version: "0.32.0" });
-        listeners.get("update-downloaded")?.({ version: "0.32.0" });
+        listeners.get("update-available")?.({ version: "0.43.0" });
       }),
-      downloadUpdate: vi.fn(async () => {}),
+      downloadUpdate: vi.fn(async () => {
+        listeners.get("download-progress")?.({ percent: 42 });
+        listeners.get("update-downloaded")?.({ version: "0.43.0" });
+      }),
       quitAndInstall: vi.fn(() => {
         callOrder.push("quitAndInstall");
       }),
@@ -410,18 +413,41 @@ describe("desktop/updater.ts — DesktopUpdateController", () => {
       onStateChange: (s) => states.push(s),
     });
 
-    expect(fakeUpdater.autoDownload).toBe(true);
+    expect(fakeUpdater.autoDownload).toBe(false);
     expect(fakeUpdater.autoInstallOnAppQuit).toBe(false);
 
     await expect(controller.installDownloadedUpdate()).rejects.toThrow(
       /Cannot install update when state is "idle"/,
     );
 
-    const finalState = await controller.checkForUpdatesSafely();
-    expect(finalState).toEqual({ status: "downloaded", version: "0.32.0" });
+    // Check stops at "available" without downloading automatically.
+    const afterCheck = await controller.checkForUpdatesSafely();
+    expect(afterCheck).toEqual({ status: "available", version: "0.43.0" });
+    expect(fakeUpdater.downloadUpdate).not.toHaveBeenCalled();
+
+    // Explicit download transitions through downloading -> downloaded.
+    const afterDownload = await controller.downloadUpdateSafely();
+    expect(afterDownload).toEqual({ status: "downloaded", version: "0.43.0" });
+    expect(states).toContainEqual({
+      status: "downloading",
+      version: "0.43.0",
+      percent: 42,
+    });
 
     await controller.installDownloadedUpdate();
     expect(callOrder).toEqual(["prepareForInstall", "quitAndInstall"]);
+  });
+
+  it("builds exact GitHub Releases tag URLs for macOS manual downloads", () => {
+    expect(buildGitHubReleaseUrl("0.43.0")).toBe(
+      "https://github.com/GavinZha0/Nango/releases/tag/v0.43.0",
+    );
+    expect(buildGitHubReleaseUrl("v0.43.0")).toBe(
+      "https://github.com/GavinZha0/Nango/releases/tag/v0.43.0",
+    );
+    expect(buildGitHubReleaseUrl()).toBe(
+      "https://github.com/GavinZha0/Nango/releases/latest",
+    );
   });
 
   it("DesktopAppCoordinator exposes shutdownServicesOnly() for update pre-install without calling app.quit()", async () => {

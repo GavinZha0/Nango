@@ -191,8 +191,14 @@ describe("local-shell executor & integration", () => {
     expect(names).toContain("read_local_command_output");
     expect(names).toContain("stop_local_command");
 
-    const normalRisk = evaluateToolRisk("run_local_command", {
+    const readOnlyRisk = evaluateToolRisk("run_local_command", {
       command: "git status",
+    });
+    expect(readOnlyRisk.riskLevel).toBe("low");
+    expect(readOnlyRisk.sideEffects).toBe("read");
+
+    const normalRisk = evaluateToolRisk("run_local_command", {
+      command: "pnpm test",
     });
     expect(normalRisk.riskLevel).toBe("high");
     expect(normalRisk.sideEffects).toBe("write");

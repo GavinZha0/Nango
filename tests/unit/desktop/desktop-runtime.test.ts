@@ -35,6 +35,8 @@ import {
   computeBackoffDelayMs,
   DEFAULT_SERVER_READY_TIMEOUT_MS,
   ensureDesktopWritableDirs,
+  mergePathEntries,
+  resolveDesktopHostPath,
 } from "../../../desktop/server-manager";
 import {
   bindCloseToTray,
@@ -285,6 +287,27 @@ describe("desktop/server-manager helpers", () => {
     expect(computeBackoffDelayMs(2)).toBe(2000);
     expect(computeBackoffDelayMs(3)).toBe(4000);
   });
+
+  it("merges login shell PATH and common host bin dirs with platform-aware deduplication", () => {
+    expect(
+      mergePathEntries(
+        "C:\\Windows\\System32;C:\\Users\\me\\.local\\bin",
+        ["c:\\users\\me\\.local\\bin", "C:\\Program Files\\Git\\cmd"],
+        "win32",
+      ),
+    ).toBe("C:\\Windows\\System32;C:\\Users\\me\\.local\\bin;C:\\Program Files\\Git\\cmd");
+
+    const macPath = resolveDesktopHostPath({
+      existingPath: "/usr/bin:/bin",
+      loginShellPath: "/opt/homebrew/bin:/Users/me/.nvm/bin:/usr/bin",
+      platform: "darwin",
+      env: { HOME: "/Users/me" },
+      exists: (p) => p === "/opt/homebrew/bin" || p === "/Users/me/.local/bin",
+    });
+    expect(macPath).toBe(
+      "/usr/bin:/bin:/opt/homebrew/bin:/Users/me/.nvm/bin:/Users/me/.local/bin",
+    );
+  });
 });
 
 describe("desktop/preload, tray & main coordinator", () => {
@@ -392,6 +415,41 @@ describe("desktop/preload, tray & main coordinator", () => {
       onRequestQuit: vi.fn(),
     });
     expect(menuItems.length).toBe(6);
+
+    const onCheck = vi.fn();
+    const onAction = vi.fn();
+    const availableItems = buildTrayMenuTemplate({
+      workspaceDir: "/workspace",
+      logsDir: "/logs",
+      shell: { openPath: vi.fn(async () => "") },
+      getMainWindow: () => fakeWin,
+      onRequestQuit: vi.fn(),
+      updateState: { status: "available", version: "0.43.0" },
+      onCheckForUpdates: onCheck,
+      onTriggerUpdateAction: onAction,
+    });
+    const updateItem = availableItems.find((i) =>
+      i.label?.includes("0.43.0"),
+    );
+    expect(updateItem?.label).toBe("Update to v0.43.0");
+    updateItem?.click?.();
+    expect(onAction).toHaveBeenCalledTimes(1);
+
+    const downloadingItems = buildTrayMenuTemplate({
+      workspaceDir: "/workspace",
+      logsDir: "/logs",
+      shell: { openPath: vi.fn(async () => "") },
+      getMainWindow: () => fakeWin,
+      onRequestQuit: vi.fn(),
+      updateState: { status: "downloading", version: "0.43.0", percent: 40 },
+      onCheckForUpdates: onCheck,
+      onTriggerUpdateAction: onAction,
+    });
+    const downloadingItem = downloadingItems.find((i) =>
+      i.label?.includes("Downloading"),
+    );
+    expect(downloadingItem?.enabled).toBe(false);
+    expect(downloadingItem?.label).toBe("Downloading (v0.43.0) 40%…");
   });
 
   it("resolves platform-specific bundled resource paths and enforces single-instance lock", async () => {

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { evaluateToolRisk } from "@/lib/agent-pipeline/risk-registry";
+import {
+  evaluateToolRisk,
+  isReadOnlyLocalCommand,
+} from "@/lib/agent-pipeline/risk-registry";
 import { toolApprovalMiddleware } from "@/lib/agent-pipeline/middlewares";
 import type { MiddlewareContext } from "@/lib/agent-pipeline/types";
 
@@ -444,6 +447,90 @@ describe("evaluateToolRisk — run_ssh_command patterns (A.2)", () => {
       expect(res.riskLevel).toBe("critical");
       expect(res.sideEffects).toBe("destructive");
       expect(res.dynamicallyEscalated).toBe(true);
+    }
+  });
+});
+
+describe("evaluateToolRisk — run_local_command read-only downgrade & escalation", () => {
+  it("classifies conservative read-only local commands as low risk", () => {
+    const readOnlyCmds = [
+      "git status",
+      "git status -s",
+      "git --no-pager diff --stat",
+      "git -C apps/web log -n 10 --oneline",
+      "git branch",
+      "git branch --show-current",
+      "git branch -a -v",
+      "git tag -l",
+      "git remote -v",
+      "git stash list",
+      "git config --get user.name",
+      "ls -la",
+      "dir",
+      "pwd",
+      "Get-ChildItem src",
+      "Get-Location",
+      "rg TODO src",
+      "grep -rn foo src",
+      "which uvx",
+      "where.exe git",
+      "Get-Command python",
+      "node -v",
+      "python3 --version",
+      "uvx --version",
+      "git --version",
+      "command -v node",
+    ];
+    for (const command of readOnlyCmds) {
+      expect(isReadOnlyLocalCommand(command)).toBe(true);
+      const res = evaluateToolRisk("run_local_command", { command });
+      expect(res.riskLevel).toBe("low");
+      expect(res.sideEffects).toBe("read");
+      expect(res.dynamicallyEscalated).toBe(false);
+    }
+  });
+
+  it("keeps mutating, chained, redirected, or ambiguous local commands at high risk", () => {
+    const highRiskCmds = [
+      "git commit -m 'msg'",
+      "git push origin main",
+      "git branch new-feature",
+      "git branch -m old new",
+      "git tag v1.0.0",
+      "git remote add origin https://example.com/repo.git",
+      "git config user.name Alice",
+      "git diff --output=patch.txt",
+      "git status > status.txt",
+      "git status && pnpm install",
+      "ls -la | sh",
+      "ls $(whoami)",
+      "ls `whoami`",
+      "pnpm test",
+      "python script.py",
+      "curl -v https://example.com",
+      "env",
+    ];
+    for (const command of highRiskCmds) {
+      expect(isReadOnlyLocalCommand(command)).toBe(false);
+      const res = evaluateToolRisk("run_local_command", { command });
+      expect(res.riskLevel).toBe("high");
+    }
+  });
+
+  it("still escalates dangerous local commands to critical even with a read-only prefix", () => {
+    const criticalCmds = [
+      "rm -rf ./tmp",
+      "Remove-Item -Recurse ./tmp",
+      "git reset --hard HEAD~1",
+      "git status && rm -rf ./tmp",
+      "git branch -D main",
+    ];
+    for (const command of criticalCmds) {
+      expect(isReadOnlyLocalCommand(command)).toBe(false);
+      const res = evaluateToolRisk("run_local_command", { command });
+      expect(res.riskLevel).toBe(
+        command === "git branch -D main" ? "high" : "critical",
+      );
     }
   });
 });

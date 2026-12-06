@@ -197,8 +197,10 @@ Implemented in [`desktop/postgres-manager.ts`](file:///d:/AI/nango/desktop/postg
    - On Windows, wraps process termination with recursive task termination (`taskkill /PID <pid> /T /F`) to prevent orphaned `cmd.exe`, `node.exe`, or browser instances.
    - Hooks into server shutdown (`SIGTERM`, `SIGINT`, `beforeExit`) to guarantee clean termination of all child processes.
 3. **Curated MCP Market** (`src/lib/mcp/market-catalog.json`, `src/lib/mcp/market-catalog.ts`, `McpPanel.tsx`):
-   - Ships a searchable, category-filtered catalog of pre-configured `stdio`, `http`, and `sse` MCP servers (`MCP_MARKET_CATALOG`) directly inside the MCP sidebar panel.
-   - Each entry defines default transport (`command` / `args` / `env` / `url`), optional `credentialEnvName`, and a `setupHint` seeded into `mcp_server.note` on install so users can install, bind credentials, and run discovery in a few clicks.
+   - Curated **MCP Market** (`src/lib/mcp/market-catalog.json`, `src/lib/mcp/market-catalog.ts`, `McpPanel.tsx`):
+     - Ships a searchable, category-filtered catalog of pre-configured `stdio`, `http`, and `sse` MCP servers (`MCP_MARKET_CATALOG`) directly inside the MCP sidebar panel.
+     - Each entry defines default transport (`command` / `args` / `env` / `url`), optional `credentialEnvName`, and a `setupHint` seeded into `mcp_server.note` on install so users can install, bind credentials, and run discovery in a few clicks.
+     - In Desktop mode, `GET /api/mcp-servers/runtime-env` (`src/lib/mcp/runtime-env.server.ts`) probes host toolchains (`Node`, `uvx`, `Python`, `Git`, `Chrome/Edge`) and renders a compact status bar in the Market tab with one-click install command copy for missing runtimes. `ServerManager` also merges the user's POSIX login-shell `PATH` and common host bin directories so `uvx` / Homebrew / Git binaries resolve cleanly from GUI launches.
 
 ### 4.6 Native Host File Integration & Workspace Folder
 
@@ -223,6 +225,7 @@ Implemented in [`desktop/tray.ts`](file:///d:/AI/nango/desktop/tray.ts) and [`de
      - `Open Nango`: Restores and focuses the main window.
      - `Open Workspace Folder`: Opens the workspace directory in File Explorer / Finder.
      - `Open Logs Folder`: Opens the application logs directory.
+     - Dynamic Update item (`Check for Updates…` → `Update to vX.Y.Z` → `Downloading (vX.Y.Z) N%…` → `Restart to Install vX.Y.Z`): runs metadata-only checks (`autoDownload = false`); clicking downloads & installs after graceful shutdown on Windows, or opens the matching GitHub Release page on macOS.
      - `Quit Nango`: Triggers orderly shutdown.
 5. **Orderly Shutdown Sequence**:
    - Notifies Next.js server to run `instrumentation.ts` cleanup (via `SIGTERM` on POSIX or the piped `stdin` `__NANGO_SHUTDOWN__\n` sentinel on Windows), closing pooled `stdio` MCP child trees and scheduler timers before a 5s `SIGKILL` fallback.

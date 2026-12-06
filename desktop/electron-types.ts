@@ -20,6 +20,18 @@ export interface ElectronDialog {
     },
   ): Promise<{ canceled: boolean; filePaths: string[] }>;
   showErrorBox(title: string, content: string): void;
+  showMessageBox?: (
+    window: ElectronBrowserWindow | null,
+    options: {
+      type?: "none" | "info" | "error" | "question" | "warning";
+      title?: string;
+      message: string;
+      detail?: string;
+      buttons: string[];
+      defaultId?: number;
+      cancelId?: number;
+    },
+  ) => Promise<{ response: number }>;
 }
 
 export interface ElectronShell {
@@ -118,6 +130,7 @@ export interface ElectronBrowserWindowConstructor {
 export interface ElectronMenuItemConstructorOptions {
   label?: string;
   type?: "normal" | "separator";
+  enabled?: boolean;
   click?: () => void;
 }
 

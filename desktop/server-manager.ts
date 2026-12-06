@@ -14,6 +14,7 @@
 
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { DesktopSecrets } from "./keyring";
@@ -23,6 +24,152 @@ const execFileAsync = promisify(execFile);
 export const MAX_SERVER_CRASH_RESTARTS = 3;
 export const DEFAULT_SERVER_READY_TIMEOUT_MS = 60_000;
 const SERVER_LOG_MAX_BYTES = 5 * 1024 * 1024;
+const LOGIN_SHELL_PATH_MARKER = "__NANGO_PATH__";
+const LOGIN_SHELL_PROBE_TIMEOUT_MS = 2_500;
+
+/**
+ * Deduplicate and merge PATH segments while preserving order.
+ */
+export function mergePathEntries(
+  primaryPath: string | undefined,
+  extraEntries: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const isWin = platform === "win32";
+  const sep = isWin ? ";" : ":";
+  const seen = new Set<string>();
+  const result: string[] = [];
+
+  const pushEntry = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    const key = isWin ? trimmed.toLowerCase() : trimmed;
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push(trimmed);
+  };
+
+  if (primaryPath) {
+    for (const part of primaryPath.split(sep)) {
+      pushEntry(part);
+    }
+  }
+  for (const part of extraEntries) {
+    for (const seg of part.split(sep)) {
+      pushEntry(seg);
+    }
+  }
+  return result.join(sep);
+}
+
+/**
+ * Candidate user-level binary directories that GUI-launched desktop apps often
+ * miss (e.g. Homebrew on Apple Silicon, `uv`/`uvx` in `~/.local/bin`, Cargo, Git).
+ */
+export function getCommonHostBinDirs(
+  platform: NodeJS.Platform = process.platform,
+  env: Record<string, string | undefined> = process.env,
+  homeDir: string = os.homedir(),
+): string[] {
+  if (platform === "win32") {
+    const profile = env.USERPROFILE || homeDir;
+    const programFiles = env.ProgramFiles || env.PROGRAMFILES || "C:\\Program Files";
+    const dirs: string[] = [];
+    if (profile) {
+      dirs.push(
+        path.win32.join(profile, ".local", "bin"),
+        path.win32.join(profile, ".cargo", "bin"),
+        path.win32.join(profile, "scoop", "shims"),
+      );
+    }
+    dirs.push(
+      path.win32.join(programFiles, "Git", "cmd"),
+      path.win32.join(programFiles, "Git", "bin"),
+    );
+    return dirs;
+  }
+
+  const home = env.HOME || homeDir;
+  const dirs: string[] =
+    platform === "darwin"
+      ? ["/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin"]
+      : ["/usr/local/bin"];
+  if (home) {
+    dirs.push(
+      path.posix.join(home, ".local", "bin"),
+      path.posix.join(home, ".cargo", "bin"),
+      path.posix.join(home, ".bun", "bin"),
+      path.posix.join(home, "go", "bin"),
+    );
+  }
+  return dirs;
+}
+
+/**
+ * Merge inherited PATH, optional probed login-shell PATH, and existing common
+ * host binary directories into a single deduplicated PATH string.
+ */
+export function resolveDesktopHostPath(opts: {
+  existingPath?: string;
+  loginShellPath?: string;
+  platform?: NodeJS.Platform;
+  env?: Record<string, string | undefined>;
+  homeDir?: string;
+  exists?: (targetPath: string) => boolean;
+}): string {
+  const platform = opts.platform ?? process.platform;
+  const checkExists = opts.exists ?? ((p: string) => fs.existsSync(p));
+  const commonDirs = getCommonHostBinDirs(
+    platform,
+    opts.env,
+    opts.homeDir,
+  ).filter((dir) => {
+    try {
+      return checkExists(dir);
+    } catch {
+      return false;
+    }
+  });
+  return mergePathEntries(
+    opts.existingPath,
+    [...(opts.loginShellPath ? [opts.loginShellPath] : []), ...commonDirs],
+    platform,
+  );
+}
+
+/**
+ * Probe the user's POSIX login shell once on macOS/Linux so GUI-launched
+ * Electron apps inherit Homebrew, pyenv, nvm, and `~/.local/bin` (`uvx`).
+ */
+export async function probePosixLoginShellPath(
+  shellBin?: string,
+  timeoutMs: number = LOGIN_SHELL_PROBE_TIMEOUT_MS,
+): Promise<string | undefined> {
+  if (process.platform === "win32") return undefined;
+  const shell = shellBin?.trim() || process.env.SHELL?.trim() || "/bin/zsh";
+  try {
+    const { stdout } = await execFileAsync(
+      shell,
+      [
+        "-ilc",
+        `printf '${LOGIN_SHELL_PATH_MARKER}%s${LOGIN_SHELL_PATH_MARKER}' "$PATH"`,
+      ],
+      {
+        timeout: timeoutMs,
+        maxBuffer: 256 * 1024,
+      },
+    );
+    const start = stdout.indexOf(LOGIN_SHELL_PATH_MARKER);
+    if (start === -1) return undefined;
+    const contentStart = start + LOGIN_SHELL_PATH_MARKER.length;
+    const end = stdout.indexOf(LOGIN_SHELL_PATH_MARKER, contentStart);
+    if (end === -1) return undefined;
+    const extracted = stdout.slice(contentStart, end).trim();
+    return extracted.length > 0 ? extracted : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export interface DesktopWritableDirs {
   workspaceDir: string;
@@ -71,6 +218,12 @@ export interface DesktopServerEnvInput {
   pgUser?: string;
   pgDatabase?: string;
   baseEnv?: Record<string, string | undefined>;
+  /** Optional PATH probed from the user's POSIX login shell on macOS/Linux. */
+  loginShellPath?: string;
+  /** Platform override for deterministic unit testing. */
+  platform?: NodeJS.Platform;
+  /** Filesystem existence check override for unit testing. */
+  pathExists?: (targetPath: string) => boolean;
 }
 
 /**
@@ -88,6 +241,20 @@ export function buildDesktopServerEnv(
     if (k !== "NODE_ENV" && typeof v === "string") {
       env[k] = v;
     }
+  }
+
+  const platform = input.platform ?? process.platform;
+  const pathKey =
+    Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+  const mergedPath = resolveDesktopHostPath({
+    existingPath: env[pathKey],
+    loginShellPath: input.loginShellPath,
+    platform,
+    env,
+    exists: input.pathExists,
+  });
+  if (mergedPath) {
+    env[pathKey] = mergedPath;
   }
 
   const pgUser = input.pgUser ?? "nango";
@@ -235,7 +402,12 @@ export class ServerManager {
       workspaceDir: this.opts.workspaceDir,
     });
 
-    const env = buildDesktopServerEnv(this.opts);
+    const loginShellPath =
+      this.opts.loginShellPath ?? (await probePosixLoginShellPath());
+    const env = buildDesktopServerEnv({
+      ...this.opts,
+      loginShellPath,
+    });
     await this.runMigrations(env);
     if (this.stopping) return;
     await this.spawnAndWaitReady(env);

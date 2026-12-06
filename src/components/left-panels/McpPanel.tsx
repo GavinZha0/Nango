@@ -72,6 +72,7 @@ import { getProviderLabel } from "@/lib/constants/providers";
 import type { McpToolSnapshot } from "@/lib/db/schema";
 import { useResourcePermissions } from "@/hooks/useResourcePermissions";
 import { useStoredValue } from "@/hooks/useStoredValue";
+import { toast } from "sonner";
 import { McpServerInfoDialog } from "./mcp/McpServerInfoDialog";
 
 // Types
@@ -113,6 +114,20 @@ interface McpServerRow {
   createdBy: string;
   createdAt: string;
   updatedAt: string;
+}
+
+interface RuntimeEnvItem {
+  id: string;
+  label: string;
+  available: boolean;
+  detail: string;
+  installHint?: string;
+  installCommand?: string;
+}
+
+interface RuntimeEnvResponse {
+  isDesktop: boolean;
+  runtimes: RuntimeEnvItem[];
 }
 
 interface CredentialOption {
@@ -1236,6 +1251,41 @@ export function McpPanel(): ReactNode {
   // Tab & Market state
   const [activeTab, setActiveTab] = useState<"installed" | "market">("installed");
   const [marketQuery, setMarketQuery] = useState("");
+  const [runtimeEnv, setRuntimeEnv] = useState<RuntimeEnvResponse | null>(null);
+  const [runtimeEnvLoading, setRuntimeEnvLoading] = useState(false);
+
+  const refreshRuntimeEnv = useCallback(async () => {
+    setRuntimeEnvLoading(true);
+    try {
+      const res = await fetch("/api/mcp-servers/runtime-env?refresh=1");
+      if (res.ok) {
+        const data = (await res.json()) as RuntimeEnvResponse;
+        setRuntimeEnv(data);
+      }
+    } catch {
+      // Ignore probe failure; Market remains usable without indicator bar.
+    } finally {
+      setRuntimeEnvLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeTab !== "market" || runtimeEnv !== null) return;
+    let cancelled = false;
+    void fetch("/api/mcp-servers/runtime-env")
+      .then((res) => (res.ok ? (res.json() as Promise<RuntimeEnvResponse>) : null))
+      .then((data) => {
+        if (!cancelled && data) {
+          setRuntimeEnv(data);
+        }
+      })
+      .catch(() => {
+        // Ignore probe failure; Market remains usable without indicator bar.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, runtimeEnv]);
 
   // Dialog state
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -1550,6 +1600,79 @@ export function McpPanel(): ReactNode {
                 data-testid="mcp-market-search"
               />
             </div>
+            {runtimeEnv?.isDesktop && runtimeEnv.runtimes.length > 0 && (
+              <div
+                className="mt-2 flex items-center gap-1"
+                data-testid="mcp-market-runtime-env"
+              >
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+                  {runtimeEnv.runtimes.map((rt) => {
+                    const tooltip = rt.available
+                      ? `${rt.label}: ${rt.detail}`
+                      : [
+                          `${rt.label}: ${rt.detail}`,
+                          rt.installHint,
+                          rt.installCommand
+                            ? `Click to copy: ${rt.installCommand}`
+                            : undefined,
+                        ]
+                          .filter(Boolean)
+                          .join("\n");
+                    const canCopy = !rt.available && Boolean(rt.installCommand);
+                    return (
+                      <button
+                        key={rt.id}
+                        type="button"
+                        disabled={!canCopy}
+                        title={tooltip}
+                        onClick={() => {
+                          if (!rt.installCommand) return;
+                          void navigator.clipboard
+                            ?.writeText(rt.installCommand)
+                            .then(() => {
+                              toast.success(`Copied ${rt.label} install command`);
+                            })
+                            .catch(() => {
+                              toast.info(rt.installCommand);
+                            });
+                        }}
+                        className={cn(
+                          "inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] leading-none transition-colors",
+                          rt.available
+                            ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                            : "border-border bg-muted/60 text-muted-foreground",
+                          canCopy && "cursor-pointer hover:border-amber-500/40 hover:text-foreground",
+                          !canCopy && "cursor-default",
+                        )}
+                        data-testid={`mcp-runtime-pill-${rt.id}`}
+                      >
+                        <span
+                          className={cn(
+                            "h-1.5 w-1.5 rounded-full",
+                            rt.available ? "bg-emerald-500" : "bg-amber-500/70",
+                          )}
+                        />
+                        <span>{rt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-5 w-5 shrink-0 text-muted-foreground hover:text-foreground"
+                  disabled={runtimeEnvLoading}
+                  onClick={() => void refreshRuntimeEnv()}
+                  title="Re-check local runtimes"
+                  aria-label="Re-check local runtimes"
+                  data-testid="mcp-runtime-refresh"
+                >
+                  <RefreshCw
+                    className={cn("h-3 w-3", runtimeEnvLoading && "animate-spin")}
+                  />
+                </Button>
+              </div>
+            )}
           </div>
 
           <ScrollArea className="min-h-0 flex-1">
