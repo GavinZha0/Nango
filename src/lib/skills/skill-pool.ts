@@ -52,10 +52,8 @@ export interface SkillPoolOptions {
   load?: SkillSpecLoader;
 }
 
-import { getConfigMs, getConfigNumber } from "@/lib/config";
-
 const DEFAULT_MAX: number = 500;
-const DEFAULT_TTL_S: number = 600;
+const DEFAULT_TTL_MS: number = 600_000;
 
 export class SkillPool {
   private readonly cache: LRUCache<string, SkillSpec>;
@@ -64,8 +62,8 @@ export class SkillPool {
   constructor(opts: SkillPoolOptions = {}) {
     this.load = opts.load ?? defaultLoadSkillSpec;
     this.cache = new LRUCache<string, SkillSpec>({
-      max: opts.max ?? getConfigNumber("cache.skill_pool.max", DEFAULT_MAX),
-      ttl: opts.ttl ?? getConfigMs("cache.skill_pool.ttl", DEFAULT_TTL_S),
+      max: opts.max ?? DEFAULT_MAX,
+      ttl: opts.ttl ?? DEFAULT_TTL_MS,
       fetchMethod: async (key: string): Promise<SkillSpec | undefined> => {
         const spec: SkillSpec | null = await this.load(key);
         return spec ?? undefined;

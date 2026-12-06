@@ -79,7 +79,7 @@ describe("getConfig — before load (code defaults only)", () => {
 
 describe("getConfigNumber", () => {
   it("parses numeric string from defaults", () => {
-    expect(getConfigNumber("cache.agent_pool.max", 999)).toBe(500);
+    expect(getConfigNumber("mcp.execution_timeout", 999)).toBe(60);
   });
 
   it("returns defaultValue for unknown key", () => {

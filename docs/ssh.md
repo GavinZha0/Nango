@@ -142,18 +142,7 @@ interface ExecResult {
 }
 ```
 
-Caps from config keys (`lib/ssh/limits.ts`, parallel to
-`data-sources/limits.ts`):
-
-| Config key | Default | Purpose |
-|---|---|---|
-| `ssh.connect_timeout`   | 10 s       | TCP + handshake budget |
-| `ssh.exec_timeout`      | 60 s       | Per-call wall-clock cap |
-| `ssh.max_output_bytes`  | 1 048 576  | Per-stream byte cap (1 MiB) |
-| `ssh.max_command_chars` | 20 000     | Max assembled wire command length |
-| `ssh.sftp_max_bytes`    | 104 857 600 | Max single-file size for SFTP upload/download (100 MiB) |
-| `ssh.pool_idle_timeout` | 180 s      | Idle TTL before a pooled SSH connection is disposed |
-| `ssh.max_sessions_per_server` | 10   | Max concurrent exec/SFTP sessions per `ssh_server` (`session-limiter.server.ts`) |
+Runtime bounds are defined in `src/lib/ssh/limits.ts`: configurable budgets (`ssh.*` in `src/lib/config/defaults.ts`: exec timeout, per-stream output cap, SFTP file-size cap) are read dynamically per call, while connection handshake timeout, wire-command length cap, pool idle TTL, and per-server concurrency cap are internal constants.
 
 Output exceeding the byte cap sets `truncated: true` and the rest is
 dropped. Both `execOnServer` and `runSftpTransfer` share
@@ -249,8 +238,8 @@ defineTool({
 ```
 
 > **Policy decoupling & stdin delivery for skill scripts on SSH:**
-> `run_skill_script_on_ssh` executes reviewed script bytes via `bash -s [-- <args...>]` or `python3 - [<args...>]` with the script source streamed over `stdin` (`execCommand(..., { stdin })`), and passes `skipCommandPolicy: true` to `runOnBoundServer`. For `bash -s`, `wrapBashScriptForStdin` wraps the source in `{\n<script>\n} < /dev/null\n` so inner commands (e.g. `ssh`, `read`) cannot consume the remaining script lines from `stdin`. Streaming via `stdin` avoids `ARG_MAX` / `ssh.max_command_chars` limits and double-quoting on `loginShell` hosts (so long scripts > 15k chars run cleanly, and `ssh.max_command_chars` only bounds the short interpreter + quoted `args` wire command); consequently, scripts must not read raw `stdin` (`read` / `input()` / `sys.stdin`). Because the script source is human-reviewed skill content (not LLM-authored shell input), it bypasses the host's `commandAllow` / `commandDeny` regex policy, while LLM-supplied `args` are still scanned by `evaluateToolRisk` (`DANGEROUS_SSH_PATTERNS`) and trigger human approval when escalated to `critical`.
-> Both `run_ssh_command` and `run_skill_script_on_ssh` share the same wire-command length cap (`ssh.max_command_chars`, default 20,000 characters), measured by `runOnBoundServer` via `composeWireCommand(command, server.loginShell)` — the exact string sent to `sshd` (including `loginShell` wrapping and single-quote escaping). `run_ssh_command` additionally keeps a 16,000-character Zod input cap (`RunSshArgs.command`) as an LLM guardrail, leaving room for `loginShell` wrapping.
+> `run_skill_script_on_ssh` executes reviewed script bytes via `bash -s [-- <args...>]` or `python3 - [<args...>]` with the script source streamed over `stdin` (`execCommand(..., { stdin })`), and passes `skipCommandPolicy: true` to `runOnBoundServer`. For `bash -s`, `wrapBashScriptForStdin` wraps the source in `{\n<script>\n} < /dev/null\n` so inner commands (e.g. `ssh`, `read`) cannot consume the remaining script lines from `stdin`. Streaming via `stdin` avoids `ARG_MAX` / `maxCommandChars` limits and double-quoting on `loginShell` hosts (so long scripts > 15k chars run cleanly, and `maxCommandChars` only bounds the short interpreter + quoted `args` wire command); consequently, scripts must not read raw `stdin` (`read` / `input()` / `sys.stdin`). Because the script source is human-reviewed skill content (not LLM-authored shell input), it bypasses the host's `commandAllow` / `commandDeny` regex policy, while LLM-supplied `args` are still scanned by `evaluateToolRisk` (`DANGEROUS_SSH_PATTERNS`) and trigger human approval when escalated to `critical`.
+> Both `run_ssh_command` and `run_skill_script_on_ssh` share the same wire-command length cap (`maxCommandChars` = 20,000 characters in `lib/ssh/limits.ts`), measured by `runOnBoundServer` via `composeWireCommand(command, server.loginShell)` — the exact string sent to `sshd` (including `loginShell` wrapping and single-quote escaping). `run_ssh_command` additionally keeps a 16,000-character Zod input cap (`RunSshArgs.command`) as an LLM guardrail, leaving room for `loginShell` wrapping.
 >
 > Script bytes are decoded with a fatal `TextDecoder` before assembly. `Buffer.toString("utf-8")` never throws — it replaces ill-formed sequences with U+FFFD, which would execute as mojibake on the host — so invalid UTF-8 and NUL bytes are refused with `INVALID_SCRIPT_BYTES`, and a leading BOM (which `bash` and `python3 -` both reject) is stripped. Import applies the same check, so dispatch normally never sees the refusal.
 

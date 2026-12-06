@@ -16,13 +16,12 @@ import "server-only";
 import { runner } from "@/lib/runner";
 import { readEvents } from "@/lib/runner/event-store";
 import { childLogger } from "@/lib/observability/logger";
-import { getConfigNumber } from "@/lib/config";
 import type { EntityRunEventEntity } from "@/lib/db/schema";
 import {
   submitEvaluationScoresSchema,
   type SubmitEvaluationScoresSuccess,
 } from "./runtime-tools";
-import { CONFIG_KEY_EVALUATOR_TIMEOUT } from "./config";
+import { DEFAULT_EVAL_EVALUATOR_TIMEOUT_S } from "./config";
 
 const log = childLogger({ component: "judge-runner" });
 
@@ -190,8 +189,7 @@ export async function executeJudge(
 ): Promise<ExecuteJudgeResult> {
   const startMs = Date.now();
   const maxRetries = input.maxRetries ?? 2;
-  const defaultTimeoutSec = await getConfigNumber(CONFIG_KEY_EVALUATOR_TIMEOUT, 300);
-  const timeoutMs = input.timeoutMs ?? defaultTimeoutSec * 1000;
+  const timeoutMs = input.timeoutMs ?? DEFAULT_EVAL_EVALUATOR_TIMEOUT_S * 1000;
 
   if (maxRetries <= 0) {
     return {

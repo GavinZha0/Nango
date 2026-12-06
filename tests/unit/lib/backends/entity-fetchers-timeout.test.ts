@@ -1,7 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { BACKEND_ENTITY_FETCH_TIMEOUT_MS } from "@/lib/backends/types";
 import { fetchAgnoEntitiesServer } from "@/lib/backends/agno/entity.server";
 import { fetchDifyEntitiesServer } from "@/lib/backends/dify/entity.server";
 import { fetchMastraEntitiesServer } from "@/lib/backends/mastra/entity.server";
+
+const expectedTimeoutMessage = `Connection timed out (${Math.round(BACKEND_ENTITY_FETCH_TIMEOUT_MS / 1000)}s)`;
 
 describe("Entity fetchers timeout handling", () => {
   const originalFetch = globalThis.fetch;
@@ -29,7 +32,7 @@ describe("Entity fetchers timeout handling", () => {
 
     expect(result.entities).toEqual([]);
     expect(result.errors.length).toBeGreaterThan(0);
-    expect(result.errors[0]?.message).toContain("Connection timed out (5s)");
+    expect(result.errors[0]?.message).toContain(expectedTimeoutMessage);
     expect(fetchMock.mock.calls[0]?.[1]?.signal).toBeDefined();
   });
 
@@ -48,7 +51,7 @@ describe("Entity fetchers timeout handling", () => {
 
     expect(result.entities).toEqual([]);
     expect(result.errors.length).toBe(1);
-    expect(result.errors[0]?.message).toContain("Connection timed out (5s)");
+    expect(result.errors[0]?.message).toContain(expectedTimeoutMessage);
     expect(fetchMock.mock.calls[0]?.[1]?.signal).toBeDefined();
   });
 
@@ -67,7 +70,7 @@ describe("Entity fetchers timeout handling", () => {
 
     expect(result.entities).toEqual([]);
     expect(result.errors.length).toBe(1);
-    expect(result.errors[0]?.message).toContain("Connection timed out (5s)");
+    expect(result.errors[0]?.message).toContain(expectedTimeoutMessage);
     expect(fetchMock.mock.calls[0]?.[1]?.signal).toBeDefined();
   });
 });

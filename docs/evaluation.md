@@ -153,8 +153,8 @@ Evaluation and Web Auto currently share [judge.server.ts](../src/lib/evaluation/
 
 | Setting | Default | Actual scope |
 |---|---|---|
-| `eval.step_timeout.evaluator` (`CONFIG_KEY_EVALUATOR_TIMEOUT`) | 300 seconds | Judge dispatch attempt timeout |
-| `eval_suite.case_timeout_sec` | 300 seconds | Target execution timeout **per turn**, not one total conversation budget |
+| `DEFAULT_EVAL_EVALUATOR_TIMEOUT_S` | 300 seconds (internal constant) | Judge dispatch attempt timeout |
+| `eval_suite.case_timeout_sec` | 600 seconds (10 min; editable per suite in UI) | Target execution timeout **per turn**, not one total conversation budget |
 | `executeJudge.maxRetries` | 2 | Maximum dispatch attempts; values at or below zero return a skipped-evaluation error result |
 
 `withStepTimeout` races the running promise against a timer; it does not itself terminate underlying work. Retry attempts can append the submission-tool warning. Diagnostics distinguish timeout, evaluator execution failure, missing submission, invalid JSON and schema-invalid arguments. Cancellation checks and timeout handling must not be advertised as confirmed upstream termination.

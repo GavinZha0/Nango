@@ -179,7 +179,7 @@ describe("MCP Admin Client & Header Resolution", () => {
       expect(clientCloseMock).toHaveBeenCalledTimes(1);
     });
 
-    it("allows editor callerRole and uses mcp.stdio_discovery_timeout (120s) for stdio MCP servers", async () => {
+    it("allows editor callerRole and uses the 120s stdio discovery timeout for stdio MCP servers", async () => {
       const stdioServer = {
         id: "server-stdio",
         url: "",

@@ -41,7 +41,6 @@ import { isUtf8 } from "node:buffer";
 
 import { defineTool } from "@/lib/copilot/index.server";
 import type { ToolDefinition } from "@/lib/copilot/index.server";
-import { getConfigNumber } from "@/lib/config";
 
 import { describeFsError, isReadOnlyError, isRenameClobberError } from "./fs-error";
 import {
@@ -75,31 +74,24 @@ import {
 } from "./schema";
 import { runFindFiles, runGrepFiles } from "./search.server";
 
-/** Default per-call byte budgets; admin-tunable via config. */
-const DEFAULT_MAX_BYTES = 1_048_576;
+/** Shared per-call byte budget for host-file read, write, edit, and grep (512 KiB). */
+export const HOST_FILE_MAX_BYTES = 512 * 1024;
 const DEFAULT_READ_LIMIT_LINES = 500;
 const MAX_LIST_ENTRIES = 500;
+
+let testMaxBytesOverride: number | null = null;
+
+/** @internal Test-only override for {@link HOST_FILE_MAX_BYTES}. */
+export function _setHostFileMaxBytesForTest(bytes: number | null): void {
+  testMaxBytesOverride = bytes;
+}
 
 function err(error: HostFileError, message: string): HostFileErr {
   return { ok: false, error, message };
 }
 
-/**
- * The configured byte budget. A zero, negative or fractional value is a
- * mis-configuration rather than a mode, so it is floored to whole bytes with a
- * floor of 1: a read can always advance, and a byte window is never asked for
- * a negative `end`.
- */
-function byteBudget(key: string): number {
-  return Math.max(1, Math.floor(getConfigNumber(key, DEFAULT_MAX_BYTES)));
-}
-
-function readMaxBytes(): number {
-  return byteBudget("host.file.read_max_bytes");
-}
-
-function writeMaxBytes(): number {
-  return byteBudget("host.file.write_max_bytes");
+function maxFileBytes(): number {
+  return testMaxBytesOverride ?? HOST_FILE_MAX_BYTES;
 }
 
 /**
@@ -215,7 +207,7 @@ async function readTextFile(
   limit: number,
   raw: boolean,
 ): Promise<ReadFileEnvelope> {
-  const maxBytes = readMaxBytes();
+  const maxBytes = maxFileBytes();
 
   if (raw) return readRawFile(absPath, relPath, st, maxBytes, offset);
 
@@ -490,13 +482,12 @@ export function buildWriteFileTool(): ToolDefinition {
       if (!resolved.ok) return resolved;
 
       const bytes = Buffer.byteLength(content, "utf8");
-      const max = writeMaxBytes();
+      const max = maxFileBytes();
       if (bytes > max) {
         return err(
           "TOO_LARGE",
-          `Content is ${bytes} bytes; the host-file write budget is ${max} ` +
-            "(config `host.file.write_max_bytes`). Write a smaller file or " +
-            "split the content.",
+          `Content is ${bytes} bytes; the host-file per-call budget is ${max} bytes. ` +
+            "Write a smaller file or split the content.",
         );
       }
 
@@ -588,14 +579,13 @@ export function buildEditFileTool(): ToolDefinition {
         );
       }
 
-      const max = readMaxBytes();
+      const max = maxFileBytes();
       if (st.size > max) {
         return editErr(
           "TOO_LARGE",
           `The file is ${st.size} bytes; edit_file reads and rewrites the ` +
-            `whole file, capped at ${max} (config ` +
-            "`host.file.read_max_bytes`). Ask the user to raise it, or split " +
-            "the file — there is no way to edit bytes past that cap.",
+            `whole file, capped at ${max} bytes. Split the file — there is no ` +
+            "way to edit bytes past that cap.",
         );
       }
 
@@ -643,11 +633,10 @@ export function buildEditFileTool(): ToolDefinition {
 
       const edited = text.split(chosen.needle).join(chosen.replacement);
       const outBytes = Buffer.byteLength(edited, "utf8");
-      if (outBytes > writeMaxBytes()) {
+      if (outBytes > max) {
         return editErr(
           "TOO_LARGE",
-          `The edited file would be ${outBytes} bytes; the host-file write ` +
-            `budget is ${writeMaxBytes()} (config \`host.file.write_max_bytes\`).`,
+          `The edited file would be ${outBytes} bytes; the host-file per-call budget is ${max} bytes.`,
         );
       }
 
@@ -973,7 +962,7 @@ export function buildGrepFilesTool(): ToolDefinition {
           isRegex: args.is_regex,
           caseSensitive: args.case_sensitive,
           limit: args.limit,
-          maxBytesBudget: readMaxBytes(),
+          maxBytesBudget: maxFileBytes(),
         });
         return {
           ok: true,

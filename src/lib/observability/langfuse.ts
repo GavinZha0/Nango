@@ -18,31 +18,6 @@ import { logger } from "@/lib/observability/logger";
 
 export type TracingTarget = "builtin" | "frontend" | "proxy_errors";
 
-const DEFAULT_TARGETS: ReadonlySet<TracingTarget> = new Set([
-  "builtin",
-  "frontend",
-  "proxy_errors",
-]);
-
-import { getConfig } from "@/lib/config";
-
-function parsedTargets(): ReadonlySet<TracingTarget> {
-  const raw = getConfig("observability.langfuse.targets", "builtin,frontend,proxy_errors");
-  const allowed = new Set<TracingTarget>();
-  for (const part of raw.split(",").map((s) => s.trim())) {
-    if (part === "builtin" || part === "frontend" || part === "proxy_errors") {
-      allowed.add(part);
-    }
-  }
-  return allowed.size > 0 ? allowed : DEFAULT_TARGETS;
-}
-
-/** CONTRACT: cheap — safe to call inline before any allocation work.
- *  Credential's `enabled` flag is checked separately by `resolveClient`. */
-export function tracingEnabled(target: TracingTarget): boolean {
-  return parsedTargets().has(target);
-}
-
 // Lazy singleton
 //
 // @see docs/observability.md
@@ -184,8 +159,6 @@ export async function withTrace<T>(
   options: WithTraceOptions,
   fn: (trace: LangfuseTraceClient | null) => Promise<T>,
 ): Promise<T> {
-  if (!tracingEnabled(options.target)) return fn(null);
-
   const client = await resolveClient();
   if (!client) return fn(null);
 

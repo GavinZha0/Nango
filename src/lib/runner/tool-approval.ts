@@ -23,7 +23,7 @@ const log = childLogger({ component: "tool-approval" });
 
 /** Default approval timeout fallback (seconds). Overridden by config key
  *  `agent.approval_timeout`. */
-const DEFAULT_APPROVAL_TIMEOUT_S = 300;
+const DEFAULT_APPROVAL_TIMEOUT_S = 1800;
 
 interface ToolCallPayload {
   toolName?: string;

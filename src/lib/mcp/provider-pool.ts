@@ -62,15 +62,13 @@ export interface PoolSnapshot {
   draining: Array<{ serverId: string; refs: number }>;
 }
 
-import { getConfigMs } from "@/lib/config";
-
-const DEFAULT_IDLE_TIMEOUT_S: number = 300;
-const DEFAULT_REAPER_INTERVAL_S: number = 60;
+const DEFAULT_IDLE_TIMEOUT_MS: number = 300_000;
+const DEFAULT_REAPER_INTERVAL_MS: number = 60_000;
 /** Default cooldown after a discovery/connection failure before
  *  letting the next borrow attempt to reconnect. Prevents a stuck
  *  MCP server from being hammered with reconnect attempts on every
  *  dispatch (one failed connect = one 5 s timeout per chat turn). */
-const DEFAULT_FAILURE_COOLDOWN_S: number = 30;
+const DEFAULT_FAILURE_COOLDOWN_MS: number = 30_000;
 
 /**
  * Reference-counted MCP provider pool. CONTRACT: safe across concurrent
@@ -98,9 +96,9 @@ export class McpProviderPool {
 
   constructor(opts: PoolOptions) {
     this.loadConfig = opts.loadConfig;
-    this.idleTimeoutMs = opts.idleTimeoutMs ?? getConfigMs("cache.mcp_pool.idle_timeout", DEFAULT_IDLE_TIMEOUT_S);
-    this.reaperIntervalMs = opts.reaperIntervalMs ?? getConfigMs("cache.mcp_pool.reaper_interval", DEFAULT_REAPER_INTERVAL_S);
-    this.failureCooldownMs = opts.failureCooldownMs ?? getConfigMs("cache.mcp_pool.failure_cooldown", DEFAULT_FAILURE_COOLDOWN_S);
+    this.idleTimeoutMs = opts.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
+    this.reaperIntervalMs = opts.reaperIntervalMs ?? DEFAULT_REAPER_INTERVAL_MS;
+    this.failureCooldownMs = opts.failureCooldownMs ?? DEFAULT_FAILURE_COOLDOWN_MS;
     this.createProvider =
       opts.createProvider ??
       ((cfg) =>

@@ -53,6 +53,9 @@ const updateSchema = z
 
 export const PATCH = withAdmin<Params>(ROUTE, async ({ req, params, session }) => {
   const { key } = await params;
+  if (key.startsWith("guardrail.")) {
+    throw new ApiError("BAD_REQUEST", 400, "Guardrail toggles are managed in Admin → Guardrails.");
+  }
   const body = await parseBody(req, updateSchema);
 
   let nextValue = body.value;
@@ -102,6 +105,9 @@ export const PATCH = withAdmin<Params>(ROUTE, async ({ req, params, session }) =
 
 export const DELETE = withAdmin<Params>(ROUTE, async ({ params }) => {
   const { key } = await params;
+  if (key.startsWith("guardrail.")) {
+    throw new ApiError("BAD_REQUEST", 400, "Guardrail toggles are managed in Admin → Guardrails.");
+  }
 
   try {
     const deleted = await deleteConfig(key);

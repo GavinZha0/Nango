@@ -125,17 +125,12 @@ to this file.
 
 ### Nango (`Admin → Config`)
 
-| Key | Default | Purpose |
-|---|---|---|
-| `web_search.timeout` | `30` | Wall-clock budget for one `web_search` call (seconds) |
-| `web_search.searxng.language` | `""` | Language code passed to SearXNG; empty = instance default |
-| `web_search.searxng.categories` | `general` | Comma-separated categories, e.g. `general,news` |
-| `web_search.searxng.safesearch` | `0` | `0` off, `1` moderate, `2` strict |
-| `web_search.searxng.include_thumbnails` | `false` | Forward `thumbnail` / `img_src` URLs as result images |
-
-Thumbnails are off by default because SearXNG's `image_proxy` only covers
-its own UI; the JSON URLs are hotlinked by the browser directly to the
-origin site, which leaks the user's IP and undermines the privacy goal.
+See `web_search.*` in `src/lib/config/defaults.ts` for runtime search settings
+(call timeout and SearXNG language). Categories (`general`), safesearch (`0`),
+and thumbnail forwarding (`false`) are internal constants in
+`src/lib/web-search/searxng.server.ts` — thumbnails stay off because SearXNG's
+`image_proxy` only covers its own UI, and forwarding JSON URLs would hotlink
+origin sites and leak the user's IP.
 
 ## Troubleshooting
 

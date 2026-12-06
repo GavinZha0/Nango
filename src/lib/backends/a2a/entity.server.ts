@@ -4,7 +4,6 @@
 
 import "server-only";
 
-import { getConfigMs } from "@/lib/config";
 import { childLogger } from "@/lib/observability/logger";
 import {
   BACKEND_ENTITY_FETCH_TIMEOUT_MS,
@@ -73,15 +72,11 @@ export async function fetchA2AEntitiesServer(
   token: string,
   options?: EntityFetchOptions,
 ): Promise<EntityFetchResult> {
-  const timeoutMs = getConfigMs(
-    "backend.entity_fetch.timeout",
-    BACKEND_ENTITY_FETCH_TIMEOUT_MS / 1000,
-  );
   const fetchImpl = createA2AFetch(
     token,
     options?.type,
     options?.headerName,
-    timeoutMs,
+    BACKEND_ENTITY_FETCH_TIMEOUT_MS,
   );
 
   const configuredIds = (options?.metadata?.agentIds ?? [])
@@ -101,7 +96,7 @@ export async function fetchA2AEntitiesServer(
       );
       return { entities: [entity], errors: [] };
     } catch (err) {
-      const message = formatFetchError(err, timeoutMs);
+      const message = formatFetchError(err, BACKEND_ENTITY_FETCH_TIMEOUT_MS);
       log.warn(
         { event: "a2a_card_fetch_failed", credentialId, endpointUrl, err: message },
         "failed to fetch A2A agent card",
@@ -137,7 +132,7 @@ export async function fetchA2AEntitiesServer(
       if (result.status === "fulfilled") {
         entities.push(result.value);
       } else {
-        const message = formatFetchError(result.reason, timeoutMs);
+        const message = formatFetchError(result.reason, BACKEND_ENTITY_FETCH_TIMEOUT_MS);
         log.warn(
           { event: "a2a_card_fetch_failed", credentialId, agentId, err: message },
           "failed to fetch A2A agent card for configured agentId",

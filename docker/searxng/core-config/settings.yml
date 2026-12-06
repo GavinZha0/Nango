@@ -32,6 +32,6 @@ search:
 
 outgoing:
   # Per-engine upstream timeout. The total call budget is
-  # web_search.timeout (default 30s in Admin -> Config).
+  # web_search.timeout (default 60s in Admin -> Config).
   request_timeout: 4.0
   max_request_timeout: 8.0

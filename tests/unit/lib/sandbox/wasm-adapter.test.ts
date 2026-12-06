@@ -9,8 +9,7 @@ vi.mock("@/lib/config", async (importOriginal) => {
     getConfig: (_key: string, defaultValue: string) => defaultValue,
     getConfigNumber: (_key: string, defaultValue: number) => defaultValue,
     getConfigMs: (_key: string, defaultSeconds: number) => defaultSeconds * 1000,
-    getConfigBoolean: (key: string, defaultValue: boolean) =>
-      key === "sandbox.wasm.auto_download" ? false : defaultValue,
+    getConfigBoolean: (_key: string, defaultValue: boolean) => defaultValue,
   };
 });
 

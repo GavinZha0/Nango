@@ -27,16 +27,8 @@ export const MAX_FOLDERS_PER_COLLECTION = (): number =>
   getConfigNumber("kb.max_folders", 20);
 
 /**
- * Returned bytes for one `read_kb_page` call. The page itself may be stored
- * larger (`PAGE_MAX_BYTES`), so this is a context-flooding guard, not a write
- * limit — the stored-vs-returned pair beside `host.file.write_max_bytes` /
- * `host.file.read_max_bytes`.
- *
- * Zero, negative or fractional values are a mis-configuration, not a mode, so
- * the budget floors at whole bytes with a floor of 1: an unfloored budget
- * breaks the window loop before it consumes a line, and the agent then pages
- * on a `nextOffset` equal to its own `offset` forever. Same floor as
- * `host.file.read_max_bytes`.
+ * Returned bytes for one `read_kb_page` call (64 KB). The page itself may be
+ * stored larger (`PAGE_MAX_BYTES`), so this is an internal context-flooding
+ * guard rather than a write limit.
  */
-export const READ_MAX_BYTES = (): number =>
-  Math.max(1, Math.floor(getConfigNumber("kb.read_max_bytes", 64 * 1024)));
+export const READ_MAX_BYTES = 64 * 1024;

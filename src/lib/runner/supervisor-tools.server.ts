@@ -27,7 +27,6 @@ import {
 import { applyScheduleUpdate } from "@/lib/runner/schedule-mutate";
 import type { EntityKind } from "@/lib/backends/types";
 import { childLogger } from "@/lib/observability/logger";
-import { getConfigNumber } from "@/lib/config";
 import {
   computeDisplayName,
   computeSourceLabel,
@@ -40,7 +39,7 @@ import {
 const log = childLogger({ component: "supervisor-tools" });
 
 /** Fallback used when the config row is missing from the DB. */
-const DEFAULT_EXCERPT_CHARS = 300;
+const CATALOG_EXCERPT_CHARS = 300;
 
 /** Mutable holder set by the runner after the supervisor's
  *  entity_run row is created. Read lazily at tool-execute time so
@@ -88,9 +87,8 @@ function excerpt(prompt: string | null | undefined): string | undefined {
   if (!prompt) return undefined;
   const trimmed = prompt.trim();
   if (trimmed.length === 0) return undefined;
-  const maxChars = getConfigNumber("supervisor.catalog_excerpt_chars", DEFAULT_EXCERPT_CHARS);
-  return trimmed.length > maxChars
-    ? `${trimmed.slice(0, maxChars)}…`
+  return trimmed.length > CATALOG_EXCERPT_CHARS
+    ? `${trimmed.slice(0, CATALOG_EXCERPT_CHARS)}…`
     : trimmed;
 }
 

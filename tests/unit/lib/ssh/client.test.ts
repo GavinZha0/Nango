@@ -10,9 +10,18 @@ vi.mock("@/lib/config", async (importOriginal) => {
     getConfigMs: (_key: string, defaultSeconds: number) => defaultSeconds * 1000,
     getConfigNumber: (key: string, defaultValue: number) => {
       if (key === "ssh.max_output_bytes") return mockMaxOutputBytes;
-      if (key === "ssh.max_sessions_per_server") return mockMaxSessionsPerServer;
       return defaultValue;
     },
+  };
+});
+vi.mock("@/lib/ssh/limits", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/ssh/limits")>();
+  return {
+    ...actual,
+    getSshLimits: () => ({
+      ...actual.getSshLimits(),
+      maxSessionsPerServer: mockMaxSessionsPerServer,
+    }),
   };
 });
 

@@ -30,7 +30,7 @@ import {
  *
  * REFRESH: headers are snapshotted into the pool's transport at
  * connect time. The pool's idle reaper closes connections after
- * `cache.mcp_pool.idle_timeout` (default 5 min) — well below typical
+ * 5 min of inactivity — well below typical
  * OAuth token lifetimes (~1 h) — so the next borrow re-runs
  * `loadConfig` and picks up a fresh token. Tuning `idleTimeoutMs`
  * above the token lifetime would require switching to a per-request

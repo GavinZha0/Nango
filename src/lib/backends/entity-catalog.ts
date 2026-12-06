@@ -7,7 +7,6 @@ import "server-only";
 
 import { LRUCache } from "lru-cache";
 
-import { getConfigMs, getConfigNumber } from "@/lib/config";
 import { getCredentialConfigById } from "@/lib/credentials/lookup";
 import { childLogger } from "@/lib/observability/logger";
 import { BACKENDS } from "./registry.server";
@@ -23,9 +22,12 @@ declare global {
   var __nangoEntityCatalogCache: LRUCache<string, CatalogEntry> | undefined;
 }
 
+const ENTITY_CATALOG_MAX = 100;
+const ENTITY_CATALOG_TTL_MS = 600_000;
+
 const cache: LRUCache<string, CatalogEntry> = (globalThis.__nangoEntityCatalogCache ??= new LRUCache<string, CatalogEntry>({
-  max: getConfigNumber("cache.entity_catalog.max", 100),
-  ttl: getConfigMs("cache.entity_catalog.ttl", 600),
+  max: ENTITY_CATALOG_MAX,
+  ttl: ENTITY_CATALOG_TTL_MS,
   // Let in-flight fetches complete even when the key is deleted by
   // invalidate(). DO NOT add allowStaleOnFetchAbort — that resolves
   // waiting callers with undefined instead of the result.

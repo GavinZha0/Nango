@@ -30,8 +30,6 @@ import type {
 import {
   ensureCoreRuntime,
   ensurePackagesForCode,
-  isCoreRuntimeReady,
-  isWasmAutoDownloadEnabled,
   resolveWasmRuntimeDir,
 } from "./runtime-manager.server";
 
@@ -120,10 +118,10 @@ export class WasmSandboxAdapter implements ISandboxAdapter {
   async isAvailable(): Promise<boolean> {
     try {
       resolveWorkerScriptPath();
+      return true;
     } catch {
       return false;
     }
-    return isCoreRuntimeReady() || isWasmAutoDownloadEnabled();
   }
 
   async run(input: SandboxInput): Promise<SandboxOutput> {

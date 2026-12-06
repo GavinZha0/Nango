@@ -9,23 +9,6 @@ import { getDbSkillStorage, InvalidSkillPathError } from "@/lib/skills/storage";
 import { runOnBoundServer } from "@/lib/ssh/runtime-tools";
 import type { SkillSpec } from "@/lib/skills/skill-pool";
 
-let mockSkillScriptMaxCommandChars: number | undefined;
-vi.mock("@/lib/config", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/config")>();
-  return {
-    ...actual,
-    getConfigNumber: (key: string, defaultValue: number) => {
-      if (
-        key === "ssh.max_command_chars" &&
-        mockSkillScriptMaxCommandChars !== undefined
-      ) {
-        return mockSkillScriptMaxCommandChars;
-      }
-      return defaultValue;
-    },
-  };
-});
-
 vi.mock("@/lib/skills/storage");
 vi.mock("@/lib/ssh/runtime-tools", () => ({
   runOnBoundServer: vi.fn(),
@@ -421,7 +404,6 @@ describe("buildRunSkillScriptOnSshTool", () => {
   // The cap is measured by runOnBoundServer on the composed wire command; this
   // layer only forwards the configured budget (default 20_000) and passes the verdict through.
   it("forwards the wire-length budget instead of measuring it locally", async () => {
-    mockSkillScriptMaxCommandChars = undefined;
     mockStorage.readFile.mockResolvedValue({
       content: Buffer.from("a".repeat(20_000), "utf-8"),
     });
@@ -434,23 +416,6 @@ describe("buildRunSkillScriptOnSshTool", () => {
     });
 
     expect(mockRunOnBoundServer.mock.calls[0][0].maxCommandChars).toBe(20_000);
-  });
-
-  it("reads ssh.max_command_chars from config", async () => {
-    mockSkillScriptMaxCommandChars = 32_000;
-    mockStorage.readFile.mockResolvedValue({
-      content: Buffer.from("echo hi\n", "utf-8"),
-    });
-    mockRunOnBoundServer.mockResolvedValue({ ok: true, stdout: "" } as never);
-
-    await runOnSsh.execute({
-      name: "ssh-skill",
-      filename: "probe.sh",
-      serverName: "server-1",
-    });
-
-    expect(mockRunOnBoundServer.mock.calls[0][0].maxCommandChars).toBe(32_000);
-    mockSkillScriptMaxCommandChars = undefined;
   });
 
   it("returns COMMAND_TOO_LONG from the shared path unchanged", async () => {

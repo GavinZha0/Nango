@@ -9,7 +9,7 @@
  *             is forwarded as a Bearer token for deployments behind an
  *             authenticating reverse proxy.
  * Request:    q, format=json (required — JSON is disabled by default),
- *             plus optional language/categories/safesearch from config.
+ *             optional language from config, plus fixed categories/safesearch.
  * Response:   { results: [{ title, url, content, publishedDate?,
  *                           thumbnail?, img_src? }],
  *               unresponsive_engines: [...] }
@@ -25,21 +25,17 @@
  *   `thumbnail` / `img_src` are external URLs. SearXNG's image_proxy
  *   setting only proxies its own UI, NOT the JSON payload, so forwarding
  *   these as `image` would make the browser hotlink the origin site and
- *   leak the user's IP. Off by default; operators can opt in with
- *   `web_search.searxng.include_thumbnails`.
+ *   leak the user's IP. Disabled via `SEARXNG_INCLUDE_THUMBNAILS`.
  *
  * KNOBS (Admin -> Config):
  *   - web_search.timeout                     (shared call budget, default 60 s)
  *   - web_search.exa.snippet_max_chars       (shared UI budget)
  *   - web_search.searxng.language            (empty = instance default)
- *   - web_search.searxng.categories          (default "general")
- *   - web_search.searxng.safesearch          (0 / 1 / 2)
- *   - web_search.searxng.include_thumbnails  (default false)
  */
 
 import "server-only";
 
-import { getConfig, getConfigBoolean, getConfigNumber } from "@/lib/config";
+import { getConfig, getConfigNumber } from "@/lib/config";
 import { isAnonymousPlaceholder } from "@/lib/credentials/crypto";
 import { logger } from "@/lib/observability/logger";
 
@@ -52,6 +48,9 @@ import type {
 
 /** Same default cap as Exa / Tavily / Brave / Jina. */
 const DEFAULT_SNIPPET_MAX_CHARS = 500;
+const SEARXNG_CATEGORIES = "general";
+const SEARXNG_SAFESEARCH = "0";
+const SEARXNG_INCLUDE_THUMBNAILS = false;
 
 function resolveSnippetMaxChars(): number {
   const v = getConfigNumber(
@@ -65,15 +64,6 @@ function resolveSnippetMaxChars(): number {
 
 function resolveLanguage(): string {
   return getConfig("web_search.searxng.language", "").trim();
-}
-
-function resolveCategories(): string {
-  return getConfig("web_search.searxng.categories", "general").trim();
-}
-
-function resolveSafeSearch(): string | null {
-  const raw = getConfig("web_search.searxng.safesearch", "0").trim();
-  return raw === "0" || raw === "1" || raw === "2" ? raw : null;
 }
 
 /**
@@ -119,11 +109,8 @@ export const searxngProvider: WebSearchProvider = {
     const language = resolveLanguage();
     if (language) url.searchParams.set("language", language);
 
-    const categories = resolveCategories();
-    if (categories) url.searchParams.set("categories", categories);
-
-    const safesearch = resolveSafeSearch();
-    if (safesearch) url.searchParams.set("safesearch", safesearch);
+    url.searchParams.set("categories", SEARXNG_CATEGORIES);
+    url.searchParams.set("safesearch", SEARXNG_SAFESEARCH);
 
     const headers: Record<string, string> = { accept: "application/json" };
     // CONTRACT: placeholder values are the project-wide convention for
@@ -173,16 +160,12 @@ export const searxngProvider: WebSearchProvider = {
     }
 
     const snippetMaxChars = resolveSnippetMaxChars();
-    const includeThumbnails = getConfigBoolean(
-      "web_search.searxng.include_thumbnails",
-      false,
-    );
 
     const results = normaliseResults(
       data.results,
       topK,
       snippetMaxChars,
-      includeThumbnails,
+      SEARXNG_INCLUDE_THUMBNAILS,
     );
 
     // Zero results with unresponsive engines is the signature of a

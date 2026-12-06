@@ -120,6 +120,13 @@
       "when": 1796508097002,
       "tag": "0016_drop_ssh_command_approve",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796579185858,
+      "tag": "0017_prune_obsolete_config_keys",
+      "breakpoints": true
     }
   ]
 }

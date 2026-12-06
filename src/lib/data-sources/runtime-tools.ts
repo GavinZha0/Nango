@@ -43,44 +43,48 @@ const log = childLogger({ component: "extract-dataset-by-sql" });
 
 // Args / result shapes
 
-const PREVIEW_ROWS_DEFAULT = (): number => getConfigNumber("datasource.preview.default_rows", 5);
+const PREVIEW_ROWS_DEFAULT = 5;
 
-const ExtractDatasetArgs = z.object({
-  dataset_name: z
-    .string()
-    .min(1)
-    .max(128)
-    .describe(
-      "Stable cache key for this dataset. Pick a name that clearly identifies the slice (source + scope + time), e.g. 'sales_q1_2025' or 'users_dev'. Reusing the same name + same query is cheap (cache hit). Inside run_code_in_sandbox, the dataset appears at ./tmp/data/<name>/ (relative to the sandbox's current working directory).",
-    ),
-  data_source_name: z
-    .string()
-    .min(1)
-    .describe(
-      "Name of the data source to query — exactly the slug shown in the 'Available data sources' block (e.g. 'prod_pg_readonly'). Do NOT pass a uuid. Picks the data_source row whose `name` matches; the runtime applies that source's policy (read-only, table allow/deny lists) before issuing the query.",
-    ),
-  sql_text: z
-    .string()
-    .min(1)
-    .describe(
-      "SQL query the source executes. Result rows are materialised as Parquet. Bake parameter values into the SQL — bound parameters are not supported in V1.",
-    ),
-  row_limit: z
-    .number()
-    .int()
-    .nonnegative()
-    .max(PREVIEW_HARD_CAP_ROWS())
-    .default(PREVIEW_ROWS_DEFAULT())
-    .describe(
-      `Number of rows to return inline in 'rows' so a small dataset can be inspected without entering the sandbox. Default ${PREVIEW_ROWS_DEFAULT()}; pass 0 to skip inline rows, or up to ${PREVIEW_HARD_CAP_ROWS()}. Capped server-side at ${PREVIEW_HARD_CAP_ROWS()} rows / ${PREVIEW_HARD_CAP_BYTES()} bytes; oversize previews come back with returned_rows < total_rows.`,
-    ),
-  force_refresh: z
-    .boolean()
-    .default(false)
-    .describe(
-      "If true, skip the cache and re-extract from source even when a fresh snapshot exists. Use sparingly — usually the cache is what makes repeat analysis cheap. Default false.",
-    ),
-});
+function buildExtractDatasetArgs() {
+  const maxRows = PREVIEW_HARD_CAP_ROWS();
+  const maxBytes = PREVIEW_HARD_CAP_BYTES();
+  return z.object({
+    dataset_name: z
+      .string()
+      .min(1)
+      .max(128)
+      .describe(
+        "Stable cache key for this dataset. Pick a name that clearly identifies the slice (source + scope + time), e.g. 'sales_q1_2025' or 'users_dev'. Reusing the same name + same query is cheap (cache hit). Inside run_code_in_sandbox, the dataset appears at ./tmp/data/<name>/ (relative to the sandbox's current working directory).",
+      ),
+    data_source_name: z
+      .string()
+      .min(1)
+      .describe(
+        "Name of the data source to query — exactly the slug shown in the 'Available data sources' block (e.g. 'prod_pg_readonly'). Do NOT pass a uuid. Picks the data_source row whose `name` matches; the runtime applies that source's policy (read-only, table allow/deny lists) before issuing the query.",
+      ),
+    sql_text: z
+      .string()
+      .min(1)
+      .describe(
+        "SQL query the source executes. Result rows are materialised as Parquet. Bake parameter values into the SQL — bound parameters are not supported in V1.",
+      ),
+    row_limit: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(maxRows)
+      .default(PREVIEW_ROWS_DEFAULT)
+      .describe(
+        `Number of rows to return inline in 'rows' so a small dataset can be inspected without entering the sandbox. Default ${PREVIEW_ROWS_DEFAULT}; pass 0 to skip inline rows, or up to ${maxRows}. Capped server-side at ${maxRows} rows / ${maxBytes} bytes; oversize previews come back with returned_rows < total_rows.`,
+      ),
+    force_refresh: z
+      .boolean()
+      .default(false)
+      .describe(
+        "If true, skip the cache and re-extract from source even when a fresh snapshot exists. Use sparingly — usually the cache is what makes repeat analysis cheap. Default false.",
+      ),
+  });
+}
 
 export interface ExtractDatasetResult {
   cache_hit: boolean;
@@ -212,7 +216,7 @@ export async function extractDatasetForAgent(
   const ttlHours = limits.defaultTtlHours;
   const queryHash = hashQuery(sqlText);
   const rowLimit = Math.min(
-    args.rowLimit ?? PREVIEW_ROWS_DEFAULT(),
+    args.rowLimit ?? PREVIEW_ROWS_DEFAULT,
     PREVIEW_HARD_CAP_ROWS(),
   );
   const forceRefresh = args.forceRefresh ?? false;
@@ -344,6 +348,7 @@ export async function extractDatasetForAgent(
 export function buildExtractDatasetTool(
   allowedDataSourceIds: readonly string[],
 ): ToolDefinition {
+  const maxRows = PREVIEW_HARD_CAP_ROWS();
   return defineTool({
     name: "extract_dataset_by_sql",
     description:
@@ -358,7 +363,7 @@ export function buildExtractDatasetTool(
       "entering the sandbox. `rows` is an array of row objects " +
       "(`Record<columnName, cellValue>`) carrying the top " +
       "`returned_rows` rows; pass row_limit=0 to skip inline rows " +
-      "when you only want metadata, or up to 200 to peek at more " +
+      `when you only want metadata, or up to ${maxRows} to peek at more ` +
       "rows inline. When `returned_rows < total_rows` the result was " +
       "truncated by row_limit / byte budget — read the full dataset " +
       "from the parquet handle via run_code_in_sandbox.datasets. " +
@@ -374,7 +379,7 @@ export function buildExtractDatasetTool(
       "directory. For a reviewed SQL script declared by a bound skill " +
       "under scripts-on-db, prefer run_skill_sql_script; use this tool " +
       "for ad-hoc or modified SQL.",
-    parameters: ExtractDatasetArgs,
+    parameters: buildExtractDatasetArgs(),
     execute: async (args) =>
       extractDatasetForAgent(
         {

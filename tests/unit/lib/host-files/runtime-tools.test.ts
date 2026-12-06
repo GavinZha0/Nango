@@ -19,6 +19,7 @@ import { tmpdir } from "node:os";
 import * as path from "node:path";
 
 import {
+  _setHostFileMaxBytesForTest,
   buildCreateFolderTool,
   buildEditFileTool,
   buildReadFileTool,
@@ -75,6 +76,7 @@ beforeEach(async () => {
   await mkdir(root, { recursive: true });
   Object.keys(mockConfig).forEach((k) => delete mockConfig[k]);
   mockConfig["host.file.root"] = root;
+  _setHostFileMaxBytesForTest(null);
 });
 
 afterEach(async () => {
@@ -149,7 +151,7 @@ describe("read_file", () => {
   });
 
   it("streams files above the byte budget instead of buffering them", async () => {
-    mockConfig["host.file.read_max_bytes"] = "40";
+    _setHostFileMaxBytesForTest(40);
     const lines = Array.from({ length: 10 }, (_, i) => `line0${i}`);
     await writeFile(path.join(root, "big.txt"), lines.join("\n"));
 
@@ -229,7 +231,7 @@ describe("write_file", () => {
   });
 
   it("honours the write byte budget", async () => {
-    mockConfig["host.file.write_max_bytes"] = "10";
+    _setHostFileMaxBytesForTest(10);
     const res = await write({ path: "big.md", content: "x".repeat(50) });
     expect(!res.ok && res.error === "TOO_LARGE").toBe(true);
   });
@@ -363,7 +365,7 @@ describe("write_file mode: append", () => {
     // CONTRACT: append is what makes a file larger than the write budget
     // still writable — the cap is per call, so a grown file must not block
     // the next small append.
-    mockConfig["host.file.write_max_bytes"] = "64";
+    _setHostFileMaxBytesForTest(64);
     await write({ path: "big.txt", content: "x".repeat(64) });
 
     const res = await write({ path: "big.txt", content: "more\n", mode: "append" });
@@ -372,7 +374,7 @@ describe("write_file mode: append", () => {
   });
 
   it("refuses a chunk over the budget without touching the file", async () => {
-    mockConfig["host.file.write_max_bytes"] = "16";
+    _setHostFileMaxBytesForTest(16);
     await write({ path: "keep.txt", content: "original" });
 
     const res = await write({ path: "keep.txt", content: "y".repeat(40), mode: "append" });
@@ -391,15 +393,6 @@ describe("write_file mode: append", () => {
     await mkdir(path.join(root, "folder"), { recursive: true });
     const res = await write({ path: "folder", content: "x", mode: "append" });
     expect(!res.ok && res.error === "IS_DIRECTORY").toBe(true);
-  });
-
-  it("floors a mis-set write budget instead of accepting anything", async () => {
-    mockConfig["host.file.write_max_bytes"] = "-1";
-
-    // CONTRACT: the budget floors at 1 byte, so a negative config blocks
-    // every real payload rather than disabling the guard.
-    const refused = await write({ path: "floor.txt", content: "ab" });
-    expect(!refused.ok && refused.error === "TOO_LARGE").toBe(true);
   });
 
   it("is jailed like overwrite", async () => {
@@ -437,7 +430,7 @@ describe("read_file raw", () => {
   });
 
   it("caps at the byte budget and marks the cut", async () => {
-    mockConfig["host.file.read_max_bytes"] = "16";
+    _setHostFileMaxBytesForTest(16);
     await writeFile(path.join(root, "long.txt"), "z".repeat(400));
 
     const res = await read({ path: "long.txt", raw: true });
@@ -452,7 +445,7 @@ describe("read_file raw", () => {
   });
 
   it("reassembles the whole file through nextByteOffset", async () => {
-    mockConfig["host.file.read_max_bytes"] = "16";
+    _setHostFileMaxBytesForTest(16);
     const body = `${"x".repeat(100)} middle \u4e2d\u4e2d tail`;
     await writeFile(path.join(root, "long.txt"), body, "utf8");
 
@@ -471,7 +464,7 @@ describe("read_file raw", () => {
   });
 
   it("does not cut a multi-byte character in half", async () => {
-    mockConfig["host.file.read_max_bytes"] = "4";
+    _setHostFileMaxBytesForTest(4);
     // "ok" plus two 3-byte characters: byte 4 lands inside the first one,
     // so the naive slice would decode to a replacement character.
     await writeFile(path.join(root, "utf.txt"), "ok\u4e2d\u4e2d", "utf8");
@@ -497,21 +490,6 @@ describe("read_file raw", () => {
     }
   });
 
-  it("floors a mis-set read budget so a page still advances", async () => {
-    mockConfig["host.file.read_max_bytes"] = "0";
-    await writeFile(path.join(root, "floor.txt"), "abc");
-
-    const res = await read({ path: "floor.txt", raw: true });
-    // CONTRACT: a zero budget is a mis-configuration, not a mode — an empty
-    // page that claims there is more to come has no escape.
-    expect(res.ok && res.kind === "file").toBe(true);
-    if (res.ok && res.kind === "file") {
-      expect(res.content).toBe("a");
-      expect(res.truncated).toBe(true);
-      expect(res.nextByteOffset).toBe(2);
-    }
-  });
-
   it("still refuses a binary file", async () => {
     await writeFile(path.join(root, "bin.dat"), Buffer.from([0xff, 0xfe, 0x00, 0x01]));
     const res = await read({ path: "bin.dat", raw: true });
@@ -523,7 +501,7 @@ describe("read_file streaming window bounds", () => {
   it("cuts a single oversized line instead of returning it whole", async () => {
     // Regression: the byte budget was tested before pushing a line, so one
     // line longer than the budget sailed through into the context.
-    mockConfig["host.file.read_max_bytes"] = "64";
+    _setHostFileMaxBytesForTest(64);
     await writeFile(path.join(root, "one-line.json"), `${"x".repeat(5000)}\nsecond`);
 
     const res = await read({ path: "one-line.json" });
@@ -535,7 +513,7 @@ describe("read_file streaming window bounds", () => {
   });
 
   it("keeps windowed reads for normal files", async () => {
-    mockConfig["host.file.read_max_bytes"] = "32";
+    _setHostFileMaxBytesForTest(32);
     const body = Array.from({ length: 40 }, (_, i) => `l${i}`).join("\n");
     await writeFile(path.join(root, "many.txt"), body);
 
@@ -550,7 +528,7 @@ describe("read_file streaming window bounds", () => {
   it("leaves the tail of a cut line reachable through a raw read", async () => {
     // Regression: a line window cannot resume inside the line it cut, so the
     // bytes past the budget had no path back into the conversation.
-    mockConfig["host.file.read_max_bytes"] = "64";
+    _setHostFileMaxBytesForTest(64);
     await writeFile(path.join(root, "one-line.json"), `${"x".repeat(5000)} NEEDLE`);
 
     const nextLine = await read({ path: "one-line.json", offset: 2 });
@@ -760,16 +738,16 @@ describe("edit_file", () => {
     if (back.ok && back.kind === "file") expect(back.content).toBe("one\r\ntwo\nthree\r\n");
   });
 
-  it("refuses a file over the read budget", async () => {
-    mockConfig["host.file.read_max_bytes"] = "32";
+  it("refuses a file over the byte budget", async () => {
+    _setHostFileMaxBytesForTest(32);
     await writeFile(path.join(root, "huge.txt"), `${"a".repeat(40)}needle`);
 
     const res = await edit({ path: "huge.txt", old_string: "needle", new_string: "x" });
     expect(!res.ok && res.error === "TOO_LARGE").toBe(true);
     // CONTRACT: append cannot replace a substring, so the message must not
-    // send the agent there — it names the config key that would fit instead.
+    // send the agent there — it states the cap and suggests splitting instead.
     if (!res.ok) {
-      expect(res.message).toMatch(/host\.file\.read_max_bytes/);
+      expect(res.message).toMatch(/capped at 32 bytes/);
       expect(res.message).not.toMatch(/append/);
     }
   });

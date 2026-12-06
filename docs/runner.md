@@ -428,7 +428,7 @@ structured context (credentialId, entityId) but not recorded as runs.
 ### 8.6 Sync Run Timeout
 
 `startSync` (used by `delegate_to_agent`) races the agent stream
-against a configurable timeout (`runner.sync_timeout`, default 300s).
+against a configurable timeout (`runner.timeout`, default 1800s / 30 min).
 On timeout the run is finalized as failed and the timer is cleaned up.
 The agent stream may continue in the background but its result is
 discarded.

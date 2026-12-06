@@ -30,12 +30,10 @@ interface CacheEntry {
 declare global {
   var __nangoBackendThreadStateCache: LRUCache<string, CacheEntry> | undefined;
 }
-import { getConfigNumber } from "@/lib/config";
-
 const DEFAULT_CACHE_MAX = 5_000;
 const cache: LRUCache<string, CacheEntry> =
   (globalThis.__nangoBackendThreadStateCache ??= new LRUCache({
-    max: getConfigNumber("cache.thread_state.max", DEFAULT_CACHE_MAX),
+    max: DEFAULT_CACHE_MAX,
   }));
 
 function cacheKey(credentialId: string, threadId: string): string {

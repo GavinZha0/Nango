@@ -34,7 +34,7 @@ import {
 
 /** Defaults; all admin-tunable in Admin → Config. */
 const DEFAULT_MAX_BYTES = 209_715_200; // 200 MiB
-const DEFAULT_MAX_REDIRECTS = 5;
+const MAX_REDIRECTS = 5;
 const DEFAULT_TIMEOUT_SECONDS = 600;
 const DEFAULT_ALLOWED_EXTENSIONS = [
   "dsc",
@@ -181,7 +181,7 @@ export function buildDownloadFileTool(): ToolDefinition {
         absPath: resolved.absPath,
         maxBytes: getConfigNumber("download.max_bytes", DEFAULT_MAX_BYTES),
         timeoutMs: getConfigMs("download.timeout", DEFAULT_TIMEOUT_SECONDS),
-        maxRedirects: getConfigNumber("download.max_redirects", DEFAULT_MAX_REDIRECTS),
+        maxRedirects: MAX_REDIRECTS,
         allowPrivate: getConfigBoolean("download.allow_private_network", false),
       });
       if (!outcome.ok) return outcome;

@@ -6,13 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 let currentRoot = "";
-const mockReadMaxBytes = 1_048_576;
 
 vi.mock("@/lib/config", () => ({
   getConfig: (key: string, defaultValue: string) =>
     key === "host.file.root" ? currentRoot : defaultValue,
-  getConfigNumber: (key: string, defaultValue: number) =>
-    key === "host.file.read_max_bytes" ? mockReadMaxBytes : defaultValue,
 }));
 
 vi.mock("@/lib/copilot/index.server", () => ({

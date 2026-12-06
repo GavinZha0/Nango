@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { getSessionMock } = vi.hoisted(() => ({
+const { getSessionMock, loadAllConfigsMock } = vi.hoisted(() => ({
   getSessionMock: vi.fn(),
+  loadAllConfigsMock: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("@/lib/auth/auth-instance", () => ({
@@ -29,7 +30,7 @@ vi.mock("@/lib/config", async (importOriginal) => {
   return {
     ...actual,
     updateConfig: vi.fn().mockResolvedValue(undefined),
-    invalidateConfigCache: vi.fn(),
+    loadAllConfigs: loadAllConfigsMock,
   };
 });
 
@@ -107,6 +108,7 @@ describe("API /api/admin/guardrails", () => {
     expect(data.success).toBe(true);
 
     expect(db.insert).toHaveBeenCalledTimes(2);
+    expect(loadAllConfigsMock).toHaveBeenCalledTimes(1);
   });
 
   it("PATCH normalizes keyword_list strings into deduplicated string arrays", async () => {

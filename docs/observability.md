@@ -260,7 +260,7 @@ most-recently-created enabled wins.)
 #### Configuration
 
 - **Structured logs** (`.env`): `NANGO_LOG_LEVEL=info` (`debug | info | warn | error | silent`).
-- **Langfuse trace targets** (Admin → Config): `observability.langfuse.targets` (default `builtin,frontend,proxy_errors`). Lets you turn off a class of traces without touching the credential. To turn tracing off entirely, disable the Langfuse credential in Admin → Credentials.
+- **Langfuse tracing** (Admin → Credentials): enable or disable the `langfuse` observability credential; when enabled, `builtin`, `frontend`, and `proxy_errors` traces are all emitted automatically.
 
 ### 3.6 Trace failure semantics
 
@@ -429,10 +429,6 @@ LLM cost per user) a Prometheus / OTEL-metrics layer is a better fit.
 Open Admin → Credentials and toggle the Langfuse credential off.
 Alternatively, remove the credential entirely.
 
-To narrow Langfuse traces to a subset of targets without touching the
-credential, edit `observability.langfuse.targets` in Admin → Config
-(e.g. `frontend,proxy_errors` to disable `builtin`).
-
 ### How to rotate Langfuse keys
 
 1. Generate new keys in Langfuse UI.
@@ -447,14 +443,12 @@ credential, edit `observability.langfuse.targets` in Admin → Config
 
 1. Confirm the Langfuse credential is enabled in Admin → Credentials
    (the `enabled` flag is the master switch).
-2. Confirm `observability.langfuse.targets` in Admin → Config includes
-   the target you expect (default: `builtin,frontend,proxy_errors`).
-3. Set `NANGO_LOG_LEVEL=debug` and watch the logs on the next request:
+2. Set `NANGO_LOG_LEVEL=debug` and watch the logs on the next request:
    - `event: "init_skipped"` with reason → check the credential
    - `event: "init_failed"` → check Langfuse host and keys
    - `event: "init_ok"` → traces should appear; check the URL trigger
      (only `/run` and `/connect` are traced; not `/info` or `/threads/*`)
-4. If `init_ok` shows but no trace lands in Langfuse: check
+3. If `init_ok` shows but no trace lands in Langfuse: check
    `flush_failed` warnings and inspect Langfuse host reachability from
    the server.
 

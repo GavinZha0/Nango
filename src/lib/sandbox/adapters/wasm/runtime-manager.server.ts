@@ -16,9 +16,8 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 
-import { getConfig, getConfigBoolean } from "@/lib/config";
+import { getConfig } from "@/lib/config";
 import { getDesktopPyodideRuntimeDir } from "@/lib/constants/desktop-paths";
-import { BackendUnavailableError } from "../../errors";
 import {
   DEFAULT_PYODIDE_VERSION,
   extractPythonImports,
@@ -72,11 +71,6 @@ export function resolveWasmRuntimeDir(
     return path.join(fromDesktop, version);
   }
   return path.join(process.cwd(), ".cache", "pyodide", version);
-}
-
-export function isWasmAutoDownloadEnabled(): boolean {
-  const defaultVal = process.env.NANGO_DESKTOP === "1";
-  return getConfigBoolean("sandbox.wasm.auto_download", defaultVal);
 }
 
 export function getAllowedWasmPackages(): string[] {
@@ -148,7 +142,6 @@ async function downloadFileAtomically(
  * Concurrent callers for the same directory share one download promise.
  */
 export async function ensureCoreRuntime(opts?: {
-  allowDownload?: boolean;
   runtimeDir?: string;
   version?: string;
 }): Promise<string> {
@@ -156,14 +149,6 @@ export async function ensureCoreRuntime(opts?: {
   const runtimeDir = opts?.runtimeDir ?? resolveWasmRuntimeDir(version);
   if (isCoreRuntimeReady(runtimeDir)) {
     return runtimeDir;
-  }
-
-  const allowDownload = opts?.allowDownload ?? isWasmAutoDownloadEnabled();
-  if (!allowDownload) {
-    throw new BackendUnavailableError(
-      "wasm",
-      `Pyodide WASM runtime (${version}) is not installed in "${runtimeDir}" and auto-download is disabled. Enable \`sandbox.wasm.auto_download\` or trigger installation in Admin → Config.`,
-    );
   }
 
   let pending = coreInstallPromises.get(runtimeDir);
@@ -305,7 +290,7 @@ async function ensureSinglePackageWheel(
 export async function ensurePackagesForCode(
   code: string,
   runtimeDir: string,
-  opts?: { allowDownload?: boolean; version?: string },
+  opts?: { version?: string },
 ): Promise<string[]> {
   const imports = extractPythonImports(code);
   if (imports.length === 0) return [];
@@ -329,17 +314,10 @@ export async function ensurePackagesForCode(
   if (requestedRoots.size === 0) return [];
 
   const allPkgs = collectTransitivePackages([...requestedRoots], lock);
-  const allowDownload = opts?.allowDownload ?? isWasmAutoDownloadEnabled();
 
   for (const pkg of allPkgs) {
     const dest = path.join(runtimeDir, pkg.file_name);
     if (fs.existsSync(dest)) continue;
-    if (!allowDownload) {
-      throw new BackendUnavailableError(
-        "wasm",
-        `Pyodide package "${pkg.name}" (${pkg.file_name}) is not cached in "${runtimeDir}" and auto-download is disabled.`,
-      );
-    }
     await ensureSinglePackageWheel(pkg, runtimeDir, version);
   }
 
@@ -349,7 +327,7 @@ export async function ensurePackagesForCode(
 /** Explicitly pre-install core runtime + optionally a list of packages (Admin API). */
 export async function installWasmRuntime(packages?: string[]): Promise<WasmRuntimeStatus> {
   const version = getConfiguredPyodideVersion();
-  const runtimeDir = await ensureCoreRuntime({ allowDownload: true, version });
+  const runtimeDir = await ensureCoreRuntime({ version });
   const targetPackages = (packages ?? [])
     .map((p) => p.trim().toLowerCase())
     .filter(Boolean);

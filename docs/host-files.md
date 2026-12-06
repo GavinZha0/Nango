@@ -30,24 +30,11 @@ Nango gives agents a narrow, jail-confined view of operator-authorized directori
 
 ## 2. Configuration
 
-| Key | Default | Meaning |
-|---|---|---|
-| `host.file.root` | `/nango_space` (Docker) / `<Documents>/nango_space` (Desktop) | Primary workspace directory for relative paths, screenshots, and default shell cwd. Empty or unreachable disables the primary root (`ROOT_NOT_CONFIGURED`). |
-| `host.file.extra_roots` | `[]` | JSON array of additional authorized directories (`{path, access: 'ro' \| 'rw', label?}`). Reached by absolute path; `'ro'` refuses all writes, moves, and deletes with `READ_ONLY_ROOT`. |
-| `host.file.read_max_bytes` | 1048576 | Bytes `read_file` may return per call. Files above it are streamed in line windows rather than buffered whole. |
-| `host.file.write_max_bytes` | 1048576 | Bytes `write_file` accepts as one complete file body. |
+Runtime tunables live in Admin → Config under the `host` (`host.file.root`, `host.file.extra_roots`) and `download` (`download.*`) groups — see `src/lib/config/defaults.ts` for authoritative keys and defaults. Values are read per call, so changes take effect without a restart.
 
-Both budgets floor at 1 byte: a zero, negative or fractional value is treated as a
-mis-configuration, not as a switch. A read budget of 0 would otherwise return an empty page that
-still claims there is more to come — a refusal the agent cannot escape — and a write budget of 0
-would accept nothing while the tool stayed mounted.
-| `download.max_bytes` | 209715200 | Bytes `download_file` may save (200 MiB). Enforced on the stream, not just on `Content-Length`. |
-| `download.timeout` | 600 | Seconds for the whole transfer — redirects, headers and body included. One deadline, no per-call override. |
-| `download.max_redirects` | 5 | Redirect hops to follow before refusing. |
-| `download.allowed_extensions` | `dsc,txt,md,…` | Comma-separated suffixes the **destination** name may end in. Matched against the whole file name, so `tar.gz` is a valid entry. |
-| `download.allow_private_network` | `false` | Escape hatch that lets `download_file` reach loopback/private/link-local addresses. Turning it on removes the SSRF guard entirely. |
-
-All of these live in Admin → Config (`docs/config.md` §9, `host` and `download` groups); they are DB rows seeded at boot, not environment variables. The root is read per call, so changing it takes effect without a restart.
+Internal constants (not exposed in Config):
+- `HOST_FILE_MAX_BYTES` (`src/lib/host-files/runtime-tools.ts`): **512 KiB** shared per-call byte budget for `read_file` (files above it stream in line windows), `write_file`, `edit_file`, and `grep_files`.
+- `MAX_REDIRECTS` (`src/lib/host-files/download-runtime-tools.ts`): **5** redirect hops for `download_file` (SSRF guard re-checked per hop).
 
 `host.file.root` is a path **the Node process can see**. Under Docker that is the container-side mountpoint, not the host directory — which is why the default is `/nango_space` and the shipped compose file mounts the project's `./nango_space` there:
 
@@ -123,7 +110,7 @@ The root addressed as itself (`""`, `"/"`) short-circuits step 4 in both entry p
 `read_file` takes `path`, optional `offset` (1-based, of lines or of directory entries — of bytes when `raw`), optional `limit` (default 500, max 2000) and optional `raw`. A directory path returns a listing instead of content.
 
 - **Directory**: `{ kind: "directory", entries: [{ name, kind, sizeBytes?, modifiedAt? }], startEntry, endEntry, truncated }`, directories first then names ascending, at most 500 entries per call. `offset` pages the listing, so a folder with more than 500 entries stays fully reachable. Symlinks and special files are dropped rather than listed — the jail refuses them, so surfacing them only invites retries.
-- **File at or below `host.file.read_max_bytes`**: read as one buffer, validated with `isUtf8` from `node:buffer`, normalized CRLF/CR → LF, then windowed by line. `truncated` is exact.
+- **File at or below `HOST_FILE_MAX_BYTES` (512 KiB)**: read as one buffer, validated with `isUtf8` from `node:buffer`, normalized CRLF/CR → LF, then windowed by line. `truncated` is exact.
 - **Larger file**: streamed through `readline`, collecting only the requested window and never buffering the file. Invalid UTF-8 is detected by a U+FFFD replacement character in the window; `truncated` means the window stopped before end-of-stream. A **single line longer than the remaining budget is cut** rather than returned whole — the budget is what bounds the context, and one minified line would otherwise sail through it. A line window cannot resume inside the line it cut, so `offset` continues with the next line and the tail of that line needs `raw`.
 - **`raw: true`** reads the file as stored: no line splitting, no line-ending normalization. It applies to files — a directory listing is always windowed — and pages by **byte**: `offset` is a 1-based byte position, `limit` is ignored, `startLine`/`endLine` are absent, and `nextByteOffset` gives the offset that continues exactly where this window stopped. The window is streamed (`createReadStream` with `start`/`end`), a cut never drops a partial character, and `nextByteOffset` therefore always lands on a character boundary. This is the mode for byte-faithful comparison, e.g. checking whether a file is CRLF, and the way to reach anything a line window could not return.
 - **Offset past EOF** succeeds with an empty window rather than erroring — the agent already knows the file exists.
@@ -138,7 +125,7 @@ Envelope: `{ ok: true, kind: "file", path, content, sizeBytes, modifiedAt, start
 
 `write_file` takes `path`, the complete new `content`, and optional `mode` — `"overwrite"` (default) or `"append"`. It returns `{ ok: true, path, sizeBytes, modifiedAt, created }`, where `created` distinguishes a new file from a replacement.
 
-- The byte budget is checked before touching disk, and it budgets **the payload of the call**, not the resulting file. That is what makes `mode: "append"` useful: a log that has outgrown `host.file.write_max_bytes` — too big to write back as one body — still accepts a small chunk.
+- The byte budget (`HOST_FILE_MAX_BYTES`, 512 KiB) is checked before touching disk, and it budgets **the payload of the call**, not the resulting file. That is what makes `mode: "append"` useful: a log that has outgrown 512 KiB — too big to write back as one body — still accepts a small chunk.
 - **Atomic replace** (`overwrite`): write `<path>.tmp-<uuid>` in the same directory (a cross-filesystem rename is not atomic), then `rename()` over the target. On Windows, renaming onto an existing file fails with `EPERM`/`EEXIST`, so the target is unlinked and the rename retried — a brief absence window is the price of one cross-platform replace. The temp file is removed on any failure path.
 - **Append is not atomic**: one `appendFile` call, no temp file, no rename. A crash mid-append can leave a partial line, and the previous bytes are never lost. `created: true` when the file did not exist.
 - A target that exists as a directory → `IS_DIRECTORY`; a missing parent → `NOT_FOUND`, whose message names `create_folder`.
@@ -150,9 +137,9 @@ Envelope: `{ ok: true, kind: "file", path, content, sizeBytes, modifiedAt, start
 
 - The file is read, edited in memory, and **atomically replaced** through the same `atomicReplace` helper as `write_file`, so a reader never sees a half-edited file and a refused edit leaves the bytes untouched.
 - `old_string` must match **exactly one** place. Zero matches → `NOT_IN_FILE`; several → `NOT_UNIQUE`, with the count in the message so the agent can choose between widening the snippet and setting `replace_all`.
-- The whole file must fit `host.file.read_max_bytes`; a larger one is `TOO_LARGE`, and the message names that config key rather than pointing at `mode: "append"`, which cannot replace a substring. `edit_file` cannot create a file — that is `write_file`'s job, and asking for a missing file returns `NOT_FOUND`.
+- The whole file must fit `HOST_FILE_MAX_BYTES` (512 KiB); a larger one is `TOO_LARGE`, and the message states the cap rather than pointing at `mode: "append"`, which cannot replace a substring. `edit_file` cannot create a file — that is `write_file`'s job, and asking for a missing file returns `NOT_FOUND`.
 - **Only the matched span changes.** `read_file` shows LF, so the snippet is tried against the file's own bytes in three spellings — as given, then CRLF, then LF — and whichever matches first is what gets replaced. Nothing else is rewritten, so a file with mixed endings keeps every untouched line's line ending intact; the old normalize-then-restore round trip converted the *whole* file to CRLF the moment it contained one CRLF line. A snippet that straddles inconsistent endings simply reports `NOT_IN_FILE`, and `read_file` with `raw: true` is how the agent sees what is actually stored.
-- The edited result is re-checked against `host.file.write_max_bytes` before anything is written.
+- The edited result is re-checked against `HOST_FILE_MAX_BYTES` (512 KiB) before anything is written.
 
 ---
 

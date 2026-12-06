@@ -244,7 +244,7 @@ Nango already includes an internal repeated execution tool (`repeat_tool` in `sr
 | Dimension | In-Process Backend Adapter Polling (`chat.server.ts`) | LLM `repeat_tool` (`src/lib/repeater/runtime-tools.ts`) |
 |---|---|---|
 | **Layer & Target** | **Protocol / Transport Layer** (internal bridge mechanics) | **Application / LLM Layer** (agent-callable tool for MCP/actions) |
-| **Duration Limit** | Full async lifecycle: up to `runner.async_timeout` (**1800s / 30 mins**) | Micro-polling: hard ceiling capped at **60s** (`timeout_sec.max(60)`) |
+| **Duration Limit** | Full async lifecycle: up to `runner.timeout` (**1800s / 30 mins**) | Micro-polling: hard ceiling capped at **60s** (`timeout_sec.max(60)`) |
 | **Iteration Limit** | Unlimited until task reaches terminal state or deadline | Hard ceiling capped at **12 executions** (`max_count.max(12)`) |
 | **Token Cost** | **Zero Token Cost** (runs in Node.js event loop without calling LLMs) | **High Token Cost** (each invocation passes arguments and inspects outputs) |
 | **Supervisor Context** | **Pure Black Box**: Supervisor delegates via `delegate_to_agent/async` and remains oblivious to whether the bridge is streaming or polling | **Leaky Abstraction**: Supervisor would have to receive `taskId`, understand A2A RPCs, and configure stop conditions |

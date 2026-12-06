@@ -1,13 +1,8 @@
 /**
- * Evaluation — scoring thresholds and level definitions.
+ * Evaluation — scoring thresholds, level definitions, and timeout defaults.
  *
- * Isomorphic (no "server-only") so both client UI and server-side
- * runner can import. The values here are CODE DEFAULTS; the
- * authoritative runtime values live in the `config` DB table
- * (keys `eval.threshold.*`) and are read by the server-side runner
- * via `getConfigNumber`. Client components use the code defaults
- * directly — they converge on the next page reload after an admin
- * updates the DB.
+ * Isomorphic (no "server-only") so both client UI and server-side runner can
+ * import the same constants.
  *
  * See docs/evaluation.md.
  */
@@ -54,18 +49,10 @@ export function barColorForScore(score: number): string {
   return LEVEL_META[scoreToLevel(score)].barColor;
 }
 
-// ─── Config keys (for server-side getConfigNumber) ──────────────────
+// ─── Timeout defaults ───────────────────────────────────────────────
 
-export const CONFIG_KEY_EXCELLENT = "eval.threshold.excellent";
-export const CONFIG_KEY_PASS      = "eval.threshold.pass";
-export const CONFIG_KEY_POOR      = "eval.threshold.poor";
-
-/** Default evaluator timeout in seconds (5 minutes). */
+/** Internal evaluator timeout in seconds (5 minutes). */
 export const DEFAULT_EVAL_EVALUATOR_TIMEOUT_S = 300;
 
-export const CONFIG_KEY_EVALUATOR_TIMEOUT = "eval.step_timeout.evaluator";
-
-/** Default target case execution timeout in seconds (5 minutes). */
-export const DEFAULT_EVAL_CASE_TIMEOUT_S = 300;
-
-export const CONFIG_KEY_CASE_TIMEOUT = "eval.step_timeout.target";
+/** Default per-turn target timeout for new/unset eval suites (10 minutes; editable per suite in UI). */
+export const DEFAULT_EVAL_CASE_TIMEOUT_S = 600;

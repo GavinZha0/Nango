@@ -31,6 +31,7 @@ import {
   SuiteVariablesEditor,
   type SuiteVariablesEditorRef,
 } from "@/components/common/SuiteVariablesEditor";
+import { DEFAULT_EVAL_CASE_TIMEOUT_S } from "@/lib/evaluation/config";
 import type { SuiteVariablesMap } from "@/lib/testing/types";
 import { useWorkspaceStore } from "@/store/workspace";
 import { evalActions, type EvalSuiteRow } from "@/store/evaluation";
@@ -90,7 +91,7 @@ export function EvalSuiteDialog({
   );
   const [threshold, setThreshold] = useState<number>(suite?.threshold ?? 3);
   const [caseTimeoutSec, setCaseTimeoutSec] = useState<number | string>(
-    suite?.caseTimeoutSec ?? 300,
+    suite?.caseTimeoutSec ?? DEFAULT_EVAL_CASE_TIMEOUT_S,
   );
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
@@ -111,7 +112,7 @@ export function EvalSuiteDialog({
       setSelectedAgentId(suite?.agentId ?? defaultAgentId ?? (candidateAgents[0]?.id ?? ""));
       setSelectedEvalId(suite?.evaluatorAgentId ?? (isEdit ? "" : (evaluators[0]?.id ?? "")));
       setThreshold(suite?.threshold ?? 3);
-      setCaseTimeoutSec(suite?.caseTimeoutSec ?? 300);
+      setCaseTimeoutSec(suite?.caseTimeoutSec ?? DEFAULT_EVAL_CASE_TIMEOUT_S);
       setError(null);
     }
   }
@@ -342,11 +343,11 @@ export function EvalSuiteDialog({
                   max={3600}
                   value={caseTimeoutSec}
                   onChange={(e) => setCaseTimeoutSec(e.target.value)}
-                  placeholder="300"
+                  placeholder={String(DEFAULT_EVAL_CASE_TIMEOUT_S)}
                   disabled={submitting}
                 />
                 <p className="text-[10px] text-muted-foreground leading-tight">
-                  Per-turn execution timeout for the target agent (in seconds). Overrides the global eval.step_timeout.target.
+                  Per-turn execution timeout for the target agent in seconds (default {DEFAULT_EVAL_CASE_TIMEOUT_S}s / 10 min).
                 </p>
               </div>
             </TabsContent>

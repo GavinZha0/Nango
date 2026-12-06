@@ -1,18 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mockConfig: Record<string, string> = {};
-vi.mock("@/lib/config", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/config")>();
-  return {
-    ...actual,
-    getConfig: (key: string, defaultValue: string) => mockConfig[key] ?? defaultValue,
-    getConfigNumber: (key: string, defaultValue: number) => {
-      const raw = mockConfig[key];
-      const parsed = raw === undefined ? Number.NaN : Number(raw);
-      return Number.isFinite(parsed) ? parsed : defaultValue;
-    },
-  };
-});
+let mockReadMaxBytes = 64 * 1024;
+vi.mock("@/lib/kb/budgets", () => ({
+  get READ_MAX_BYTES() {
+    return mockReadMaxBytes;
+  },
+}));
 
 const mockResolve = vi.fn();
 const mockIndexPages = vi.fn();
@@ -82,7 +75,7 @@ async function list(args: {
 }
 
 beforeEach(() => {
-  for (const key of Object.keys(mockConfig)) delete mockConfig[key];
+  mockReadMaxBytes = 64 * 1024;
   mockResolve.mockReset();
   mockIndexPages.mockReset();
   mockGetPage.mockReset();
@@ -203,7 +196,7 @@ describe("read_kb_page", () => {
 
   it("cuts at the byte budget and points at the continuation line", async () => {
     bound();
-    mockConfig["kb.read_max_bytes"] = "8";
+    mockReadMaxBytes = 8;
     page("aaa\nbbb\nccc");
 
     const ok = (await read({ page_path: "chapter-01/bare-metal" })) as ReadKbPageOk;
@@ -220,27 +213,9 @@ describe("read_kb_page", () => {
     expect(tail.truncated).toBe(false);
   });
 
-  it("floors a zero or negative budget at 1 byte so paging keeps advancing", async () => {
-    bound();
-    page("aaa\nbbb\nccc");
-
-    for (const misconfiguration of ["0", "-5", "0.4"]) {
-      mockConfig["kb.read_max_bytes"] = misconfiguration;
-
-      const ok = (await read({ page_path: "chapter-01/bare-metal" })) as ReadKbPageOk;
-
-      // Without the floor the loop breaks before consuming a line and
-      // `nextOffset` equals the requested `offset` — the agent pages in place
-      // forever on an empty window.
-      expect(ok.content).toBe("a");
-      expect(ok.endLine).toBe(1);
-      expect(ok.nextOffset).toBe(2);
-    }
-  });
-
   it("byte-caps a single long line and tells the author to re-format instead of looping", async () => {
     bound();
-    mockConfig["kb.read_max_bytes"] = "10";
+    mockReadMaxBytes = 10;
     page("aaaaaaaaaaaaaaaaaaaa\nsecond");
 
     const ok = (await read({ page_path: "chapter-01/bare-metal" })) as ReadKbPageOk;
@@ -258,7 +233,7 @@ describe("read_kb_page", () => {
 
   it("drops a partial code point at the budget edge instead of emitting U+FFFD", async () => {
     bound();
-    mockConfig["kb.read_max_bytes"] = "4";
+    mockReadMaxBytes = 4;
     page("知识知识");
 
     const ok = (await read({ page_path: "chapter-01/bare-metal" })) as ReadKbPageOk;
@@ -270,7 +245,7 @@ describe("read_kb_page", () => {
 
   it("honours `limit` but the budget still wins when it is tighter", async () => {
     bound();
-    mockConfig["kb.read_max_bytes"] = "64";
+    mockReadMaxBytes = 64;
     page("a\nb\nc\nd\ne");
 
     const windowed = (await read({
@@ -283,7 +258,7 @@ describe("read_kb_page", () => {
     expect(windowed.truncated).toBe(true);
     expect(windowed.note).toBeUndefined();
 
-    mockConfig["kb.read_max_bytes"] = "4";
+    mockReadMaxBytes = 4;
     const cut = (await read({
       page_path: "chapter-01/bare-metal",
       limit: 5000,

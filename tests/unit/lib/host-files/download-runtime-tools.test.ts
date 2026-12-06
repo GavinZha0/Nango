@@ -246,7 +246,6 @@ describe("download_file — result shape", () => {
   it("passes the config budgets and the jailed path to the kernel", async () => {
     mockConfig["download.max_bytes"] = "123";
     mockConfig["download.timeout"] = "7";
-    mockConfig["download.max_redirects"] = "1";
     mockConfig["download.allow_private_network"] = "true";
     await mkdir(path.join(root, "deep"), { recursive: true });
 
@@ -259,7 +258,7 @@ describe("download_file — result shape", () => {
     expect(arg.maxBytes).toBe(123);
     // Seconds on the config side, ms at the socket.
     expect(arg.timeoutMs).toBe(7000);
-    expect(arg.maxRedirects).toBe(1);
+    expect(arg.maxRedirects).toBe(5);
     expect(arg.allowPrivate).toBe(true);
   });
 

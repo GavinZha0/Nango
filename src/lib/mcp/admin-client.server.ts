@@ -20,6 +20,7 @@ import { getCredentialFieldsById } from "@/lib/credentials/lookup";
 import { getOAuthAccessToken } from "@/lib/credentials/oauth-token-manager";
 import { logger } from "@/lib/observability/logger";
 import { getConfig, getConfigMs } from "@/lib/config";
+import { MCP_STDIO_DISCOVERY_TIMEOUT_MS } from "@/lib/mcp/client-providers";
 import { ApiError } from "@/lib/http/route-handlers";
 import {
   buildMcpStdioEnv,
@@ -157,7 +158,7 @@ export async function withMcpAdminClient<T>(opts: {
 
   const discoveryTimeoutMs =
     server.type === "stdio"
-      ? getConfigMs("mcp.stdio_discovery_timeout", 120)
+      ? MCP_STDIO_DISCOVERY_TIMEOUT_MS
       : getConfigMs("mcp.discovery_timeout", 10);
 
   let client: Client | null = null;

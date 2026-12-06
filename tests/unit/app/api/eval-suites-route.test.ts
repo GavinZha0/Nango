@@ -122,7 +122,7 @@ describe("Evaluation Suites API - Visibility Controls", () => {
       expect(createSuiteMock).toHaveBeenCalled();
     });
 
-    it("normalizes caseTimeoutSec: null to default timeout (300s) on POST", async () => {
+    it("normalizes caseTimeoutSec: null to default timeout (600s) on POST", async () => {
       const req = createMockRequest("/api/eval-suites", {
         method: "POST",
         body: {
@@ -135,7 +135,7 @@ describe("Evaluation Suites API - Visibility Controls", () => {
       const res = await POST(req, { params: Promise.resolve({}) });
       expect(res.status).toBe(201);
       expect(createSuiteMock).toHaveBeenCalledWith(
-        expect.objectContaining({ caseTimeoutSec: 300 }),
+        expect.objectContaining({ caseTimeoutSec: 600 }),
       );
     });
   });
@@ -158,7 +158,7 @@ describe("Evaluation Suites API - Visibility Controls", () => {
       expect(updateSuiteMock).not.toHaveBeenCalled();
     });
 
-    it("normalizes caseTimeoutSec: null to default timeout (300s) on PATCH", async () => {
+    it("normalizes caseTimeoutSec: null to default timeout (600s) on PATCH", async () => {
       const req = createMockRequest(`/api/eval-suites/${sampleSuite.id}`, {
         method: "PATCH",
         body: {
@@ -170,7 +170,7 @@ describe("Evaluation Suites API - Visibility Controls", () => {
       expect(res.status).toBe(200);
       expect(updateSuiteMock).toHaveBeenCalledWith(
         sampleSuite.id,
-        expect.objectContaining({ caseTimeoutSec: 300 }),
+        expect.objectContaining({ caseTimeoutSec: 600 }),
         editorUser.id,
       );
     });

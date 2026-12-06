@@ -152,7 +152,7 @@ describe("searxngProvider.search", () => {
     );
   });
 
-  it("omits thumbnails by default but forwards them when enabled", async () => {
+  it("omits thumbnails to avoid hotlinking origin sites", async () => {
     const body = {
       results: [
         {
@@ -167,11 +167,6 @@ describe("searxngProvider.search", () => {
     mockFetchOnce(200, body);
     const withoutThumbs = await search("none");
     expect(withoutThumbs[0].image).toBeUndefined();
-
-    configValues.set("web_search.searxng.include_thumbnails", "true");
-    mockFetchOnce(200, body);
-    const withThumbs = await search("none");
-    expect(withThumbs[0].image).toBe("https://cdn.example/a.jpg");
   });
 
   it("honours topK as an upper bound", async () => {

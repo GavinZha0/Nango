@@ -10,7 +10,6 @@ import "server-only";
 import { LRUCache } from "lru-cache";
 import { z } from "zod";
 
-import { getConfigMs } from "@/lib/config";
 import { logger } from "@/lib/observability/logger";
 
 import {
@@ -63,7 +62,7 @@ const DEFAULT_EXPIRES_IN_S = 3600;
 
 /** Cache TTL safety net — should be larger than typical access-token
  *  lifetime; the per-entry `expiresAt` check is the real expiry logic. */
-const DEFAULT_CACHE_TTL_S = 4 * 60 * 60;
+const OAUTH_TOKEN_CACHE_TTL_MS = 4 * 60 * 60 * 1000;
 
 // ─── Internal state ────────────────────────────────────────────────────
 //
@@ -84,7 +83,7 @@ declare global {
 const oauthHolder: OAuthTokenHolder = (globalThis.__nangoOAuthTokenManager ??= {
   tokenCache: new LRUCache<string, CachedToken>({
     max: 200,
-    ttl: getConfigMs("cache.oauth_token.ttl", DEFAULT_CACHE_TTL_S),
+    ttl: OAUTH_TOKEN_CACHE_TTL_MS,
   }),
   inFlight: new Map<string, Promise<CachedToken>>(),
   credentialSubscribed: false,

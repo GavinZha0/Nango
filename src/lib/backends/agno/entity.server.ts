@@ -4,7 +4,6 @@
 
 import "server-only";
 
-import { getConfigMs } from "@/lib/config";
 import { childLogger } from "@/lib/observability/logger";
 import { describeFetchStatus, BACKEND_ENTITY_FETCH_TIMEOUT_MS } from "../types";
 import type {
@@ -150,13 +149,11 @@ export async function fetchAgnoEntitiesServer(
   };
   const errors: EntityFetchError[] = [];
 
-  const timeoutMs = getConfigMs("backend.entity_fetch.timeout", BACKEND_ENTITY_FETCH_TIMEOUT_MS / 1000);
-
   const safeFetch = async <T>(path: string): Promise<T[] | null> => {
     try {
       const res = await fetch(`${baseUrl}${path}`, {
         headers,
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(BACKEND_ENTITY_FETCH_TIMEOUT_MS),
       });
       if (!res.ok) {
         log.warn(
@@ -177,7 +174,7 @@ export async function fetchAgnoEntitiesServer(
         err instanceof Error &&
         (err.name === "TimeoutError" || err.name === "AbortError");
       const message = isTimeout
-        ? `Connection timed out (${Math.round(timeoutMs / 1000)}s)`
+        ? `Connection timed out (${Math.round(BACKEND_ENTITY_FETCH_TIMEOUT_MS / 1000)}s)`
         : err instanceof Error
           ? err.message
           : String(err);

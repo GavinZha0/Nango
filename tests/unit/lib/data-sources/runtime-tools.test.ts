@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 let mockCacheRoot = "";
+vi.mock("@/lib/data-sources/cache-root", () => ({
+  resolveCacheRoot: () => mockCacheRoot,
+}));
 vi.mock("@/lib/config", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/config")>();
   return {
     ...actual,
-    getConfig: (key: string, defaultValue: string) => {
-      if (key === "datasource.cache_root") return mockCacheRoot;
-      return defaultValue;
-    },
+    getConfig: (_key: string, defaultValue: string) => defaultValue,
     getConfigNumber: (_key: string, defaultValue: number) => defaultValue,
     getConfigMs: (_key: string, defaultSeconds: number) => defaultSeconds * 1000,
     getConfigBoolean: (_key: string, defaultValue: boolean) => defaultValue,

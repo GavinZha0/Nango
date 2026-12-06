@@ -163,7 +163,7 @@ const ReadKbPageArgs = z.object({
     .max(5000)
     .optional()
     .describe(
-      "Lines to return. Omitted means as many as fit the kb.read_max_bytes " +
+      "Lines to return. Omitted means as many as fit the 64 KB read " +
         "budget. A window is still cut at the budget even with a large `limit`.",
     ),
 });
@@ -225,7 +225,7 @@ export function buildReadKbPageTool(opts: {
         page.content,
         args.offset ?? 1,
         args.limit,
-        READ_MAX_BYTES(),
+        READ_MAX_BYTES,
       );
 
       return {
@@ -299,7 +299,7 @@ function windowByLine(
     ...(midLine
       ? {
           note:
-            `Line ${endLine} is longer than kb.read_max_bytes and was cut ` +
+            `Line ${endLine} is longer than the ${maxBytes}-byte read budget and was cut ` +
             "mid-line. Paging with offset returns the same head and never the " +
             "rest: re-import that page formatted (pretty-printed JSON, wrapped " +
             "text) rather than looping.",

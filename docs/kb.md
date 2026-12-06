@@ -485,12 +485,8 @@ illegitimate as a single context injection.
 `windowByLine` in [src/lib/kb/runtime-tools.ts:251](file:///d:/AI/nango/src/lib/kb/runtime-tools.ts#L251):
 
 - `offset` is a 1-based line index (default 1), `limit` a line count (1–5000). An
-  omitted `limit` means "as many lines as fit the remaining `kb.read_max_bytes`".
-- The budget always wins: a window is cut at the budget even with a large `limit`.
-  A zero/negative/fractional `kb.read_max_bytes` is a mis-configuration, not a
-  mode, and floors at 1 byte (like `host.file.read_max_bytes`) — an unfloored
-  budget would return an empty window whose `nextOffset` equals the requested
-  `offset`, and the agent would page in place forever.
+  omitted `limit` means "as many lines as fit the remaining `READ_MAX_BYTES` (64 KB)".
+- The budget always wins: a window is cut at `READ_MAX_BYTES` even with a large `limit`.
 - Content is normalised to LF first (`\r\n` and `\r` → `\n`) so windows are stable.
 - **A line longer than the remaining room is cut mid-line**, not returned whole —
   SECURITY: the budget is what keeps one tool result from flooding the context.
@@ -499,7 +495,7 @@ illegitimate as a single context injection.
   returns the same head. `truncated: true`, `nextOffset` and a `note` say so and
   point at the repair on the authoring side (re-import the page pretty-printed /
   wrapped). Known limitation: a page that is one unbroken line — minified JSON, a
-  single-row CSV — is readable only up to `kb.read_max_bytes`.
+  single-row CSV — is readable only up to `READ_MAX_BYTES` (64 KB).
 - The cut drops a partial code point rather than emitting U+FFFD. Bytes, not
   characters, are counted: a CJK page's `line.length` understates its context cost
   threefold.
@@ -574,7 +570,7 @@ prefix (`docs/config.md`), never `.env`, consistent with the `skill.*` and
 | `MAX_PATH_CHARS` | 256 | same | One `path`, which is also the agent's handle. Deliberately the same ceiling the folder-import transport puts on a manifest path (`IMPORT_PATH_MAX_CHARS`), so a corpus imported from a folder can never overflow the storage rule it lands in. |
 | `MAX_FOLDER_DEPTH` | 2 | same | Folder levels below a collection, so a page path is at most three segments. Stated in the runtime index, the tree UI and the service's path checks. Client-readable, unlike the budgets. |
 | `kb.page_max_bytes` | 262144 | `src/lib/kb/budgets.ts` + config | One page's stored `content`. |
-| `kb.read_max_bytes` | 65536 | same | One `read_kb_page` response — a context-flooding guard, not a write limit; floors at 1 byte (§8); the stored-vs-returned pair mirrors `host.file.write_max_bytes` / `read_max_bytes`. |
+| `READ_MAX_BYTES` | 65536 | `src/lib/kb/budgets.ts` (constant) | One `read_kb_page` response — an internal context-flooding guard (64 KB), not a write limit. |
 | `kb.max_pages` | 50 | same | Pages per collection. Also the bound on a folder rewrite's blast radius (§5). |
 | `kb.max_folders` | 20 | same | Distinct prefixes the pages imply, and therefore the ceiling on injected index lines. |
 
@@ -823,7 +819,7 @@ walker, the path/budget preflight, and the MIME table. Skills and KB both start 
 policy keeps images as previewable assets and proves the bytes behind the extension,
 while KB drops them with the noise — a knowledge page has no column for bytes and no
 agent path that renders one, so a 200 KB PNG would reach the model as 64 KB of base64
-prefix, which is the `kb.read_max_bytes` window spent entirely on mojibake. That
+prefix, which is the `READ_MAX_BYTES` window spent entirely on mojibake. That
 branch, the `content_type` mapping, and strict UTF-8 are the whole of
 `src/lib/kb/import-policy.ts`.
 

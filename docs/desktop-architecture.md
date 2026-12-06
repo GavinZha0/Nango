@@ -241,7 +241,7 @@ Implemented under `src/lib/local-shell/` (`executor.server.ts`, `command-guard.s
 3. **Working Directory & Guardrails**:
    - Defaults `cwd` to `host.file.root`. Relative paths stay inside `host.file.root`; absolute paths elsewhere require `host.shell.allow_any_cwd = true` (Desktop default), while Nango's own application root and `<userData>` secrets directory remain permanently blocked.
    - Pre-execution `checkSensitiveCommand` blocks commands targeting `.env` files, host credential stores, or sensitive environment variables (`SENSITIVE_ACCESS_DENIED`).
-   - Runs with `extendEnv: false` via `buildSafeLocalEnv` (minimal system allowlist + non-secret `host.shell.env_passthrough`), ANSI stripping, secret redaction (`redactShellOutput`), mid-truncation (`host.shell.max_output_chars`), cross-platform process-tree cleanup (`killProcessTree`), and high-risk approval / headless deny classification in `src/lib/agent-pipeline/risk-registry.ts`.
+   - Runs with `extendEnv: false` via `buildSafeLocalEnv` (minimal system allowlist + non-secret `host.shell.env_passthrough`), ANSI stripping, secret redaction (`redactShellOutput`), mid-truncation (30,000 chars), cross-platform process-tree cleanup (`killProcessTree`), and high-risk approval / headless deny classification in `src/lib/agent-pipeline/risk-registry.ts`.
 
 ---
 

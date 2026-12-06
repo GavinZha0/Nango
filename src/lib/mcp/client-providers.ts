@@ -36,7 +36,8 @@ import { getConfig, getConfigMs } from "@/lib/config";
 import { childLogger } from "@/lib/observability/logger";
 
 const DEFAULT_DISCOVERY_TIMEOUT_S = 10;
-const DEFAULT_STDIO_DISCOVERY_TIMEOUT_S = 120;
+/** Timeout for stdio MCP discovery (allows first-run npx/uvx downloads). */
+export const MCP_STDIO_DISCOVERY_TIMEOUT_MS = 120_000;
 const DEFAULT_EXECUTION_TIMEOUT_S = 60;
 
 export interface GracefulMcpProviderConfig {
@@ -112,7 +113,7 @@ export function createGracefulMcpProvider(
   const connectionPromise = connectAndList(cfg);
   const discoveryTimeoutMs =
     cfg.type === "stdio"
-      ? getConfigMs("mcp.stdio_discovery_timeout", DEFAULT_STDIO_DISCOVERY_TIMEOUT_S)
+      ? MCP_STDIO_DISCOVERY_TIMEOUT_MS
       : getConfigMs("mcp.discovery_timeout", DEFAULT_DISCOVERY_TIMEOUT_S);
   const warmup: Promise<void> = (async () => {
     try {

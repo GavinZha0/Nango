@@ -482,16 +482,15 @@ describe("SupervisorToolsTest", () => {
       expect(res).toMatchObject({ promptExcerpt: null });
     });
 
-    it("truncates with an ellipsis when the prompt exceeds the limit", async () => {
+    it("truncates with an ellipsis when the prompt exceeds 300 characters", async () => {
       const longPrompt = "x".repeat(500);
       const { runtime } = await setupRuntime({
         visibleIds: ["a1"],
         builtinAgents: { a1: builtinRow({ prompt: longPrompt }) },
-        excerptChars: 10,
       });
       const tool = findTool(runtime, "get_agent_details");
       const res = await tool.execute({ agent: "Built-in / Worker" });
-      expect(res).toMatchObject({ promptExcerpt: "xxxxxxxxxx…" });
+      expect(res).toMatchObject({ promptExcerpt: `${"x".repeat(300)}…` });
     });
   });
 

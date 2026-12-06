@@ -4,7 +4,6 @@
 
 import "server-only";
 
-import { getConfigMs } from "@/lib/config";
 import { childLogger } from "@/lib/observability/logger";
 import { describeFetchStatus, BACKEND_ENTITY_FETCH_TIMEOUT_MS } from "../types";
 import type { EntityFetchResult, EntityFetchOptions } from "../types";
@@ -27,12 +26,10 @@ export async function fetchDifyEntitiesServer(
   token: string,
   options?: EntityFetchOptions,
 ): Promise<EntityFetchResult> {
-  const timeoutMs = getConfigMs("backend.entity_fetch.timeout", BACKEND_ENTITY_FETCH_TIMEOUT_MS / 1000);
-
   try {
     const res = await fetch(`${baseUrl}/info`, {
       headers: buildAuthHeaders(token, options?.type, options?.headerName),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(BACKEND_ENTITY_FETCH_TIMEOUT_MS),
     });
     if (!res.ok) {
       log.warn(
@@ -65,7 +62,7 @@ export async function fetchDifyEntitiesServer(
       err instanceof Error &&
       (err.name === "TimeoutError" || err.name === "AbortError");
     const message = isTimeout
-      ? `Connection timed out (${Math.round(timeoutMs / 1000)}s)`
+      ? `Connection timed out (${Math.round(BACKEND_ENTITY_FETCH_TIMEOUT_MS / 1000)}s)`
       : err instanceof Error
         ? err.message
         : String(err);

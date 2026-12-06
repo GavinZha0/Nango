@@ -28,7 +28,7 @@ import {
   generateCustomRuleName,
   DEFAULT_SAFETY_POLICIES,
 } from "@/lib/agent-pipeline/guardrail-service";
-import { getConfigNumber, invalidateConfigCache } from "@/lib/config";
+import { getConfigNumber, loadAllConfigs } from "@/lib/config";
 import { getConfiguredSandboxMode } from "@/lib/sandbox/registry.server";
 import { isLocalShellEnabled } from "@/lib/local-shell/executor.server";
 
@@ -136,7 +136,7 @@ export const GET = withAdmin(ROUTE, async () => {
   const runtimeStatus = {
     sandboxMode: getConfiguredSandboxMode(),
     localShellEnabled: isLocalShellEnabled(),
-    approvalTimeoutSeconds: getConfigNumber("agent.approval_timeout", 300),
+    approvalTimeoutSeconds: getConfigNumber("agent.approval_timeout", 1800),
     isDesktop: process.env.NANGO_DESKTOP === "1",
   };
 
@@ -216,8 +216,8 @@ export const PATCH = withAdmin(ROUTE, async ({ req, session }) => {
           });
         }
       }
-      // Refresh the in-process config cache after writes
-      invalidateConfigCache();
+      // Reload the in-process config cache so toggled guardrails take effect immediately
+      await loadAllConfigs();
     }
 
     // 2. Upsert Safety Policy if provided

@@ -34,10 +34,8 @@ export interface AgentPoolOptions {
  *  has an unresolvable credential. */
 export type AgentSpecLoader = (agentId: string) => Promise<AgentSpec | null>;
 
-import { getConfigMs, getConfigNumber } from "@/lib/config";
-
 const DEFAULT_MAX: number = 500;
-const DEFAULT_TTL_S: number = 600;
+const DEFAULT_TTL_MS: number = 600_000;
 
 export class AgentPool {
   private readonly cache: LRUCache<string, AgentSpec>;
@@ -46,8 +44,8 @@ export class AgentPool {
   constructor(opts: AgentPoolOptions = {}) {
     this.load = opts.load ?? defaultLoadAgentSpec;
     this.cache = new LRUCache<string, AgentSpec>({
-      max: opts.max ?? getConfigNumber("cache.agent_pool.max", DEFAULT_MAX),
-      ttl: opts.ttl ?? getConfigMs("cache.agent_pool.ttl", DEFAULT_TTL_S),
+      max: opts.max ?? DEFAULT_MAX,
+      ttl: opts.ttl ?? DEFAULT_TTL_MS,
       fetchMethod: async (key: string): Promise<AgentSpec | undefined> => {
         // `lru-cache`'s fetchMethod rejects `null` as a value — null
         // misses get stored as `undefined` (i.e. cache miss).

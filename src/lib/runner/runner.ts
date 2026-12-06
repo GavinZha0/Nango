@@ -744,7 +744,7 @@ class RunnerImpl implements Runner {
       });
       const runAgentInput = this.buildSyntheticRunInput(run.id, { ...input, threadId });
 
-      const syncTimeoutMs = getConfigMs("runner.sync_timeout", 300);
+      const syncTimeoutMs = getConfigMs("runner.timeout", 1800);
 
       // Hold the subscription so the timeout path can cancel immediately.
       let subscription: { unsubscribe(): void } | undefined;
@@ -940,7 +940,7 @@ class RunnerImpl implements Runner {
       const sourceLabel = input.sourceLabel ?? null;
       const task = input.task;
 
-      const asyncTimeoutMs = getConfigMs("runner.async_timeout", 1800);
+      const asyncTimeoutMs = getConfigMs("runner.timeout", 1800);
       let settled = false;
 
       const subscription = persistedAgent.run(runAgentInput).subscribe({

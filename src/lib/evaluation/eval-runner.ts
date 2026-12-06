@@ -51,11 +51,7 @@ import type { ToolCallSummary, ToolCallAbnormalDetail, ExecutionStats } from "./
 import { buildToolCallAggregates, type ToolEventRow } from "@/lib/runner/tool-call-aggregator";
 import { detectToolResultStatus, extractErrorMessage } from "@/lib/copilot/detect-tool-result-status";
 import * as storage from "./storage";
-import { getConfigNumber } from "@/lib/config";
-import {
-  DEFAULT_EVAL_EVALUATOR_TIMEOUT_S,
-  CONFIG_KEY_EVALUATOR_TIMEOUT,
-} from "./config";
+import { DEFAULT_EVAL_EVALUATOR_TIMEOUT_S } from "./config";
 
 const log = childLogger({ component: "eval-runner" });
 
@@ -363,8 +359,7 @@ export async function runEvalCase(
   // Target agent turn timeout is defined by the suite specification (required field)
   const targetTimeoutMs = input.caseTimeoutSec * 1000;
 
-  const evaluatorTimeoutSec = getConfigNumber(CONFIG_KEY_EVALUATOR_TIMEOUT, DEFAULT_EVAL_EVALUATOR_TIMEOUT_S);
-  const evaluatorTimeoutMs = (evaluatorTimeoutSec > 0 ? evaluatorTimeoutSec : DEFAULT_EVAL_EVALUATOR_TIMEOUT_S) * 1000;
+  const evaluatorTimeoutMs = DEFAULT_EVAL_EVALUATOR_TIMEOUT_S * 1000;
 
   const targetEntityKind: "agent" | "team" | "workflow" | undefined =
     input.agentSource === "builtin" ? undefined : (input.targetEntityKind ?? "agent");

@@ -33,7 +33,7 @@ Cross-cutting execution concerns — pre-execution hard policy checks, HITL / he
      - `auto`: approves `high` and `critical`; passes `low`.
      - `never`: skips all approval gates (relying on Layer 1 hard policies — SSH allow/deny, SQL AST, Host Files jail, Local Shell guard, Sandbox static scan — as the non-bypassable floor).
    - **G20 Headless Deny**: automated runs (`async` / `schedule` / `evaluator`, `ctx.isHeadless = true`) immediately reject any call with `decision.needsApproval === true` (`POLICY_DENIED`) instead of hanging for timeout.
-4. **Layer 4 · Post-Execution & Content Safety (`sanitizer.ts`, `input-safety.ts`, `output-safety.ts`)**:
+4. **Layer 4 · Post-Execution & Content Safety (`sanitizer.ts`, `input-safety.ts`, `output-safety.ts`)** (toggleable exclusively in `/admin/guardrails`, hidden from Admin → Config):
    - Incoming prompt scanning (`guardrail.input_injection.enabled`, default `true`).
    - External tool result framework-tag sanitization & MCP image offload (`guardrail.result_sanitization.enabled`, default `true`).
    - Outbound SSE & persisted message redaction (`guardrail.output_redaction.enabled`, default `true`).

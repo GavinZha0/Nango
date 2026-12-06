@@ -8,7 +8,7 @@
  *      `inputs.data_source_name`, `inputs.dataset_name`.
  *   2. Look up the `extract_dataset_by_sql` tool via `deps.getTool`.
  *   3. Compose the tool input with the engine-resolved row cap
- *      (`sql.inline_max_rows`) and `force_refresh: false` — refresh
+ *      (`datasource.preview.max_rows`) and `force_refresh: false` — refresh
  *      is an artifact-level concern.
  *   4. Translate the tool's failure envelope into the right
  *      `WorkflowErrorCode`; on success, project the tool's
@@ -44,10 +44,8 @@ export type SqlNodeDeps = Pick<
 const SQL_TOOL_NAME = "extract_dataset_by_sql";
 
 /**
- * Default inline-row cap when `sql.inline_max_rows` is not set in
- * the runtime config. The SQL tool's preview hard cap
- * (`datasource.preview.max_rows`) is the upper limit at the tool
- * boundary; the engine policy is bounded by it.
+ * Fallback inline-row cap when `datasource.preview.max_rows` is not set
+ * in runtime config.
  */
 const DEFAULT_SQL_INLINE_MAX_ROWS = 200;
 
@@ -102,7 +100,7 @@ export async function executeSqlNode(
       }
 
       const inlineMaxRows = node.inputs.row_limit ?? getConfigNumber(
-        "sql.inline_max_rows",
+        "datasource.preview.max_rows",
         DEFAULT_SQL_INLINE_MAX_ROWS,
       );
 

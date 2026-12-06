@@ -49,7 +49,7 @@ export async function getActiveAdapter(): Promise<ISandboxAdapter> {
     if (!(await adapter.isAvailable())) {
       throw new BackendUnavailableError(
         "wasm",
-        "Pyodide WASM sandbox is not ready. Enable `sandbox.wasm.auto_download` or install the runtime in Admin → Config.",
+        "Pyodide WASM sandbox is not ready: worker script is missing.",
       );
     }
     return adapter;

@@ -31,7 +31,6 @@ describe("Desktop runtime path resolution", () => {
     process.env.NANGO_USER_DATA_DIR = customUserData;
 
     expect(resolveDefaultConfigValue("host.file.root")).toBe(customWorkspace);
-    expect(resolveDefaultConfigValue("datasource.cache_root")).toBe(expectedCache);
     expect(resolveCacheRoot()).toBe(expectedCache);
   });
 

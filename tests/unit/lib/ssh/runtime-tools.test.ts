@@ -227,7 +227,7 @@ describe("runOnBoundServer", () => {
   });
 
   // When maxCommandChars is unset, runOnBoundServer falls back to
-  // ssh.max_command_chars (default 20_000).
+  // the internal SSH maxCommandChars limit (20_000).
   it("applies default 20000 wire cap when maxCommandChars is unset", async () => {
     allowEverything();
     mockExec.mockResolvedValue(okResult as never);

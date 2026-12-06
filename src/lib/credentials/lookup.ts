@@ -136,13 +136,10 @@ function extractTokenFromEncryptedPayload(encryptedPayload: string): string | nu
 // cache").
 
 import { LRUCache } from "lru-cache";
-import { getConfigMs } from "@/lib/config";
 
-const DEFAULT_TTL_S = 600;
+const CREDENTIAL_CACHE_TTL_MS = 600_000;
 const SINGLETON = "__singleton__";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-const credTtlMs = (): number => getConfigMs("cache.credential.ttl", DEFAULT_TTL_S);
 
 /** Wrapper so lru-cache can store a "checked but none found" sentinel (value.config === null). */
 interface ObservabilityCacheEntry { config: ObservabilityCredentialConfig | null; }
@@ -165,16 +162,16 @@ declare global {
 
 const credentialCacheHolder: CredentialCacheHolder =
   (globalThis.__nangoCredentialCache ??= {
-    configById: new LRUCache<string, CredentialFullConfig>({ max: 200, ttl: credTtlMs() }),
-    fieldsById: new LRUCache<string, CredentialFieldsConfig>({ max: 200, ttl: credTtlMs() }),
-    agentCredentials: new LRUCache<string, CredentialFullConfig[]>({ max: 1, ttl: credTtlMs() }),
-    observabilityCredential: new LRUCache<string, ObservabilityCacheEntry>({ max: 1, ttl: credTtlMs() }),
-    voiceCredential: new LRUCache<string, VoiceCacheEntry>({ max: 4, ttl: credTtlMs() }),
+    configById: new LRUCache<string, CredentialFullConfig>({ max: 200, ttl: CREDENTIAL_CACHE_TTL_MS }),
+    fieldsById: new LRUCache<string, CredentialFieldsConfig>({ max: 200, ttl: CREDENTIAL_CACHE_TTL_MS }),
+    agentCredentials: new LRUCache<string, CredentialFullConfig[]>({ max: 1, ttl: CREDENTIAL_CACHE_TTL_MS }),
+    observabilityCredential: new LRUCache<string, ObservabilityCacheEntry>({ max: 1, ttl: CREDENTIAL_CACHE_TTL_MS }),
+    voiceCredential: new LRUCache<string, VoiceCacheEntry>({ max: 4, ttl: CREDENTIAL_CACHE_TTL_MS }),
     invalidationSubscribers: [],
   });
 
 if (!credentialCacheHolder.voiceCredential) {
-  credentialCacheHolder.voiceCredential = new LRUCache<string, VoiceCacheEntry>({ max: 4, ttl: credTtlMs() });
+  credentialCacheHolder.voiceCredential = new LRUCache<string, VoiceCacheEntry>({ max: 4, ttl: CREDENTIAL_CACHE_TTL_MS });
 }
 
 const configByIdCache = credentialCacheHolder.configById;

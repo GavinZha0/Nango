@@ -121,9 +121,8 @@ The LLM-facing surface is intentionally minimal: `dataset_name` /
 `row_limit` / `force_refresh` cover the two cases where the agent
 has a value-add decision (inline peek vs. sandbox-only, fresh
 fetch vs. cached). System bounds — wall-clock budget, row
-ceiling, default TTL — live in env vars
-(`DATA_EXTRACT_TIMEOUT_MS`, `DATA_EXTRACT_MAX_ROWS`,
-`DATA_EXTRACT_DEFAULT_TTL_HOURS`) so the LLM is not asked to
+ceiling, default TTL — are configured in Admin → Config
+(`datasource.extract.*` in `src/lib/config/defaults.ts`) so the LLM is not asked to
 invent a number it has no signal to choose.
 
 `rows` is delivered as a row-of-objects array
@@ -208,7 +207,7 @@ Implications:
 
 - **In-flight extractions across boot are not preserved.** If Node restarts mid-extraction, the half-written `.tmp-<name>-<uuid>/` directory is swept along with everything else. The next call starts fresh — which is what an idempotent extract should do anyway.
 - **Cache hits within a session still work as before.** TTL governs the in-session refresh decision; the boot sweep only governs what survives a Node restart (answer: nothing).
-- **Multi-process deployments are NOT supported** by this design. Nango is a single-node multi-tenant runtime (see `docs/architecture.md` §"Runtime boundary"); two Node workers sharing one cache_root would race the boot sweep and clobber each other's freshly-written datasets. If you need to run multiple workers, give each its own `datasource.cache_root` config — but you should first read the runtime-boundary section about why that's not a supported topology in V1.
+- **Multi-process deployments are NOT supported** by this design. Nango is a single-node multi-tenant runtime (see `docs/architecture.md` §"Runtime boundary"); two Node workers sharing one cache directory would race the boot sweep and clobber each other's freshly-written datasets.
 - **Service sandbox mode is unaffected.** The cache is a host filesystem path; the service sandbox (mount) adapter resolves `./tmp/data/<name>/` to the same directory.
 
 ### 4.4 Metadata: file convention vs `cache_meta.duckdb`

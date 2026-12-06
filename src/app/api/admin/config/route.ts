@@ -17,13 +17,17 @@ import { createConfig, CONFIG_DEFAULTS_MAP } from "@/lib/config";
 
 const ROUTE = "/api/admin/config";
 
-// GET — list all config rows, ordered by key.
+const GUARDRAIL_PREFIX = "guardrail.";
+
+// GET — list all config rows, ordered by key (guardrail.* toggles are managed exclusively in /admin/guardrails).
 
 export const GET = withAdmin(ROUTE, async () => {
-  const rows = await db
+  const allRows = await db
     .select()
     .from(ConfigTable)
     .orderBy(asc(ConfigTable.key));
+
+  const rows = allRows.filter((row) => !row.key.startsWith(GUARDRAIL_PREFIX));
 
   // Group by first key segment for UI rendering.
   const groups: Record<string, typeof rows> = {};
@@ -52,6 +56,14 @@ const createSchema = z
 
 export const POST = withAdmin(ROUTE, async ({ req, session }) => {
   const body = await parseBody(req, createSchema);
+
+  if (body.key.startsWith(GUARDRAIL_PREFIX)) {
+    throw new ApiError(
+      "BAD_REQUEST",
+      400,
+      "Guardrail toggles are managed in Admin → Guardrails.",
+    );
+  }
 
   if (CONFIG_DEFAULTS_MAP.has(body.key)) {
     throw new ApiError(

@@ -9,12 +9,13 @@ import "server-only";
 import { getConfigMs, getConfigNumber } from "@/lib/config";
 
 const DEFAULT_EXEC_TIMEOUT_S = 60;
-const DEFAULT_CONNECT_TIMEOUT_S = 10;
+const CONNECT_TIMEOUT_MS = 10_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 1_048_576; // 1 MiB per stream
-const DEFAULT_MAX_COMMAND_CHARS = 20_000;
+const MAX_COMMAND_CHARS = 20_000;
 const DEFAULT_SFTP_MAX_BYTES = 104_857_600; // 100 MiB per SFTP transfer
-const DEFAULT_POOL_IDLE_TIMEOUT_S = 180; // 3 min idle eviction
-const DEFAULT_MAX_SESSIONS_PER_SERVER = 10
+const POOL_IDLE_TIMEOUT_MS = 180_000; // 3 min idle eviction
+const MAX_SESSIONS_PER_SERVER = 10;
+
 export interface SshLimits {
   /** Wall-clock cap on a single command execution. */
   execTimeoutMs: number;
@@ -35,12 +36,12 @@ export interface SshLimits {
 export function getSshLimits(): SshLimits {
   return {
     execTimeoutMs: getConfigMs("ssh.exec_timeout", DEFAULT_EXEC_TIMEOUT_S),
-    connectTimeoutMs: getConfigMs("ssh.connect_timeout", DEFAULT_CONNECT_TIMEOUT_S),
+    connectTimeoutMs: CONNECT_TIMEOUT_MS,
     maxOutputBytes: getConfigNumber("ssh.max_output_bytes", DEFAULT_MAX_OUTPUT_BYTES),
-    maxCommandChars: getConfigNumber("ssh.max_command_chars", DEFAULT_MAX_COMMAND_CHARS),
+    maxCommandChars: MAX_COMMAND_CHARS,
     sftpMaxBytes: getConfigNumber("ssh.sftp_max_bytes", DEFAULT_SFTP_MAX_BYTES),
-    poolIdleTimeoutMs: getConfigMs("ssh.pool_idle_timeout", DEFAULT_POOL_IDLE_TIMEOUT_S),
-    maxSessionsPerServer: getConfigNumber("ssh.max_sessions_per_server", DEFAULT_MAX_SESSIONS_PER_SERVER),
+    poolIdleTimeoutMs: POOL_IDLE_TIMEOUT_MS,
+    maxSessionsPerServer: MAX_SESSIONS_PER_SERVER,
   };
 }
 

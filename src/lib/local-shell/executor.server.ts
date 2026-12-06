@@ -18,7 +18,6 @@ import {
   getConfig,
   getConfigBoolean,
   getConfigMs,
-  getConfigNumber,
 } from "@/lib/config";
 import { truncateMiddle } from "@/lib/sandbox/output";
 
@@ -44,7 +43,7 @@ import {
 } from "./schema";
 
 const DEFAULT_TIMEOUT_SECONDS = 60;
-const DEFAULT_MAX_OUTPUT_CHARS = 30_000;
+const MAX_OUTPUT_CHARS = 30_000;
 const EXECA_MAX_BUFFER_BYTES = 10 * 1024 * 1024;
 const FORCE_KILL_AFTER_DELAY_MS = 5_000;
 
@@ -178,10 +177,7 @@ export async function executeLocalCommand(
     args.timeout_seconds !== undefined
       ? args.timeout_seconds * 1000
       : getConfigMs("host.shell.timeout", DEFAULT_TIMEOUT_SECONDS);
-  const maxOutputChars = Math.max(
-    500,
-    Math.floor(getConfigNumber("host.shell.max_output_chars", DEFAULT_MAX_OUTPUT_CHARS)),
-  );
+  const maxOutputChars = MAX_OUTPUT_CHARS;
 
   const startedAt = Date.now();
   try {
