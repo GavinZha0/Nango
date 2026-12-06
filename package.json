@@ -53,7 +53,6 @@
     "@base-ui/react": "^1.8.0",
     "@copilotkit/core": "^1.91.0",
     "@copilotkit/react-core": "^1.91.0",
-    "@copilotkit/react-ui": "^1.91.0",
     "@copilotkit/runtime": "^1.91.0",
     "@copilotkit/shared": "^1.91.0",
     "@dagrejs/dagre": "^3.1.4",

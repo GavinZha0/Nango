@@ -12,7 +12,6 @@ function createMockSpec(overrides: Partial<AgentSpec> = {}): AgentSpec {
     model: "gpt-4o",
     prompt: null,
     temperature: null,
-    maxTokens: null,
     toolApprovalMode: "auto",
     sharedStateEnabled: false,
     maxSteps: 10,

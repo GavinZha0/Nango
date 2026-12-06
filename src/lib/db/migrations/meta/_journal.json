@@ -127,6 +127,13 @@
       "when": 1796579185858,
       "tag": "0017_prune_obsolete_config_keys",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796591209609,
+      "tag": "0018_drop_builtin_agent_max_tokens",
+      "breakpoints": true
     }
   ]
 }

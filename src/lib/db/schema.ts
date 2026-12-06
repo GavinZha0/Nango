@@ -1079,8 +1079,6 @@ export const BuiltinAgentTable = pgTable("builtin_agent", {
 
   /** Sampling temperature (0.0 – 1.0). null = use provider default. */
   temperature: text("temperature"),   // stored as text to avoid float precision issues; parsed at runtime
-  /** Maximum number of tokens the model may generate. null = provider default. */
-  maxTokens: integer("max_tokens"),
 
   /** Maximum number of tool-call steps per run (default 20). */
   maxSteps: integer("max_steps").notNull().default(30),

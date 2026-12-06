@@ -1,7 +1,5 @@
 "use client";
 
-import "@copilotkit/react-ui/v2/styles.css";
-
 import {
   createContext,
   memo,
@@ -86,9 +84,6 @@ const CHAT_LABELS = {
   chatScrollToBottomLabel: "Scroll to bottom",
   chatConnectingLabel: "Connecting…",
 } as const;
-
-/** No-op for unimplemented toolbar buttons (thumbs up/down/read-aloud). v2 still renders the slot. */
-const noop = () => {};
 
 /** Per-turn token usage keyed by the turn's originating user message id
  *  (or `"__turn_0__"` when a reply has no preceding user message). */
@@ -300,8 +295,6 @@ function ConnectedAssistantMessage(
       {...props}
       toolCallsView={GroupedToolCallsView}
       onRegenerate={isEndOfTurn ? regenerate : undefined}
-      onThumbsUp={isEndOfTurn ? noop : undefined}
-      onThumbsDown={isEndOfTurn ? noop : undefined}
       onReadAloud={isEndOfTurn && hasTts ? readAloud : undefined}
       additionalToolbarItems={
         tokenLabel ? (
@@ -427,10 +420,11 @@ function ChatViewShellBody({
 }): ReactNode {
   // useAgent here picks up chatConfig.threadId via fallback — same clone
   // the CopilotChat UI is rendering, regardless of the outer threadId prop.
-  const { agent } = useAgent({ agentId });
+  const { agent, isReady } = useAgent({ agentId });
 
-  // Drain pending handoff context as the first user message.
-  useInjectHandoffContext(agent);
+  // Drain pending handoff context as the first user message once the real
+  // runtime-synced agent is ready (avoids dispatching onto the provisional stub).
+  useInjectHandoffContext(agent, isReady);
 
   // Auto-focus input when chatbot input moves to bottom after first message
   const hasFocusedFirstMsgRef = useRef(false);

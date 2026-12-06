@@ -66,7 +66,7 @@ subsequent per-id lookups hit without a DB round-trip.
 | Load cost | DB query + credential decryption + tool binding resolution (3 IOs) |
 
 An `AgentSpec` holds the decrypted API key, prompt, temperature,
-maxTokens, and a polymorphic `AgentToolRef[]` decoded from the
+and a polymorphic `AgentToolRef[]` decoded from the
 `builtin_agent_tool` junction table.
 
 Key properties:

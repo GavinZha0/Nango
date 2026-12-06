@@ -22,7 +22,7 @@ import {
   DEFAULT_GENERATIVE_UI_COMPONENTS,
   type StandardUiComponentName,
 } from "@/lib/generative-ui/catalog";
-import "@copilotkit/react-ui/v2/styles.css";
+import "@copilotkit/react-core/v2/styles.css";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -76,13 +76,6 @@ const TAB_SEGMENTS: {
   { id: "chat", label: "Chat", icon: MessagesSquare },
   { id: "history", label: "History", icon: History },
 ];
-
-// Stable empty-object refs for `CopilotKitProvider` props. Fresh `{}`
-// per render triggers the provider's setter useEffect on every
-// commit, which kicks off a full reconnect cycle and breaks the
-// HITL render cache. See docs/chat-flow-audit.md.
-const STABLE_EMPTY_AGENTS = Object.freeze({}) as Record<string, never>;
-const STABLE_EMPTY_PROPS = Object.freeze({}) as Record<string, unknown>;
 
 /**
  * Per-request header builder for `CopilotKitProvider` (evaluated on each
@@ -409,14 +402,14 @@ function KnownAgentProviderHooks({
   const storedThreadId = useWorkspaceStore((s) => s.runtimeThreadId);
   const { copilotkit } = useCopilotKit();
 
-  const { agent } = useAgent({ agentId: activeAgentId });
+  const { agent, isReady } = useAgent({ agentId: activeAgentId });
   useTestMutationSubscriber(agent);
   useA2UiOutcomeTap(agent, isGenerativeUiEnabled);
 
   // threadId eager-capture
   useEffect(() => {
     if (storedThreadId) return;
-    if (!activeAgentId || !agent) return;
+    if (!activeAgentId || !agent || !isReady) return;
     const sub = copilotkit.subscribeToAgentWithOptions(
       agent,
       {
@@ -434,7 +427,7 @@ function KnownAgentProviderHooks({
       {},
     );
     return () => sub.unsubscribe();
-  }, [storedThreadId, copilotkit, activeAgentId, agent]);
+  }, [storedThreadId, copilotkit, activeAgentId, agent, isReady]);
 
   // New-chat reset. CopilotKit v2 holds messages on the per-agent
   // instance (not on `<CopilotChat>`) and its `connect-on-thread`
@@ -554,11 +547,7 @@ export function RightPanel(): ReactNode {
           runtimeUrl={runtimeUrl}
           headers={buildChatHeaders}
           generativeUI={generativeUiConfig}
-          // Stable refs — see STABLE_EMPTY_AGENTS comment at top.
-          properties={STABLE_EMPTY_PROPS}
-          agents__unsafe_dev_only={STABLE_EMPTY_AGENTS}
-          selfManagedAgents={STABLE_EMPTY_AGENTS}
-          showDevConsole={false}
+          defaultThrottleMs={32}
           enableInspector={false}
           renderActivityMessages={STABLE_ACTIVITY_RENDERERS}
         >

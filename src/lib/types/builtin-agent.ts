@@ -25,7 +25,6 @@ export interface BuiltinAgentRow {
   credentialId: string | null;
   prompt: string | null;
   temperature: string | null;
-  maxTokens: number | null;
   maxSteps: number | null;
   toolApprovalMode: string;
   sharedStateEnabled?: boolean;

@@ -138,7 +138,6 @@ const updateSchema = z
     credentialId: uuidString.optional(),
     prompt: optionalTrimmedString.optional(),
     temperature: z.number().min(0).max(1).nullable().optional(),
-    maxTokens: z.number().int().positive().nullable().optional(),
     maxSteps: z.number().int().min(5).optional(),
     toolApprovalMode: z.enum(["always", "auto", "never"]).optional(),
     sharedStateEnabled: z.boolean().optional(),
@@ -239,7 +238,6 @@ export const PATCH = withEditor<{ id: string }>(
       || body.credentialId !== undefined
       || body.prompt !== undefined
       || body.temperature !== undefined
-      || body.maxTokens !== undefined
       || body.maxSteps !== undefined
       || body.toolApprovalMode !== undefined
       || body.sharedStateEnabled !== undefined
@@ -279,7 +277,6 @@ export const PATCH = withEditor<{ id: string }>(
     if (body.sharedStateEnabled !== undefined) updates.sharedStateEnabled = body.sharedStateEnabled;
     if (body.generativeUiEnabled !== undefined) updates.generativeUiEnabled = body.generativeUiEnabled;
     if (body.temperature !== undefined) updates.temperature = body.temperature != null ? String(body.temperature) : null;
-    if (body.maxTokens !== undefined) updates.maxTokens = body.maxTokens;
     if (body.maxSteps !== undefined) updates.maxSteps = body.maxSteps;
     if (body.memoryEnabled !== undefined) updates.memoryEnabled = body.memoryEnabled;
     if (body.memoryWindowSize !== undefined) updates.memoryWindowSize = body.memoryWindowSize;

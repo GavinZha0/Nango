@@ -26,6 +26,7 @@ import { CREDENTIAL_ID_HEADER, CREDENTIAL_ID_PATTERN } from "@/lib/http/chat-hea
 import { ApiError, withSession, type Session } from "@/lib/http/route-handlers";
 import { isAdmin, isEditor } from "@/lib/auth/permissions";
 import { runner } from "@/lib/runner";
+import { resolveTranscriptionService } from "@/lib/voice/transcription.server";
 import type { EntityKind } from "@/lib/backends/types";
 
 export const dynamic = "force-dynamic";
@@ -42,11 +43,15 @@ const AGENT_ID_PATTERN: RegExp = /^[A-Za-z0-9._\-]{1,128}$/;
 const AGENT_PATH_PATTERN: RegExp = /\/agent\/([^/]+)\/(?:run|connect|stop)(?:\/[^/]+)?$/;
 
 /** CopilotKit bookkeeping probes that don't need an agent map:
- *  /threads/* (thread management) and /transcribe (speech). These
- *  return an empty runtime descriptor — the browser doesn't consult
- *  the agent list from these endpoints. */
+ *  /threads/* (thread management). These return an empty runtime
+ *  descriptor — the browser doesn't consult the agent list from these
+ *  endpoints. */
 const EMPTY_BOOKKEEPING_PATTERN: RegExp =
-  /^\/api\/copilotkit\/?(?:threads(?:\/.*)?|transcribe)?$/;
+  /^\/api\/copilotkit\/?(?:threads(?:\/.*)?)?$/;
+
+/** CopilotKit `/transcribe` speech-to-text endpoint — handled via the
+ *  user's configured `TranscriptionService` (same as the built-in route). */
+const TRANSCRIBE_PATH_PATTERN: RegExp = /^\/api\/copilotkit\/?transcribe$/;
 
 /** CopilotKit `/info` probe — runtime sync. CopilotKit's `useAgent`
  *  hook depends on `/info` returning the registered agent list so
@@ -90,6 +95,7 @@ function resolveCredentialIdHeader(
 async function handleInfoRequest(
   req: NextRequest,
   credentialId: string | null,
+  userId: string,
 ): Promise<Response> {
   if (!credentialId) {
     return Response.json(EMPTY_RUNTIME_INFO);
@@ -105,11 +111,15 @@ async function handleInfoRequest(
     stubAgents[entity.id] = new BackendStubAgent();
   }
 
+  const transcriptionService = await resolveTranscriptionService(userId);
+
   return runWithAgents(req, {
     agents: stubAgents,
     endpoint: "/api/copilotkit",
     trimMessages: false,
     entitySource: "backend",
+    transcriptionService,
+    diag: { userId },
   });
 }
 
@@ -128,7 +138,20 @@ async function handler(req: NextRequest, session: Session, log: Logger): Promise
     });
   }
 
-  // /threads/*, /transcribe — no agent map needed.
+  // /transcribe — route through user's configured STT service.
+  if (TRANSCRIBE_PATH_PATTERN.test(pathname)) {
+    const transcriptionService = await resolveTranscriptionService(userId);
+    return runWithAgents(req, {
+      agents: { _transcribe: new BackendStubAgent() },
+      endpoint: "/api/copilotkit",
+      trimMessages: false,
+      entitySource: "backend",
+      transcriptionService,
+      diag: { userId },
+    });
+  }
+
+  // /threads/* — no agent map needed.
   if (EMPTY_BOOKKEEPING_PATTERN.test(pathname)) {
     return Response.json(EMPTY_RUNTIME_INFO);
   }
@@ -137,7 +160,7 @@ async function handler(req: NextRequest, session: Session, log: Logger): Promise
   // `useAgent` can resolve the active agentId after runtime sync.
   if (INFO_PATH_PATTERN.test(pathname)) {
     const credentialId = resolveCredentialIdHeader(req, log);
-    return handleInfoRequest(req, credentialId);
+    return handleInfoRequest(req, credentialId, userId);
   }
 
   const pathMatch = AGENT_PATH_PATTERN.exec(pathname);

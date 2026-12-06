@@ -15,7 +15,6 @@ vi.mock("@/lib/db/schema", () => ({
     model: "model",
     prompt: "prompt",
     temperature: "temperature",
-    maxTokens: "max_tokens",
     maxSteps: "max_steps",
   },
   BuiltinAgentToolTable: {
@@ -49,7 +48,6 @@ interface AgentRowDb {
   model: string;
   prompt: string | null;
   temperature: string | null;
-  maxTokens: number | null;
   maxSteps: number;
   toolApprovalMode: string;
   sharedStateEnabled: boolean;
@@ -110,7 +108,6 @@ const sampleAgentRow: AgentRowDb = {
   model: "gpt-4o",
   prompt: "you are helpful",
   temperature: "0.7",
-  maxTokens: 2048,
   maxSteps: 5,
   toolApprovalMode: "never",
   sharedStateEnabled: false,
@@ -282,7 +279,6 @@ describe("defaultLoadAgentSpec", () => {
       model: "gpt-4o",
       prompt: "you are helpful",
       temperature: 0.7, // parsed to number
-      maxTokens: 2048,
       toolApprovalMode: "never",
       sharedStateEnabled: false,
       maxSteps: 5,
@@ -387,7 +383,6 @@ function fakeSpec(agentId: string): AgentSpec {
     model: "gpt-4o",
     prompt: null,
     temperature: null,
-    maxTokens: null,
     toolApprovalMode: "never",
     sharedStateEnabled: false,
     maxSteps: 5,

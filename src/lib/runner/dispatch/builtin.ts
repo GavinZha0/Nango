@@ -819,7 +819,6 @@ export async function buildBuiltinAgents(
       ...(resolvedModel.apiKey !== undefined ? { apiKey: resolvedModel.apiKey } : {}),
       ...(composedPrompt !== undefined ? { prompt: composedPrompt } : {}),
       ...(spec.temperature !== null ? { temperature: spec.temperature } : {}),
-      ...(spec.maxTokens !== null ? { maxTokens: spec.maxTokens } : {}),
       toolChoice: "auto",
       maxSteps: hasTools ? spec.maxSteps : 1,
       // mcpClients (user-managed lifecycle) — pool owns connections.

@@ -19,6 +19,4 @@ To ensure all external hooks and the UI operate on the exact same CopilotKit age
 
 ## 2. HITL Tool Render Stability
 
-We pass `Object.freeze`'d stable empty references to `<CopilotKitProvider>`'s defaulted props (`properties`, `agents__unsafe_dev_only`, `selfManagedAgents`).
-
-This prevents a React effect dependency loop that would otherwise cause the chat UI to needlessly reconnect to the backend, wiping agent instances and erroneously unmounting Human-in-the-Loop (HITL) tool pickers.
+CopilotKit v2 (`@copilotkit/react-core/v2`) defaults `properties`, `agents__unsafe_dev_only`, and `selfManagedAgents` to module-level stable empty objects internally, so callers do not need to pass frozen empty object stubs. Keep custom prop references passed to `<CopilotKitProvider>` (such as `renderActivityMessages` and `headers`) stable across renders so the provider does not needlessly reconnect or unmount Human-in-the-Loop (HITL) tool pickers.

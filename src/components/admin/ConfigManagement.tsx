@@ -180,14 +180,14 @@ function ValueCell({
   // Default: inline text editing
   if (!editing) {
     return (
-      <div className="group flex items-center gap-1.5">
-        <code className="rounded bg-muted px-1.5 py-0.5 text-xs font-mono">
+      <div className="group flex min-w-0 items-start gap-1.5">
+        <code className="min-w-0 whitespace-normal break-all rounded bg-muted px-1.5 py-0.5 text-xs font-mono">
           {row.value}
         </code>
         <button
           type="button"
           onClick={() => { setDraft(row.value); setEditing(true); }}
-          className="shrink-0 rounded p-0.5 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-muted"
+          className="mt-0.5 shrink-0 rounded p-0.5 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-muted"
           aria-label={`Edit ${row.key}`}
         >
           <SquarePen className="h-3 w-3 text-muted-foreground" />
@@ -197,7 +197,7 @@ function ValueCell({
             type="button"
             variant="outline"
             size="sm"
-            className="h-6 px-2 text-[11px] gap-1"
+            className="h-6 shrink-0 px-2 text-[11px] gap-1"
             onClick={() => void handleBrowseFolder()}
             disabled={saving}
             data-testid="browse-host-file-root-button"
@@ -211,9 +211,9 @@ function ValueCell({
   }
 
   return (
-    <div className="flex items-center gap-1.5">
+    <div className="flex min-w-0 items-center gap-1.5">
       <Input
-        className="h-7 w-40 font-mono text-xs"
+        className="h-7 min-w-0 flex-1 font-mono text-xs"
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {
@@ -511,36 +511,36 @@ export function ConfigManagement(): ReactNode {
               onToggle={() => toggleGroup(group)}
             />
             {openGroups.has(group) && (
-              <Table>
+              <Table className="table-fixed">
                 <TableHeader>
                   <TableRow className="text-[11px]">
-                    <TableHead className="w-[30%]">Key</TableHead>
-                    <TableHead className="w-[7%]">Type</TableHead>
-                    <TableHead className="w-[22%]">Value</TableHead>
+                    <TableHead className="w-[400px]">Key</TableHead>
+                    <TableHead className="w-[100px]">Type</TableHead>
+                    <TableHead className="w-[26%]">Value</TableHead>
                     <TableHead className="w-[16%]">Previous</TableHead>
-                    <TableHead className="w-[25%]">Description</TableHead>
+                    <TableHead>Description</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {items.map((row) => (
                     <TableRow key={row.key} className="text-xs">
-                      <TableCell className="font-mono font-medium align-top py-2.5">
+                      <TableCell className="w-[400px] whitespace-normal break-words font-mono font-medium align-top py-2.5">
                         {row.key}
                       </TableCell>
-                      <TableCell className="align-top py-2.5">
+                      <TableCell className="w-[100px] align-top py-2.5">
                         <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                           {row.options ? "enum" : row.valueType}
                         </span>
                       </TableCell>
-                      <TableCell className="align-top py-2.5">
+                      <TableCell className="whitespace-normal break-words align-top py-2.5">
                         <ValueCell row={row} onSave={handleSave} />
                       </TableCell>
-                      <TableCell className="align-top py-2.5 font-mono text-[11px] text-muted-foreground">
+                      <TableCell className="whitespace-normal break-all align-top py-2.5 font-mono text-[11px] text-muted-foreground">
                         {row.prevValue !== null && row.prevValue !== row.value
                           ? row.prevValue
                           : "—"}
                       </TableCell>
-                      <TableCell className="align-top py-2.5 text-[11px] text-muted-foreground">
+                      <TableCell className="whitespace-normal break-words align-top py-2.5 text-[11px] text-muted-foreground">
                         {row.description}
                       </TableCell>
                     </TableRow>

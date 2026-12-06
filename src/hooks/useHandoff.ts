@@ -129,14 +129,17 @@ export function useHandoffTools(): void {
  * fresh context into the same agent within one mount lifecycle (a
  * pattern we don't use today but want to keep the door open for).
  */
-export function useInjectHandoffContext(agent: CopilotAgent | undefined): void {
+export function useInjectHandoffContext(
+  agent: CopilotAgent | undefined,
+  isReady = true,
+): void {
   const { copilotkit } = useCopilotKit();
   const consumeHandoffContext = useWorkspaceStore(
     (s) => s.consumeHandoffContext,
   );
 
   useEffect(() => {
-    if (!agent) return;
+    if (!agent || !isReady) return;
     const text = consumeHandoffContext();
     if (!text) return;
 
@@ -152,5 +155,5 @@ export function useInjectHandoffContext(agent: CopilotAgent | undefined): void {
       .catch((err: unknown) =>
         console.error("Handoff: failed to dispatch context", err),
       );
-  }, [agent, copilotkit, consumeHandoffContext]);
+  }, [agent, isReady, copilotkit, consumeHandoffContext]);
 }

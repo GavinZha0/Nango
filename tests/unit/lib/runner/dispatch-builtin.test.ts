@@ -541,22 +541,20 @@ describe("Runner Dispatch — Builtin Agents Dispatcher", () => {
         expect(agentArgs().model).toEqual({ id: "ollama:llama3" });
       });
 
-      it("passes temperature and maxTokens when spec defines non-null values", async () => {
-        agentPoolGetMock.mockResolvedValue(makeSpec({ temperature: 0.3, maxTokens: 1000 }));
+      it("passes temperature when spec defines a non-null value", async () => {
+        agentPoolGetMock.mockResolvedValue(makeSpec({ temperature: 0.3 }));
 
         await buildBuiltinAgents(["agent-1"], mockLogger, { userId: "user-1" });
 
         expect(agentArgs().temperature).toBe(0.3);
-        expect(agentArgs().maxTokens).toBe(1000);
       });
 
-      it("omits temperature and maxTokens when spec values are null", async () => {
-        agentPoolGetMock.mockResolvedValue(makeSpec({ temperature: null, maxTokens: null }));
+      it("omits temperature when spec value is null", async () => {
+        agentPoolGetMock.mockResolvedValue(makeSpec({ temperature: null }));
 
         await buildBuiltinAgents(["agent-1"], mockLogger, { userId: "user-1" });
 
         expect(agentArgs().temperature).toBeUndefined();
-        expect(agentArgs().maxTokens).toBeUndefined();
       });
 
       it("passes spec.maxSteps directly when tools are bound", async () => {

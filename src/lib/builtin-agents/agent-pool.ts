@@ -106,7 +106,6 @@ interface AgentRow {
   model: string;
   prompt: string | null;
   temperature: string | null;
-  maxTokens: number | null;
   maxSteps: number;
   toolApprovalMode: string;
   sharedStateEnabled: boolean;
@@ -139,7 +138,6 @@ export const defaultLoadAgentSpec: AgentSpecLoader = async (agentId) => {
       model: BuiltinAgentTable.model,
       prompt: BuiltinAgentTable.prompt,
       temperature: BuiltinAgentTable.temperature,
-      maxTokens: BuiltinAgentTable.maxTokens,
       maxSteps: BuiltinAgentTable.maxSteps,
       toolApprovalMode: BuiltinAgentTable.toolApprovalMode,
       sharedStateEnabled: BuiltinAgentTable.sharedStateEnabled,
@@ -191,7 +189,6 @@ export const defaultLoadAgentSpec: AgentSpecLoader = async (agentId) => {
     model: agent.model,
     prompt: agent.prompt,
     temperature: agent.temperature !== null ? parseFloat(agent.temperature) : null,
-    maxTokens: agent.maxTokens,
     toolApprovalMode: agent.toolApprovalMode as AgentToolApprovalMode,
     sharedStateEnabled: resolveSharedStateEnabled(agent),
     generativeUiEnabled: agent.generativeUiEnabled,

@@ -444,7 +444,7 @@ function ServerFormDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>
             {isEdit ? "Edit MCP Server" : prefill ? `Install ${prefill.name}` : "New MCP Server"}
@@ -782,9 +782,9 @@ function ServerFormDialog({
               data-testid="mcp-note-input"
               value={form.note}
               onChange={(e) => setField("note", e.target.value)}
-              rows={4}
+              rows={5}
               maxLength={4000}
-              className="text-xs leading-relaxed resize-y"
+              className="field-sizing-fixed resize-none overflow-y-auto text-xs leading-relaxed"
               placeholder="Optional configuration tips or mode flags for future reference"
             />
           </div>

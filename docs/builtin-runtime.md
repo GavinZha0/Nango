@@ -43,8 +43,8 @@ The built-in runtime relies on several independent pools and caches to ensure hi
   on `builtin_agent.credential_id` and drops only matching entries.
   Cost scales with the number of dependents, not the cache size.
 
-**What is in an `AgentSpec`.** Decrypted `apiKey`, prompt / temperature
-/ maxTokens, plus a polymorphic `AgentToolRef[]` decoded from the
+**What is in an `AgentSpec`.** Decrypted `apiKey`, prompt / temperature,
+plus a polymorphic `AgentToolRef[]` decoded from the
 `builtin_agent_tool` junction table (kinds: `mcp_server`, `mcp_tool`,
 `skill`, `builtin_tool`). Today the runtime acts on `mcp_server`,
 `skill`, and `builtin_tool`; `mcp_tool` (single-tool granularity from
