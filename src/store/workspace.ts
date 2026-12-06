@@ -105,6 +105,11 @@ interface WorkspaceState {
    *  bump-then-clear races the lazy-capture guard. */
   startFreshChat: () => void;
 
+  /** Monotonic counter bumped when Admin saves A2UI component config so
+   *  `RightPanel` re-fetches `/api/config/generative-ui` without reload. */
+  genUiConfigVersion: number;
+  bumpGenUiConfigVersion: () => void;
+
   /** Most recent transport / protocol failure. Cleared on new run,
    *  agent switch, or manual dismiss. The banner filters entries
    *  whose `agentId` doesn't match `activeAgentId`. */
@@ -390,6 +395,9 @@ export const useWorkspaceStore = create<WorkspaceState>()((set, get) => ({
       setExplicitThreadId: (id) => set({ explicitThreadId: id }),
       chatEpoch: 0,
       bumpChatEpoch: () => set((s) => ({ chatEpoch: s.chatEpoch + 1 })),
+      genUiConfigVersion: 0,
+      bumpGenUiConfigVersion: () =>
+        set((s) => ({ genUiConfigVersion: s.genUiConfigVersion + 1 })),
       startFreshChat: () =>
         set((s) => ({
           runtimeThreadId: null,

@@ -65,7 +65,6 @@ import { useCopilotSharedStateSync } from "@/hooks/useCopilotSharedState";
 import { useRole } from "@/hooks/useRole";
 import { SaveToEvalDialog } from "@/components/chat/SaveToEvalDialog";
 import { useTestMutationSubscriber } from "@/hooks/useTestMutationSubscriber";
-import { useA2UiOutcomeTap } from "@/hooks/useA2UiOutcomeTap";
 
 // Tab segment metadata
 
@@ -342,10 +341,8 @@ function RightPanelToolbar(): ReactNode {
 
 function KnownAgentProviderHooks({
   activeAgentId,
-  isGenerativeUiEnabled,
 }: {
   activeAgentId: string;
-  isGenerativeUiEnabled: boolean;
 }): ReactNode {
   useOutcomeTools();
   useCopilotSharedStateSync(activeAgentId);
@@ -386,7 +383,6 @@ function KnownAgentProviderHooks({
 
   const { agent, isReady } = useAgent({ agentId: activeAgentId });
   useTestMutationSubscriber(agent);
-  useA2UiOutcomeTap(agent, isGenerativeUiEnabled);
 
   // threadId eager-capture
   useEffect(() => {
@@ -460,6 +456,7 @@ export function RightPanel(): ReactNode {
     [agentSource, agentId, builtinAgents],
   );
   const isGenerativeUiEnabled = Boolean(activeBuiltinAgent?.generativeUiEnabled);
+  const genUiConfigVersion = useWorkspaceStore((s) => s.genUiConfigVersion);
 
   const [genUiComponents, setGenUiComponents] = useState<
     readonly StandardUiComponentName[]
@@ -468,7 +465,7 @@ export function RightPanel(): ReactNode {
   useEffect(() => {
     if (!isGenerativeUiEnabled) return;
     let cancelled = false;
-    fetch("/api/config/generative-ui")
+    fetch("/api/config/generative-ui", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { enabledComponents?: StandardUiComponentName[] } | null) => {
         if (!cancelled && Array.isArray(data?.enabledComponents)) {
@@ -481,7 +478,7 @@ export function RightPanel(): ReactNode {
     return () => {
       cancelled = true;
     };
-  }, [isGenerativeUiEnabled]);
+  }, [isGenerativeUiEnabled, genUiConfigVersion]);
 
   const generativeUiConfig = useMemo(() => {
     if (!isGenerativeUiEnabled || !agentId) return undefined;
@@ -536,10 +533,7 @@ export function RightPanel(): ReactNode {
           renderActivityMessages={STABLE_ACTIVITY_RENDERERS}
         >
           {isAgentKnown && (
-            <KnownAgentProviderHooks
-              activeAgentId={agentId}
-              isGenerativeUiEnabled={isGenerativeUiEnabled}
-            />
+            <KnownAgentProviderHooks activeAgentId={agentId} />
           )}
           <div
             id="right-tabpanel-chat"

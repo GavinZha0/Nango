@@ -67,6 +67,10 @@ export function useA2UiOutcomeTap(
       }
     };
 
+    if (Array.isArray(agent.messages) && agent.messages.length > 0) {
+      syncMessages(agent.messages);
+    }
+
     const sub = agent.subscribe({
       onMessagesChanged: ({ messages }) => {
         syncMessages(messages);

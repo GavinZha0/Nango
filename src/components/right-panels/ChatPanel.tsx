@@ -45,6 +45,7 @@ import { NangoToolCallGroup } from "@/components/copilotkit/NangoToolCallGroup";
 import { useElapsedSeconds } from "@/components/copilotkit/use-elapsed-seconds";
 import { useRegenerate } from "@/hooks/useRegenerate";
 import { useInjectHandoffContext } from "@/hooks/useHandoff";
+import { useA2UiOutcomeTap } from "@/hooks/useA2UiOutcomeTap";
 import { authClient } from "@/lib/auth/client";
 import { classifyError } from "@/lib/copilot/classify-error";
 import {
@@ -399,14 +400,21 @@ function ChatViewShellBody({
   // the CopilotChat UI is rendering, regardless of the outer threadId prop.
   const { agent, isReady } = useAgent({ agentId });
   const isBackendAgent = useWorkspaceStore((s) => s.activeAgentSource === "backend");
+  const isGenerativeUiEnabled = useWorkspaceStore(
+    (s) =>
+      s.activeAgentSource === "builtin" &&
+      Boolean(s.builtinAgents.find((a) => a.id === agentId)?.generativeUiEnabled),
+  );
 
-  // QUIRK: must live inside ChatViewShellBody (not RightPanel) so useInterrupt's
-  // internal useAgent subscribes to the live per-thread clone rather than the template.
+  // QUIRK: both useInterrupt and useA2UiOutcomeTap live inside ChatViewShellBody
+  // (not RightPanel) so they subscribe to the live per-thread clone rather than
+  // the provider-level template agent.
   useInterrupt({
     agentId,
     enabled: () => isBackendAgent,
     render: (props) => <BackendInterruptCard {...props} />,
   });
+  useA2UiOutcomeTap(agent, isGenerativeUiEnabled);
 
   // Drain pending handoff context as the first user message once the real
   // runtime-synced agent is ready (avoids dispatching onto the provisional stub).

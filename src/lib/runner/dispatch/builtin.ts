@@ -85,6 +85,13 @@ import {
 import { resolveEffectiveToolApprovalMode } from "@/lib/http/chat-headers";
 import type { AgentToolApprovalMode } from "@/lib/builtin-agents/agent-spec";
 import { SHARED_STATE_PROMPT_BLOCK } from "@/lib/constants/supervisor";
+import { getConfig } from "@/lib/config";
+import {
+  DEFAULT_GENERATIVE_UI_COMPONENTS,
+  GENERATIVE_UI_CONFIG_KEY,
+  buildGenerativeUiPriorityBlock,
+  parseGenerativeUiGroups,
+} from "@/lib/generative-ui/catalog";
 import { resolveSharedStateEnabled } from "@/lib/types/builtin-agent";
 
 /** Classify a CopilotKit URL: `{agentId, action}` for user-perceived
@@ -574,19 +581,19 @@ export async function buildBuiltinAgents(
       ? ""
       : buildHostFilesPromptBlock();
 
-    const generativeUiPriorityBlock: string =
-      spec.generativeUiEnabled && (hasEcharts || hasHtmlPage)
-        ? [
-            "## UI & Visualization Tool Priority",
-            "1. **When the `render_ui` tool is available, prefer it first** for structured layouts, cards, tables, tabs, reports, and standard charts.",
-            ...(hasEcharts
-              ? ["2. **Use `generate_echarts_config`** when `render_ui` is unavailable or cannot express the chart (e.g. external dataset separation, multi-axis, custom tooltips, or specialized ECharts series)."]
-              : []),
-            ...(hasHtmlPage
-              ? [`${hasEcharts ? "3" : "2"}. **Use \`generate_html_page\`** when \`render_ui\` is unavailable or cannot build the requested experience (e.g. free-form HTML/CSS/JS pages or interactive games).`]
-              : []),
-          ].join("\n")
-        : "";
+    const enabledGenUiGroups = spec.generativeUiEnabled
+      ? parseGenerativeUiGroups(
+          getConfig(
+            GENERATIVE_UI_CONFIG_KEY,
+            DEFAULT_GENERATIVE_UI_COMPONENTS.join(","),
+          ),
+        )
+      : [];
+    const generativeUiPriorityBlock: string = buildGenerativeUiPriorityBlock({
+      enabledGroups: enabledGenUiGroups,
+      hasEcharts,
+      hasHtmlPage,
+    });
 
     // Always true in practice — `ambientTools` is never empty. Kept as
     // a disjunction so the invariant still holds if ambient tools ever

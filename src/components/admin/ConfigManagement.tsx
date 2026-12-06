@@ -28,11 +28,13 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import {
+  GENERATIVE_UI_COMPONENT_GROUPS,
   GENERATIVE_UI_CONFIG_KEY,
-  STANDARD_UI_COMPONENT_NAMES,
-  parseGenerativeUiComponents,
-  serializeGenerativeUiComponents,
+  parseGenerativeUiGroups,
+  serializeGenerativeUiGroups,
+  type GenerativeUiGroupId,
 } from "@/lib/generative-ui/catalog";
+import { useWorkspaceStore } from "@/store/workspace";
 import { HOST_FILE_EXTRA_ROOTS_KEY } from "@/lib/host-files/extra-roots";
 import { HostExtraRootsEditor } from "./HostExtraRootsEditor";
 import {
@@ -259,7 +261,7 @@ function GenerativeUiComponentsSelect({
   } | null>(null);
 
   const selected = useMemo(
-    () => new Set(parseGenerativeUiComponents(value)),
+    () => new Set(parseGenerativeUiGroups(value)),
     [value],
   );
 
@@ -269,7 +271,7 @@ function GenerativeUiComponentsSelect({
     const rect = el.getBoundingClientRect();
     const right = Math.max(8, window.innerWidth - rect.right);
     const spaceBelow = window.innerHeight - rect.bottom;
-    if (spaceBelow < 270 && rect.top > 270) {
+    if (spaceBelow < 320 && rect.top > 320) {
       setMenuPos({ bottom: window.innerHeight - rect.top + 4, right });
     } else {
       setMenuPos({ top: rect.bottom + 4, right });
@@ -287,14 +289,14 @@ function GenerativeUiComponentsSelect({
     };
   }, [open, updatePosition]);
 
-  const toggle = (name: (typeof STANDARD_UI_COMPONENT_NAMES)[number]): void => {
+  const toggle = (groupId: GenerativeUiGroupId): void => {
     const next = new Set(selected);
-    if (next.has(name)) {
-      next.delete(name);
+    if (next.has(groupId)) {
+      next.delete(groupId);
     } else {
-      next.add(name);
+      next.add(groupId);
     }
-    void onSave(serializeGenerativeUiComponents([...next]));
+    void onSave(serializeGenerativeUiGroups([...next]));
   };
 
   return (
@@ -308,9 +310,9 @@ function GenerativeUiComponentsSelect({
         className="h-7 w-56 justify-between px-2.5 text-xs font-mono"
       >
         <span className="truncate">
-          {selected.size === 0
-            ? "0 components selected"
-            : `${selected.size} components selected`}
+          {selected.size === 1
+            ? "1 group selected"
+            : `${selected.size} groups selected`}
         </span>
         <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
       </Button>
@@ -327,20 +329,20 @@ function GenerativeUiComponentsSelect({
                 bottom: menuPos.bottom,
                 right: menuPos.right,
               }}
-              className="fixed z-50 max-h-64 w-64 overflow-y-auto rounded-md border border-border bg-popover p-1.5 shadow-md"
+              className="fixed z-50 max-h-80 w-64 overflow-y-auto rounded-md border border-border bg-popover p-1.5 shadow-md"
             >
-              {STANDARD_UI_COMPONENT_NAMES.map((name) => {
-                const checked = selected.has(name);
+              {GENERATIVE_UI_COMPONENT_GROUPS.map((group) => {
+                const checked = selected.has(group.id);
                 return (
                   <label
-                    key={name}
-                    className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-xs font-mono hover:bg-accent"
+                    key={group.id}
+                    className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-xs hover:bg-accent"
                   >
                     <Checkbox
                       checked={checked}
-                      onCheckedChange={() => toggle(name)}
+                      onCheckedChange={() => toggle(group.id)}
                     />
-                    <span>{name}</span>
+                    <span>{group.label}</span>
                   </label>
                 );
               })}
@@ -462,6 +464,9 @@ export function ConfigManagement(): ReactNode {
       setRows((prev) =>
         prev.map((r) => (r.key === key ? { ...r, prevValue: r.value, value, updatedAt: new Date().toISOString() } : r)),
       );
+      if (key === GENERATIVE_UI_CONFIG_KEY) {
+        useWorkspaceStore.getState().bumpGenUiConfigVersion();
+      }
     } catch (err) {
       alert(err instanceof Error ? err.message : "Save failed");
     }
