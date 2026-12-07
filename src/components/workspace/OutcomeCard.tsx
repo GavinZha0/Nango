@@ -235,9 +235,20 @@ export function OutcomeCard({
             </button>
           )}
 
-          {/* Save state — hidden for interactive form input panels (transient
+          {/* Save state — disabled for interactive form input panels (transient
               chat inputs cannot be re-submitted from the Artifact library). */}
-          {isFormOutcome ? null : isSaved && !isStale ? (
+          {isFormOutcome ? (
+            <button
+              type="button"
+              disabled
+              onClick={stop}
+              className="inline-flex h-7 w-7 cursor-not-allowed items-center justify-center rounded-md text-muted-foreground opacity-40"
+              title="Save disabled"
+              aria-label="Save disabled for interactive form"
+            >
+              <Save className="h-4 w-4" />
+            </button>
+          ) : isSaved && !isStale ? (
             <span
               className="inline-flex h-7 w-7 items-center justify-center text-green-600"
               title="Saved to Artifact library"

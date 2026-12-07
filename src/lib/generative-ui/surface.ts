@@ -13,13 +13,18 @@ import {
   standardDeclarations,
   type GenerativeUISurfaceContent,
 } from "@copilotkit/shared/generative-ui";
+import { NANGO_CUSTOM_COMPONENT_DECLARATIONS } from "@/lib/generative-ui/custom-declarations";
 
-const HEADLESS_COMPONENTS = Object.fromEntries(
-  Object.entries(standardDeclarations).map(([name, decl]) => [
+const HEADLESS_COMPONENTS = Object.fromEntries([
+  ...Object.entries(standardDeclarations).map(([name, decl]) => [
     name,
     { ...decl, component: null },
   ]),
-) as unknown as Parameters<typeof createGenerativeUI>[0]["components"];
+  ...Object.entries(NANGO_CUSTOM_COMPONENT_DECLARATIONS).map(([name, decl]) => [
+    name,
+    { ...decl, component: null },
+  ]),
+]) as unknown as Parameters<typeof createGenerativeUI>[0]["components"];
 
 /**
  * Build a framework-agnostic GenerativeUI catalog matching `catalogId`
@@ -128,13 +133,6 @@ export function deriveSurfaceOutcomeId(surfaceId: string): string {
   return `genui:${surfaceId}`;
 }
 
-export interface SurfaceInspection {
-  /** True when the active component tree currently contains a `Form` node. */
-  hasForm: boolean;
-  /** True when the active tree has agent-bound actions (`Form`, `FollowUp`, or `{ event }` bindings). */
-  hasAgentActions: boolean;
-}
-
 function collectChildRefsFromNode(node: Record<string, unknown>): string[] {
   const refs: string[] = [];
   if (typeof node.child === "string") refs.push(node.child);
@@ -166,28 +164,13 @@ function collectChildRefsFromNode(node: Record<string, unknown>): string[] {
   return refs;
 }
 
-function containsAgentEventBinding(value: unknown, depth = 0): boolean {
-  if (depth > 8 || !value || typeof value !== "object") return false;
-  if (Array.isArray(value)) {
-    return value.some((item) => containsAgentEventBinding(item, depth + 1));
-  }
-  const rec = value as Record<string, unknown>;
-  if (isPlainObject(rec.event) && typeof rec.event.name === "string" && rec.event.name.length > 0) {
-    return true;
-  }
-  for (const val of Object.values(rec)) {
-    if (containsAgentEventBinding(val, depth + 1)) return true;
-  }
-  return false;
-}
-
 /**
- * Inspect the effective (post-delta) reachable component tree of a surface.
- * Replays `createSurface` / `updateComponents` / `deleteSurface` in order so
- * a surface that started as a `Form` and later updated into a report no longer
- * reports `hasForm: true`.
+ * True when the effective (post-delta) reachable component tree currently
+ * contains a `Form` node. Replays `createSurface` / `updateComponents` /
+ * `deleteSurface` in order so a surface that started as a `Form` and later
+ * updated into a display report becomes saveable again.
  */
-export function inspectSurface(surface: GenerativeUISurfaceContent): SurfaceInspection {
+export function isInteractiveFormSurface(surface: GenerativeUISurfaceContent): boolean {
   const nodes = new Map<string, Record<string, unknown>>();
   for (const op of surface.operations) {
     if (!op || typeof op !== "object") continue;
@@ -209,13 +192,10 @@ export function inspectSurface(surface: GenerativeUISurfaceContent): SurfaceInsp
     }
   }
 
-  if (nodes.size === 0) {
-    return { hasForm: false, hasAgentActions: false };
-  }
+  if (nodes.size === 0) return false;
 
   // Walk reachable nodes from `root` when present so orphaned nodes left behind
-  // after an in-place `updateComponents` replacement do not skew inspection.
-  const activeNodes: Record<string, unknown>[] = [];
+  // after an in-place `updateComponents` replacement do not skew detection.
   if (nodes.has("root")) {
     const visited = new Set<string>();
     const queue = ["root"];
@@ -225,39 +205,18 @@ export function inspectSurface(surface: GenerativeUISurfaceContent): SurfaceInsp
       visited.add(id);
       const node = nodes.get(id);
       if (!node) continue;
-      activeNodes.push(node);
+      if (node.component === "Form") return true;
       for (const childId of collectChildRefsFromNode(node)) {
         if (!visited.has(childId)) queue.push(childId);
       }
     }
-  } else {
-    activeNodes.push(...nodes.values());
+    return false;
   }
 
-  let hasForm = false;
-  let hasAgentActions = false;
-  for (const node of activeNodes) {
-    if (node.component === "Form") {
-      hasForm = true;
-      hasAgentActions = true;
-      break;
-    }
-    if (node.component === "FollowUp" || containsAgentEventBinding(node)) {
-      hasAgentActions = true;
-    }
+  for (const node of nodes.values()) {
+    if (node.component === "Form") return true;
   }
-
-  return { hasForm, hasAgentActions };
-}
-
-/** True when the active surface is an interactive form panel (not saveable as an Artifact). */
-export function isInteractiveFormSurface(surface: GenerativeUISurfaceContent): boolean {
-  return inspectSurface(surface).hasForm;
-}
-
-/** True when the active surface contains agent-bound interactive actions (`Form`, `FollowUp`, or `{ event }`). */
-export function surfaceHasAgentActions(surface: GenerativeUISurfaceContent): boolean {
-  return inspectSurface(surface).hasAgentActions;
+  return false;
 }
 
 /**
@@ -267,6 +226,7 @@ export function surfaceHasAgentActions(surface: GenerativeUISurfaceContent): boo
  */
 export function extractSurfaceTitle(surface: GenerativeUISurfaceContent): string {
   let firstText: string | null = null;
+  let firstKpiLabel: string | null = null;
   for (const op of surface.operations) {
     if (!op || typeof op !== "object") continue;
     const rec = op as unknown as Record<string, unknown>;
@@ -291,10 +251,18 @@ export function extractSurfaceTitle(surface: GenerativeUISurfaceContent): string
           const trimmed = c.text.trim();
           firstText = trimmed.length > 80 ? `${trimmed.slice(0, 77)}...` : trimmed;
         }
+        if (
+          firstKpiLabel === null &&
+          c.component === "KpiCard" &&
+          typeof c.label === "string" &&
+          c.label.trim().length > 0
+        ) {
+          firstKpiLabel = c.label.trim();
+        }
       }
     }
   }
-  return firstText ?? surface.surfaceId;
+  return firstText ?? firstKpiLabel ?? surface.surfaceId;
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {

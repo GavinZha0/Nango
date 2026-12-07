@@ -6,6 +6,7 @@ import {
   type GenerativeUIConfig,
 } from "@copilotkit/react-core/v2/generative-ui";
 
+import { NANGO_A2UI_COMPONENTS } from "@/components/workspace/a2ui/KpiCard";
 import {
   STANDARD_UI_COMPONENT_NAMES,
   type StandardUiComponentName,
@@ -16,7 +17,7 @@ import { NANGO_A2UI_THEME } from "@/lib/generative-ui/theme";
 /**
  * Build a CopilotKit `generativeUI` config scoped to `agentId`, trimmed
  * to the admin-enabled standard A2UI components, and extended with Nango's
- * local workspace functions and shadcn theme.
+ * custom components (`KpiCard`), local workspace functions, and shadcn theme.
  */
 export function buildGenerativeUiConfig(
   enabledComponents: readonly StandardUiComponentName[],
@@ -30,7 +31,7 @@ export function buildGenerativeUiConfig(
     id: "nango/workspace@1",
     extends: [base],
     functions: NANGO_A2UI_FUNCTIONS,
-    components: {},
+    components: NANGO_A2UI_COMPONENTS,
   });
   return {
     ui,

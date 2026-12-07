@@ -41,11 +41,11 @@ import {
   GenerativeUIError,
   STANDARD_CATALOG_ID,
 } from "@copilotkit/shared/generative-ui";
+import { NANGO_A2UI_COMPONENTS } from "@/components/workspace/a2ui/KpiCard";
 import {
   NANGO_A2UI_FUNCTIONS,
   registerNangoA2UiFunctions,
 } from "@/lib/generative-ui/functions";
-import { surfaceHasAgentActions } from "@/lib/generative-ui/surface";
 import { NANGO_A2UI_THEME } from "@/lib/generative-ui/theme";
 import { useA2uiLiveBridgeStore } from "@/store/a2ui-live-bridge";
 import { useSidebarStore } from "@/store/sidebar";
@@ -68,7 +68,7 @@ function resolveCatalogForSurface(catalogId: string) {
     id: catalogId || STANDARD_CATALOG_ID,
     extends: [standardUI],
     functions: NANGO_A2UI_FUNCTIONS,
-    components: {},
+    components: NANGO_A2UI_COMPONENTS,
   });
 }
 
@@ -228,11 +228,6 @@ export function A2uiBlockRenderer({
 
   const surface = isLiveActive ? liveSurface : local.surface;
 
-  const hasAgentActions = useMemo(
-    () => surfaceHasAgentActions(block.surface),
-    [block.surface],
-  );
-
   if (!surface || surface.failed) {
     return (
       <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
@@ -245,37 +240,10 @@ export function A2uiBlockRenderer({
     ...block.surface.rejected.map((item) => ({ source: "server" as const, ...item })),
     ...surface.clientRejected.map((item) => ({ source: "client" as const, ...item })),
   ];
-  const heightClass = size === "large" ? "max-h-[720px]" : "max-h-[420px]";
+  const heightClass = size === "large" ? "flex-1 min-h-0 h-full" : "max-h-[420px]";
 
   return (
     <div className={`${heightClass} w-full flex flex-col overflow-y-auto space-y-2`}>
-      {hasAgentActions ? (
-        <div className="flex items-center justify-end">
-          <span
-            data-testid={isLiveActive ? "a2ui-mode-live" : "a2ui-mode-snapshot"}
-            className={
-              isLiveActive
-                ? "inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300"
-                : "inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[10px] font-medium text-muted-foreground"
-            }
-            title={
-              isLiveActive
-                ? "Connected to the active chat — actions and form submissions will be sent to the agent"
-                : "Read-only snapshot — agent actions are disabled outside the active chat"
-            }
-          >
-            <span
-              className={
-                isLiveActive
-                  ? "h-1.5 w-1.5 rounded-full bg-emerald-500"
-                  : "h-1.5 w-1.5 rounded-full bg-muted-foreground/60"
-              }
-              aria-hidden
-            />
-            {isLiveActive ? "Live" : "Snapshot"}
-          </span>
-        </div>
-      ) : null}
       {rejectedItems.length > 0 ? (
         <div className="rounded-md border border-amber-500/40 bg-amber-500/10 text-xs text-amber-700 dark:text-amber-300">
           <button

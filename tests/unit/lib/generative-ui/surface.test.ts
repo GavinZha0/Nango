@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { GenerativeUISurfaceManager } from "@copilotkit/core/generative-ui";
+import {
+  buildCatalogManifest,
+  GenerativeUISurfaceManager,
+} from "@copilotkit/core/generative-ui";
 import { STANDARD_CATALOG_ID } from "@copilotkit/shared/generative-ui";
 import {
   applySurfaceDelta,
@@ -7,9 +10,7 @@ import {
   parseSurfaceContent,
   deriveSurfaceOutcomeId,
   extractSurfaceTitle,
-  inspectSurface,
   isInteractiveFormSurface,
-  surfaceHasAgentActions,
   normalizeRenderUiArgsJson,
 } from "@/lib/generative-ui/surface";
 import { rebuildA2UiOutcome } from "@/lib/outcomes/replay-rebuilders";
@@ -243,7 +244,7 @@ describe("Generative UI surface folding & validation", () => {
     });
   });
 
-  it("classifies Form surfaces, FollowUp/event surfaces, and in-place form-to-report transitions", () => {
+  it("detects Form surfaces and clears detection after in-place form-to-report updates", () => {
     const formSurface = parseSurfaceContent({
       surfaceId: "report-filter",
       target: "chat",
@@ -272,9 +273,7 @@ describe("Generative UI surface folding & validation", () => {
       ],
     })!;
 
-    expect(inspectSurface(formSurface)).toEqual({ hasForm: true, hasAgentActions: true });
     expect(isInteractiveFormSurface(formSurface)).toBe(true);
-    expect(surfaceHasAgentActions(formSurface)).toBe(true);
 
     // Same surfaceId replaced in-place with a display report (form-1 becomes orphaned)
     const replacedWithReport = parseSurfaceContent({
@@ -302,14 +301,9 @@ describe("Generative UI surface folding & validation", () => {
       ],
     })!;
 
-    expect(inspectSurface(replacedWithReport)).toEqual({
-      hasForm: false,
-      hasAgentActions: false,
-    });
     expect(isInteractiveFormSurface(replacedWithReport)).toBe(false);
-    expect(surfaceHasAgentActions(replacedWithReport)).toBe(false);
 
-    // Display report with FollowUp suggestions: saveable, yet carries agent actions
+    // Display report with FollowUp suggestions remains saveable
     const reportWithFollowUp = parseSurfaceContent({
       surfaceId: "summary-1",
       target: "chat",
@@ -333,6 +327,71 @@ describe("Generative UI surface folding & validation", () => {
     })!;
 
     expect(isInteractiveFormSurface(reportWithFollowUp)).toBe(false);
-    expect(surfaceHasAgentActions(reportWithFollowUp)).toBe(true);
+  });
+
+  it("exposes and ingests custom KpiCard components cleanly in the catalog", () => {
+    const catalog = createHeadlessCatalog("nango/workspace@1");
+    const manifest = buildCatalogManifest(catalog);
+    expect(manifest.components.KpiCard).toBeDefined();
+    expect(manifest.components.KpiCard?.parameterOrder).toEqual([
+      "label",
+      "value",
+      "unit",
+      "delta",
+      "trend",
+      "tone",
+      "hint",
+    ]);
+
+    const surfaceDoc = parseSurfaceContent({
+      surfaceId: "kpi-overview",
+      target: "chat",
+      catalogId: "nango/workspace@1",
+      status: "ready",
+      rejected: [],
+      operations: [
+        {
+          version: "1.0",
+          createSurface: {
+            surfaceId: "kpi-overview",
+            catalogId: "nango/workspace@1",
+            dataModel: { revenue: "$128.4K" },
+            components: [
+              { id: "root", component: "Grid", columns: 2, children: ["kpi-1", "kpi-2"] },
+              {
+                id: "kpi-1",
+                component: "KpiCard",
+                label: "Monthly Revenue",
+                value: { "@path": "/revenue" },
+                delta: "+12.4%",
+                trend: "up",
+                hint: "vs last 30 days",
+              },
+              {
+                id: "kpi-2",
+                component: "KpiCard",
+                label: "P95 Latency",
+                value: 142,
+                unit: "ms",
+                delta: "-18ms",
+                trend: "up",
+                tone: "success",
+              },
+            ],
+          },
+        },
+      ],
+    })!;
+
+    expect(extractSurfaceTitle(surfaceDoc)).toBe("Monthly Revenue");
+    expect(isInteractiveFormSurface(surfaceDoc)).toBe(false);
+
+    const manager = new GenerativeUISurfaceManager(catalog);
+    manager.ingest("thread-1", "agent-1", surfaceDoc);
+    const managed = manager.getSurface("thread-1", "kpi-overview");
+    expect(managed).toBeDefined();
+    expect(managed?.failed).toBe(false);
+    expect(managed?.clientRejected).toEqual([]);
+    expect(managed?.model.componentsModel.get("kpi-1")?.type).toBe("KpiCard");
   });
 });

@@ -18,7 +18,7 @@ Nango supports **A2UI v1.0** (`generative-ui-surface`) via CopilotKit's `render_
 
 ## 2. Configuration & Agent Wiring
 
-- **Admin component allowlist**: `GENERATIVE_UI_COMPONENT_GROUPS` (`src/lib/generative-ui/catalog.ts`) partitions all 68 `standardUI` components into 10 selectable groups (default 2 core display groups: `Layout & Typography` and `Tables, Lists & Charts`, 31 components; interactive inputs are separated into `Interactive Controls` and `Forms & Actions`). `ConfigManagement` saves via `serializeGenerativeUiGroups` into the comma-separated `generative_ui.enabled_components` key and bumps `useWorkspaceStore.genUiConfigVersion` so `RightPanel` hot-reloads `/api/config/generative-ui` and updates `buildGenerativeUiConfig` (`"nango/workspace@1"`, styled with `NANGO_A2UI_THEME`) in place without remounting `<CopilotKitProvider>`.
+- **Admin component allowlist**: `GENERATIVE_UI_COMPONENT_GROUPS` (`src/lib/generative-ui/catalog.ts`) partitions all 68 `standardUI` components into 10 selectable groups (default 2 core display groups: `Layout & Typography` and `Tables, Lists & Charts`, 31 components; interactive inputs are separated into `Interactive Controls` and `Forms & Actions`). `ConfigManagement` saves via `serializeGenerativeUiGroups` into the comma-separated `generative_ui.enabled_components` key and bumps `useWorkspaceStore.genUiConfigVersion` so `RightPanel` hot-reloads `/api/config/generative-ui` and updates `buildGenerativeUiConfig` (`"nango/workspace@1"`, extended with Nango's first-party `KpiCard`, local `copyToClipboard` function, and `NANGO_A2UI_THEME`) in place without remounting `<CopilotKitProvider>`.
 - **Per-agent toggle**: `builtin_agent.generative_ui_enabled` (`src/lib/db/schema.ts`, exposed via `BuiltinAgentEditor.tsx` and `/api/builtin-agents`).
 - **Dynamic prompt priority guidance**: In `src/lib/runner/dispatch/builtin.ts`, `buildGenerativeUiPriorityBlock` generates the `## UI & Visualization Tool Priority` block from the currently enabled A2UI groups alongside `generate_echarts_config`, `generate_html_page`, `generate_bento_slides`, and in-chat `ask_user_*` tools (e.g., routing charts directly to `generate_echarts_config` when `Tables, Lists & Charts` is disabled).
 
@@ -63,12 +63,12 @@ Both paths use the isomorphic helpers in `src/lib/generative-ui/surface.ts` and 
 
 ## 5. Dual-Mode Rendering (`A2uiBlockRenderer`)
 
-`A2uiBlockRenderer` (`src/components/workspace/blocks/A2uiBlock.tsx`) renders `A2uiBlock` in both `OutcomesPanel` (`size="compact"`, `max-h-[420px]`) and `ArtifactDetail` (`size="large"`, `max-h-[720px]`):
+`A2uiBlockRenderer` (`src/components/workspace/blocks/A2uiBlock.tsx`) renders `A2uiBlock` in both `OutcomesPanel` (`size="compact"`, `max-h-[420px]`; enlarged `size="large"`, `flex-1 min-h-0 h-full`) and `ArtifactDetail` (`size="large"`, `flex-1 min-h-0 h-full`):
 
 1. **Live mode** (when `a2uiContext` from `OutcomeCard` matches `useA2uiLiveBridgeStore`'s active `{ threadId, agentId }`): subscribes via `useManagerVersion`, idempotently ingests `block.surface` into the live `GenerativeUISurfaceManager`, and wraps `forwardEvent` to auto-open the right chat panel if collapsed and toast on errors/`agent_busy`.
 2. **Snapshot mode** (historical threads, switched agents, or `ArtifactDetail` where `a2uiContext` is omitted): resolves the catalog (`extends: [standardUI]`, `functions: NANGO_A2UI_FUNCTIONS`), instantiates an isolated `GenerativeUISurfaceManager` scoped strictly to `block.surface` (decoupled from theme changes so switching light/dark never drops local tab/input state), and mounts local workspace functions (`registerNangoA2UiFunctions` → `copyToClipboard`).
 3. Provides `GenerativeUIHostContext.Provider` (with a shadcn-styled dark-safe `NangoNodeFallback`) and `GenerativeUIRuntimeContext.Provider` with `NANGO_A2UI_THEME` (`src/lib/generative-ui/theme.ts`, mapping `--a2ui-*` tokens to Nango's shadcn CSS variables).
-4. Renders a compact `Live` / `Snapshot` indicator only when `surfaceHasAgentActions(block.surface)` is true, followed by `<SurfaceView surface={surface} />`.
+4. Renders `<SurfaceView surface={surface} />`.
 5. Displays an expandable amber warning banner listing every rejected operation (`#index (server|client): reason`) if `block.surface.rejected` or `surface.clientRejected` is non-empty.
 
 ---
@@ -76,7 +76,7 @@ Both paths use the isomorphic helpers in `src/lib/generative-ui/surface.ts` and 
 ## 6. Artifact Persistence & Re-save (`source_revision`)
 
 - **Type & category**: `"a2ui"` is registered in `ARTIFACT_TYPES` and `SEED_CATEGORIES` (`{ name: "A2UI", types: ["a2ui"] }`) in `src/lib/domain/artifact.ts`. `assembleTree` (`src/lib/artifacts/service.ts`) auto-seeds missing system categories for existing users.
-- **Interactive form save guard**: `isInteractiveFormSurface` (`src/lib/generative-ui/surface.ts`) inspects the effective reachable component tree from `root`. Outcomes whose active tree contains a `Form` node hide the Save button in `OutcomeCard` and are rejected with `400` in `saveArtifact`. If a subsequent turn updates the same `surfaceId` in place into a display report (no `Form`), saving automatically becomes available.
+- **Interactive form save guard**: `isInteractiveFormSurface` (`src/lib/generative-ui/surface.ts`) inspects the effective reachable component tree from `root`. Outcomes whose active tree contains a `Form` node render the Save button as disabled in `OutcomeCard` and are rejected with `400` in `saveArtifact`. If a subsequent turn updates the same `surfaceId` in place into a display report (no `Form`), saving automatically becomes enabled.
 - **Saving (`saveArtifact` → `saveStaticOutcomeArtifact` in `src/lib/artifacts/save-artifact.ts`)**:
   - `POST /api/artifacts/save` delegates `genui:*` outcomes to `saveA2uiArtifact`.
   - Queries `entity_run_event` for `activity_snapshot` / `activity_delta` in the thread, folds with `applySurfaceDelta`, and validates with `parseSurfaceContent`.
@@ -93,8 +93,10 @@ Both paths use the isomorphic helpers in `src/lib/generative-ui/surface.ts` and 
 
 | File | Responsibility |
 |---|---|
-| `src/lib/generative-ui/surface.ts` | Isomorphic `applySurfaceDelta`, `parseSurfaceContent`, `extractSurfaceTitle`, `inspectSurface` (`isInteractiveFormSurface`, `surfaceHasAgentActions`), `normalizeRenderUiArgsJson` |
+| `src/lib/generative-ui/surface.ts` | Isomorphic `applySurfaceDelta`, `parseSurfaceContent`, `extractSurfaceTitle`, `isInteractiveFormSurface`, `normalizeRenderUiArgsJson` |
 | `src/lib/generative-ui/catalog.ts` | Standard 68-component list, 10-group partition, config serialization & dynamic priority prompt |
+| `src/lib/generative-ui/custom-declarations.ts` | Isomorphic Zod schemas & declarations for first-party custom components (`KpiCard`) |
+| `src/components/workspace/a2ui/KpiCard.tsx` | shadcn-styled `KpiCard` renderer & `NANGO_A2UI_COMPONENTS` registry |
 | `src/lib/generative-ui/theme.ts` | `NANGO_A2UI_THEME` mapping `--a2ui-*` variables to Nango shadcn CSS tokens |
 | `src/lib/generative-ui/functions.ts` | Local workspace A2UI functions (`copyToClipboard`) and dispatcher registration |
 | `src/store/a2ui-live-bridge.ts` | Lightweight bridge publishing the active chat `GenerativeUIRuntime` to `/outcomes` |
