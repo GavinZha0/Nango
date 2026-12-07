@@ -10,10 +10,13 @@ import {
   STANDARD_UI_COMPONENT_NAMES,
   type StandardUiComponentName,
 } from "@/lib/generative-ui/catalog";
+import { NANGO_A2UI_FUNCTIONS } from "@/lib/generative-ui/functions";
+import { NANGO_A2UI_THEME } from "@/lib/generative-ui/theme";
 
 /**
- * Build a CopilotKit `generativeUI` config scoped to `agentId` and trimmed
- * to the admin-enabled standard A2UI components.
+ * Build a CopilotKit `generativeUI` config scoped to `agentId`, trimmed
+ * to the admin-enabled standard A2UI components, and extended with Nango's
+ * local workspace functions and shadcn theme.
  */
 export function buildGenerativeUiConfig(
   enabledComponents: readonly StandardUiComponentName[],
@@ -22,16 +25,16 @@ export function buildGenerativeUiConfig(
   if (enabledComponents.length === 0) return undefined;
   const keep = new Set<string>(enabledComponents);
   const omitList = STANDARD_UI_COMPONENT_NAMES.filter((name) => !keep.has(name));
-  const ui =
-    omitList.length === 0
-      ? standardUI
-      : createGenerativeUI({
-          id: "nango/workspace@1",
-          extends: [standardUI.omit([...omitList])],
-          components: {},
-        });
+  const base = omitList.length === 0 ? standardUI : standardUI.omit([...omitList]);
+  const ui = createGenerativeUI({
+    id: "nango/workspace@1",
+    extends: [base],
+    functions: NANGO_A2UI_FUNCTIONS,
+    components: {},
+  });
   return {
     ui,
     agentIds: [agentId],
+    theme: NANGO_A2UI_THEME,
   };
 }

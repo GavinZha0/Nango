@@ -46,6 +46,9 @@ import { useElapsedSeconds } from "@/components/copilotkit/use-elapsed-seconds";
 import { useRegenerate } from "@/hooks/useRegenerate";
 import { useInjectHandoffContext } from "@/hooks/useHandoff";
 import { useA2UiOutcomeTap } from "@/hooks/useA2UiOutcomeTap";
+import { useGenerativeUIRuntime } from "@copilotkit/react-core/v2/generative-ui/native";
+import { registerNangoA2UiFunctions } from "@/lib/generative-ui/functions";
+import { useA2uiLiveBridgeStore } from "@/store/a2ui-live-bridge";
 import { authClient } from "@/lib/auth/client";
 import { classifyError } from "@/lib/copilot/classify-error";
 import {
@@ -400,11 +403,8 @@ function ChatViewShellBody({
   // the CopilotChat UI is rendering, regardless of the outer threadId prop.
   const { agent, isReady } = useAgent({ agentId });
   const isBackendAgent = useWorkspaceStore((s) => s.activeAgentSource === "backend");
-  const isGenerativeUiEnabled = useWorkspaceStore(
-    (s) =>
-      s.activeAgentSource === "builtin" &&
-      Boolean(s.builtinAgents.find((a) => a.id === agentId)?.generativeUiEnabled),
-  );
+  const runtimeThreadId = useWorkspaceStore((s) => s.runtimeThreadId);
+  const generativeUiRuntime = useGenerativeUIRuntime();
 
   // QUIRK: both useInterrupt and useA2UiOutcomeTap live inside ChatViewShellBody
   // (not RightPanel) so they subscribe to the live per-thread clone rather than
@@ -414,7 +414,28 @@ function ChatViewShellBody({
     enabled: () => isBackendAgent,
     render: (props) => <BackendInterruptCard {...props} />,
   });
-  useA2UiOutcomeTap(agent, isGenerativeUiEnabled);
+  useA2UiOutcomeTap(agent);
+
+  // Mount Nango local A2UI functions onto the live CopilotKit dispatcher.
+  useEffect(() => {
+    if (!generativeUiRuntime) return;
+    return registerNangoA2UiFunctions(generativeUiRuntime.dispatcher);
+  }, [generativeUiRuntime]);
+
+  // Publish the active runtime to `/outcomes` so interactive A2UI surfaces
+  // in the center panel can forward events and form inputs to this chat.
+  useEffect(() => {
+    if (!generativeUiRuntime) return;
+    const activeThreadId = runtimeThreadId ?? agent?.threadId ?? null;
+    useA2uiLiveBridgeStore.getState().setBridge({
+      agentId,
+      threadId: activeThreadId,
+      runtime: generativeUiRuntime,
+    });
+    return () => {
+      useA2uiLiveBridgeStore.getState().clearIfRuntime(generativeUiRuntime);
+    };
+  }, [generativeUiRuntime, agentId, runtimeThreadId, agent?.threadId]);
 
   // Drain pending handoff context as the first user message once the real
   // runtime-synced agent is ready (avoids dispatching onto the provisional stub).

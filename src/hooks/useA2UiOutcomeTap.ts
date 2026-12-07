@@ -18,7 +18,7 @@ import { useWorkspaceStore } from "@/store/workspace";
  */
 export function useA2UiOutcomeTap(
   agent: CopilotAgent | undefined,
-  enabled: boolean,
+  enabled = true,
 ): void {
   const seenSignaturesRef = useRef<Map<string, string>>(new Map());
   const runtimeThreadId = useWorkspaceStore((s) => s.runtimeThreadId);

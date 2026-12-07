@@ -96,13 +96,14 @@ export type GenerativeUiGroupId =
   | "images_graphics"
   | "map"
   | "audio_video"
-  | "forms_inputs"
+  | "interactive_controls"
+  | "forms_actions"
   | "embedded_html";
 
 /**
- * Exact 9-group partition of all 68 `standardUI` components.
+ * Exact 10-group partition of all 68 `standardUI` components.
  * Keeps parent-child component families (e.g. Table*, Grid*, Popover*, Carousel*)
- * together so enabling a group never leaves orphaned children or missing parents.
+ * together and separates client-side input controls from agent-event actions.
  */
 export const GENERATIVE_UI_COMPONENT_GROUPS: readonly GenerativeUiComponentGroup[] = [
   {
@@ -190,13 +191,9 @@ export const GENERATIVE_UI_COMPONENT_GROUPS: readonly GenerativeUiComponentGroup
     components: ["Video", "AudioPlayer"],
   },
   {
-    id: "forms_inputs",
-    label: "Forms & Inputs",
+    id: "interactive_controls",
+    label: "Interactive Controls",
     components: [
-      "Form",
-      "Button",
-      "Pressable",
-      "FollowUp",
       "TextField",
       "TextArea",
       "Select",
@@ -208,6 +205,11 @@ export const GENERATIVE_UI_COMPONENT_GROUPS: readonly GenerativeUiComponentGroup
       "ChoicePicker",
       "DateTimeInput",
     ],
+  },
+  {
+    id: "forms_actions",
+    label: "Forms & Actions",
+    components: ["Form", "Button", "Pressable", "FollowUp"],
   },
   {
     id: "embedded_html",
@@ -296,7 +298,8 @@ const GROUP_CAPABILITY_LABELS: Record<GenerativeUiGroupId, string> = {
   images_graphics: "images, image grids, and icons",
   map: "maps",
   audio_video: "audio and video players",
-  forms_inputs: "forms and input controls",
+  interactive_controls: "interactive controls and client-side calculators/filters",
+  forms_actions: "forms, action buttons, and follow-up suggestions",
   embedded_html: "inline HTML views",
 };
 
@@ -308,11 +311,16 @@ export function buildGenerativeUiPriorityBlock(params: {
   enabledGroups: readonly GenerativeUiGroupId[];
   hasEcharts: boolean;
   hasHtmlPage: boolean;
+  hasBentoSlides?: boolean;
 }): string {
-  const { enabledGroups, hasEcharts, hasHtmlPage } = params;
-  if (enabledGroups.length === 0 || (!hasEcharts && !hasHtmlPage)) return "";
+  const { enabledGroups, hasEcharts, hasHtmlPage, hasBentoSlides = false } = params;
+  if (enabledGroups.length === 0) return "";
 
   const groupSet = new Set(enabledGroups);
+  const hasInteractiveA2Ui =
+    groupSet.has("interactive_controls") || groupSet.has("forms_actions");
+  if (!hasEcharts && !hasHtmlPage && !hasBentoSlides && !hasInteractiveA2Ui) return "";
+
   const capabilities = enabledGroups
     .map((id) => GROUP_CAPABILITY_LABELS[id])
     .filter(Boolean);
@@ -336,6 +344,20 @@ export function buildGenerativeUiPriorityBlock(params: {
   if (hasHtmlPage) {
     lines.push(
       `${step}. **Use \`generate_html_page\`** when \`render_ui\` is unavailable or cannot build the requested experience (e.g. free-form HTML/CSS/JS pages or interactive games).`,
+    );
+    step += 1;
+  }
+
+  if (hasBentoSlides) {
+    lines.push(
+      `${step}. **Use \`generate_bento_slides\`** for multi-slide presentations and slide decks.`,
+    );
+    step += 1;
+  }
+
+  if (hasInteractiveA2Ui) {
+    lines.push(
+      `${step}. **Use in-chat \`ask_user_*\` tools** for quick single-step choices, approvals, or date/time prompts; reserve \`render_ui\` for multi-field forms or rich structured Outcomes panels.`,
     );
   }
 

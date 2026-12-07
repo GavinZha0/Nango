@@ -35,6 +35,7 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import { useSaveOutcome } from "@/hooks/useSaveOutcome";
+import { isInteractiveFormSurface } from "@/lib/generative-ui/surface";
 import { cn } from "@/lib/utils";
 import { isOutcomeStale, useOutcomeStore, type Outcome } from "@/store/outcome-store";
 
@@ -83,6 +84,9 @@ export function OutcomeCard({
   const isSaved: boolean = outcome.savedArtifactId !== null;
   const isStale: boolean = isOutcomeStale(outcome);
   const isSelected: boolean = selectedId === outcome.outcomeId;
+  const isFormOutcome: boolean = outcome.blocks.some(
+    (b) => b.kind === "a2ui" && isInteractiveFormSurface(b.surface),
+  );
 
   // Scroll this card into view when the user clicks "View in Outcomes"
   // on the inline chat preview. We only fire on the false → true
@@ -231,9 +235,9 @@ export function OutcomeCard({
             </button>
           )}
 
-          {/* Save state — ✓ if saved & current; Re-save button if updated
-              since last save; otherwise active Save button. */}
-          {isSaved && !isStale ? (
+          {/* Save state — hidden for interactive form input panels (transient
+              chat inputs cannot be re-submitted from the Artifact library). */}
+          {isFormOutcome ? null : isSaved && !isStale ? (
             <span
               className="inline-flex h-7 w-7 items-center justify-center text-green-600"
               title="Saved to Artifact library"
@@ -299,6 +303,7 @@ export function OutcomeCard({
               <BlockList
                 blocks={outcome.blocks}
                 size={isEnlarged ? "large" : "compact"}
+                a2uiContext={{ threadId: outcome.threadId, agentId: outcome.agentId }}
               />
             </ChartErrorBoundary>
           </CardContent>

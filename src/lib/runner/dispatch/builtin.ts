@@ -593,6 +593,7 @@ export async function buildBuiltinAgents(
       enabledGroups: enabledGenUiGroups,
       hasEcharts,
       hasHtmlPage,
+      hasBentoSlides,
     });
 
     // Always true in practice — `ambientTools` is never empty. Kept as

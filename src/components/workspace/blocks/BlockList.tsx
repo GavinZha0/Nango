@@ -23,7 +23,7 @@ import type { ReactElement, RefObject } from "react";
 
 import type { OutcomeBlock } from "@/lib/blocks/schema";
 
-import { A2uiBlockRenderer } from "./A2uiBlock";
+import { A2uiBlockRenderer, type A2UiContextInfo } from "./A2uiBlock";
 import { CardListBlockRenderer } from "./CardListBlock";
 import { ChartBlockRenderer } from "./ChartBlock";
 import { HtmlBlockRenderer } from "./HtmlBlock";
@@ -43,6 +43,8 @@ interface BlockListProps {
   slideMode?: "preview" | "edit";
   /** Passed through to `SlideBlockRenderer` for postMessage doc extraction. */
   slideIframeRef?: RefObject<HTMLIFrameElement | null>;
+  /** Active thread/agent provenance for live A2UI outcomes; omitted on ArtifactDetail. */
+  a2uiContext?: A2UiContextInfo;
 }
 
 export function BlockList({
@@ -50,6 +52,7 @@ export function BlockList({
   size = "compact",
   slideMode,
   slideIframeRef,
+  a2uiContext,
 }: BlockListProps): ReactElement {
   // `space-y-3` between blocks; padding lives on the outer OutcomeCard
   // body. Inner blocks render edge-to-edge so a single block (e.g. a
@@ -64,6 +67,7 @@ export function BlockList({
           size={size}
           slideMode={slideMode}
           slideIframeRef={slideIframeRef}
+          a2uiContext={a2uiContext}
         />
       ))}
     </div>
@@ -75,11 +79,13 @@ function BlockSwitch({
   size,
   slideMode,
   slideIframeRef,
+  a2uiContext,
 }: {
   block: OutcomeBlock;
   size: BlockSize;
   slideMode?: "preview" | "edit";
   slideIframeRef?: RefObject<HTMLIFrameElement | null>;
+  a2uiContext?: A2UiContextInfo;
 }): ReactElement {
   switch (block.kind) {
     case "text":
@@ -102,7 +108,7 @@ function BlockSwitch({
         />
       );
     case "a2ui":
-      return <A2uiBlockRenderer block={block} size={size} />;
+      return <A2uiBlockRenderer block={block} size={size} a2uiContext={a2uiContext} />;
     default: {
       // exhaustiveness check — TS will error here if a new block
       // kind is added to the union without a branch above.

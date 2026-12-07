@@ -24,6 +24,7 @@ import {
   WorkflowTable,
 } from "@/lib/db/schema";
 import { ApiError } from "@/lib/http/route-handlers";
+import { isInteractiveFormSurface } from "@/lib/generative-ui/surface";
 import { getTempMedia } from "@/lib/media/temp-media-cache";
 import { logger as observabilityLogger } from "@/lib/observability/logger";
 import { replayThreadOutcomes } from "@/lib/outcomes/replay-thread.server";
@@ -115,6 +116,13 @@ export async function saveArtifact(
 
   // Non-chart outcomes are persisted as static `{ blocks }` snapshots without a workflow.
   if (outcome !== undefined && artifactTypeFromBlocks(outcome.blocks) !== "chart") {
+    if (outcome.blocks.some((b) => b.kind === "a2ui" && isInteractiveFormSurface(b.surface))) {
+      throw new ApiError(
+        "BAD_REQUEST",
+        400,
+        "Interactive form panels cannot be saved as artifacts.",
+      );
+    }
     return saveStaticOutcomeArtifact(input, outcome, existing);
   }
 

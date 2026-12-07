@@ -7,6 +7,9 @@ import {
   parseSurfaceContent,
   deriveSurfaceOutcomeId,
   extractSurfaceTitle,
+  inspectSurface,
+  isInteractiveFormSurface,
+  surfaceHasAgentActions,
   normalizeRenderUiArgsJson,
 } from "@/lib/generative-ui/surface";
 import { rebuildA2UiOutcome } from "@/lib/outcomes/replay-rebuilders";
@@ -238,5 +241,98 @@ describe("Generative UI surface folding & validation", () => {
       surfaceId: "release-checklist-1",
       components: [{ id: "pre-chart", component: "Chart" }],
     });
+  });
+
+  it("classifies Form surfaces, FollowUp/event surfaces, and in-place form-to-report transitions", () => {
+    const formSurface = parseSurfaceContent({
+      surfaceId: "report-filter",
+      target: "chat",
+      catalogId: "nango/workspace@1",
+      status: "ready",
+      rejected: [],
+      operations: [
+        {
+          version: "1.0",
+          createSurface: {
+            surfaceId: "report-filter",
+            catalogId: "nango/workspace@1",
+            components: [
+              { id: "root", component: "Card", child: "form-1" },
+              {
+                id: "form-1",
+                component: "Form",
+                children: ["field-1", "submit-1"],
+                onSubmit: { event: { name: "submit_filters" } },
+              },
+              { id: "field-1", component: "TextField", label: "Region" },
+              { id: "submit-1", component: "Button", label: "Run", submit: true },
+            ],
+          },
+        },
+      ],
+    })!;
+
+    expect(inspectSurface(formSurface)).toEqual({ hasForm: true, hasAgentActions: true });
+    expect(isInteractiveFormSurface(formSurface)).toBe(true);
+    expect(surfaceHasAgentActions(formSurface)).toBe(true);
+
+    // Same surfaceId replaced in-place with a display report (form-1 becomes orphaned)
+    const replacedWithReport = parseSurfaceContent({
+      ...formSurface,
+      operations: [
+        ...formSurface.operations,
+        {
+          version: "1.0",
+          updateComponents: {
+            surfaceId: "report-filter",
+            components: [
+              { id: "root", component: "Card", children: ["title-1", "copy-btn"] },
+              { id: "title-1", component: "Title", text: "Regional Sales Report" },
+              {
+                id: "copy-btn",
+                component: "Button",
+                label: "Copy SQL",
+                onClick: {
+                  functionCall: { "@call": "copyToClipboard", args: { text: "SELECT 1" } },
+                },
+              },
+            ],
+          },
+        },
+      ],
+    })!;
+
+    expect(inspectSurface(replacedWithReport)).toEqual({
+      hasForm: false,
+      hasAgentActions: false,
+    });
+    expect(isInteractiveFormSurface(replacedWithReport)).toBe(false);
+    expect(surfaceHasAgentActions(replacedWithReport)).toBe(false);
+
+    // Display report with FollowUp suggestions: saveable, yet carries agent actions
+    const reportWithFollowUp = parseSurfaceContent({
+      surfaceId: "summary-1",
+      target: "chat",
+      catalogId: "nango/workspace@1",
+      status: "ready",
+      rejected: [],
+      operations: [
+        {
+          version: "1.0",
+          createSurface: {
+            surfaceId: "summary-1",
+            catalogId: "nango/workspace@1",
+            components: [
+              { id: "root", component: "Column", children: ["t1", "f1"] },
+              { id: "t1", component: "Title", text: "Incident Summary" },
+              { id: "f1", component: "FollowUp", items: ["Check error logs"] },
+            ],
+          },
+        },
+      ],
+    })!;
+
+    expect(isInteractiveFormSurface(reportWithFollowUp)).toBe(false);
+    expect(surfaceHasAgentActions(reportWithFollowUp)).toBe(true);
   });
 });

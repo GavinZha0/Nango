@@ -128,6 +128,138 @@ export function deriveSurfaceOutcomeId(surfaceId: string): string {
   return `genui:${surfaceId}`;
 }
 
+export interface SurfaceInspection {
+  /** True when the active component tree currently contains a `Form` node. */
+  hasForm: boolean;
+  /** True when the active tree has agent-bound actions (`Form`, `FollowUp`, or `{ event }` bindings). */
+  hasAgentActions: boolean;
+}
+
+function collectChildRefsFromNode(node: Record<string, unknown>): string[] {
+  const refs: string[] = [];
+  if (typeof node.child === "string") refs.push(node.child);
+  if (typeof node.trigger === "string") refs.push(node.trigger);
+  if (typeof node.content === "string") refs.push(node.content);
+  if (typeof node.header === "string") refs.push(node.header);
+  if (typeof node.footer === "string") refs.push(node.footer);
+
+  if (Array.isArray(node.children)) {
+    for (const item of node.children) {
+      if (typeof item === "string") refs.push(item);
+    }
+  } else if (isPlainObject(node.children) && typeof node.children.componentId === "string") {
+    refs.push(node.children.componentId);
+  }
+
+  if (Array.isArray(node.tabs)) {
+    for (const tab of node.tabs) {
+      if (isPlainObject(tab) && typeof tab.child === "string") refs.push(tab.child);
+    }
+  }
+
+  if (Array.isArray(node.columns)) {
+    for (const col of node.columns) {
+      if (isPlainObject(col) && typeof col.componentId === "string") refs.push(col.componentId);
+    }
+  }
+
+  return refs;
+}
+
+function containsAgentEventBinding(value: unknown, depth = 0): boolean {
+  if (depth > 8 || !value || typeof value !== "object") return false;
+  if (Array.isArray(value)) {
+    return value.some((item) => containsAgentEventBinding(item, depth + 1));
+  }
+  const rec = value as Record<string, unknown>;
+  if (isPlainObject(rec.event) && typeof rec.event.name === "string" && rec.event.name.length > 0) {
+    return true;
+  }
+  for (const val of Object.values(rec)) {
+    if (containsAgentEventBinding(val, depth + 1)) return true;
+  }
+  return false;
+}
+
+/**
+ * Inspect the effective (post-delta) reachable component tree of a surface.
+ * Replays `createSurface` / `updateComponents` / `deleteSurface` in order so
+ * a surface that started as a `Form` and later updated into a report no longer
+ * reports `hasForm: true`.
+ */
+export function inspectSurface(surface: GenerativeUISurfaceContent): SurfaceInspection {
+  const nodes = new Map<string, Record<string, unknown>>();
+  for (const op of surface.operations) {
+    if (!op || typeof op !== "object") continue;
+    const rec = op as unknown as Record<string, unknown>;
+    if (isPlainObject(rec.deleteSurface)) {
+      nodes.clear();
+      continue;
+    }
+    const sources = [
+      isPlainObject(rec.createSurface) ? rec.createSurface.components : undefined,
+      isPlainObject(rec.updateComponents) ? rec.updateComponents.components : undefined,
+    ];
+    for (const components of sources) {
+      if (!Array.isArray(components)) continue;
+      for (const comp of components) {
+        if (!isPlainObject(comp) || typeof comp.id !== "string") continue;
+        nodes.set(comp.id, comp);
+      }
+    }
+  }
+
+  if (nodes.size === 0) {
+    return { hasForm: false, hasAgentActions: false };
+  }
+
+  // Walk reachable nodes from `root` when present so orphaned nodes left behind
+  // after an in-place `updateComponents` replacement do not skew inspection.
+  const activeNodes: Record<string, unknown>[] = [];
+  if (nodes.has("root")) {
+    const visited = new Set<string>();
+    const queue = ["root"];
+    while (queue.length > 0) {
+      const id = queue.shift()!;
+      if (visited.has(id)) continue;
+      visited.add(id);
+      const node = nodes.get(id);
+      if (!node) continue;
+      activeNodes.push(node);
+      for (const childId of collectChildRefsFromNode(node)) {
+        if (!visited.has(childId)) queue.push(childId);
+      }
+    }
+  } else {
+    activeNodes.push(...nodes.values());
+  }
+
+  let hasForm = false;
+  let hasAgentActions = false;
+  for (const node of activeNodes) {
+    if (node.component === "Form") {
+      hasForm = true;
+      hasAgentActions = true;
+      break;
+    }
+    if (node.component === "FollowUp" || containsAgentEventBinding(node)) {
+      hasAgentActions = true;
+    }
+  }
+
+  return { hasForm, hasAgentActions };
+}
+
+/** True when the active surface is an interactive form panel (not saveable as an Artifact). */
+export function isInteractiveFormSurface(surface: GenerativeUISurfaceContent): boolean {
+  return inspectSurface(surface).hasForm;
+}
+
+/** True when the active surface contains agent-bound interactive actions (`Form`, `FollowUp`, or `{ event }`). */
+export function surfaceHasAgentActions(surface: GenerativeUISurfaceContent): boolean {
+  return inspectSurface(surface).hasAgentActions;
+}
+
 /**
  * Best-effort human-readable title for an A2UI surface: inspects `createSurface`
  * and `updateComponents` operations for the first literal `Title` component's
