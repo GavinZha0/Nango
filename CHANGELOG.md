@@ -5,18 +5,18 @@
 
 ### Features
 
-* **a2ui:** add KpiCard component and polish Outcomes A2UI UX ([3a06340](https://github.com/GavinZha0/Nango/commit/3a063403ecadbf4da1bb8e8fe3034946b47a4d60))
-* **a2ui:** add shadcn theming, live interactive bridge, and local functions ([fdf455b](https://github.com/GavinZha0/Nango/commit/fdf455b42a95c78955a4e673407e4c23dd17dfb2))
-* **chat:** support dual-mode session file attachments for Web and Desktop ([705c862](https://github.com/GavinZha0/Nango/commit/705c8629515ae4e34f2cfc00258d4bb93d5e5ed3))
-* **copilotkit:** migrate context to useAgentContext and add view suggestions ([cb12f49](https://github.com/GavinZha0/Nango/commit/cb12f49b909d17e55a4519b8831d9d2c69dfc85a))
-* **copilot:** wire useInterrupt and server resume support for external backends ([9bb20da](https://github.com/GavinZha0/Nango/commit/9bb20daa514ca56848f05f15cb70bbff5efbd2b2))
-* **desktop:** improve local toolchain, read-only shell risk, and tray updates ([1791ab8](https://github.com/GavinZha0/Nango/commit/1791ab8c793de2e87a4cf85693ace27735742b0b))
-* **generative-ui:** group A2UI config and harden runtime, prompt, and diagnostics ([ae37c29](https://github.com/GavinZha0/Nango/commit/ae37c29c78a6e588f7194200d355be4ef4ae6ae4))
+* **a2ui:** add KpiCard component and polish Outcomes A2UI UX ([3a06340](https://github.com/GavinZha0/Nango/commit/3a063403ecadbf4da1bb8e8fe3034946b47a4d60)) by @GavinZha0
+* **a2ui:** add shadcn theming, live interactive bridge, and local functions ([fdf455b](https://github.com/GavinZha0/Nango/commit/fdf455b42a95c78955a4e673407e4c23dd17dfb2)) by @GavinZha0
+* **chat:** support dual-mode session file attachments for Web and Desktop ([705c862](https://github.com/GavinZha0/Nango/commit/705c8629515ae4e34f2cfc00258d4bb93d5e5ed3)) by @GavinZha0
+* **copilotkit:** migrate context to useAgentContext and add view suggestions ([cb12f49](https://github.com/GavinZha0/Nango/commit/cb12f49b909d17e55a4519b8831d9d2c69dfc85a)) by @GavinZha0
+* **copilot:** wire useInterrupt and server resume support for external backends ([9bb20da](https://github.com/GavinZha0/Nango/commit/9bb20daa514ca56848f05f15cb70bbff5efbd2b2)) by @GavinZha0
+* **desktop:** improve local toolchain, read-only shell risk, and tray updates ([1791ab8](https://github.com/GavinZha0/Nango/commit/1791ab8c793de2e87a4cf85693ace27735742b0b)) by @GavinZha0
+* **generative-ui:** group A2UI config and harden runtime, prompt, and diagnostics ([ae37c29](https://github.com/GavinZha0/Nango/commit/ae37c29c78a6e588f7194200d355be4ef4ae6ae4)) by @GavinZha0
 
 
 ### Bug Fixes
 
-* **chat:** use custom NangoToolCallGroup for display="line" tool grouping ([e36e18a](https://github.com/GavinZha0/Nango/commit/e36e18afc2263466871b150200387293bd2f1fb7))
+* **chat:** use custom NangoToolCallGroup for display="line" tool grouping ([e36e18a](https://github.com/GavinZha0/Nango/commit/e36e18afc2263466871b150200387293bd2f1fb7)) by @GavinZha0
 
 ## [0.42.0](https://github.com/GavinZha0/Nango/compare/v0.41.0...v0.42.0) (2026-12-06)
 
