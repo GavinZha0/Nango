@@ -281,8 +281,8 @@ importers:
         specifier: ^6.8.11
         version: 6.8.11(supports-color@7.2.0)
       emoji-picker-react:
-        specifier: ^5.1.4
-        version: 5.1.4(react@19.3.1)
+        specifier: ^5.1.5
+        version: 5.1.5(react@19.3.1)
       execa:
         specifier: ^10.2.1
         version: 10.2.1
@@ -4717,8 +4717,8 @@ packages:
     engines: {node: '>= 22.12.0'}
     hasBin: true
 
-  emoji-picker-react@5.1.4:
-    resolution: {integrity: sha512-kWBAgDCFPcRJrINeRE7/o7VAVNc0Yeg1n7gMHSvJ54qffidCV8Jdmeb9iEHkx1CtClzhnutCax8bQFDTHAbyTg==}
+  emoji-picker-react@5.1.5:
+    resolution: {integrity: sha512-tO0ZT07Hhq0DiLIepJumZoGN9kyybX2SjXFtj6cCCkJUl+DBE/q0HyQBOZZIT6PL91WKU4sP71YzADc3ybb1LA==}
     engines: {node: '>=18'}
     peerDependencies:
       react: '>=16.8'
@@ -12921,7 +12921,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  emoji-picker-react@5.1.4(react@19.3.1):
+  emoji-picker-react@5.1.5(react@19.3.1):
     dependencies:
       react: 19.3.1
       shipstyles: 1.0.0

@@ -75,7 +75,7 @@
     "drizzle-orm": "^0.45.4",
     "echarts": "^6.1.0",
     "electron-updater": "^6.8.11",
-    "emoji-picker-react": "^5.1.4",
+    "emoji-picker-react": "^5.1.5",
     "execa": "^10.2.1",
     "jsonpath-plus": "^11.3.0",
     "langfuse": "^3.38.20",
