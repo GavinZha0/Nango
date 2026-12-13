@@ -221,8 +221,8 @@ importers:
         specifier: ^1.91.0
         version: 1.91.0(@ag-ui/core@1.0.5(zod@4.6.7))
       '@dagrejs/dagre':
-        specifier: ^3.1.4
-        version: 3.1.4
+        specifier: ^3.1.5
+        version: 3.1.5
       '@duckdb/node-api':
         specifier: ^2.0.1-r.1
         version: 2.0.1-r.1
@@ -1111,11 +1111,11 @@ packages:
     resolution: {integrity: sha512-wl5cx2lkl78nJv9vkIXDcrbO2o4m6gdKGwUthN7b6i5JA1RNbL/tB4HbFHddtkI7qsz4ff12mBUzALml53VW3A==}
     engines: {node: '>=20'}
 
-  '@dagrejs/dagre@3.1.4':
-    resolution: {integrity: sha512-tW3fsvXxSteGpBHgT/hqPxBxTibPw409mH97S6LzXe+ddak2/RtPtYkYPo5gfvzBtnjxrZnoh8ft62zA3LDAZQ==}
+  '@dagrejs/dagre@3.1.5':
+    resolution: {integrity: sha512-KPbJ8C3/hnevW2itK2B9+xXd8lL6Z6zYqQiMWQ1syhSPSpjP//JOAGPz+jK2aJpfdc6JFAF8gAXIZEohacVJrw==}
 
-  '@dagrejs/graphlib@4.0.8':
-    resolution: {integrity: sha512-B3G85dH8UebW+r2leKKmYp+YwzJnjCqT1eqDq04BtAbRa5ULgCQuVfsqEQsw+s4dvC01QEw9PE2QX1g7KWDATQ==}
+  '@dagrejs/graphlib@4.1.0':
+    resolution: {integrity: sha512-7oFU4fumrAOl2Rb2Gj9IjxYPyhZNqBd5upBVy/uYjQ3dRaPBccjmgvEeaWTAcFBemhFzUkv6EvPUhCiYrpZIpg==}
 
   '@dotenvx/dotenvx@1.75.1':
     resolution: {integrity: sha512-/BITOC9dmS/edY2zQwZNicQ059O6RKabtQfyEafV0nGtfYRNHYy1DIPiYVcov40+tob9hfmBnbR963dS+EQ1DQ==}
@@ -9473,11 +9473,11 @@ snapshots:
       - '@ag-ui/core'
       - encoding
 
-  '@dagrejs/dagre@3.1.4':
+  '@dagrejs/dagre@3.1.5':
     dependencies:
-      '@dagrejs/graphlib': 4.0.8
+      '@dagrejs/graphlib': 4.1.0
 
-  '@dagrejs/graphlib@4.0.8': {}
+  '@dagrejs/graphlib@4.1.0': {}
 
   '@dotenvx/dotenvx@1.75.1':
     dependencies:
