@@ -87,7 +87,7 @@
     "node-sql-parser": "^5.4.0",
     "node-ssh": "^14.0.0",
     "ollama-ai-provider-v2": "^3.6.0",
-    "openai": "^7.69.0",
+    "openai": "^7.71.0",
     "pg": "^8.23.1",
     "pino": "^10.3.1",
     "pino-pretty": "^13.2.0",
