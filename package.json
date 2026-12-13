@@ -57,7 +57,7 @@
     "@copilotkit/shared": "^1.91.0",
     "@dagrejs/dagre": "^3.1.4",
     "@duckdb/node-api": "^2.0.1-r.1",
-    "@modelcontextprotocol/client": "^2.4.0",
+    "@modelcontextprotocol/client": "^2.5.0",
     "@modelcontextprotocol/ext-tasks": "^0.2.3",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@openrouter/ai-sdk-provider": "^2.9.1",
