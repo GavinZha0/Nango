@@ -361,12 +361,6 @@ describe("G20 Headless Deny in toolApprovalMiddleware", () => {
 
     expect(result).toEqual({ ok: true });
   });
-
-  it("classifies fetch_calendar_events as low risk", () => {
-    const res = evaluateToolRisk("fetch_calendar_events");
-    expect(res.riskLevel).toBe("low");
-    expect(res.sideEffects).toBe("read");
-  });
 });
 
 describe("evaluateToolRisk — run_skill_script_on_ssh", () => {

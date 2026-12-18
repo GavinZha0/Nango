@@ -96,7 +96,6 @@ const SERVICE_CATEGORIES: ReadonlyArray<ServiceCategory> = [
   { service: "observability", label: "Observability" },
   { service: "integration", label: "Integration" },
   { service: "datasource", label: "Datasource" },
-  { service: "calendar", label: "Calendar" },
   { service: "voice", label: "Voice" },
 ];
 

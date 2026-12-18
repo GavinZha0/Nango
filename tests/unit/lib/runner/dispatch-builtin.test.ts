@@ -21,8 +21,6 @@ const {
   buildDataSourcesPromptBlockMock,
   buildExtractDatasetToolMock,
   buildGetCurrentDatetimeToolMock,
-  buildCalendarPromptBlockMock,
-  buildFetchCalendarEventsToolMock,
   buildChartPromptBlockMock,
   buildHtmlPagePromptBlockMock,
   buildSshHostsPromptBlockMock,
@@ -59,8 +57,6 @@ const {
   buildDataSourcesPromptBlockMock: vi.fn().mockResolvedValue({ promptBlock: "" }),
   buildExtractDatasetToolMock: vi.fn().mockReturnValue({ name: "extract_dataset_by_sql" }),
   buildGetCurrentDatetimeToolMock: vi.fn().mockReturnValue({ name: "get_current_datetime" }),
-  buildCalendarPromptBlockMock: vi.fn().mockResolvedValue({ promptBlock: "" }),
-  buildFetchCalendarEventsToolMock: vi.fn().mockReturnValue({ name: "fetch_calendar_events" }),
   buildChartPromptBlockMock: vi.fn().mockReturnValue("CHART_PROMPT"),
   buildHtmlPagePromptBlockMock: vi.fn().mockReturnValue("HTML_PAGE_PROMPT"),
   buildSshHostsPromptBlockMock: vi.fn().mockResolvedValue({ promptBlock: "" }),
@@ -150,14 +146,6 @@ vi.mock("@/lib/data-sources/runtime-tools", () => ({
 
 vi.mock("@/lib/time/runtime-tools", () => ({
   buildGetCurrentDatetimeTool: buildGetCurrentDatetimeToolMock,
-}));
-
-vi.mock("@/lib/calendar/prompt-block.server", () => ({
-  buildCalendarPromptBlock: buildCalendarPromptBlockMock,
-}));
-
-vi.mock("@/lib/calendar/runtime-tools", () => ({
-  buildFetchCalendarEventsTool: buildFetchCalendarEventsToolMock,
 }));
 
 vi.mock("@/lib/outcomes/prompt-block.server", () => ({
@@ -449,10 +437,8 @@ describe("Runner Dispatch — Builtin Agents Dispatcher", () => {
       filterVisibleSshServerIdsMock.mockImplementation(identityOrClosed);
       filterVisibleDataSourceIdsMock.mockImplementation(identityOrClosed);
       filterVisibleMcpServerIdsMock.mockImplementation(identityOrClosed);
-      buildCalendarPromptBlockMock.mockResolvedValue({ promptBlock: "" });
       buildGetCurrentDatetimeToolMock.mockReturnValue({ name: "get_current_datetime" });
       buildExtractDatasetToolMock.mockReturnValue({ name: "extract_dataset_by_sql" });
-      buildFetchCalendarEventsToolMock.mockReturnValue({ name: "fetch_calendar_events" });
       buildRunSshCommandToolMock.mockReturnValue({ name: "run_ssh_command" });
       buildListSshHostsToolMock.mockReturnValue({ name: "list_ssh_hosts" });
       buildChartPromptBlockMock.mockReturnValue("CHART_PROMPT");
@@ -938,24 +924,24 @@ describe("Runner Dispatch — Builtin Agents Dispatcher", () => {
         expect(skillPoolGetManyMock).toHaveBeenCalledWith([]);
       });
 
-      it("renders the knowledge block after Calendar and before Chart", async () => {
+      it("renders the knowledge block after SSH hosts and before Chart", async () => {
         agentPoolGetMock.mockResolvedValue(
           makeSpec({
             tools: [
-              { kind: "calendar", calendarCredentialId: "cal-1" },
+              { kind: "ssh_server", sshServerId: "ssh-1" },
               { kind: "knowledge", kbCollectionId: "kb-1" },
               { kind: "builtin_tool", name: "generate_echarts_config" },
             ],
           }),
         );
-        buildCalendarPromptBlockMock.mockResolvedValue({ promptBlock: "## Calendars" });
+        buildSshHostsPromptBlockMock.mockResolvedValue({ promptBlock: "## Available SSH hosts" });
         buildKbPromptBlockMock.mockResolvedValue({ promptBlock: "## Available knowledge" });
         buildChartPromptBlockMock.mockReturnValue("## Charts");
 
         await buildBuiltinAgents(["agent-1"], mockLogger, { userId: "user-1" });
 
         const prompt = agentArgs().prompt as string;
-        expect(prompt.indexOf("## Calendars")).toBeLessThan(
+        expect(prompt.indexOf("## Available SSH hosts")).toBeLessThan(
           prompt.indexOf("## Available knowledge"),
         );
         expect(prompt.indexOf("## Available knowledge")).toBeLessThan(
@@ -1138,24 +1124,6 @@ describe("Runner Dispatch — Builtin Agents Dispatcher", () => {
           (t) => t.name,
         );
         expect(toolNames).not.toContain("run_skill_sql_script");
-      });
-
-      it("mounts fetch_calendar_events and calendar prompt when calendar binding present", async () => {
-        agentPoolGetMock.mockResolvedValue(
-          makeSpec({ tools: [{ kind: "calendar", calendarCredentialId: "cal-1" }] }),
-        );
-        buildCalendarPromptBlockMock.mockResolvedValue({ promptBlock: "## Calendar\n- cal1" });
-
-        await buildBuiltinAgents(["agent-1"], mockLogger, { userId: "user-1" });
-
-        expect(buildCalendarPromptBlockMock).toHaveBeenCalledWith(["cal-1"]);
-        expect(buildFetchCalendarEventsToolMock).toHaveBeenCalledWith({
-          agentCalendarCredentialIds: ["cal-1"],
-        });
-        const args = agentArgs();
-        expect(args.prompt).toEqual(expect.stringContaining("## Calendar"));
-        // ambient + fetch_calendar
-        expect((args.tools as unknown[]).length).toBe(2);
       });
     });
 

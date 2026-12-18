@@ -5,7 +5,6 @@ import { and, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
   BuiltinAgentTable,
-  BuiltinAgentToolTable,
   DataSourceTable,
   EvalSuiteTable,
   McpServerTable,
@@ -52,7 +51,6 @@ function extractWebAutoSuiteCredentialIds(variables: unknown): Set<string> {
 export async function getCredentialUsageCounts(): Promise<Map<string, number>> {
   const [
     agents,
-    calendars,
     mcps,
     dataSources,
     sshServers,
@@ -69,14 +67,6 @@ export async function getCredentialUsageCounts(): Promise<Map<string, number>> {
       })
       .from(BuiltinAgentTable)
       .groupBy(BuiltinAgentTable.credentialId),
-    db
-      .select({
-        id: BuiltinAgentToolTable.calendarCredentialId,
-        count: sql<number>`count(*)`.mapWith(Number),
-      })
-      .from(BuiltinAgentToolTable)
-      .where(isNotNull(BuiltinAgentToolTable.calendarCredentialId))
-      .groupBy(BuiltinAgentToolTable.calendarCredentialId),
     db
       .select({
         id: McpServerTable.credentialId,
@@ -134,7 +124,7 @@ export async function getCredentialUsageCounts(): Promise<Map<string, number>> {
 
   const counts = new Map<string, number>();
 
-  for (const group of [agents, calendars, mcps, dataSources, sshServers, schedules, evalSuites]) {
+  for (const group of [agents, mcps, dataSources, sshServers, schedules, evalSuites]) {
     for (const row of group) {
       addCount(counts, row.id, row.count);
     }
@@ -176,7 +166,6 @@ export async function getCredentialDeleteBlockers(
     sshUsage,
     scheduleUsage,
     evalSuiteUsage,
-    calendarUsage,
     voiceUsers,
     policies,
     webAutoSuites,
@@ -210,11 +199,6 @@ export async function getCredentialDeleteBlockers(
       .select({ count: sql<number>`count(*)`.mapWith(Number) })
       .from(EvalSuiteTable)
       .where(eq(EvalSuiteTable.credentialId, credentialId))
-      .then((r) => r[0]?.count ?? 0),
-    db
-      .select({ count: sql<number>`count(*)`.mapWith(Number) })
-      .from(BuiltinAgentToolTable)
-      .where(eq(BuiltinAgentToolTable.calendarCredentialId, credentialId))
       .then((r) => r[0]?.count ?? 0),
     db
       .select({
@@ -267,7 +251,6 @@ export async function getCredentialDeleteBlockers(
     { resource: "ssh_server", count: sshUsage, label: "SSH server(s)" },
     { resource: "schedule", count: scheduleUsage, label: "schedule(s)" },
     { resource: "eval_suite", count: evalSuiteUsage, label: "evaluation suite(s)" },
-    { resource: "calendar_binding", count: calendarUsage, label: "calendar tool binding(s)" },
     { resource: "user_voice", count: voiceUsage, label: "user voice setting(s)" },
     { resource: "safety_policy", count: policyUsage, label: "safety policy(ies)" },
     { resource: "web_auto_suite", count: webAutoUsage, label: "web-auto suite(s)" },

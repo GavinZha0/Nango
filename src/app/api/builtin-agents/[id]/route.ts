@@ -86,8 +86,6 @@ export const GET = withSession<{ id: string }>(
         dataSourceId: BuiltinAgentToolTable.dataSourceId,
         // SSH
         sshServerId: BuiltinAgentToolTable.sshServerId,
-        // Calendar
-        calendarCredentialId: BuiltinAgentToolTable.calendarCredentialId,
         // Knowledge
         kbCollectionId: BuiltinAgentToolTable.kbCollectionId,
       })
@@ -111,7 +109,6 @@ const boundToolSchema = z.object({
     "builtin_tool",
     "datasource",
     "ssh_server",
-    "calendar",
     "knowledge",
   ]),
   mcpServerId: uuidString.nullable().optional(),
@@ -120,7 +117,6 @@ const boundToolSchema = z.object({
   builtinTool: z.string().nullable().optional(),
   dataSourceId: uuidString.nullable().optional(),
   sshServerId: uuidString.nullable().optional(),
-  calendarCredentialId: uuidString.nullable().optional(),
   kbCollectionId: uuidString.nullable().optional(),
 });
 
@@ -352,7 +348,6 @@ export const PATCH = withEditor<{ id: string }>(
               builtinTool: t.builtinTool ?? null,
               dataSourceId: t.dataSourceId ?? null,
               sshServerId: t.sshServerId ?? null,
-              calendarCredentialId: t.calendarCredentialId ?? null,
               kbCollectionId: t.kbCollectionId ?? null,
               order: i,
             })),

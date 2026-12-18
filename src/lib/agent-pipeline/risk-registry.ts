@@ -121,10 +121,6 @@ export const BUILTIN_TOOL_RISK_MAP: ReadonlyMap<string, ToolRiskMeta> = new Map<
     { riskLevel: "low", sideEffects: "read", readOnlyHint: true },
   ],
   [
-    "fetch_calendar_events",
-    { riskLevel: "low", sideEffects: "read", readOnlyHint: true },
-  ],
-  [
     "run_code_in_sandbox",
     {
       riskLevel: "low",

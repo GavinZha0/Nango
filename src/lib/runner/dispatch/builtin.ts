@@ -20,8 +20,6 @@ import { buildBuiltinTools } from "@/lib/builtin-tools";
 import { buildDataSourcesPromptBlock } from "@/lib/data-sources/prompt-block.server";
 import { buildExtractDatasetTool } from "@/lib/data-sources/runtime-tools";
 import { buildGetCurrentDatetimeTool } from "@/lib/time/runtime-tools";
-import { buildCalendarPromptBlock } from "@/lib/calendar/prompt-block.server";
-import { buildFetchCalendarEventsTool } from "@/lib/calendar/runtime-tools";
 import {
   buildChartPromptBlock,
   buildHtmlPagePromptBlock,
@@ -212,7 +210,6 @@ export async function buildBuiltinAgents(
     const builtinToolNames: Set<string> = new Set();
     const dataSourceIds: string[] = [];
     const sshServerIds: string[] = [];
-    const calendarCredentialIds: string[] = [];
     const kbCollectionIds: string[] = [];
     for (const tool of spec.tools) {
       if (tool.kind === "mcp_server") {
@@ -225,8 +222,6 @@ export async function buildBuiltinAgents(
         dataSourceIds.push(tool.dataSourceId);
       } else if (tool.kind === "ssh_server") {
         sshServerIds.push(tool.sshServerId);
-      } else if (tool.kind === "calendar") {
-        calendarCredentialIds.push(tool.calendarCredentialId);
       } else if (tool.kind === "knowledge") {
         kbCollectionIds.push(tool.kbCollectionId);
       }
@@ -440,13 +435,6 @@ export async function buildBuiltinAgents(
           ]
         : [];
 
-    // Binding any calendar credential auto-mounts fetch_calendar_events.
-    const calendarRuntime =
-      await buildCalendarPromptBlock(calendarCredentialIds);
-    const calendarTools: ToolDefinition[] = calendarCredentialIds.length > 0
-      ? [buildFetchCalendarEventsTool({ agentCalendarCredentialIds: calendarCredentialIds })]
-      : [];
-
     // Ambient tools — mounted on EVERY non-supervisor built-in agent
     // regardless of bindings or user toggles.
     //
@@ -611,7 +599,6 @@ export async function buildBuiltinAgents(
       || hasRepeatTool
       || dataSourceTools.length > 0
       || sshTools.length > 0
-      || calendarTools.length > 0
       || ambientTools.length > 0;
 
     const effectiveApprovalMode: AgentToolApprovalMode =
@@ -648,9 +635,6 @@ export async function buildBuiltinAgents(
       }
       if (sshHostsRuntime.promptBlock.length > 0) {
         parts.push(sshHostsRuntime.promptBlock);
-      }
-      if (calendarRuntime.promptBlock.length > 0) {
-        parts.push(calendarRuntime.promptBlock);
       }
       if (kbRuntime.promptBlock.length > 0) parts.push(kbRuntime.promptBlock);
       if (hostFilesPromptBlock.length > 0) parts.push(hostFilesPromptBlock);
@@ -816,7 +800,6 @@ export async function buildBuiltinAgents(
       ...dataSourceTools,
       ...sshTools,
       ...kbTools,
-      ...calendarTools,
       ...ambientTools,
     ].map((t) => toolPipeline(t));
 

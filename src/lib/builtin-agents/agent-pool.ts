@@ -121,7 +121,6 @@ interface ToolRow {
   builtinTool: string | null;
   dataSourceId: string | null;
   sshServerId: string | null;
-  calendarCredentialId: string | null;
   kbCollectionId: string | null;
 }
 
@@ -169,7 +168,6 @@ export const defaultLoadAgentSpec: AgentSpecLoader = async (agentId) => {
       builtinTool: BuiltinAgentToolTable.builtinTool,
       dataSourceId: BuiltinAgentToolTable.dataSourceId,
       sshServerId: BuiltinAgentToolTable.sshServerId,
-      calendarCredentialId: BuiltinAgentToolTable.calendarCredentialId,
       kbCollectionId: BuiltinAgentToolTable.kbCollectionId,
     })
     .from(BuiltinAgentToolTable)
@@ -231,10 +229,6 @@ function mapToolRow(row: ToolRow): AgentToolRef | null {
     case "ssh_server":
       return row.sshServerId
         ? { kind: "ssh_server", sshServerId: row.sshServerId }
-        : null;
-    case "calendar":
-      return row.calendarCredentialId
-        ? { kind: "calendar", calendarCredentialId: row.calendarCredentialId }
         : null;
     case "knowledge":
       return row.kbCollectionId

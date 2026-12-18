@@ -218,7 +218,7 @@ describe("Admin Credentials API — Security & Data Protection", () => {
     it("blocks deleting credential with 409 CONFLICT across all active consumer types", async () => {
       getSessionMock.mockResolvedValue(createMockSession(ADMIN_USER));
 
-      // 7 count queries (agent, mcp, dataSource, ssh, schedule, evalSuite, calendar)
+      // 6 count queries (agent, mcp, dataSource, ssh, schedule, evalSuite)
       // + 3 row queries (voiceUsers, safetyPolicies, webAutoSuites)
       dbMock.$enqueue(
         [{ count: 2 }],
@@ -226,7 +226,6 @@ describe("Admin Credentials API — Security & Data Protection", () => {
         [{ count: 1 }],
         [{ count: 0 }],
         [{ count: 1 }],
-        [{ count: 0 }],
         [{ count: 0 }],
         [{ stt: TEST_CRED_ID, tts: null }],
         [{ policyConfig: { credentialId: TEST_CRED_ID } }],
@@ -253,7 +252,6 @@ describe("Admin Credentials API — Security & Data Protection", () => {
       getSessionMock.mockResolvedValue(createMockSession(ADMIN_USER));
 
       dbMock.$enqueue(
-        [{ count: 0 }],
         [{ count: 0 }],
         [{ count: 0 }],
         [{ count: 0 }],

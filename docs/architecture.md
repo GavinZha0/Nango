@@ -255,7 +255,7 @@ The CopilotKit provider is mounted inside `RightPanel` (not the root layout) on 
 | `credentials/lookup.ts` | Decrypt + lookup with in-memory cache and explicit invalidation |
 | `access/agent-visibility.ts` | Server-side visibility checks: `isAgentVisibleTo` (point lookup) and `listVisibleAgentIds` (enumeration). Replaces implicit cache-based authorization. |
 | `builtin-agents/agent-pool.ts` + `builtin-agents/index.ts` | Process-wide LRU cache (max 500, 10-min TTL) of decrypted `AgentSpec` keyed by agentId. Singleton in `builtin-agents/index.ts`. |
-| `builtin-agents/agent-spec.ts` | Polymorphic `AgentToolRef` (mcp_server / mcp_tool / skill / builtin_tool / datasource / ssh_server / calendar / knowledge) decoded from `builtin_agent_tool` rows. |
+| `builtin-agents/agent-spec.ts` | Polymorphic `AgentToolRef` (mcp_server / mcp_tool / skill / builtin_tool / datasource / ssh_server / knowledge) decoded from `builtin_agent_tool` rows. |
 | `mcp/provider-pool.ts` + `mcp/index.ts` | Process-wide MCP provider pool: one transport per server, refcounted, with idle reaper and detach-on-evict. Singleton in `mcp/index.ts`. |
 | `credentials/invalidation.ts` | Cross-cutting helpers: `invalidateForCredentialChange` and `invalidateForMcpServerChange`. Call from any write path. |
 | `mcp/client-providers.ts` | `createGracefulMcpProvider` — degrade MCP failures without aborting agent runs; supports `mcp.execution_timeout` |

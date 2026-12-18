@@ -141,6 +141,13 @@
       "when": 1797555655128,
       "tag": "0019_remove_credential_agui_url",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797557801332,
+      "tag": "0020_remove_calendar_integration",
+      "breakpoints": true
     }
   ]
 }

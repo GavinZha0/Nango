@@ -75,7 +75,6 @@ export const AgentDraftSchema = z.object({
     builtinTools: z.array(z.string()).optional().describe("Array of bound builtin tool names"),
     dataSources: z.array(z.string()).optional().describe("Array of bound Data Source UUIDs"),
     sshServers: z.array(z.string()).optional().describe("Array of bound SSH Server UUIDs"),
-    calendars: z.array(z.string()).optional().describe("Array of bound Calendar credential UUIDs"),
   }).optional().describe("Bound capabilities and tools"),
 }).strict();
 

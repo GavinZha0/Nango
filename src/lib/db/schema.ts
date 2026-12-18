@@ -693,7 +693,6 @@ export const CREDENTIAL_SERVICE_TYPES = [
   "observability",
   "integration",
   "datasource",
-  "calendar",
   "voice",
   "other",
 ] as const;
@@ -1137,7 +1136,7 @@ export const BuiltinAgentToolTable = pgTable(
       .notNull()
       .references(() => BuiltinAgentTable.id, { onDelete: "cascade" }),
 
-    /** Discriminator: "mcp_server" | "mcp_tool" | "skill" | "builtin_tool" | "datasource" | "ssh_server" | "calendar" | "knowledge" */
+    /** Discriminator: "mcp_server" | "mcp_tool" | "skill" | "builtin_tool" | "datasource" | "ssh_server" | "knowledge" */
     toolType: text("tool_type").notNull(),
 
     // MCP
@@ -1170,13 +1169,6 @@ export const BuiltinAgentToolTable = pgTable(
       onDelete: "cascade",
     }),
 
-    // Calendar
-    /** Set for toolType "calendar". References a credential with serviceType="calendar".
-     *  Binding any calendar auto-mounts fetch_calendar_events. */
-    calendarCredentialId: uuid("calendar_credential_id").references(() => CredentialTable.id, {
-      onDelete: "cascade",
-    }),
-
     // Knowledge
     /** Set for toolType "knowledge". Binding any kb_collection auto-mounts
      *  list_kb_pages + read_kb_page (not a user-tickable catalog entry). Mount
@@ -1198,7 +1190,6 @@ export const BuiltinAgentToolTable = pgTable(
     index("builtin_agent_tool_skill_idx").on(t.skillId),
     index("builtin_agent_tool_data_source_idx").on(t.dataSourceId),
     index("builtin_agent_tool_ssh_server_idx").on(t.sshServerId),
-    index("builtin_agent_tool_calendar_credential_idx").on(t.calendarCredentialId),
     index("builtin_agent_tool_kb_collection_idx").on(t.kbCollectionId),
   ],
 );
@@ -1330,7 +1321,6 @@ export type AgentToolType =
   | "builtin_tool"
   | "datasource"
   | "ssh_server"
-  | "calendar"
   | "knowledge";
 
 // Runner — entity_run + entity_run_event

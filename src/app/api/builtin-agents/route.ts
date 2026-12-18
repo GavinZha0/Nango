@@ -107,7 +107,6 @@ const boundToolSchema = z.object({
     "builtin_tool",
     "datasource",
     "ssh_server",
-    "calendar",
     "knowledge",
   ]),
   mcpServerId: uuidString.nullable().optional(),
@@ -116,7 +115,6 @@ const boundToolSchema = z.object({
   builtinTool: z.string().nullable().optional(),
   dataSourceId: uuidString.nullable().optional(),
   sshServerId: uuidString.nullable().optional(),
-  calendarCredentialId: uuidString.nullable().optional(),
   kbCollectionId: uuidString.nullable().optional(),
 });
 
@@ -242,7 +240,6 @@ export const POST = withEditor(ROUTE, async ({ req, session }) => {
             builtinTool: t.builtinTool ?? null,
             dataSourceId: t.dataSourceId ?? null,
             sshServerId: t.sshServerId ?? null,
-            calendarCredentialId: t.calendarCredentialId ?? null,
             kbCollectionId: t.kbCollectionId ?? null,
             order: i,
           })),

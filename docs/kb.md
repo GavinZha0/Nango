@@ -336,8 +336,8 @@ runner identity fails closed), then:
    CONTRACT: without that entry an unannotated tool defaults to `write` and
    fails `require`/`annotation` MCP fallback policies.
 
-Prompt slot: the block sits after the Calendar block and before the Chart block, at
-slot 6 of the regular-agent order and slot 7 of the supervisor order
+Prompt slot: the block sits after the SSH block and before the Chart block, at
+slot 6 of the regular-agent order and slot 5 of the supervisor order
 (`docs/prompts.md`).
 
 ## 7. Flow C — disclosure
@@ -588,7 +588,7 @@ corpus on one Node process, matching the project's runtime boundary.
 | `read_kb_page` | `kb_name`, `page_path` (required, exact), `offset?`, `limit?` | `{ ok, kbName, pagePath, description, contentType, content, startLine, endLine, totalLines, truncated, nextOffset?, note? }` |
 
 Argument spelling follows the house split: multi-word tool **arguments** are
-snake_case (`data_source_name`, `calendar_name`, `target_path`), **response fields**
+snake_case (`data_source_name`, `target_path`), **response fields**
 are camelCase like `read_file`'s `startLine` / `sizeBytes`. `kb_name` / `page_path`
 are spelled out because `collection` next to `page` reads as ambiguous. The stored
 entity stays `kb_collection`; only the tool surface says `kb`.

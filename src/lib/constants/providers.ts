@@ -94,14 +94,6 @@ export const PROVIDERS: ProviderEntry[] = [
   { value: "mariadb",   label: "MariaDB",      service: "datasource" },
   { value: "vertica",   label: "Vertica",      service: "datasource" },
 
-  // Calendar sources
-  // ICS subscriptions and calendar API integrations. `restUrl` carries
-  // the ICS subscription URL; encrypted payload is typically empty
-  // (auth token is embedded in the URL) or carries an API key.
-  { value: "ics",              label: "ICS",       service: "calendar" },
-  { value: "google",  label: "Google",    service: "calendar" },
-  { value: "outlook",          label: "Outlook",   service: "calendar" },
-
   { value: "openai",                label: "OpenAI",         service: "voice", capability: ["stt", "tts"] },
   { value: "edge-tts",              label: "Edge TTS",       service: "voice", capability: ["tts"], defaultRestUrl: "http://localhost:5050/v1" },
   { value: "kokoro",                label: "Kokoro",         service: "voice", capability: ["tts"], defaultRestUrl: "http://localhost:8880/v1" },
@@ -141,7 +133,6 @@ export const SERVICE_LABELS: Record<CredentialServiceType, string> = {
   observability: "Observability",
   integration: "Integration",
   datasource: "Data Source",
-  calendar: "Calendar",
   voice: "Voice",
   other: "Other",
 };

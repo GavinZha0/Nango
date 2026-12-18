@@ -109,7 +109,7 @@ export interface ToolRiskEvaluation {
 
 ### 3.1 Classification Rules
 - **Built-in Map (`BUILTIN_TOOL_RISK_MAP`)**:
-  - `low`: read-only tools (`read_file`, `find_files`, `grep_files`, `web_search`, `list_kb_pages`, `read_kb_page`, `fetch_calendar_events`, `extract_dataset_by_sql`, `run_skill_sql_script`, etc.) plus sandboxed/reviewed/idempotent operations (`run_code_in_sandbox`, `run_skill_script`, `run_skill_script_on_ssh`, `create_folder`, `stop_local_command`, `ssh_pull_file`).
+  - `low`: read-only tools (`read_file`, `find_files`, `grep_files`, `web_search`, `list_kb_pages`, `read_kb_page`, `extract_dataset_by_sql`, `run_skill_sql_script`, etc.) plus sandboxed/reviewed/idempotent operations (`run_code_in_sandbox`, `run_skill_script`, `run_skill_script_on_ssh`, `create_folder`, `stop_local_command`, `ssh_pull_file`).
   - `high`: real workspace writes & external mutations (`write_file`, `edit_file`, `move_file`, `download_file`, `ssh_push_file`, unrestricted `run_ssh_command`, `run_local_command`, `create_schedule`, `update_schedule`, `delete_schedule`).
   - `critical`: destructive tools (`delete_file`).
 - **SSH Allowlist Interaction**: When an SSH host defines an explicit `commandAllow` allowlist, non-dangerous commands drop from `high` to `low` (running without approval in `auto` mode), while dangerous patterns still dynamically escalate to `critical`.
