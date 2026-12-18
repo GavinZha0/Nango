@@ -4,10 +4,16 @@ import { userTest } from "../helpers/fixtures";
 
 userTest.describe("Artifact Page", () => {
   userTest.beforeEach(async ({ page }) => {
-    await gotoSettled(page, "/artifact", page.getByRole("heading", { name: "Artifacts" }));
+    await gotoSettled(
+      page,
+      "/artifact",
+      page.getByRole("heading", { name: "Artifacts", level: 2 }),
+    );
   });
 
   userTest("should display the artifacts heading", async ({ page }) => {
-    await expect(page.getByRole("heading", { name: "Artifacts" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Artifacts", level: 2 }),
+    ).toBeVisible();
   });
 });

@@ -16,14 +16,6 @@ const nextConfig: NextConfig = {
     agentUpgrade: false,
   },
 
-  turbopack: {
-    resolveAlias: {
-      // @copilotkit/react-core/v2/generative-ui dynamically imports optional
-      // peer `maplibre-gl`; alias to a rejecting stub so Turbopack builds.
-      "maplibre-gl": "./src/lib/copilot/maplibre-stub.ts",
-    },
-  },
-
   // Assets loaded dynamically at runtime (WASM grammars, worker script) that
   // nft cannot trace statically.
   //
@@ -55,7 +47,6 @@ const nextConfig: NextConfig = {
     "pg",
     "pg-native",
     "vertica-nodejs",
-    "node-ical",
     "web-tree-sitter",
   ],
 
