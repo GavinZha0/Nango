@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.44.0](https://github.com/GavinZha0/Nango/compare/v0.43.0...v0.44.0) (2026-12-18)
+
+
+### Features
+
+* **a2ui:** enable maplibre-gl v5 for Map component and fix artifact E2E ([0bc8323](https://github.com/GavinZha0/Nango/commit/0bc8323e695bb43bac8aac56320ab34d09b2c330))
+* **backends:** promote AG-UI to standalone backend provider ([2997c85](https://github.com/GavinZha0/Nango/commit/2997c8504337de970a49b057ff551846e0ae500c))
+* **mcp:** support async MCP task tools in built-in agents ([082e962](https://github.com/GavinZha0/Nango/commit/082e9620ed636f6ab32c6f9f8de7061b0cbeef9e))
+
 ## [0.43.0](https://github.com/GavinZha0/Nango/compare/v0.42.0...v0.43.0) (2026-12-07)
 
 
