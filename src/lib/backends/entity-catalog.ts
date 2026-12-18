@@ -57,7 +57,12 @@ const cache: LRUCache<string, CatalogEntry> = (globalThis.__nangoEntityCatalogCa
       credentialId,
       cfg.restUrl.replace(/\/+$/, ""),
       cfg.token,
-      { type: cfg.type, headerName: cfg.headerName, metadata: cfg.metadata },
+      {
+        type: cfg.type,
+        headerName: cfg.headerName,
+        ...(cfg.name !== undefined ? { credentialName: cfg.name } : {}),
+        ...(cfg.metadata !== undefined ? { metadata: cfg.metadata } : {}),
+      },
     );
   },
 }));

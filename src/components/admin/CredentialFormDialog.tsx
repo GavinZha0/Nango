@@ -39,7 +39,6 @@ export interface CredentialRow {
   serviceType: string;
   provider: string | null;
   restUrl: string | null;
-  aguiUrl: string | null;
   metadata: {
     keyPreview?: string;
     expiresAt?: string;
@@ -49,6 +48,7 @@ export interface CredentialRow {
     tokenUrl?: string;
     publicKey?: string;
     agentIds?: string[];
+    description?: string;
   } | null;
   enabled: boolean;
   createdAt: string | Date;
@@ -183,8 +183,8 @@ interface FormState {
   type: CredentialType;
   provider: string;
   restUrl: string;
-  aguiUrl: string;
   agentIdsText: string;
+  description: string;
   payload: Record<string, string>;
   error: string;
 }
@@ -210,8 +210,8 @@ function initialFormState(
     type,
     provider: editing?.provider ?? "",
     restUrl: editing?.restUrl ?? "",
-    aguiUrl: editing?.aguiUrl ?? "",
     agentIdsText: editing?.metadata?.agentIds?.join(", ") ?? "",
+    description: editing?.metadata?.description ?? "",
     payload: getInitialPayloadForType(type, editing, decryptedPayload),
     error: "",
   };
@@ -231,7 +231,6 @@ export function CredentialFormDialog({
     (editing?.serviceType as CredentialServiceType) || serviceType || "llm";
 
   const [form, setForm] = useState<FormState>(() => initialFormState(editing, decryptedPayload));
-  const [showAguiUrl, setShowAguiUrl] = useState(() => Boolean(editing?.aguiUrl));
   const [revealedFields, setRevealedFields] = useState<Record<string, boolean>>({});
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -250,7 +249,6 @@ export function CredentialFormDialog({
   ) {
     setPrevInputs({ open, editingId: editing?.id, isUnlocked });
     setForm(initialFormState(editing, decryptedPayload));
-    setShowAguiUrl(Boolean(editing?.aguiUrl));
     setRevealedFields({});
     setCopiedField(null);
   }
@@ -331,10 +329,6 @@ export function CredentialFormDialog({
       return;
     }
 
-    const supportsAguiFastPath =
-      currentServiceType === "agent" &&
-      (form.provider === "agno" || form.provider === "dify");
-
     setSubmitting(true);
     try {
       const body: Record<string, unknown> = {
@@ -342,11 +336,12 @@ export function CredentialFormDialog({
         serviceType: currentServiceType,
         provider: form.provider,
         restUrl: form.restUrl.trim() || null,
-        // Only persist AG-UI URL for platforms supporting the AG-UI fast-path.
-        aguiUrl: supportsAguiFastPath ? form.aguiUrl.trim() || null : null,
       };
-      if (form.provider === "a2a") {
+      if (form.provider === "a2a" || form.provider === "agui") {
         body.agentIds = parseAgentIds(form.agentIdsText);
+      }
+      if (form.provider === "agui") {
+        body.description = form.description.trim() || null;
       }
       if (!isEdit) body.type = form.type;
       if (Object.keys(changedPayload).length > 0) {
@@ -383,14 +378,12 @@ export function CredentialFormDialog({
   // SSH servers hide URL inputs.
   const isSsh = form.provider === "ssh";
   const isA2a = form.provider === "a2a";
+  const isAgui = form.provider === "agui";
+  const supportsAgentIds = isA2a || isAgui;
   // SearXNG is keyless, but the shared form requires a non-empty
   // secret — the provider treats the value as an anonymous placeholder
   // and sends no auth header.
   const isSearxng = form.provider === "searxng";
-  // AG-UI fast-path URL is only meaningful for agno / dify agent platforms.
-  const supportsAguiFastPath =
-    currentServiceType === "agent" &&
-    (form.provider === "agno" || form.provider === "dify");
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -432,14 +425,17 @@ export function CredentialFormDialog({
           </div>
 
           {/* Endpoint URLs — hidden for SSH (host/port live on ssh_server).
-              Every other provider starts with a single primary URL row;
-              A2A adds optional multi-agent IDs for `{agentId}` templates,
-              and Agno/Dify expose an optional AG-UI fast-path toggle. */}
+              A2A and AG-UI add optional multi-agent IDs for `{agentId}` templates;
+              AG-UI also accepts an optional description for Supervisor routing. */}
           {!isSsh && (
             <div className="space-y-3 rounded-md border p-3">
               <div className="flex items-center gap-3">
                 <Label htmlFor="cred-rest-url" className="w-32 shrink-0">
-                  {isA2a ? "A2A Endpoint URL" : "Base URL"}
+                  {isA2a
+                    ? "Endpoint URL"
+                    : isAgui
+                      ? "Endpoint URL"
+                      : "Base URL"}
                 </Label>
                 <Input
                   id="cred-rest-url"
@@ -449,15 +445,17 @@ export function CredentialFormDialog({
                   placeholder={
                     isA2a
                       ? "http://localhost:7878/agents/{agentId}/a2a"
-                      : isSearxng
-                        ? "http://127.0.0.1:8680 (pnpm dev) / http://searxng:8080 (nango-app in Docker)"
-                        : (PROVIDER_MAP.get(form.provider)?.defaultRestUrl ??
-                            "http://localhost:7878")
+                      : isAgui
+                        ? "http://localhost:7878/agents/{agentId}/agui"
+                        : isSearxng
+                          ? "http://127.0.0.1:8680 (pnpm dev) / http://searxng:8080 (nango-app in Docker)"
+                          : (PROVIDER_MAP.get(form.provider)?.defaultRestUrl ??
+                              "http://localhost:7878")
                   }
                   className="flex-1"
                 />
               </div>
-              {isA2a && (
+              {supportsAgentIds && (
                 <div className="flex items-center gap-3">
                   <Label htmlFor="cred-agent-ids" className="w-32 shrink-0">
                     Agent IDs
@@ -467,37 +465,25 @@ export function CredentialFormDialog({
                     type="text"
                     value={form.agentIdsText}
                     onChange={(e) => setField("agentIdsText", e.target.value)}
-                    placeholder="comma-separated IDs"
+                    placeholder="Optional: comma-separated IDs for {agentId} template"
                     className="flex-1"
                   />
                 </div>
               )}
-              {supportsAguiFastPath && (
-                showAguiUrl || Boolean(form.aguiUrl.trim()) ? (
-                  <div className="flex items-center gap-3">
-                    <Label htmlFor="cred-agui-url" className="w-32 shrink-0">
-                      AG-UI URL
-                    </Label>
-                    <Input
-                      id="cred-agui-url"
-                      type="url"
-                      value={form.aguiUrl}
-                      onChange={(e) => setField("aguiUrl", e.target.value)}
-                      placeholder="Optional: http://localhost:7878/agui/{agentId}/agui"
-                      className="flex-1"
-                    />
-                  </div>
-                ) : (
-                  <div className="pl-[140px]">
-                    <button
-                      type="button"
-                      onClick={() => setShowAguiUrl(true)}
-                      className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-                    >
-                      + Add optional AG-UI fast-path URL
-                    </button>
-                  </div>
-                )
+              {isAgui && (
+                <div className="flex items-center gap-3">
+                  <Label htmlFor="cred-description" className="w-32 shrink-0">
+                    Description
+                  </Label>
+                  <Input
+                    id="cred-description"
+                    type="text"
+                    value={form.description}
+                    onChange={(e) => setField("description", e.target.value)}
+                    placeholder="Optional: what this agent handles (for Supervisor routing)"
+                    className="flex-1"
+                  />
+                </div>
               )}
             </div>
           )}

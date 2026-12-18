@@ -496,6 +496,82 @@ describe("Admin Credentials API — Security & Data Protection", () => {
       expect(setCallArg.metadata?.headerName).toBe("X-Historical-Header");
       expect(setCallArg.metadata?.keyPreview).toBe("sk-ne…89012");
     });
+
+    it("persists AG-UI description and agentIds in metadata on POST and invalidates caches", async () => {
+      getSessionMock.mockResolvedValue(createMockSession(ADMIN_USER));
+
+      const { encryptedPayload: _omit, ...savedCred } = createMockCredential({
+        id: TEST_CRED_ID,
+        name: "LangGraph AG-UI",
+        type: "bearer_token",
+        serviceType: "agent",
+        provider: "agui",
+        restUrl: "http://localhost:8000/agents/{agentId}/agui",
+        metadata: {
+          keyPreview: "none",
+          agentIds: ["researcher", "writer"],
+          description: "Handles research and writing tasks",
+        },
+      });
+      dbMock._chain.returning.mockResolvedValueOnce([savedCred]);
+
+      const req = createMockRequest("/api/admin/credentials", {
+        method: "POST",
+        body: {
+          name: "LangGraph AG-UI",
+          type: "bearer_token",
+          serviceType: "agent",
+          provider: "agui",
+          restUrl: "http://localhost:8000/agents/{agentId}/agui",
+          agentIds: ["researcher", "writer", "researcher"],
+          description: "  Handles research and writing tasks  ",
+          payload: { token: "none" },
+        },
+      });
+
+      const res = await createCredential(req, { params: Promise.resolve({}) });
+      expect(res.status).toBe(201);
+
+      const insertArg = dbMock._chain.values.mock.calls[0]?.[0];
+      expect(insertArg.metadata).toMatchObject({
+        agentIds: ["researcher", "writer"],
+        description: "Handles research and writing tasks",
+      });
+      expect(invalidateForCredentialChangeMock).toHaveBeenCalledWith(TEST_CRED_ID);
+    });
+
+    it("updates and clears metadata.description on PATCH", async () => {
+      getSessionMock.mockResolvedValue(createMockSession(ADMIN_USER));
+
+      dbMock.$enqueue(
+        [
+          {
+            encryptedPayload: encrypt({ token: "none" }),
+            metadata: {
+              keyPreview: "none",
+              description: "Old description",
+            },
+          },
+        ],
+        [{ id: TEST_CRED_ID, name: "LangGraph AG-UI" }],
+      );
+
+      const req = createMockRequest(`/api/admin/credentials/${TEST_CRED_ID}`, {
+        method: "PATCH",
+        body: {
+          description: "",
+        },
+      });
+
+      const res = await updateCredential(req, {
+        params: Promise.resolve({ id: TEST_CRED_ID }),
+      });
+      expect(res.status).toBe(200);
+
+      const setCallArg = dbMock._chain.set.mock.calls[0]?.[0];
+      expect(setCallArg.metadata).toEqual({ keyPreview: "none" });
+      expect(setCallArg.metadata?.description).toBeUndefined();
+    });
   });
 });
 

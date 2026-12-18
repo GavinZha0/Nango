@@ -8,7 +8,6 @@ import "server-only";
 import { NextResponse } from "next/server";
 import {
   EventType,
-  HttpAgent,
   type AbstractAgent,
   type AgUiEvent,
   type BaseEvent,
@@ -22,7 +21,6 @@ import {
   getAgentCredentialConfigById,
   type AgentCredentialConfig,
 } from "@/lib/credentials/lookup";
-import type { ChatContext } from "./types";
 
 const DEFAULT_ERROR_BODY_MAX_LEN: number = 200;
 
@@ -284,37 +282,6 @@ export function buildAuthHeaders(
   }
 
   return { Authorization: `Bearer ${cleanToken}` };
-}
-
-// AG-UI passthrough fast-path
-
-/**
- * Fast-path for AG-UI-native backends. Returns `null` when `aguiUrl`
- * unconfigured; caller falls through to bridge path.
- *
- * SECURITY: `{agentId}` placeholder is replaced with `encodeURIComponent`.
- */
-export async function buildPassthroughAgentIfConfigured(
-  ctx: ChatContext,
-): Promise<AbstractAgent | null> {
-  const credential = await getAgentCredentialConfigById(ctx.credentialId);
-  if (!credential) return null;
-  if (!credential.aguiUrl) return null;
-  if (!credential.token) return null;
-
-  const url = credential.aguiUrl.replace(
-    "{agentId}",
-    encodeURIComponent(ctx.agentId),
-  );
-
-  return new HttpAgent({
-    url,
-    headers: buildAuthHeaders(
-      credential.token,
-      credential.type,
-      credential.headerName,
-    ),
-  });
 }
 
 // Shared bridge state

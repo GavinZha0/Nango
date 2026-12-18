@@ -30,7 +30,7 @@ import {
 } from "react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { agentKey, getEntities } from "@/lib/backends/facade";
+import { agentKey, getEntities, toBackendCredentials } from "@/lib/backends/facade";
 import type { BackendId } from "@/lib/backends/facade";
 import type { BackendTransport, EntityKind, EntityFetchError } from "@/lib/backends/types";
 import { useWorkspaceStore } from "@/store/workspace";
@@ -522,6 +522,8 @@ export function AgentPanel(): ReactNode {
     builtinAgents,
     backendCredentials,
     agentsLoaded,
+    setEntities,
+    setBackendCredentials,
     mergeBuiltinAgents,
     replaceEntitiesForCredentials,
     replaceBackendCredentialsFor,
@@ -554,6 +556,7 @@ export function AgentPanel(): ReactNode {
   // BuiltIn agents (from store, loaded by WorkspaceProvider)
   const builtinLoaded = agentsLoaded;
   const [builtinRefreshing, setBuiltinRefreshing] = useState(false);
+  const [externalRefreshing, setExternalRefreshing] = useState(false);
 
   // Edit view — navigate to route
   const router = useRouter();
@@ -840,17 +843,30 @@ export function AgentPanel(): ReactNode {
     router.push("/agent/new");
   }
 
-  // Refreshes BuiltIn agents and backend groups in parallel.
+  // Refresh all external backends (re-discovers newly added/removed credentials)
+  const loadAllExternal = useCallback(async () => {
+    setExternalRefreshing(true);
+    try {
+      const res = await fetch("/api/agent-credentials");
+      if (!res.ok) return;
+      const creds = toBackendCredentials(await res.json());
+      const result = await getEntities(creds, { force: true });
+      setEntities(result.data ?? []);
+      setBackendCredentials(result.credentials);
+    } catch { /* silent */ } finally {
+      setExternalRefreshing(false);
+    }
+  }, [setEntities, setBackendCredentials]);
+
+  // Refreshes BuiltIn agents and external backend credentials in parallel.
   const refreshAll = useCallback(() => {
     void loadBuiltin();
-    for (const g of backendGroups) {
-      if (g.creds.length > 0) void loadBackendCredentials(g.creds);
-    }
-  }, [loadBuiltin, loadBackendCredentials, backendGroups]);
+    void loadAllExternal();
+  }, [loadBuiltin, loadAllExternal]);
 
   // Drives the header refresh icon's spin state.
   const anyRefreshing: boolean =
-    builtinRefreshing || refreshingCredIds.size > 0;
+    builtinRefreshing || externalRefreshing || refreshingCredIds.size > 0;
 
   // Totals for tab badges. External counts entries across all backend
   // groups (a single conceptual "external pool" from the user's POV

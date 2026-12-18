@@ -628,27 +628,24 @@ export function CredentialManagement(): ReactNode {
                   </TableCell>
 
                   <TableCell className="max-w-xs">
-                    {row.restUrl || row.aguiUrl ? (
+                    {row.restUrl ? (
                       <div className="flex flex-col gap-0.5">
-                        {row.restUrl && (
-                          <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                            <span className="shrink-0 font-medium text-foreground/60">
-                              {row.provider === "a2a" ? "A2A" : "REST"}
+                        <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                          <span className="shrink-0 font-medium text-foreground/60">
+                            {row.provider === "a2a"
+                              ? "A2A"
+                              : row.provider === "agui"
+                                ? "AG-UI"
+                                : "REST"}
+                          </span>
+                          <span className="truncate" title={row.restUrl}>{row.restUrl}</span>
+                          {(row.provider === "a2a" || row.provider === "agui") &&
+                          row.metadata?.agentIds?.length ? (
+                            <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-foreground/80">
+                              {row.metadata.agentIds.length} agents
                             </span>
-                            <span className="truncate" title={row.restUrl}>{row.restUrl}</span>
-                            {row.provider === "a2a" && row.metadata?.agentIds?.length ? (
-                              <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-foreground/80">
-                                {row.metadata.agentIds.length} agents
-                              </span>
-                            ) : null}
-                          </span>
-                        )}
-                        {row.aguiUrl && (
-                          <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                            <span className="shrink-0 font-medium text-foreground/60">AGUI</span>
-                            <span className="truncate" title={row.aguiUrl}>{row.aguiUrl}</span>
-                          </span>
-                        )}
+                          ) : null}
+                        </span>
                       </div>
                     ) : (
                       <span className="text-xs text-muted-foreground">—</span>

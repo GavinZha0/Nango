@@ -15,7 +15,6 @@ import type { ChatContext, EntityKind, IBackendChatHandler } from "../types";
 import {
   attachBridgeConfig,
   buildAuthHeaders,
-  buildPassthroughAgentIfConfigured,
   createBridgeRunObservable,
   lastUserText,
   readShortErrorBody,
@@ -398,10 +397,6 @@ export const agnoChatHandler: IBackendChatHandler = {
   provider: "agno",
 
   async buildAgent(ctx: ChatContext) {
-    // AG-UI fast-path when the credential's aguiUrl is set; else bridge.
-    const passthrough = await buildPassthroughAgentIfConfigured(ctx);
-    if (passthrough) return passthrough;
-
     const credential = await resolveBridgeCredential(ctx.credentialId, {
       errorMessages: {
         missingRestUrl: "agno credential is missing restUrl.",

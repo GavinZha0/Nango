@@ -21,7 +21,6 @@ describe("Backend Protocol Bridges — Agno & Mastra", () => {
       id: "cred-test",
       restUrl: "http://localhost:4111",
       token: "test-secret-key",
-      aguiUrl: null,
     });
   });
 

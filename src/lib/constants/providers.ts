@@ -47,7 +47,8 @@ export const PROVIDERS: ProviderEntry[] = [
   { value: "agno",        label: "Agno",                   service: "agent" },
   { value: "mastra",      label: "Mastra",                 service: "agent" },
   { value: "dify",        label: "Dify",                   service: "agent" },
-  { value: "a2a",         label: "A2A", service: "agent" },
+  { value: "a2a",         label: "A2A",                    service: "agent" },
+  { value: "agui",        label: "AG-UI",                  service: "agent" },
   { value: "crewai",      label: "CrewAI",                 service: "agent" },
   { value: "deepagents",  label: "DeepAgents",  service: "agent" },
 

@@ -128,7 +128,7 @@ continue to evolve.
 │             registry.server.ts  (server-only)                       │
 │                                                                              │
 │   BACKENDS satisfies Record<BackendId, BackendModule>                     │
-│      agno | mastra | dify                                                    │
+│      agno | mastra | dify | a2a | agui                                      │
 │                                                                              │
 │   BackendModule {                                                           │
 │     id, capabilities,                                                        │
@@ -156,13 +156,10 @@ continue to evolve.
 │      chat.server.ts      — IBackendChatHandler with `buildAgent(ctx)`        │
 │      index.server.ts     — exports the aggregated BackendModule             │
 │                                                                              │
-│   buildAgent(ctx) flow (every provider):                                     │
-│      1. buildPassthroughAgentIfConfigured(ctx)                               │
-│           → if credential.aguiUrl set, return HttpAgent(url, token)          │
-│                  url = aguiUrl.replace("{agentId}", encoded)                 │
-│           → else null, fall through                                          │
-│      2. resolveBridgeCredential(...)                                         │
-│      3. return new <Provider>BridgeAgent(cfg)                                │
+│   buildAgent(ctx) flow:                                                      │
+│      - REST / A2A providers: resolveBridgeCredential(...) → BridgeAgent      │
+│      - Standalone `agui` provider: resolveBridgeCredential(...) → HttpAgent  │
+│        (`restUrl` with optional `{agentId}` interpolation)                   │
 └────────────────────────────────────────┬─────────────────────────────────────┘
                                          │
                                          ▼
@@ -174,8 +171,6 @@ continue to evolve.
 │                                  RUN_FINISHED / abort / error sentinels)    │
 │     attachBridgeConfig         — preserve subclass cfg through clone()       │
 │     resolveBridgeCredential    — credential → {baseUrl, apiKey} or 4xx/5xx   │
-│     buildPassthroughAgentIfConfigured                                        │
-│                                — credential.aguiUrl → HttpAgent              │
 │     readSseLines               — simple `data:` line iterator                │
 │     readShortErrorBody         — diagnostic body capture                     │
 │     assertValidSseResponse     — fail-fast on non-200                        │
@@ -204,8 +199,8 @@ continue to evolve.
 │                                round-trip                                    │
 │   notification              — bell + /notifications inbox                    │
 │                                                                              │
-│   credential.aguiUrl        — opt-in AG-UI passthrough                       │
-│   credential.restUrl        — bridge mode (default)                          │
+│   credential.restUrl        — endpoint URL (REST base / A2A / AG-UI template)│
+│   credential.metadata       — optional `agentIds[]` / `description`          │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -302,13 +297,13 @@ must equal its registry key — a typo there fails `tsc` thanks to the
 
 ```ts
 // src/lib/backends/types.ts
-export const PROVIDER_IDS = ["agno", "mastra", "dify"] as const;
-export type BackendId = (typeof PROVIDER_IDS)[number];
+export const BACKEND_IDS = ["agno", "mastra", "dify", "a2a", "agui"] as const;
+export type BackendId = (typeof BACKEND_IDS)[number];
 ```
 
 The const tuple is the only place a slug is declared. Adding a slug:
 
-1. appends to `PROVIDER_IDS`,
+1. appends to `BACKEND_IDS`,
 2. cascades the union through `BackendId`,
 3. forces both registries to gain a matching key (via `satisfies`),
 4. updates the runtime guard `isSupportedBackend` automatically (it
@@ -342,17 +337,13 @@ AG-UI-shaped agent and the entity fetcher exports a canonical
 
 ---
 
-## 5. Two Wire-Protocol Modes per Provider
+## 5. Wire-Protocol Providers: REST Bridges vs. Standard Protocols (A2A / AG-UI)
 
-Every chat handler supports two modes, picked dynamically per
-credential at request time:
+Each registered provider in `BACKEND_IDS` speaks one wire protocol, derived directly from `provider` via `resolveBackendTransport(provider)`:
 
-### Bridge mode (default)
+### Platform REST + SSE Bridges (`agno`, `mastra`, `dify`)
 
-The handler subscribes to the upstream's native SSE stream and
-translates each chunk into AG-UI events on the fly. Implementation
-lives in `providers/<slug>/chat.server.ts`, all using the shared
-`bridge-runtime-kit.server.ts`:
+The handler subscribes to the upstream platform's native SSE stream and translates each chunk into AG-UI events on the fly via `bridge-runtime-kit.server.ts`:
 
 ```
 fetch(upstream/run, { signal })
@@ -360,33 +351,20 @@ fetch(upstream/run, { signal })
     → switch on chunk.type → emit AG-UI BaseEvent
 ```
 
-The kit handles `RUN_STARTED` / `RUN_FINISHED` sentinels, abort
-propagation, error wrapping, and the AG-UI three-stage text protocol
-(`TEXT_MESSAGE_START` / `_CONTENT` / `_END`). Per-provider code only
-writes the upstream-specific switch.
+The kit handles `RUN_STARTED` / `RUN_FINISHED` sentinels, abort propagation, error wrapping, and the AG-UI three-stage text protocol (`TEXT_MESSAGE_START` / `_CONTENT` / `_END`).
 
-### AG-UI passthrough mode (opt-in)
+### Standalone A2A Client (`a2a`)
 
-When the credential row has `aguiUrl` populated, dispatch
-short-circuits to `@ag-ui/client`'s `HttpAgent` against that URL. No
-per-provider chunk → AG-UI translation needed because the upstream is
-already emitting AG-UI events.
+Connects directly to any A2A v1.0 agent endpoint (single agent or `{agentId}` template + `metadata.agentIds`) via `@a2a-js/sdk`, discovering capabilities through `.well-known/agent-card.json` and bridging streaming/polling tasks into AG-UI events. See `docs/a2a-compatibility.md`.
 
-Compatibility (as of v1):
+### Standalone AG-UI Passthrough (`agui`)
 
-| Provider | Passthrough enabled by | `aguiUrl` example |
-|---|---|---|
-| mastra | `@ag-ui/mastra` package via `registerCopilotKit({ path, resourceId })` | `http://host:4111/chat` (no `{agentId}` — `resourceId` baked at registration) |
-| agno | AgentOS's optional `AGUI(agent=…)` mount | `http://host:7878/agents/{agentId}/agui` |
-| dify | does not speak AG-UI today | leave null |
+Connects directly to any AG-UI-native agent server (Agno `AGUI()`, Mastra `@ag-ui/mastra`, LangGraph, PydanticAI, custom AG-UI endpoints) with zero dependency on platform-specific REST discovery APIs:
 
-The passthrough decision is per credential, not per provider. A
-deployer can run two agno credentials side by side — one in bridge
-mode, one in passthrough — without code changes.
+- **Control plane (`src/lib/backends/agui/entity.server.ts`)**: AG-UI defines no universal discovery endpoint, so `fetchAguiEntitiesServer` validates `restUrl` and projects `EntityDescriptor[]` statically from credential config — single agent (`id: "default"`, `name: credential.name`) when `metadata.agentIds` is empty, or multi-agent via `{agentId}` template interpolation, attaching optional `metadata.description` for Supervisor routing.
+- **Data plane (`src/lib/backends/agui/chat.server.ts`)**: Instantiates `@ag-ui/client`'s `HttpAgent` against the resolved endpoint URL with `buildAuthHeaders`. `trimMessages` defaults to `false` on `aguiAdapter.capabilities` so both stateless and stateful AG-UI servers receive the full `messages[]` array.
 
-PersistingAgent wrap, AbortSignal handling, and `entity_run`
-persistence behave identically for both modes; they're applied by the
-Runner *after* the handler returns its agent.
+PersistingAgent wrap, AbortSignal handling, guardrails, and `entity_run` persistence behave identically across all providers; they are applied by the Runner *after* the handler returns its agent.
 
 ---
 
@@ -445,8 +423,7 @@ Browser                        /api/copilotkit                 Backend Platform
    │                                  │   ↳ recordRunStart(entity_run row) │
    │                                  │   ↳ getChatHandler(provider)  │
    │                                  │       .buildAgent(ctx)        │
-   │                                  │         ├─ aguiUrl set?       │
-   │                                  │         │   → HttpAgent       │
+   │                                  │         ├─ agui → HttpAgent   │
    │                                  │         └─ else BridgeAgent   │
    │                                  │   ↳ wrap in PersistingAgent   │
    │                                  │   ↳ runWithAgents(req, {…})   │
@@ -485,7 +462,7 @@ on the orchestrator's side.
 
 | Table | Purpose | Written by |
 |---|---|---|
-| `credential` | encrypted bearer / API keys + `restUrl` + `aguiUrl` per backend connection | admin UI |
+| `credential` | encrypted bearer / API keys + `restUrl` + `metadata` (`agentIds`, `description`) | admin UI |
 | `entity_run` | one row per dispatch (chat / delegate / async / scheduled) | `runner.recordRunStart` |
 | `entity_run_event` | append-only event timeline; ordered by `seq` | `PersistingAgent` |
 | `schedule` | trigger spec `(startAt, [intervalValue, intervalUnit], [endAt])` + `entity_kind` snapshot | `/api/schedules`, supervisor `create_schedule` tool |

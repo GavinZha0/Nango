@@ -41,7 +41,6 @@ const CRED = {
   provider: "agno" as const,
   restUrl: "https://agno.example",
   token: "tok",
-  aguiUrl: null,
 };
 
 describe("EntityCatalog.list — singleflight", () => {

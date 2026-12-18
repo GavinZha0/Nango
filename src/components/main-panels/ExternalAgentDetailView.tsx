@@ -145,6 +145,7 @@ export function ExternalAgentDetailView({ entity }: ExternalAgentDetailViewProps
     ) ?? entity;
 
   const isA2a = live.provider === "a2a";
+  const isAgui = live.provider === "agui";
   const rightPanelText = isA2a
     ? (live.raw ? JSON.stringify(live.raw, null, 2) : "")
     : (live.prompt ?? "");
@@ -190,9 +191,9 @@ export function ExternalAgentDetailView({ entity }: ExternalAgentDetailViewProps
           system prompt, which is typically the longest piece of content
           on this page. */}
       <ScrollArea className="min-h-0 flex-1">
-        <div className="grid grid-cols-1 lg:grid-cols-2">
+        <div className={cn("grid grid-cols-1", !isAgui && "lg:grid-cols-2")}>
           {/* LEFT column — Basic / Model / Capabilities / Source */}
-          <div className="lg:pr-3">
+          <div className={cn(!isAgui && "lg:pr-3")}>
             <Section title="Basic">
               <FieldRow label="ID" value={<TextValue value={live.id} mono />} />
               <FieldRow label="Name" value={<TextValue value={live.name} />} />
@@ -261,7 +262,7 @@ export function ExternalAgentDetailView({ entity }: ExternalAgentDetailViewProps
                   )}
                 </Section>
               </>
-            ) : (
+            ) : isAgui ? null : (
               <>
                 <Section title="Model">
                   <FieldRow label="Model ID" value={<TextValue value={live.model?.id} mono />} />
@@ -287,11 +288,15 @@ export function ExternalAgentDetailView({ entity }: ExternalAgentDetailViewProps
               {isA2a && live.protocolVersion && (
                 <FieldRow label="Protocol" value={<TextValue value={live.protocolVersion} mono />} />
               )}
+              {isAgui && (
+                <FieldRow label="Protocol" value={<TextValue value="AG-UI" mono />} />
+              )}
               <FieldRow label="Credential" value={<TextValue value={live.credentialName} />} />
             </Section>
           </div>
 
-          {/* RIGHT column — System Prompt or A2A Agent Card (sticky) */}
+          {/* RIGHT column — System Prompt or A2A Agent Card (sticky); omitted for black-box AG-UI */}
+          {!isAgui && (
           <div className="lg:sticky lg:top-0 lg:self-start lg:border-l lg:border-border/40 lg:pl-3">
             <div className="border-b border-border/40 px-4 py-2.5">
               <div className="flex items-center justify-between">
@@ -330,6 +335,7 @@ export function ExternalAgentDetailView({ entity }: ExternalAgentDetailViewProps
               )}
             </div>
           </div>
+          )}
         </div>
       </ScrollArea>
     </div>

@@ -16,7 +16,6 @@ import {
   assertValidSseResponse,
   attachBridgeConfig,
   buildAuthHeaders,
-  buildPassthroughAgentIfConfigured,
   createBridgeRunObservable,
   readSseLines,
   resolveBridgeCredential,
@@ -231,11 +230,6 @@ export const mastraChatHandler: IBackendChatHandler = {
   provider: "mastra",
 
   async buildAgent(ctx: ChatContext) {
-    // AG-UI fast-path when `@ag-ui/mastra`'s `registerCopilotKit` is
-    // wired upstream; otherwise the chunk-protocol bridge below.
-    const passthrough = await buildPassthroughAgentIfConfigured(ctx);
-    if (passthrough) return passthrough;
-
     const credential = await resolveBridgeCredential(ctx.credentialId);
     if (!credential.ok) return credential.response;
 

@@ -134,6 +134,13 @@
       "when": 1796591209609,
       "tag": "0018_drop_builtin_agent_max_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797555655128,
+      "tag": "0019_remove_credential_agui_url",
+      "breakpoints": true
     }
   ]
 }

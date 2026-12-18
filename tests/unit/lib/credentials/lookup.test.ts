@@ -39,8 +39,8 @@ vi.mock("@/lib/db/schema", () => ({
     type: "type",
     encryptedPayload: "encrypted_payload",
     restUrl: "rest_url",
-    aguiUrl: "agui_url",
     provider: "provider",
+    metadata: "metadata",
     enabled: "enabled",
     serviceType: "service_type",
     createdAt: "created_at",
@@ -50,7 +50,8 @@ vi.mock("@/lib/db/schema", () => ({
 
 // Mock backends/types for isSupportedBackend (used by getAgentCredentialConfigById)
 vi.mock("@/lib/backends/types", () => ({
-  isSupportedBackend: (v: unknown) => v === "agno" || v === "mastra" || v === "dify",
+  isSupportedBackend: (v: unknown) =>
+    v === "agno" || v === "mastra" || v === "dify" || v === "a2a" || v === "agui",
 }));
 
 const {
@@ -108,21 +109,21 @@ describe("getCredentialConfigById", () => {
   it("returns full config with decrypted token", async () => {
     mockDbQuery([{
       id: "cred-1",
+      name: "Agno Local",
       type: "bearer_token",
       encryptedPayload: "valid-encrypted",
       restUrl: "http://localhost:7878",
-      aguiUrl: "http://localhost:7878/agui/{agentId}/agui",
       provider: "agno",
     }]);
 
     const result = await getCredentialConfigById("cred-1");
     expect(result).toEqual({
       id: "cred-1",
+      name: "Agno Local",
       token: "decrypted-token",
       type: "bearer_token",
       headerName: null,
       restUrl: "http://localhost:7878",
-      aguiUrl: "http://localhost:7878/agui/{agentId}/agui",
       provider: "agno",
       metadata: null,
     });
@@ -134,7 +135,6 @@ describe("getCredentialConfigById", () => {
       type: "api_key",
       encryptedPayload: "key-with-header",
       restUrl: "http://localhost:7878",
-      aguiUrl: null,
       provider: "agno",
     }]);
 
@@ -145,7 +145,6 @@ describe("getCredentialConfigById", () => {
       type: "api_key",
       headerName: "X-Custom-Auth",
       restUrl: "http://localhost:7878",
-      aguiUrl: null,
       provider: "agno",
       metadata: null,
     });
@@ -156,7 +155,6 @@ describe("getCredentialConfigById", () => {
       id: "cred-bad",
       encryptedPayload: "corrupt-data",
       restUrl: null,
-      aguiUrl: null,
       provider: "agno",
     }]);
 
@@ -170,7 +168,6 @@ describe("getCredentialConfigById", () => {
       id: "cred-1",
       encryptedPayload: "valid-encrypted",
       restUrl: "http://localhost:7878",
-      aguiUrl: null,
       provider: "agno",
     }]);
 
@@ -196,13 +193,12 @@ describe("getAgentCredentialConfigById", () => {
       id: "agent-cred-1",
       encryptedPayload: "valid-encrypted",
       restUrl: "http://localhost:7878",
-      aguiUrl: "http://localhost:7878/agui/{agentId}/agui",
-      provider: "agno",
+      provider: "agui",
     }]);
 
     const result = await getAgentCredentialConfigById("agent-cred-1");
     expect(result).not.toBeNull();
-    expect(result!.provider).toBe("agno");
+    expect(result!.provider).toBe("agui");
     expect(result!.token).toBe("decrypted-token");
   });
 
@@ -211,7 +207,6 @@ describe("getAgentCredentialConfigById", () => {
       id: "cred-unsupported",
       encryptedPayload: "valid-encrypted",
       restUrl: "http://localhost",
-      aguiUrl: null,
       provider: "unknown-platform",
     }]);
 
@@ -230,7 +225,6 @@ describe("getAgentCredentialConfigById", () => {
       id: "agent-cred-1",
       encryptedPayload: "valid-encrypted",
       restUrl: "http://localhost:7878",
-      aguiUrl: null,
       provider: "agno",
     }]);
 
@@ -241,7 +235,6 @@ describe("getAgentCredentialConfigById", () => {
       id: "agent-cred-1",
       encryptedPayload: "valid-encrypted",
       restUrl: "http://localhost:7878",
-      aguiUrl: null,
       provider: "agno",
     }]);
     await getAgentCredentialConfigById("agent-cred-1");
@@ -261,8 +254,8 @@ describe("getAllAgentCredentials", () => {
 
   it("returns all enabled agent credentials", async () => {
     mockDbQuery([
-      { id: "c1", encryptedPayload: "valid-encrypted", restUrl: "http://a", aguiUrl: null, provider: "agno" },
-      { id: "c2", encryptedPayload: "key-only", restUrl: "http://b", aguiUrl: null, provider: "mastra" },
+      { id: "c1", encryptedPayload: "valid-encrypted", restUrl: "http://a", provider: "agno" },
+      { id: "c2", encryptedPayload: "key-only", restUrl: "http://b", provider: "mastra" },
     ]);
 
     const result = await getAllAgentCredentials();
@@ -273,7 +266,7 @@ describe("getAllAgentCredentials", () => {
 
   it("caches result — second call does not hit DB", async () => {
     mockDbQuery([
-      { id: "c1", encryptedPayload: "valid-encrypted", restUrl: "http://a", aguiUrl: null, provider: "agno" },
+      { id: "c1", encryptedPayload: "valid-encrypted", restUrl: "http://a", provider: "agno" },
     ]);
 
     await getAllAgentCredentials();
@@ -285,7 +278,7 @@ describe("getAllAgentCredentials", () => {
 
   it("cross-fills configByIdCache so per-id lookups hit", async () => {
     mockDbQuery([
-      { id: "c1", encryptedPayload: "valid-encrypted", restUrl: "http://a", aguiUrl: null, provider: "agno" },
+      { id: "c1", encryptedPayload: "valid-encrypted", restUrl: "http://a", provider: "agno" },
     ]);
 
     await getAllAgentCredentials();

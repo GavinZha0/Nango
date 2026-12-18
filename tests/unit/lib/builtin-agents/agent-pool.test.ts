@@ -249,7 +249,6 @@ describe("defaultLoadAgentSpec", () => {
       id: CRED_ID,
       token: null,
       restUrl: null,
-      aguiUrl: null,
       provider: "openai",
     });
 
@@ -265,7 +264,6 @@ describe("defaultLoadAgentSpec", () => {
       id: CRED_ID,
       token: "sk-decrypted",
       restUrl: null,
-      aguiUrl: null,
       provider: "openai",
     });
 
@@ -305,7 +303,6 @@ describe("defaultLoadAgentSpec", () => {
       id: CRED_ID,
       token: "sk-x",
       restUrl: null,
-      aguiUrl: null,
       provider: "openai",
     });
 
@@ -341,7 +338,6 @@ describe("defaultLoadAgentSpec", () => {
       id: CRED_ID,
       token: "sk-x",
       restUrl: null,
-      aguiUrl: null,
       provider: "openai",
     });
 
@@ -362,7 +358,6 @@ describe("defaultLoadAgentSpec", () => {
       id: CRED_ID,
       token: "sk-x",
       restUrl: null,
-      aguiUrl: null,
       provider: "openai",
     });
 

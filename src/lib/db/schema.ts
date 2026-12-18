@@ -632,12 +632,8 @@ export const CredentialTable = pgTable(
 
     enabled: boolean("enabled").notNull().default(true),
 
-    /** REST API base URL for self-hosted backends; null for public-cloud APIs with fixed URLs. */
+    /** REST / protocol base URL for self-hosted backends; null for public-cloud APIs with fixed URLs. */
     restUrl: text("rest_url"),
-
-    /** AG-UI SSE endpoint template (agno, Mastra). Must contain `{agentId}` placeholder,
-     *  e.g. `http://host:7878/agents/{agentId}/agui`. Null for non-AG-UI backends. */
-    aguiUrl: text("agui_url"),
 
     createdBy: uuid("created_by").references(() => UserTable.id, {
       onDelete: "cascade",
@@ -671,8 +667,10 @@ export interface CredentialMetadata {
   publicKey?: string;
   /** ISO-8601 expiry date, if the credential has a known TTL. */
   expiresAt?: string;
-  /** Multi-agent IDs for `{agentId}` URL templates (e.g. A2A endpoints). */
+  /** Multi-agent IDs for `{agentId}` URL templates (A2A / AG-UI endpoints). */
   agentIds?: string[];
+  /** Optional human-authored description for protocol-only backends without discovery (e.g. AG-UI). */
+  description?: string;
   /** Any other provider-specific display hints. */
   extra?: Record<string, string>;
 }

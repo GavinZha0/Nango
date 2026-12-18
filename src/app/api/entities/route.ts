@@ -59,7 +59,6 @@ interface CredentialRow {
   id: string;
   name: string;
   provider: string | null;
-  aguiUrl: string | null;
 }
 
 interface CredentialStatus {
@@ -93,7 +92,6 @@ export const GET = withSession(ROUTE, async ({ req }: { req: NextRequest }) => {
       id: CredentialTable.id,
       name: CredentialTable.name,
       provider: CredentialTable.provider,
-      aguiUrl: CredentialTable.aguiUrl,
     })
     .from(CredentialTable)
     .where(and(...baseConditions, ...(credentialIds ? [inArray(CredentialTable.id, credentialIds)] : [])));
@@ -102,7 +100,7 @@ export const GET = withSession(ROUTE, async ({ req }: { req: NextRequest }) => {
   const tables = await Promise.all(
     credentials.map(async (cred): Promise<EntityDescriptor[]> => {
       if (force) EntityCatalog.invalidate(cred.id);
-      const transport = resolveBackendTransport(cred.provider, Boolean(cred.aguiUrl));
+      const transport = resolveBackendTransport(cred.provider);
       try {
         const result = await EntityCatalog.listWithStatus(cred.id);
         const errors: EntityFetchError[] = result?.errors ?? [];

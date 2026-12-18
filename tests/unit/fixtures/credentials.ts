@@ -25,7 +25,6 @@ export function createMockCredential(
     enabled: true,
     metadata: null,
     restUrl: null,
-    aguiUrl: null,
     createdBy: "user-admin-1",
     updatedBy: "user-admin-1",
     createdAt: new Date("2026-01-01T00:00:00Z"),

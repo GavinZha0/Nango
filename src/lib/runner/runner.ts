@@ -21,7 +21,8 @@ import {
 import { NextResponse } from "next/server";
 
 import { runWithAgents } from "@/lib/backends/runtime.server";
-import { getChatHandler } from "@/lib/backends/registry.server";
+import { getBackend, getChatHandler } from "@/lib/backends/registry.server";
+import { isSupportedBackend } from "@/lib/backends/types";
 import { ApiError } from "@/lib/http/route-handlers";
 import {
   isAgentVisibleTo,
@@ -159,6 +160,9 @@ class RunnerImpl implements Runner {
       return built;
     }
     const innerAgent: AbstractAgent = built;
+    const trimMessages = isSupportedBackend(provider)
+      ? (getBackend(provider).capabilities.trimMessages ?? true)
+      : true;
 
     // Non-run paths (/connect, /stop) skip the entity_run lifecycle.
     // /connect attaches PersistedAgentRunner so history replay works.
@@ -174,7 +178,7 @@ class RunnerImpl implements Runner {
           agents: { [ctx.agentId]: innerAgent },
           endpoint: ctx.endpoint,
           runner: ctx.runner,
-          trimMessages: true,
+          trimMessages,
           entitySource: "backend",
           diag: {
             agentId: ctx.agentId,
@@ -263,7 +267,7 @@ class RunnerImpl implements Runner {
         agents: { [ctx.agentId]: innerAgent },
         endpoint: ctx.endpoint,
         runner: ctx.runner,
-        trimMessages: true,
+        trimMessages,
         entitySource: "backend",
         diag: {
           agentId: ctx.agentId,

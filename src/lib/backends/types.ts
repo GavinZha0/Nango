@@ -19,7 +19,7 @@ export type FetchResult<T> =
 // Provider registry
 
 /** Single source of truth for BackendId. Both registries `satisfy Record<BackendId, X>`. */
-export const BACKEND_IDS = ["agno", "mastra", "dify", "a2a"] as const;
+export const BACKEND_IDS = ["agno", "mastra", "dify", "a2a", "agui"] as const;
 
 export type BackendId = (typeof BACKEND_IDS)[number];
 
@@ -39,16 +39,12 @@ export function isSupportedBackend(
 /** High-level transport mode shown in the External Agent panel group header. */
 export type BackendTransport = "REST" | "AGUI" | "A2A";
 
-/**
- * Derive the display transport label from a backend credential's provider
- * and whether an AG-UI passthrough URL is configured.
- */
+/** Derive the display transport label from a backend credential's provider. */
 export function resolveBackendTransport(
   provider: string | null | undefined,
-  hasAguiUrl?: boolean | null,
 ): BackendTransport {
   if (provider === "a2a") return "A2A";
-  if (hasAguiUrl) return "AGUI";
+  if (provider === "agui") return "AGUI";
   return "REST";
 }
 
@@ -149,6 +145,8 @@ export interface BackendCapabilities {
   readonly displayName: string;
   /** Which entity kinds `listEntities` may produce. */
   readonly entityKinds: readonly EntityKind[];
+  /** Trim `messages[]` to last user turn on chat dispatch (default true for stateful REST backends). */
+  readonly trimMessages?: boolean;
 }
 
 // Adapter interface
@@ -248,6 +246,7 @@ export function describeFetchStatus(status: number): string {
 export interface EntityFetchOptions {
   type?: string;
   headerName?: string | null;
+  credentialName?: string;
   metadata?: CredentialMetadata | null;
 }
 

@@ -17,6 +17,7 @@ import {
   isPublicPayloadField,
 } from "@/lib/credentials/crypto";
 import { getCredentialUsageCounts } from "@/lib/credentials/usage";
+import { invalidateForCredentialChange } from "@/lib/cache/invalidation";
 import { ApiError, withAdmin } from "@/lib/http/route-handlers";
 import {
   nonEmptyString,
@@ -38,7 +39,6 @@ export const GET = withAdmin(ROUTE, async () => {
         serviceType: CredentialTable.serviceType,
         provider: CredentialTable.provider,
         restUrl: CredentialTable.restUrl,
-        aguiUrl: CredentialTable.aguiUrl,
         metadata: CredentialTable.metadata,
         enabled: CredentialTable.enabled,
         createdAt: CredentialTable.createdAt,
@@ -78,8 +78,8 @@ const createSchema = z.object({
   serviceType: credentialServiceTypeEnum,
   provider: optionalTrimmedString.optional(),
   restUrl: optionalTrimmedString.optional(),
-  aguiUrl: optionalTrimmedString.optional(),
   agentIds: agentIdsSchema,
+  description: optionalTrimmedString.optional(),
   payload: z.record(z.string(), z.unknown()),
 });
 
@@ -102,6 +102,7 @@ export const POST = withAdmin(ROUTE, async ({ req, session }) => {
   const keyPreview = extractKeyPreview(body.payload);
   const publicMetadata = extractPublicMetadata(body.payload);
   const agentIds = normalizeAgentIds(body.agentIds);
+  const description = body.description ?? undefined;
 
   const [row] = await db
     .insert(CredentialTable)
@@ -111,12 +112,12 @@ export const POST = withAdmin(ROUTE, async ({ req, session }) => {
       serviceType: body.serviceType,
       provider: body.provider ?? null,
       restUrl: body.restUrl ?? null,
-      aguiUrl: body.aguiUrl ?? null,
       encryptedPayload,
       metadata: {
         keyPreview,
         ...publicMetadata,
         ...(agentIds ? { agentIds } : {}),
+        ...(description ? { description } : {}),
       },
       enabled: true,
       createdBy: session.user.id,
@@ -128,12 +129,13 @@ export const POST = withAdmin(ROUTE, async ({ req, session }) => {
       serviceType: CredentialTable.serviceType,
       provider: CredentialTable.provider,
       restUrl: CredentialTable.restUrl,
-      aguiUrl: CredentialTable.aguiUrl,
       metadata: CredentialTable.metadata,
       enabled: CredentialTable.enabled,
       createdAt: CredentialTable.createdAt,
       updatedAt: CredentialTable.updatedAt,
     });
+
+  await invalidateForCredentialChange(row.id);
 
   return NextResponse.json(row, { status: 201 });
 });

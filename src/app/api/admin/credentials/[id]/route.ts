@@ -36,8 +36,8 @@ const updateSchema = z
     serviceType: credentialServiceTypeEnum.optional(),
     provider: optionalTrimmedString.optional(),
     restUrl: optionalTrimmedString.optional(),
-    aguiUrl: optionalTrimmedString.optional(),
     agentIds: z.array(z.string().trim().min(1).max(128)).max(100).optional(),
+    description: optionalTrimmedString.optional(),
     enabled: z.boolean().optional(),
     /** If provided, the payload is re-encrypted and keyPreview is refreshed. */
     payload: z.record(z.string(), z.unknown()).optional(),
@@ -62,11 +62,10 @@ export const PATCH = withAdmin<{ id: string }>(
     if (body.serviceType !== undefined) updates.serviceType = body.serviceType;
     if (body.provider !== undefined) updates.provider = body.provider;
     if (body.restUrl !== undefined) updates.restUrl = body.restUrl;
-    if (body.aguiUrl !== undefined) updates.aguiUrl = body.aguiUrl;
     if (body.enabled !== undefined) updates.enabled = body.enabled;
 
     const row = await db.transaction(async (tx) => {
-      if (body.payload || body.agentIds !== undefined) {
+      if (body.payload || body.agentIds !== undefined || body.description !== undefined) {
         const [existing] = await tx
           .select({
             encryptedPayload: CredentialTable.encryptedPayload,
@@ -114,6 +113,14 @@ export const PATCH = withAdmin<{ id: string }>(
           }
         }
 
+        if (body.description !== undefined) {
+          if (body.description) {
+            nextMetadata.description = body.description;
+          } else {
+            delete nextMetadata.description;
+          }
+        }
+
         updates.metadata = nextMetadata;
       }
 
@@ -128,7 +135,6 @@ export const PATCH = withAdmin<{ id: string }>(
           serviceType: CredentialTable.serviceType,
           provider: CredentialTable.provider,
           restUrl: CredentialTable.restUrl,
-          aguiUrl: CredentialTable.aguiUrl,
           metadata: CredentialTable.metadata,
           enabled: CredentialTable.enabled,
           createdAt: CredentialTable.createdAt,

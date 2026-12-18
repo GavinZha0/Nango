@@ -12,13 +12,15 @@ describe("toBackendCredentials", () => {
     const input = [
       { id: "1", name: "Agno Prod", provider: "agno" },
       { id: "2", name: "Mastra Dev", provider: "mastra" },
-      { id: "3", name: "OpenAI Key", provider: "openai" },
-      { id: "4", name: "No Provider", provider: null },
+      { id: "3", name: "AG-UI Native", provider: "agui" },
+      { id: "4", name: "OpenAI Key", provider: "openai" },
+      { id: "5", name: "No Provider", provider: null },
     ];
     const result = toBackendCredentials(input);
     expect(result).toEqual([
       { credentialId: "1", name: "Agno Prod", provider: "agno" },
       { credentialId: "2", name: "Mastra Dev", provider: "mastra" },
+      { credentialId: "3", name: "AG-UI Native", provider: "agui" },
     ]);
   });
 
@@ -65,21 +67,19 @@ describe("hasEntityKind", () => {
 });
 
 describe("resolveBackendTransport", () => {
-  it("returns A2A for a2a provider regardless of aguiUrl flag", () => {
-    expect(resolveBackendTransport("a2a", false)).toBe("A2A");
-    expect(resolveBackendTransport("a2a", true)).toBe("A2A");
+  it("returns A2A for a2a provider", () => {
+    expect(resolveBackendTransport("a2a")).toBe("A2A");
   });
 
-  it("returns AGUI when non-a2a provider has aguiUrl configured", () => {
-    expect(resolveBackendTransport("agno", true)).toBe("AGUI");
-    expect(resolveBackendTransport("mastra", true)).toBe("AGUI");
-    expect(resolveBackendTransport("dify", true)).toBe("AGUI");
+  it("returns AGUI for agui provider", () => {
+    expect(resolveBackendTransport("agui")).toBe("AGUI");
   });
 
-  it("returns REST when non-a2a provider has no aguiUrl", () => {
-    expect(resolveBackendTransport("agno", false)).toBe("REST");
-    expect(resolveBackendTransport("mastra", null)).toBe("REST");
-    expect(resolveBackendTransport("dify", undefined)).toBe("REST");
-    expect(resolveBackendTransport(null, false)).toBe("REST");
+  it("returns REST for other providers", () => {
+    expect(resolveBackendTransport("agno")).toBe("REST");
+    expect(resolveBackendTransport("mastra")).toBe("REST");
+    expect(resolveBackendTransport("dify")).toBe("REST");
+    expect(resolveBackendTransport(null)).toBe("REST");
+    expect(resolveBackendTransport(undefined)).toBe("REST");
   });
 });

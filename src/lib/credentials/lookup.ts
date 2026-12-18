@@ -25,7 +25,6 @@ export interface ProviderConfig {
   /** Decrypted bearer token, or null if not found / decryption failed. */
   token: string | null;
   restUrl: string | null;
-  aguiUrl: string | null;
 }
 
 export interface CredentialTokenConfig {
@@ -41,11 +40,11 @@ export interface AgentCredentialConfig extends CredentialFullConfig {
 
 export interface CredentialFullConfig {
   id: string;
+  name?: string;
   type?: CredentialType;
   token: string | null;
   headerName?: string | null;
   restUrl: string | null;
-  aguiUrl: string | null;
   /** Provider slug (e.g. "agno", "mastra", "openai"). */
   provider: string | null;
   metadata?: CredentialMetadata | null;
@@ -248,7 +247,6 @@ export async function getProviderConfig(provider: string): Promise<ProviderConfi
     .select({
       encryptedPayload: CredentialTable.encryptedPayload,
       restUrl: CredentialTable.restUrl,
-      aguiUrl: CredentialTable.aguiUrl,
     })
     .from(CredentialTable)
     .where(
@@ -260,7 +258,7 @@ export async function getProviderConfig(provider: string): Promise<ProviderConfi
     .orderBy(desc(CredentialTable.createdAt))
     .limit(1);
 
-  if (rows.length === 0) return { token: null, restUrl: null, aguiUrl: null };
+  if (rows.length === 0) return { token: null, restUrl: null };
 
   const row = rows[0];
   const token = extractTokenFromEncryptedPayload(row.encryptedPayload);
@@ -268,7 +266,6 @@ export async function getProviderConfig(provider: string): Promise<ProviderConfi
   return {
     token,
     restUrl: row.restUrl ?? null,
-    aguiUrl: row.aguiUrl ?? null,
   };
 }
 
@@ -308,10 +305,10 @@ export async function getCredentialConfigById(credentialId: string): Promise<Cre
   const rows = await db
     .select({
       id: CredentialTable.id,
+      name: CredentialTable.name,
       type: CredentialTable.type,
       encryptedPayload: CredentialTable.encryptedPayload,
       restUrl: CredentialTable.restUrl,
-      aguiUrl: CredentialTable.aguiUrl,
       provider: CredentialTable.provider,
       metadata: CredentialTable.metadata,
     })
@@ -330,11 +327,11 @@ export async function getCredentialConfigById(credentialId: string): Promise<Cre
   const { token, headerName } = extractCredentialsFromEncryptedPayload(row.encryptedPayload);
   const config: CredentialFullConfig = {
     id: row.id,
+    ...(row.name !== undefined ? { name: row.name } : {}),
     type: (row.type as CredentialType) ?? "bearer_token",
     token,
     headerName,
     restUrl: row.restUrl ?? null,
-    aguiUrl: row.aguiUrl ?? null,
     provider: row.provider ?? null,
     metadata: row.metadata ?? null,
   };
@@ -358,10 +355,10 @@ export async function getAgentCredentialConfigById(
   const rows = await db
     .select({
       id: CredentialTable.id,
+      name: CredentialTable.name,
       type: CredentialTable.type,
       encryptedPayload: CredentialTable.encryptedPayload,
       restUrl: CredentialTable.restUrl,
-      aguiUrl: CredentialTable.aguiUrl,
       provider: CredentialTable.provider,
       metadata: CredentialTable.metadata,
     })
@@ -383,11 +380,11 @@ export async function getAgentCredentialConfigById(
   const { token, headerName } = extractCredentialsFromEncryptedPayload(row.encryptedPayload);
   const config: AgentCredentialConfig = {
     id: row.id,
+    ...(row.name !== undefined ? { name: row.name } : {}),
     type: (row.type as CredentialType) ?? "bearer_token",
     token,
     headerName,
     restUrl: row.restUrl ?? null,
-    aguiUrl: row.aguiUrl ?? null,
     provider: row.provider,
     metadata: row.metadata ?? null,
   };
@@ -405,10 +402,10 @@ export async function getAllAgentCredentials(): Promise<CredentialFullConfig[]> 
   const rows = await db
     .select({
       id: CredentialTable.id,
+      name: CredentialTable.name,
       type: CredentialTable.type,
       encryptedPayload: CredentialTable.encryptedPayload,
       restUrl: CredentialTable.restUrl,
-      aguiUrl: CredentialTable.aguiUrl,
       provider: CredentialTable.provider,
       metadata: CredentialTable.metadata,
     })
@@ -425,11 +422,11 @@ export async function getAllAgentCredentials(): Promise<CredentialFullConfig[]> 
     const { token, headerName } = extractCredentialsFromEncryptedPayload(row.encryptedPayload);
     return {
       id: row.id,
+      ...(row.name !== undefined ? { name: row.name } : {}),
       type: (row.type as CredentialType) ?? "bearer_token",
       token,
       headerName,
       restUrl: row.restUrl ?? null,
-      aguiUrl: row.aguiUrl ?? null,
       provider: row.provider ?? null,
       metadata: row.metadata ?? null,
     };
