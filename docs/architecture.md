@@ -258,7 +258,7 @@ The CopilotKit provider is mounted inside `RightPanel` (not the root layout) on 
 | `builtin-agents/agent-spec.ts` | Polymorphic `AgentToolRef` (mcp_server / mcp_tool / skill / builtin_tool / datasource / ssh_server / knowledge) decoded from `builtin_agent_tool` rows. |
 | `mcp/provider-pool.ts` + `mcp/index.ts` | Process-wide MCP provider pool: one transport per server, refcounted, with idle reaper and detach-on-evict. Singleton in `mcp/index.ts`. |
 | `credentials/invalidation.ts` | Cross-cutting helpers: `invalidateForCredentialChange` and `invalidateForMcpServerChange`. Call from any write path. |
-| `mcp/client-providers.ts` | `createGracefulMcpProvider` — degrade MCP failures without aborting agent runs; supports `mcp.execution_timeout` |
+| `mcp/client-providers.ts` | `createGracefulMcpProvider` — degrade MCP failures without aborting agent runs; supports V1/V2 (`2026-07-28`) async MCP tasks via `@modelcontextprotocol/ext-tasks` with `mcp.execution_timeout` (per RPC) and `mcp.task_timeout` (total task budget) |
 | `media/temp-media-cache.ts` | In-memory LRU buffer cache for tool-emitted images with TTL and streaming endpoint |
 | `web-auto/` | Web Auto subsystem: Playwright MCP runner, evaluator agent bridge, and crash recovery scanner (see [docs/web-auto.md](file:///d:/AI/nango/docs/web-auto.md)) |
 | `assertions/` | Unified assertion engine shared by all three test subsystems: JSONPath, JSON Schema, hardened `node:vm` JS expressions, LLM-judge handoff (see `docs/test-automation-copilot.md` §4) |

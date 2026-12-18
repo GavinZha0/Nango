@@ -1,12 +1,12 @@
 /**
- * Server-side task session and query helpers for the MCP Test page.
+ * Server-side MCP task session and query helpers.
  *
- * Wraps `@modelcontextprotocol/ext-tasks` to invoke task-capable tools and
- * list / inspect / cancel tasks on an upstream MCP server. Each call opens a
- * short-lived connection via `withMcpAdminClient`, creates a task-enabled
- * session, performs one operation, and tears down — no long-lived session held
- * in the Node process. Does NOT touch `client-providers.ts` or the
- * agent/verification/web-auto runtime paths.
+ * Wraps `@modelcontextprotocol/ext-tasks` for:
+ *  - Shared V1/V2 (`2026-07-28`) task-enabled session creation
+ *    (`buildTaskSessionOptions`, `createTaskSession`), used by both the
+ *    MCP Test page and the Built-in Agent MCP runtime (`client-providers.ts`).
+ *  - Short-lived admin task inspection helpers (`listServerTasks`,
+ *    `getServerTask`, `cancelServerTask`) for the MCP Test page.
  */
 
 import "server-only";
@@ -15,6 +15,7 @@ import {
   createTaskSessionFromClient,
   type TaskListPage,
   type TaskView,
+  type ToolDeclarationProvider,
   type V2RequestFraming,
   type RawClientDispatch,
 } from "@modelcontextprotocol/ext-tasks/client";
@@ -224,6 +225,27 @@ export function buildTaskSessionOptions(
   return { rawDispatch, v2RequestFraming };
 }
 
+export interface CreateTaskSessionExtraOptions {
+  tools?: ToolDeclarationProvider;
+  onError?: (error: Error) => void;
+}
+
+/**
+ * Checks whether a connected MCP server advertises task execution support
+ * (V1 `capabilities.tasks` or V2 `extensions["io.modelcontextprotocol/tasks"]`).
+ */
+export function hasServerTasksCapability(
+  capabilities: Record<string, unknown> | undefined,
+): boolean {
+  if (!capabilities) return false;
+  if (capabilities.tasks !== undefined) return true;
+  const extensions = capabilities.extensions;
+  if (typeof extensions === "object" && extensions !== null && !Array.isArray(extensions)) {
+    return "io.modelcontextprotocol/tasks" in extensions;
+  }
+  return false;
+}
+
 /**
  * Creates a task-enabled session from a connected MCP client.
  * Automatically provides V2 options when the server negotiates modern era.
@@ -233,11 +255,17 @@ export function createTaskSession(
   clientInfo: { name: string; version: string },
   clientCapabilities: import("@modelcontextprotocol/client").ClientCapabilities,
   endpointId: string,
-): ReturnType<typeof createTaskSessionFromClient> {
+  extraOptions?: CreateTaskSessionExtraOptions,
+): import("@modelcontextprotocol/ext-tasks/client").TaskEnabledSession<void> {
+  const baseOptions = {
+    endpointId,
+    ...(extraOptions?.tools !== undefined ? { tools: extraOptions.tools } : {}),
+    ...(extraOptions?.onError !== undefined ? { onError: extraOptions.onError } : {}),
+  };
   const v2Options = buildTaskSessionOptions(client, clientInfo, clientCapabilities);
   return v2Options
-    ? createTaskSessionFromClient(client, { endpointId, ...v2Options })
-    : createTaskSessionFromClient(client, { endpointId });
+    ? createTaskSessionFromClient<void>(client, { ...baseOptions, ...v2Options })
+    : createTaskSessionFromClient<void>(client, baseOptions);
 }
 
 export async function listServerTasks(

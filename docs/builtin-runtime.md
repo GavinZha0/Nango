@@ -87,6 +87,13 @@ nothing ────────────────────────
 
 - One transport per server, period. Refcounting ensures concurrent
   borrows share the same connection.
+- When an upstream server advertises MCP tasks support (V1 `capabilities.tasks`,
+  V2 `2026-07-28` `extensions["io.modelcontextprotocol/tasks"]`, or tool-level
+  `execution.taskSupport`), each pooled `Client` binds one long-lived
+  `@modelcontextprotocol/ext-tasks` `TaskEnabledSession` (`preference: "allow"`),
+  torn down before `client.close()`. Per-RPC timeouts use `mcp.execution_timeout`
+  (default 60s), whole-task settlement uses `mcp.task_timeout` (default 600s),
+  and run aborts or task timeouts send best-effort `tasks/cancel`.
 - `evict(id)` while a borrow is active **detaches** the entry: the
   current users keep using the old connection; the next `borrow()`
   opens a fresh one. The old connection is closed when its last
