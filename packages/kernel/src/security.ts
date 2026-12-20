@@ -45,6 +45,11 @@ export class SecurityGateway implements SecurityCheck {
     this.rules.push(rule);
   }
 
+  setRules(rules: readonly PolicyRule[]): void {
+    this.rules.length = 0;
+    this.rules.push(...rules);
+  }
+
   evaluateToolCall(req: {
     toolName: string;
     args: unknown;

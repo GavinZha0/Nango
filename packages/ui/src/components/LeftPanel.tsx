@@ -1,0 +1,148 @@
+import { RefreshCw } from "lucide-react";
+import { api } from "../lib/api";
+import { useWorkbenchStore } from "../store/workbench";
+
+const STATUS_DOT: Record<string, string> = {
+  queued: "bg-sky-400",
+  running: "bg-blue-500 animate-pulse",
+  waiting_interaction: "bg-amber-500",
+  sleeping: "bg-purple-400",
+  completed: "bg-emerald-500",
+  failed: "bg-red-500",
+  cancelled: "bg-zinc-500",
+};
+
+export function LeftPanel() {
+  const { activeSection, selectedId, selectItem, workspace, board, refreshWorkspace, refreshBoard } =
+    useWorkbenchStore();
+
+  async function handleRefresh() {
+    if (activeSection === "tasks") {
+      await refreshBoard();
+    } else {
+      await api.reloadWorkspace();
+      await refreshWorkspace();
+    }
+  }
+
+  return (
+    <aside className="flex w-72 flex-shrink-0 flex-col border-r border-border bg-panel">
+      <div className="flex h-10 items-center justify-between border-b border-border px-3">
+        <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{activeSection}</span>
+        <button
+          type="button"
+          onClick={() => void handleRefresh()}
+          title="Refresh"
+          className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto p-2 space-y-1">
+        {activeSection === "tasks" &&
+          (board.length === 0 ? (
+            <p className="px-2 py-6 text-center text-xs text-muted-foreground">No tasks yet. Start a chat on the right.</p>
+          ) : (
+            [...board].reverse().map(({ task, pendingInteractions }) => (
+              <button
+                key={task.id}
+                type="button"
+                onClick={() => selectItem(task.id)}
+                className={`flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${
+                  selectedId === task.id ? "bg-accent text-foreground" : "hover:bg-accent/50 text-foreground/90"
+                }`}
+              >
+                <span className={`mt-1 h-2 w-2 flex-shrink-0 rounded-full ${STATUS_DOT[task.status] ?? "bg-zinc-400"}`} />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-medium">{task.title}</div>
+                  <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                    <span>{task.status}</span>
+                    {pendingInteractions.length > 0 && (
+                      <span className="rounded bg-amber-500/15 px-1 text-amber-500">approval</span>
+                    )}
+                  </div>
+                </div>
+              </button>
+            ))
+          ))}
+
+        {activeSection === "agents" &&
+          (workspace?.agents.length ? (
+            workspace.agents.map((a) => (
+              <button
+                key={a.id}
+                type="button"
+                onClick={() => selectItem(a.id)}
+                className={`w-full rounded-lg px-2.5 py-2 text-left text-xs transition ${
+                  selectedId === a.id ? "bg-accent" : "hover:bg-accent/50"
+                }`}
+              >
+                <div className="font-medium">{a.name}</div>
+                <div className="truncate text-[11px] text-muted-foreground">{a.strategy} · {a.id}</div>
+              </button>
+            ))
+          ) : (
+            <p className="px-2 py-6 text-center text-xs text-muted-foreground">No agents in ~/NangoSpace/agents/</p>
+          ))}
+
+        {activeSection === "teams" &&
+          (workspace?.teams.length ? (
+            workspace.teams.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => selectItem(t.id)}
+                className={`w-full rounded-lg px-2.5 py-2 text-left text-xs transition ${
+                  selectedId === t.id ? "bg-accent" : "hover:bg-accent/50"
+                }`}
+              >
+                <div className="font-medium">{t.name}</div>
+                <div className="truncate text-[11px] text-muted-foreground">{t.mode} · lead: {t.leadAgentId}</div>
+              </button>
+            ))
+          ) : (
+            <p className="px-2 py-6 text-center text-xs text-muted-foreground">No teams in ~/NangoSpace/teams/</p>
+          ))}
+
+        {activeSection === "skills" &&
+          (workspace?.skills.length ? (
+            workspace.skills.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => selectItem(s.id)}
+                className={`w-full rounded-lg px-2.5 py-2 text-left text-xs transition ${
+                  selectedId === s.id ? "bg-accent" : "hover:bg-accent/50"
+                }`}
+              >
+                <div className="font-medium">{s.name}</div>
+                <div className="truncate text-[11px] text-muted-foreground">v{s.version} · {s.files.length} files</div>
+              </button>
+            ))
+          ) : (
+            <p className="px-2 py-6 text-center text-xs text-muted-foreground">No skills in ~/NangoSpace/skills/</p>
+          ))}
+
+        {activeSection === "mcp" &&
+          (workspace?.mcpServers.length ? (
+            workspace.mcpServers.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => selectItem(m.id)}
+                className={`w-full rounded-lg px-2.5 py-2 text-left text-xs transition ${
+                  selectedId === m.id ? "bg-accent" : "hover:bg-accent/50"
+                }`}
+              >
+                <div className="font-medium">{m.id}</div>
+                <div className="truncate text-[11px] text-muted-foreground">{m.transport}</div>
+              </button>
+            ))
+          ) : (
+            <p className="px-2 py-6 text-center text-xs text-muted-foreground">No MCP servers in config/mcp.json</p>
+          ))}
+      </div>
+    </aside>
+  );
+}

@@ -1,23 +1,54 @@
 # Nango Agent Guidelines
 
 ## Positioning & Boundaries
-- Single-user, local-first desktop workbench (macOS / Windows). No Docker server mode, no RBAC, no multi-tenant ownership columns.
-- `packages/kernel` has **zero third-party runtime dependencies** (`node:*` + `@nango/shared` only). Never import `ai`, `react`, `electron`, `hono`, or protocol SDKs into `kernel`.
-- Strictly one-way dependencies: `shared` ← `kernel` ← `runtime` / `domains` ← `ui` / `desktop`.
+- **Single-user, local-first desktop workbench** (macOS / Windows): one long-running local Node 26 daemon (`127.0.0.1:9310`), a Vite + React 19 UI (`localhost:9320` in dev), and a thin Electron shell.
+- **Default paths**: user assets live in `~/NangoSpace/`; runtime state (`nango.db`, `blobs/`, `auth.json`) lives in `~/.nango/` (OS AppData in Electron).
+- **Explicit non-goals**: no Docker server mode, no multi-tenant ownership columns, no RBAC, no Next.js, no CopilotKit.
+- **Strict one-way dependencies**: `shared` ← `kernel` ← `runtime` / `domains` ← `ui` / `desktop`.
+  - `packages/shared`: browser + Node compatible (never import Node-only built-ins).
+  - `packages/kernel`: **zero third-party runtime dependencies** (`node:*` + `@nango/shared` only). Never import `ai`, `react`, `electron`, `hono`, or protocol SDKs into `kernel`.
 
 ## Stack (Node 26 LTS, ESM-only)
-- TypeScript `7.1.x` (`strict: true`, `noUncheckedIndexedAccess: true`, `verbatimModuleSyntax: true`, `"types": ["node"]`).
-- SQLite via native `node:sqlite` (`DatabaseSync`, WAL, `{ allowExtension: true }`) for OLTP kernel state; DuckDB + Parquet reserved for OLAP analytics (P3).
-- Vercel AI SDK `7.x` (`streamText`, `prepareStep`, `onStepEnd`, `toolApproval`, `MockLanguageModelV4`).
-- Vitest `5.x`.
+- TypeScript `7.1.x` (`strict: true`, `noUncheckedIndexedAccess: true`, `verbatimModuleSyntax: true`).
+- OLTP kernel state: native `node:sqlite` (`DatabaseSync`, WAL, `{ allowExtension: true }`, `PRAGMA user_version` migrations). OLAP analytics (P3): embedded DuckDB 2.0 + Parquet.
+- Runtime & gateway: Vercel AI SDK `7.x` (`streamText`, `prepareStep`, `onStepEnd`, `toolApproval`, `MockLanguageModelV4`), Hono + `@hono/node-ws`, Zod `4.x`.
+- UI: React 19, Vite, Tailwind CSS 4, Zustand, Lucide icons.
+- Testing: Vitest `5.x` (unit & integration), Playwright (UI E2E).
+
+## Engineering Principles
+- **Pragmatic, not over-theorized or over-engineered**: Design for real desktop workbench needs. Prefer direct, straightforward code first; extract abstractions only when duplication is real and stable.
+- **Strict on hard boundaries, lean on soft risks**: Never relax security or durability boundaries (auth, secret isolation, path jail, unattended write approval, crash recovery). Ignore ultra-rare hypothetical edge cases — avoid defensive programming bloat and silent fallback `try/catch` chains; let real errors surface cleanly.
+- **Pre-release — no legacy compatibility shims**: Remove obsolete fields, types, branches, and tests cleanly instead of keeping dual-read paths. For breaking data changes, ephemeral/historical data (chat history, runs, artifacts) may be recreated, while core user assets/configs/credentials should migrate cleanly (confirm with the user when unsure).
+
+## Configuration & Secrets Policy
+- **Avoid environment variables** in application code. Use sensible hardcoded defaults during bootstrap rather than `process.env.*`.
+- **Sensitive configuration** (LLM API keys, agent/MCP tokens, DB/SSH passwords) belongs exclusively in the `credentials` module backed by OS Keychain — never in env vars, SQLite, `~/NangoSpace/`, logs, or LLM context.
+- **General configuration** belongs in the `config` module (`~/NangoSpace/config/settings.yaml` with a single-source `CONFIG_DEFAULTS` map).
+- **Minimal user-facing settings**: Keep internal tuning parameters as reasonable code defaults. Expose only a small, meaningful set of user- or runtime-relevant options (e.g., tool/command timeouts, extra authorized directories, default model/provider).
 
 ## Hard Security Rules
-1. Never inject raw `inbox` payloads as system or user instructions — always wrap via `formatInboxAsData()` as untrusted tool data.
-2. Unattended/background writes must suspend for persisted human approval (`require_approval`), never silently execute.
-3. Never blindly replay side-effectful tool calls after a process crash — backfill `INTERRUPTED_TOOL_RESULT` and let user/supervisor decide.
-4. Secrets stay in OS Keychain / env; never persist plaintext credentials into SQLite or LLM context.
+1. **Auth gate**: Every `/api/*` route (except `/api/health` and `/api/auth/*`) and `/ws` connection must enforce local single-user authentication (`LocalAuthManager`).
+2. **Inbox injection fence**: Never inject raw `inbox` payloads as system or user instructions — always wrap via `formatInboxAsData()` as untrusted tool data.
+3. **Unattended write approval**: Unattended/background writes must suspend for persisted human approval (`require_approval`), never silently execute, and can never be bypassed by broad `allow` policy rules.
+4. **No blind crash replay**: Persist `tool.call` before executing tools; after a crash, backfill `INTERRUPTED_TOOL_RESULT` and let the user or Supervisor decide whether to retry.
+5. **Secret isolation**: Never persist plaintext credentials into SQLite, workspace files, logs, or LLM context.
 
-## Style & Documentation
-- Keep code concise and direct. Ignore ultra-rare hypothetical edge cases and avoid defensive `try/catch` boilerplate.
-- Keep comments sparse and high-signal: a 1-line doc pointer at file top plus `// QUIRK:`, `// SECURITY:`, or `// CONTRACT:` when non-obvious. Put design explanations in `docs/`.
-- When changing contracts, schemas, or recovery semantics, update the matching doc under `docs/01-architecture/` or `docs/02-kernel/` in the same commit.
+## Code Style, Comments & Documentation
+- **Concise, self-documenting code**: Prefer clear naming and clean structure over verbose comments. Do not write large comment blocks.
+- **Sparse, high-signal comments**: Comments explain **why**, not **what**. Keep only three markers when non-obvious:
+  - `// QUIRK:` upstream workarounds or non-obvious runtime behavior.
+  - `// SECURITY:` safety constraints and trust boundaries.
+  - `// CONTRACT:` externally observable invariants (e.g., transaction atomicity, ordering).
+- **No doc section references in comments**: Architecture, workflows, and interface contracts belong in `docs/` (pure English) — never reference specific doc section numbers or headings in code comments, as docs evolve frequently and section pointers go stale.
+- **Keep docs in sync**: When changing contracts, schemas, or recovery semantics, update the matching live doc under `docs/` in the same commit.
+
+## Verification & Quality Gates
+Every change must pass all applicable checks before completion or commit:
+1. **Typecheck**: `pnpm typecheck` (zero TypeScript errors across all workspace packages).
+2. **Lint**: `pnpm lint` (ESLint clean — enforce once ESLint config is added).
+3. **Build**: `pnpm build:ui` (production UI bundle compiles with zero errors).
+4. **Tests**:
+   - `pnpm test:unit` — headless unit tests (`packages/*/tests`).
+   - `pnpm test:integration` — cross-package & real-process `SIGKILL` crash-recovery tests (`tests/integration`).
+   - `pnpm test:e2e` — Playwright UI end-to-end tests (`tests/e2e`, as UI workflows land).
+5. **Commits**: Use Conventional Commits (`feat|fix|refactor|docs|test|chore|perf|build|ci`), keeping each line ≤ 100 characters.

@@ -1,0 +1,116 @@
+// Frozen WebSocket RPC, Shared State, and Local Auth protocol contracts.
+// See docs/01-architecture/protocol-and-gateway.md.
+import { z } from "zod";
+import type { CanonicalEvent } from "./events.js";
+
+// --- Shared State (UI -> Runtime read-only snapshot) ---
+export const WorkspaceContextSchema = z.object({
+  view: z.string().min(1),
+  resourceType: z.string().optional(),
+  resourceId: z.string().nullable().optional(),
+  isReadOnly: z.boolean().optional(),
+  draft: z.record(z.string(), z.unknown()).optional(),
+  summary: z.string().optional(),
+});
+export type WorkspaceContext = z.infer<typeof WorkspaceContextSchema>;
+
+// --- Client -> Server WebSocket RPC messages ---
+export const WsClientMessageSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("ping") }),
+  z.object({
+    type: z.literal("session.create"),
+    requestId: z.string().optional(),
+    activeAgentId: z.string().optional(),
+    workingDir: z.string().nullable().optional(),
+  }),
+  z.object({
+    type: z.literal("run.start"),
+    requestId: z.string().optional(),
+    sessionId: z.string().min(1),
+    title: z.string().optional(),
+    goal: z.string().min(1),
+    strategy: z.enum(["react", "plan_execute", "router", "supervisor", "workflow", "external"]).optional(),
+    workingDir: z.string().nullable().optional(),
+    workspaceContext: WorkspaceContextSchema.optional(),
+  }),
+  z.object({
+    type: z.literal("steering.send"),
+    requestId: z.string().optional(),
+    sessionId: z.string().min(1),
+    text: z.string().min(1),
+  }),
+  z.object({
+    type: z.literal("followup.send"),
+    requestId: z.string().optional(),
+    sessionId: z.string().min(1),
+    text: z.string().min(1),
+  }),
+  z.object({
+    type: z.literal("interaction.resolve"),
+    requestId: z.string().optional(),
+    interactionId: z.string().min(1),
+    decision: z.unknown(),
+  }),
+  z.object({
+    type: z.literal("task.cancel"),
+    requestId: z.string().optional(),
+    taskId: z.string().min(1),
+  }),
+  z.object({
+    type: z.literal("task.retry"),
+    requestId: z.string().optional(),
+    taskId: z.string().min(1),
+  }),
+  z.object({
+    type: z.literal("board.get"),
+    requestId: z.string().optional(),
+    sessionId: z.string().optional(),
+  }),
+  z.object({
+    type: z.literal("client_tool.result"),
+    callId: z.string().min(1),
+    ok: z.boolean(),
+    result: z.unknown().optional(),
+    error: z.string().optional(),
+  }),
+]);
+export type WsClientMessage = z.infer<typeof WsClientMessageSchema>;
+
+// --- Server -> Client WebSocket push frames ---
+export type WsServerMessage =
+  | { type: "pong" }
+  | { type: "rpc.ack"; requestId: string; ok: true; data?: unknown }
+  | { type: "rpc.ack"; requestId: string; ok: false; code: string; error: string }
+  | { type: "event"; event: CanonicalEvent }
+  | {
+      type: "workspace.updated";
+      loadedAt: string;
+      counts: { agents: number; teams: number; skills: number; mcpServers: number };
+    }
+  | {
+      type: "client_tool.request";
+      callId: string;
+      sessionId: string;
+      taskId: string;
+      name: string;
+      args: unknown;
+    }
+  | { type: "error"; code: string; message: string };
+
+// --- Local Single-User Auth REST contracts ---
+export const AuthSetupRequestSchema = z.object({
+  displayName: z.string().trim().min(1, "Name is required").max(60),
+  password: z.string().min(6, "Password must be at least 6 characters"),
+});
+export type AuthSetupRequest = z.infer<typeof AuthSetupRequestSchema>;
+
+export const AuthLoginRequestSchema = z.object({
+  password: z.string().min(1, "Password is required"),
+});
+export type AuthLoginRequest = z.infer<typeof AuthLoginRequestSchema>;
+
+export interface AuthStatusResponse {
+  initialized: boolean;
+  authenticated: boolean;
+  displayName?: string;
+}

@@ -154,14 +154,14 @@ describe("Kernel orchestration & crash recovery (real child process SIGKILL)", (
 
       const boardFinal = resumed.board as Array<{
         task: { title: string; status: string; outcomeSummary: string | null };
-        runs: Array<{ usage: { inputTokens: number; outputTokens: number; totalTokens: number } | null }>;
+        runs: Array<{ status: string; usage: { inputTokens: number; outputTokens: number; totalTokens: number } | null }>;
       }>;
       const supervisorRow = boardFinal.find((b) => b.task.title === "Analyze A, B, C");
       expect(supervisorRow?.task.status).toBe("completed");
       expect(supervisorRow?.task.outcomeSummary).toContain("FINAL_REPORT");
-      // Verify usage is not double-counted (single 10+5=15 step on Analyze A).
+      // Verify usage is not double-counted (single 10+5=15 step on the completed run of Analyze A).
       const childARow = boardFinal.find((b) => b.task.title === "Analyze A");
-      expect(childARow?.runs[0]?.usage?.totalTokens).toBe(15);
+      expect(childARow?.runs.find((r) => r.status === "completed")?.usage?.totalTokens).toBe(15);
 
       const notifications = resumed.notifications as unknown[];
       expect(notifications.length).toBeGreaterThanOrEqual(1);

@@ -8,7 +8,8 @@ Live docs describe the **current effective contract**. Design trade-offs and ope
 - [protocol-and-gateway.md](./01-architecture/protocol-and-gateway.md) — `CanonicalEvent`, error contract, security gateway
 
 ## 02 — Micro-Kernel
-- [state-machine-and-recovery.md](./02-kernel/state-machine-and-recovery.md) — 7 SQLite tables, state machine, checkpoints, crash recovery
+- [README.md](./02-kernel/README.md) — **Micro-Kernel Developer Guide**: architecture, core principles, flows, capabilities, and 8 extension point examples
+- [state-machine-and-recovery.md](./02-kernel/state-machine-and-recovery.md) — 7 SQLite tables, migrations, state machine, checkpoints, crash recovery
 - [orchestration.md](./02-kernel/orchestration.md) — 7 primitives and multi-paradigm strategies
 - [always-on-inbox-outbox.md](./02-kernel/always-on-inbox-outbox.md) — Session Lane scheduler, Inbox deduplication, untrusted framing, Outbox
 - [agent-loop-and-context.md](./02-kernel/agent-loop-and-context.md) — AI SDK v7 loop, Steering/Follow-up, 2-tier compaction

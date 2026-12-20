@@ -9,6 +9,15 @@ Every executor normalizes upstream events into `CanonicalEvent` while preserving
 ## Error Contract
 Typed `NangoError(code, message, details?)` with codes: `INVALID_STATE`, `NOT_FOUND`, `POLICY_DENIED`, `APPROVAL_REQUIRED`, `CONCURRENCY_LIMIT`, `ABORTED`, `INTERNAL`.
 
+## Local Single-User Auth (`LocalAuthManager`)
+- Single-user password lock stored in `<AppData>/nango/auth.json` (`scrypt` + random salt + `timingSafeEqual`, zero external auth library).
+- Public endpoints: `GET /api/health`, `GET /api/auth/status`, `POST /api/auth/setup`, `POST /api/auth/login`, `POST /api/auth/logout`.
+- All other `/api/*` endpoints and `/ws` require a valid HMAC-SHA256 session token (`Authorization: Bearer <token>`, `HttpOnly; SameSite=Strict` cookie `nango_session`, or `?token=` query param for browser WebSockets).
+
+## WebSocket RPC Protocol (`RuntimeGateway` over Hono + `@hono/node-ws`)
+- **Client → Server (`WsClientMessageSchema`)**: `ping`, `session.create`, `run.start` (carries optional read-only `workspaceContext`), `steering.send`, `followup.send`, `interaction.resolve`, `task.cancel`, `task.retry`, `board.get`, `client_tool.result`.
+- **Server → Client (`WsServerMessage`)**: `pong`, `rpc.ack`, `event` (`CanonicalEvent`), `workspace.updated`, `client_tool.request` (bidirectional RPC for frontend co-editing tools like `propose_page_edit`), `error`.
+
 ## Four-Layer Local Capability Security (`SecurityGateway`)
 1. **Credential**: Secrets live in OS Keychain / env; tools only receive opaque references.
 2. **Capability**: Per-agent `allowedTools` / `deniedTools` / `allowWrites`.

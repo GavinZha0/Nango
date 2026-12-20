@@ -1,0 +1,88 @@
+// File-first workspace asset contracts for ~/NangoSpace/.
+// See docs/01-architecture/workspace-and-storage.md.
+import { z } from "zod";
+
+export const DEFAULT_WORKSPACE_DIR_NAME = "NangoSpace";
+
+export const AgentDefinitionSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  description: z.string().optional(),
+  model: z.string().min(1).optional(),
+  provider: z.string().min(1).optional(),
+  strategy: z.enum(["react", "plan_execute", "router", "supervisor"]).default("react"),
+  allowedTools: z.array(z.string()).optional(),
+  deniedTools: z.array(z.string()).optional(),
+  allowWrites: z.boolean().default(false),
+  mcpServers: z.array(z.string()).default([]),
+  skills: z.array(z.string()).default([]),
+  systemPrompt: z.string().default(""),
+  sourcePath: z.string(),
+});
+export type AgentDefinition = z.infer<typeof AgentDefinitionSchema>;
+
+export const TeamDefinitionSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  description: z.string().optional(),
+  mode: z.enum(["supervisor", "plan_execute", "router"]).default("supervisor"),
+  leadAgentId: z.string().min(1),
+  memberAgentIds: z.array(z.string().min(1)).default([]),
+  maxConcurrentRuns: z.number().int().positive().max(16).default(4),
+  sourcePath: z.string(),
+});
+export type TeamDefinition = z.infer<typeof TeamDefinitionSchema>;
+
+export const SkillDefinitionSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  description: z.string().default(""),
+  version: z.string().default("1.0.0"),
+  body: z.string(),
+  dirPath: z.string(),
+  files: z.array(z.string()).default([]),
+});
+export type SkillDefinition = z.infer<typeof SkillDefinitionSchema>;
+
+export const McpServerConfigSchema = z.object({
+  id: z.string().min(1),
+  transport: z.enum(["stdio", "sse", "streamable-http"]),
+  command: z.string().optional(),
+  args: z.array(z.string()).optional(),
+  url: z.string().optional(),
+  headers: z.record(z.string(), z.string()).optional(),
+  // SECURITY: Never store raw secrets in mcp.json — reference OS Keychain entry by name.
+  credentialRef: z.string().optional(),
+  prefix: z.string().optional(),
+  enabled: z.boolean().default(true),
+});
+export type McpServerConfig = z.infer<typeof McpServerConfigSchema>;
+
+export const PolicyRuleConfigSchema = z.object({
+  toolPattern: z.string().min(1),
+  action: z.enum(["allow", "deny", "require_approval"]),
+  reason: z.string().min(1),
+});
+export type PolicyRuleConfig = z.infer<typeof PolicyRuleConfigSchema>;
+
+export const PolicyConfigSchema = z.object({
+  defaultAllowWrites: z.boolean().default(false),
+  rules: z.array(PolicyRuleConfigSchema).default([]),
+});
+export type PolicyConfig = z.infer<typeof PolicyConfigSchema>;
+
+export interface WorkspaceLoadError {
+  path: string;
+  message: string;
+}
+
+export interface WorkspaceSnapshot {
+  readonly rootDir: string;
+  readonly loadedAt: string;
+  readonly agents: ReadonlyMap<string, AgentDefinition>;
+  readonly teams: ReadonlyMap<string, TeamDefinition>;
+  readonly skills: ReadonlyMap<string, SkillDefinition>;
+  readonly mcpServers: ReadonlyMap<string, McpServerConfig>;
+  readonly policies: PolicyConfig;
+  readonly errors: readonly WorkspaceLoadError[];
+}

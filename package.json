@@ -9,6 +9,9 @@
     "node": ">=26"
   },
   "scripts": {
+    "dev:runtime": "tsx packages/runtime/src/dev-server.ts",
+    "dev:ui": "pnpm --filter @nango/ui dev",
+    "build:ui": "pnpm --filter @nango/ui build",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
     "test:unit": "vitest run packages",

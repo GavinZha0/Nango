@@ -3,3 +3,7 @@ export * from "./compaction.js";
 export * from "./agent-loop.js";
 export * from "./strategies.js";
 export * from "./builtin-executor.js";
+export * from "./workspace/loader.js";
+export * from "./workspace/watcher.js";
+export * from "./gateway/auth.js";
+export * from "./gateway/server.js";

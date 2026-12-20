@@ -1,0 +1,394 @@
+// Hono HTTP + WebSocket Runtime Gateway bridging NangoKernel, WorkspaceManager, Auth, and UI clients.
+// See docs/01-architecture/protocol-and-gateway.md.
+import type { ServerType } from "@hono/node-server";
+import { serve } from "@hono/node-server";
+import { createNodeWebSocket } from "@hono/node-ws";
+import type { NangoKernel } from "@nango/kernel";
+import {
+  AuthLoginRequestSchema,
+  AuthSetupRequestSchema,
+  NangoError,
+  WsClientMessageSchema,
+  createId,
+  isNangoError,
+  type CanonicalEvent,
+  type WorkspaceContext,
+  type WorkspaceSnapshot,
+  type WsServerMessage,
+} from "@nango/shared";
+import { Hono, type Context } from "hono";
+import { getCookie, setCookie, deleteCookie } from "hono/cookie";
+import type { WSContext } from "hono/ws";
+import type { AddressInfo } from "node:net";
+import type { TurnQueue } from "../steering.js";
+import type { WorkspaceManager } from "../workspace/watcher.js";
+import type { LocalAuthManager } from "./auth.js";
+
+const SESSION_COOKIE = "nango_session";
+
+export interface RuntimeGatewayOptions {
+  kernel: NangoKernel;
+  turns: TurnQueue;
+  workspace: WorkspaceManager;
+  auth: LocalAuthManager;
+}
+
+interface PendingClientTool {
+  resolve: (value: unknown) => void;
+  reject: (err: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+export class RuntimeGateway {
+  readonly app: Hono;
+  private readonly kernel: NangoKernel;
+  private readonly turns: TurnQueue;
+  private readonly workspace: WorkspaceManager;
+  private readonly auth: LocalAuthManager;
+  private readonly sockets = new Set<WSContext>();
+  private readonly pendingClientTools = new Map<string, PendingClientTool>();
+  private readonly sessionContexts = new Map<string, WorkspaceContext>();
+  private readonly injectWebSocket: ReturnType<typeof createNodeWebSocket>["injectWebSocket"];
+  private server: ServerType | null = null;
+  private onKernelEvent: ((event: CanonicalEvent) => void) | null = null;
+  private onWorkspaceUpdated: ((snap: WorkspaceSnapshot) => void) | null = null;
+
+  constructor(opts: RuntimeGatewayOptions) {
+    this.kernel = opts.kernel;
+    this.turns = opts.turns;
+    this.workspace = opts.workspace;
+    this.auth = opts.auth;
+    this.app = new Hono();
+
+    const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app: this.app });
+    this.injectWebSocket = injectWebSocket;
+
+    this.registerRoutes(upgradeWebSocket);
+    this.bindEventBroadcasts();
+  }
+
+  getWorkspaceContext(sessionId: string): WorkspaceContext | undefined {
+    return this.sessionContexts.get(sessionId);
+  }
+
+  // Bidirectional RPC: backend invokes a frontend tool (e.g. propose_page_edit) over WebSocket.
+  invokeClientTool(req: {
+    sessionId: string;
+    taskId: string;
+    name: string;
+    args: unknown;
+    timeoutMs?: number;
+  }): Promise<unknown> {
+    if (this.sockets.size === 0) {
+      return Promise.reject(new NangoError("INVALID_STATE", "No connected UI client to handle client_tool"));
+    }
+    const callId = createId("ctool");
+    const timeoutMs = req.timeoutMs ?? 15_000;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingClientTools.delete(callId);
+        reject(new NangoError("ABORTED", `Client tool '${req.name}' timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+      this.pendingClientTools.set(callId, { resolve, reject, timer });
+      this.broadcast({
+        type: "client_tool.request",
+        callId,
+        sessionId: req.sessionId,
+        taskId: req.taskId,
+        name: req.name,
+        args: req.args,
+      });
+    });
+  }
+
+  async start(port = 0, hostname = "127.0.0.1"): Promise<{ port: number; url: string; wsUrl: string }> {
+    return new Promise((resolve) => {
+      this.server = serve({ fetch: this.app.fetch, port, hostname }, (info: AddressInfo) => {
+        const url = `http://${hostname}:${info.port}`;
+        const wsUrl = `ws://${hostname}:${info.port}/ws`;
+        resolve({ port: info.port, url, wsUrl });
+      });
+      this.injectWebSocket(this.server);
+    });
+  }
+
+  async close(): Promise<void> {
+    if (this.onKernelEvent) {
+      this.kernel.off("event", this.onKernelEvent);
+      this.onKernelEvent = null;
+    }
+    if (this.onWorkspaceUpdated) {
+      this.workspace.off("updated", this.onWorkspaceUpdated);
+      this.onWorkspaceUpdated = null;
+    }
+    for (const [id, pending] of this.pendingClientTools) {
+      clearTimeout(pending.timer);
+      pending.reject(new NangoError("ABORTED", "Gateway closed"));
+      this.pendingClientTools.delete(id);
+    }
+    for (const ws of this.sockets) {
+      ws.close(1001, "Gateway shutting down");
+    }
+    this.sockets.clear();
+    if (this.server) {
+      const srv = this.server;
+      this.server = null;
+      await new Promise<void>((res, rej) => srv.close((err) => (err ? rej(err) : res())));
+    }
+  }
+
+  private extractToken(c: Context): string | undefined {
+    const authHeader = c.req.header("authorization");
+    if (authHeader?.startsWith("Bearer ")) {
+      return authHeader.slice(7).trim();
+    }
+    return getCookie(c, SESSION_COOKIE) ?? c.req.query("token");
+  }
+
+  private setAuthCookie(c: Context, token: string): void {
+    setCookie(c, SESSION_COOKIE, token, {
+      httpOnly: true,
+      sameSite: "Strict",
+      path: "/",
+    });
+  }
+
+  private registerRoutes(upgradeWebSocket: ReturnType<typeof createNodeWebSocket>["upgradeWebSocket"]): void {
+    // Public health & auth routes
+    this.app.get("/api/health", (c) => c.json({ ok: true, version: "0.1.0" }));
+
+    this.app.get("/api/auth/status", (c) => {
+      const token = this.extractToken(c);
+      const authenticated = this.auth.verifyToken(token);
+      return c.json({
+        initialized: this.auth.isInitialized(),
+        authenticated,
+        ...(authenticated ? { displayName: this.auth.getDisplayName() } : {}),
+      });
+    });
+
+    this.app.post("/api/auth/setup", async (c) => {
+      const body = AuthSetupRequestSchema.safeParse(await c.req.json().catch(() => null));
+      if (!body.success) {
+        return c.json({ code: "INVALID_STATE", error: body.error.issues[0]?.message ?? "Invalid request" }, 400);
+      }
+      try {
+        const token = this.auth.setup(body.data.password, body.data.displayName);
+        this.setAuthCookie(c, token);
+        return c.json({ ok: true, token, displayName: this.auth.getDisplayName() });
+      } catch (err) {
+        const code = isNangoError(err) ? err.code : "INTERNAL";
+        return c.json({ code, error: err instanceof Error ? err.message : String(err) }, 409);
+      }
+    });
+
+    this.app.post("/api/auth/login", async (c) => {
+      const body = AuthLoginRequestSchema.safeParse(await c.req.json().catch(() => null));
+      if (!body.success) {
+        return c.json({ code: "INVALID_STATE", error: "Password is required" }, 400);
+      }
+      try {
+        const token = this.auth.login(body.data.password);
+        this.setAuthCookie(c, token);
+        return c.json({ ok: true, token, displayName: this.auth.getDisplayName() });
+      } catch (err) {
+        const code = isNangoError(err) ? err.code : "POLICY_DENIED";
+        return c.json({ code, error: err instanceof Error ? err.message : String(err) }, 401);
+      }
+    });
+
+    this.app.post("/api/auth/logout", (c) => {
+      this.auth.logout(this.extractToken(c));
+      deleteCookie(c, SESSION_COOKIE, { path: "/" });
+      return c.json({ ok: true });
+    });
+
+    // Auth gate for all remaining /api/* routes and /ws
+    this.app.use("/api/*", async (c, next) => {
+      if (!this.auth.verifyToken(this.extractToken(c))) {
+        return c.json({ code: "UNAUTHORIZED", error: "Authentication required" }, 401);
+      }
+      await next();
+    });
+
+    this.app.get("/api/workspace", (c) => {
+      const snap = this.workspace.getSnapshot();
+      return c.json({
+        rootDir: snap.rootDir,
+        loadedAt: snap.loadedAt,
+        agents: [...snap.agents.values()],
+        teams: [...snap.teams.values()],
+        skills: [...snap.skills.values()],
+        mcpServers: [...snap.mcpServers.values()],
+        policies: snap.policies,
+        errors: snap.errors,
+      });
+    });
+
+    this.app.post("/api/workspace/reload", (c) => {
+      const snap = this.workspace.reload();
+      this.workspace.syncSecurity(this.kernel.security);
+      return c.json({ ok: true, loadedAt: snap.loadedAt, errors: snap.errors });
+    });
+
+    this.app.get("/api/board", (c) => {
+      const sessionId = c.req.query("sessionId") ?? undefined;
+      return c.json({ items: this.kernel.getTaskBoard(sessionId) });
+    });
+
+    this.app.get("/api/sessions/:id/export", (c) => {
+      try {
+        const md = this.kernel.store.exportSessionMarkdown(c.req.param("id"));
+        return c.text(md, 200, { "content-type": "text/markdown; charset=utf-8" });
+      } catch (err) {
+        const status = isNangoError(err) && err.code === "NOT_FOUND" ? 404 : 500;
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, status);
+      }
+    });
+
+    this.app.use("/ws", async (c, next) => {
+      if (!this.auth.verifyToken(this.extractToken(c))) {
+        return c.json({ code: "UNAUTHORIZED", error: "Authentication required" }, 401);
+      }
+      await next();
+    });
+
+    this.app.get(
+      "/ws",
+      upgradeWebSocket(() => ({
+        onOpen: (_evt, ws) => {
+          this.sockets.add(ws);
+        },
+        onMessage: (evt, ws) => {
+          this.handleWsMessage(ws, typeof evt.data === "string" ? evt.data : String(evt.data));
+        },
+        onClose: (_evt, ws) => {
+          this.sockets.delete(ws);
+        },
+      })),
+    );
+  }
+
+  private bindEventBroadcasts(): void {
+    this.onKernelEvent = (event: CanonicalEvent) => {
+      this.broadcast({ type: "event", event });
+    };
+    this.kernel.on("event", this.onKernelEvent);
+
+    this.onWorkspaceUpdated = (snap: WorkspaceSnapshot) => {
+      this.workspace.syncSecurity(this.kernel.security);
+      this.broadcast({
+        type: "workspace.updated",
+        loadedAt: snap.loadedAt,
+        counts: {
+          agents: snap.agents.size,
+          teams: snap.teams.size,
+          skills: snap.skills.size,
+          mcpServers: snap.mcpServers.size,
+        },
+      });
+    };
+    this.workspace.on("updated", this.onWorkspaceUpdated);
+  }
+
+  private send(ws: WSContext, msg: WsServerMessage): void {
+    ws.send(JSON.stringify(msg));
+  }
+
+  private broadcast(msg: WsServerMessage): void {
+    const raw = JSON.stringify(msg);
+    for (const ws of this.sockets) {
+      ws.send(raw);
+    }
+  }
+
+  private handleWsMessage(ws: WSContext, raw: string): void {
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(raw);
+    } catch {
+      this.send(ws, { type: "error", code: "INVALID_JSON", message: "Malformed JSON frame" });
+      return;
+    }
+
+    const parsed = WsClientMessageSchema.safeParse(parsedJson);
+    if (!parsed.success) {
+      this.send(ws, {
+        type: "error",
+        code: "INVALID_MESSAGE",
+        message: parsed.error.issues[0]?.message ?? "Invalid WS message",
+      });
+      return;
+    }
+
+    const msg = parsed.data;
+    if (msg.type === "ping") {
+      this.send(ws, { type: "pong" });
+      return;
+    }
+
+    if (msg.type === "client_tool.result") {
+      const pending = this.pendingClientTools.get(msg.callId);
+      if (pending) {
+        clearTimeout(pending.timer);
+        this.pendingClientTools.delete(msg.callId);
+        if (msg.ok) pending.resolve(msg.result);
+        else pending.reject(new NangoError("INTERNAL", msg.error ?? "Client tool failed"));
+      }
+      return;
+    }
+
+    const ackOk = (data?: unknown) => {
+      if (msg.requestId) this.send(ws, { type: "rpc.ack", requestId: msg.requestId, ok: true, data });
+    };
+
+    try {
+      if (msg.type === "session.create") {
+        const session = this.kernel.createSession({
+          activeAgentId: msg.activeAgentId,
+          workingDir: msg.workingDir,
+        });
+        ackOk({ session });
+      } else if (msg.type === "run.start") {
+        if (msg.workspaceContext) {
+          this.sessionContexts.set(msg.sessionId, msg.workspaceContext);
+        }
+        const task = this.kernel.submitTask({
+          sessionId: msg.sessionId,
+          title: msg.title ?? msg.goal.slice(0, 60),
+          goal: msg.goal,
+          strategy: msg.strategy ?? "react",
+          workingDir: msg.workingDir,
+        });
+        ackOk({ task });
+      } else if (msg.type === "steering.send") {
+        const item = { id: createId("str"), text: msg.text, createdAt: new Date().toISOString() };
+        this.turns.enqueueSteering(msg.sessionId, item);
+        ackOk({ item });
+      } else if (msg.type === "followup.send") {
+        const item = { id: createId("flw"), text: msg.text, createdAt: new Date().toISOString() };
+        this.turns.enqueueFollowUp(msg.sessionId, item);
+        ackOk({ item });
+      } else if (msg.type === "interaction.resolve") {
+        const interaction = this.kernel.resolveInteraction(msg.interactionId, msg.decision);
+        ackOk({ interaction });
+      } else if (msg.type === "task.cancel") {
+        this.kernel.cancelTask(msg.taskId);
+        ackOk({ taskId: msg.taskId });
+      } else if (msg.type === "task.retry") {
+        const task = this.kernel.retryTask(msg.taskId);
+        ackOk({ task });
+      } else if (msg.type === "board.get") {
+        ackOk({ items: this.kernel.getTaskBoard(msg.sessionId) });
+      }
+    } catch (err) {
+      const code = isNangoError(err) ? err.code : "INTERNAL";
+      const error = err instanceof Error ? err.message : String(err);
+      if (msg.requestId) {
+        this.send(ws, { type: "rpc.ack", requestId: msg.requestId, ok: false, code, error });
+      } else {
+        this.send(ws, { type: "error", code, message: error });
+      }
+    }
+  }
+}

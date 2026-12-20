@@ -1,0 +1,263 @@
+// Self-owned WebSocket chat hook replacing CopilotKit (CanonicalEvent + Steering + HITL + client_tool).
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { CanonicalEvent, TaskStrategy, WsClientMessage, WsServerMessage } from "@nango/shared";
+import { getStoredToken } from "../lib/api";
+
+export type ChatItem =
+  | { id: string; kind: "message"; role: "user" | "assistant" | "system"; text: string; streaming?: boolean }
+  | { id: string; kind: "tool"; toolCallId: string; toolName: string; args: unknown; result?: unknown; isError?: boolean }
+  | { id: string; kind: "interaction"; interactionId: string; interactionKind: string; title: string; payload: unknown; resolved?: boolean }
+  | { id: string; kind: "notice"; text: string };
+
+export interface UseNangoChatOptions {
+  enabled: boolean;
+  onBoardChange?: () => void;
+  onWorkspaceUpdated?: () => void;
+  onClientTool?: (name: string, args: unknown) => Promise<unknown>;
+}
+
+export function useNangoChat(opts: UseNangoChatOptions) {
+  const [connected, setConnected] = useState(false);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [activeAgentId, setActiveAgentId] = useState("supervisor");
+  const [running, setRunning] = useState(false);
+  const [items, setItems] = useState<ChatItem[]>([]);
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const reqSeq = useRef(0);
+  const pendingAcks = useRef(new Map<string, (data: unknown) => void>());
+  const optsRef = useRef(opts);
+  optsRef.current = opts;
+
+  const sendRaw = useCallback((msg: WsClientMessage) => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(msg));
+    }
+  }, []);
+
+  const rpc = useCallback(
+    <T = unknown>(msg: WsClientMessage): Promise<T> => {
+      const requestId = `req_${++reqSeq.current}`;
+      return new Promise<T>((resolve) => {
+        pendingAcks.current.set(requestId, (data) => resolve(data as T));
+        sendRaw({ ...msg, requestId } as WsClientMessage);
+      });
+    },
+    [sendRaw],
+  );
+
+  const handleCanonicalEvent = useCallback((ev: CanonicalEvent) => {
+    if (ev.type === "text.delta") {
+      setItems((prev) => {
+        const last = prev[prev.length - 1];
+        if (last && last.kind === "message" && last.role === "assistant" && last.streaming) {
+          return [...prev.slice(0, -1), { ...last, text: last.text + ev.payload.delta }];
+        }
+        return [
+          ...prev,
+          { id: `stream_${ev.runId}_${ev.stepNo}`, kind: "message", role: "assistant", text: ev.payload.delta, streaming: true },
+        ];
+      });
+    } else if (ev.type === "text.message") {
+      if (ev.payload.role === "assistant") {
+        setItems((prev) => {
+          const last = prev[prev.length - 1];
+          if (last && last.kind === "message" && last.role === "assistant" && last.streaming) {
+            return [...prev.slice(0, -1), { ...last, text: ev.payload.text, streaming: false }];
+          }
+          return [...prev, { id: `msg_${ev.runId}_${ev.seq}`, kind: "message", role: "assistant", text: ev.payload.text }];
+        });
+      }
+    } else if (ev.type === "tool.call") {
+      setItems((prev) => [
+        ...prev,
+        {
+          id: `tc_${ev.payload.toolCallId}`,
+          kind: "tool",
+          toolCallId: ev.payload.toolCallId,
+          toolName: ev.payload.toolName,
+          args: ev.payload.args,
+        },
+      ]);
+    } else if (ev.type === "tool.result") {
+      setItems((prev) =>
+        prev.map((it) =>
+          it.kind === "tool" && it.toolCallId === ev.payload.toolCallId
+            ? { ...it, result: ev.payload.result, isError: ev.payload.isError }
+            : it,
+        ),
+      );
+    } else if (ev.type === "interaction.requested") {
+      setRunning(false);
+      setItems((prev) => [
+        ...prev,
+        {
+          id: `int_${ev.payload.interactionId}`,
+          kind: "interaction",
+          interactionId: ev.payload.interactionId,
+          interactionKind: ev.payload.kind,
+          title: ev.payload.title,
+          payload: ev.payload.payload,
+        },
+      ]);
+      optsRef.current.onBoardChange?.();
+    } else if (ev.type === "handoff.completed") {
+      setActiveAgentId(ev.payload.toAgentId);
+      setItems((prev) => [
+        ...prev,
+        { id: `ho_${ev.seq}`, kind: "notice", text: `Handed off to ${ev.payload.toAgentId}: ${ev.payload.summary}` },
+      ]);
+    } else if (ev.type === "run.finished" || ev.type === "run.failed") {
+      setRunning(false);
+      optsRef.current.onBoardChange?.();
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!opts.enabled) return;
+    let closed = false;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const connect = () => {
+      if (closed) return;
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      const token = getStoredToken();
+      const qs = token ? `?token=${encodeURIComponent(token)}` : "";
+      const ws = new WebSocket(`${proto}//${location.host}/ws${qs}`);
+      wsRef.current = ws;
+
+      ws.onopen = async () => {
+        setConnected(true);
+        const res = await rpc<{ session: { id: string; activeAgentId: string } }>({ type: "session.create" });
+        if (res?.session) {
+          setSessionId(res.session.id);
+          setActiveAgentId(res.session.activeAgentId);
+        }
+      };
+
+      ws.onmessage = async (evt) => {
+        const msg = JSON.parse(String(evt.data)) as WsServerMessage;
+        if (msg.type === "rpc.ack") {
+          const resolver = pendingAcks.current.get(msg.requestId);
+          if (resolver) {
+            pendingAcks.current.delete(msg.requestId);
+            resolver(msg.ok ? msg.data : null);
+          }
+        } else if (msg.type === "event") {
+          handleCanonicalEvent(msg.event);
+        } else if (msg.type === "workspace.updated") {
+          optsRef.current.onWorkspaceUpdated?.();
+        } else if (msg.type === "client_tool.request") {
+          const handler = optsRef.current.onClientTool;
+          if (!handler) {
+            sendRaw({ type: "client_tool.result", callId: msg.callId, ok: false, error: "No client_tool handler" });
+            return;
+          }
+          try {
+            const result = await handler(msg.name, msg.args);
+            sendRaw({ type: "client_tool.result", callId: msg.callId, ok: true, result });
+          } catch (err) {
+            sendRaw({
+              type: "client_tool.result",
+              callId: msg.callId,
+              ok: false,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }
+      };
+
+      ws.onclose = () => {
+        setConnected(false);
+        wsRef.current = null;
+        if (!closed) {
+          reconnectTimer = setTimeout(connect, 1500);
+        }
+      };
+    };
+
+    connect();
+    return () => {
+      closed = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      wsRef.current?.close();
+    };
+  }, [opts.enabled, rpc, sendRaw, handleCanonicalEvent]);
+
+  const sendMessage = useCallback(
+    async (text: string, strategy: TaskStrategy = "react") => {
+      const trimmed = text.trim();
+      if (!trimmed || !sessionId) return;
+      setItems((prev) => [...prev, { id: `u_${Date.now()}`, kind: "message", role: "user", text: trimmed }]);
+      if (running) {
+        await rpc({ type: "steering.send", sessionId, text: trimmed });
+      } else {
+        setRunning(true);
+        await rpc({ type: "run.start", sessionId, goal: trimmed, strategy });
+        optsRef.current.onBoardChange?.();
+      }
+    },
+    [running, rpc, sessionId],
+  );
+
+  const resolveInteraction = useCallback(
+    async (interactionId: string, approved: boolean) => {
+      setItems((prev) =>
+        prev.map((it) =>
+          it.kind === "interaction" && it.interactionId === interactionId ? { ...it, resolved: true } : it,
+        ),
+      );
+      setRunning(true);
+      await rpc({ type: "interaction.resolve", interactionId, decision: { approved } });
+      optsRef.current.onBoardChange?.();
+    },
+    [rpc],
+  );
+
+  const cancelTask = useCallback(
+    async (taskId: string) => {
+      await rpc({ type: "task.cancel", taskId });
+      setRunning(false);
+      optsRef.current.onBoardChange?.();
+    },
+    [rpc],
+  );
+
+  const retryTask = useCallback(
+    async (taskId: string) => {
+      await rpc({ type: "task.retry", taskId });
+      optsRef.current.onBoardChange?.();
+    },
+    [rpc],
+  );
+
+  const newSession = useCallback(
+    async (agentId?: string) => {
+      const res = await rpc<{ session: { id: string; activeAgentId: string } }>({
+        type: "session.create",
+        activeAgentId: agentId,
+      });
+      if (res?.session) {
+        setSessionId(res.session.id);
+        setActiveAgentId(res.session.activeAgentId);
+        setItems([]);
+        setRunning(false);
+      }
+    },
+    [rpc],
+  );
+
+  return {
+    connected,
+    sessionId,
+    activeAgentId,
+    running,
+    items,
+    sendMessage,
+    resolveInteraction,
+    cancelTask,
+    retryTask,
+    newSession,
+  };
+}
