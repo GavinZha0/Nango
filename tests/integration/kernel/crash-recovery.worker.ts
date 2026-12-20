@@ -1,7 +1,7 @@
-// Standalone child-process worker for P0 real crash/restart acceptance test.
+// Standalone child-process worker for kernel crash/restart integration tests.
 // Protocol: JSON lines over stdin/stdout.
 import { createInterface } from "node:readline";
-import { NangoKernel } from "../../packages/kernel/src/index.js";
+import { NangoKernel } from "../../../packages/kernel/src/index.js";
 import {
   BuiltinExecutor,
   TurnQueue,
@@ -10,10 +10,10 @@ import {
   createRouterStrategy,
   createSupervisorStrategy,
   type StrategyDeps,
-} from "../../packages/runtime/src/index.js";
-import { simulateReadableStream, tool } from "../../packages/runtime/node_modules/ai/dist/index.js";
-import { MockLanguageModelV4 } from "../../packages/runtime/node_modules/ai/dist/test/index.js";
-import { z } from "../../packages/runtime/node_modules/zod/index.js";
+} from "../../../packages/runtime/src/index.js";
+import { simulateReadableStream, tool } from "../../../packages/runtime/node_modules/ai/dist/index.js";
+import { MockLanguageModelV4 } from "../../../packages/runtime/node_modules/ai/dist/test/index.js";
+import { z } from "../../../packages/runtime/node_modules/zod/index.js";
 
 const dataDir = process.argv[2];
 if (!dataDir) throw new Error("Missing dataDir argv[2]");

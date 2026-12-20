@@ -2,7 +2,7 @@
 
 Local-first personal AI engineering workbench for software engineers, AI agent builders, data engineers, and QA engineers.
 
-> **Status**: P0 complete (micro-kernel, shared contracts, AI SDK v7 runtime, core docs, and crash-recovery acceptance tests).
+> **Status**: Micro-kernel, shared contracts, AI SDK v7 runtime, core docs, and crash-recovery integration tests ready.
 
 ## Workspace Structure
 
@@ -17,7 +17,9 @@ docs/
 ├── 02-kernel/
 └── adr/
 tests/
-└── p0-acceptance/
+├── integration/
+│   └── kernel/ # Cross-package orchestration & crash-recovery tests
+└── smoke/      # Optional real-LLM smoke tests
 ```
 
 ## Quick Start

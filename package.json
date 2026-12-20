@@ -11,8 +11,10 @@
   "scripts": {
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
+    "test:unit": "vitest run packages",
+    "test:integration": "vitest run tests/integration",
     "test:watch": "vitest",
-    "smoke:llm": "tsx tests/p0-acceptance/real-llm-smoke.ts"
+    "smoke:llm": "tsx tests/smoke/llm-loop.smoke.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

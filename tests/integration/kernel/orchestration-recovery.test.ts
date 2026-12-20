@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 const tempDirs: string[] = [];
 const makeTemp = () => {
-  const d = mkdtempSync(join(tmpdir(), "nango-p0-accept-"));
+  const d = mkdtempSync(join(tmpdir(), "nango-kernel-int-"));
   tempDirs.push(d);
   return d;
 };
@@ -25,7 +25,7 @@ interface WorkerClient {
 }
 
 function startWorker(dataDir: string, phase: "1" | "2"): WorkerClient {
-  const workerPath = resolve("tests/p0-acceptance/worker.ts");
+  const workerPath = resolve("tests/integration/kernel/crash-recovery.worker.ts");
   const proc = spawn(process.execPath, ["--import", "tsx", workerPath, dataDir], {
     env: { ...process.env, NANGO_WORKER_PHASE: phase },
     stdio: ["pipe", "pipe", "pipe"],
@@ -98,7 +98,7 @@ function startWorker(dataDir: string, phase: "1" | "2"): WorkerClient {
   };
 }
 
-describe("P0 Unified Acceptance Scenario (with real process SIGKILL & restart)", () => {
+describe("Kernel orchestration & crash recovery (real child process SIGKILL)", () => {
   it("runs Plan-Execute, parallel fan-out, HITL approval, SIGKILL crash recovery, join_all single-wake, steering, and router handoff", async () => {
     const dataDir = makeTemp();
 

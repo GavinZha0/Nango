@@ -41,7 +41,7 @@ try {
   const task = kernel.submitTask({
     sessionId: ses.id,
     title: "Smoke Check",
-    goal: "Reply with exactly: NANGO_P0_OK",
+    goal: "Reply with exactly: NANGO_SMOKE_OK",
     strategy: "react",
   });
   await kernel.waitForIdle();
