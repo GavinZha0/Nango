@@ -77,6 +77,7 @@ export interface TaskRecord {
   deliveryMode: DeliveryMode;
   waitFor: WaitForCondition | null;
   workingDir: string | null;
+  unattended: boolean;
   status: TaskStatus;
   outcomeSummary: string | null;
   error: string | null;

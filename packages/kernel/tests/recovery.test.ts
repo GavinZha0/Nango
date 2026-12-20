@@ -6,6 +6,7 @@ import {
   BlobStore,
   INTERRUPTED_TOOL_RESULT,
   KernelStore,
+  NangoKernel,
   markGracefulShutdown,
   openKernelDb,
   recoverOnBoot,
@@ -84,5 +85,45 @@ describe("recovery & graceful shutdown", () => {
     expect(store.getRunOrThrow(run.id).status).toBe("interrupted");
     expect(store.getTaskOrThrow(task.id).status).toBe("queued");
     db.close();
+
+    // Reopen with NangoKernel.boot() -> queued task is automatically scheduled and completed.
+    const kernel = new NangoKernel({ dataDir: dir });
+    const executed: string[] = [];
+    kernel.registerExecutor({
+      kind: "builtin",
+      async *start(ctx) {
+        executed.push(ctx.task.id);
+      },
+      async cancel() {},
+    });
+    kernel.boot();
+    return kernel.waitForIdle().then(async () => {
+      expect(executed).toEqual([task.id]);
+      expect(kernel.store.getTaskOrThrow(task.id).status).toBe("completed");
+      await kernel.shutdown();
+    });
+  });
+
+  it("cancels pending interactions when cancelling a task", () => {
+    const dir = makeTemp();
+    const kernel = new NangoKernel({ dataDir: dir });
+    kernel.boot();
+    const ses = kernel.createSession();
+    const task = kernel.store.createTask({ sessionId: ses.id, title: "Wait", goal: "g", status: "waiting_interaction" });
+    const run = kernel.store.createRun({ taskId: task.id, executorKind: "builtin", agentId: "supervisor" });
+    const { interaction } = kernel.store.commitStepCheckpoint({
+      runId: run.id,
+      taskId: task.id,
+      stepNo: 1,
+      events: [],
+      runStatus: "waiting",
+      taskStatus: "waiting_interaction",
+      interaction: { kind: "approval", title: "Approve", payload: {} },
+    });
+
+    kernel.cancelTask(task.id);
+    expect(kernel.store.getTaskOrThrow(task.id).status).toBe("cancelled");
+    expect(kernel.store.getInteractionOrThrow(interaction!.id).status).toBe("cancelled");
+    kernel.db.close();
   });
 });

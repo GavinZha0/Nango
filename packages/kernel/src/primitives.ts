@@ -1,5 +1,5 @@
 // The 7 orthogonal orchestration primitives. See docs/02-kernel/orchestration.md.
-import { isTerminalTaskStatus } from "@nango/shared";
+import { createId, isTerminalTaskStatus } from "@nango/shared";
 import type {
   AskSpec,
   KernelPrimitives,
@@ -46,6 +46,7 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
         joinGroupId: spec.joinGroupId ?? null,
         deliveryMode: spec.deliveryMode ?? "continue",
         workingDir: spec.workingDir ?? parent.workingDir ?? session.workingDir,
+        unattended: spec.unattended ?? true,
         status: "queued",
       });
       ctx.scheduleTask(child.id);
@@ -92,14 +93,17 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
     },
 
     async ask(spec: AskSpec): Promise<{ interactionId: string }> {
-      const { interaction } = store.commitStepCheckpoint({
+      const interactionId = createId("int");
+      const evtPayload = { interactionId, kind: spec.kind, title: spec.title, payload: spec.payload };
+      store.commitStepCheckpoint({
         runId: ctx.runId,
         taskId: ctx.taskId,
         stepNo: ctx.stepNo(),
-        events: [],
+        events: [{ eventType: "interaction.requested", payload: evtPayload }],
         taskStatus: "waiting_interaction",
         runStatus: "waiting",
         interaction: {
+          id: interactionId,
           toolCallId: spec.toolCallId ?? null,
           kind: spec.kind,
           title: spec.title,
@@ -113,9 +117,6 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
           },
         ],
       });
-      const interactionId = interaction!.id;
-      const evtPayload = { interactionId, kind: spec.kind, title: spec.title, payload: spec.payload };
-      store.appendRunEvent(ctx.runId, ctx.stepNo(), "interaction.requested", evtPayload);
       ctx.onEvent?.("interaction.requested", evtPayload);
       return { interactionId };
     },

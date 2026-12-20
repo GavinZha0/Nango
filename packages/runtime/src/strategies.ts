@@ -148,6 +148,11 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
       // Phase 2: Resumed after user confirmed plan -> fan out child tasks & wait for join_all.
       if (ctx.resumeInteraction?.kind === "plan_confirm") {
         const decision = ctx.resumeInteraction.decision as { approved?: boolean } | null;
+        deps.store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "interaction.resolved", {
+          interactionId: ctx.resumeInteraction.id,
+          approved: Boolean(decision?.approved),
+          decision: ctx.resumeInteraction.decision,
+        });
         if (!decision?.approved) {
           deps.store.updateTask(task.id, { status: "cancelled", error: "plan_rejected", completedAt: new Date().toISOString() });
           return { status: "failed", error: "plan_rejected" };
@@ -181,6 +186,7 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
           model: deps.resolveModel(ctx.agentId, ctx),
           system: "Respond with a JSON array of plan steps: [{\"id\":\"s1\",\"title\":\"...\",\"status\":\"pending\"}].",
           maxSteps: 2,
+          finalizeTask: false,
         },
         signal,
       );

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { BlobRef } from "@nango/shared";
-import { BlobStore, KernelStore, openKernelDb } from "../src/index.js";
+import { BlobStore, CURRENT_SCHEMA_VERSION, KernelStore, openKernelDb } from "../src/index.js";
 
 const dirs: string[] = [];
 const makeTemp = () => {
@@ -23,6 +23,9 @@ describe("node:sqlite kernel db & BlobStore", () => {
 
     const mode = db.sqlite.prepare("PRAGMA journal_mode").get() as { journal_mode: string };
     expect(mode.journal_mode.toLowerCase()).toBe("wal");
+
+    const ver = db.sqlite.prepare("PRAGMA user_version").get() as { user_version: number };
+    expect(Number(ver.user_version)).toBe(CURRENT_SCHEMA_VERSION);
 
     const tables = db.sqlite
       .prepare(`SELECT name FROM sqlite_master WHERE type='table' ORDER BY name`)

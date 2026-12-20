@@ -129,14 +129,15 @@ export class KernelStore {
     joinGroupId?: string | null;
     deliveryMode?: DeliveryMode;
     workingDir?: string | null;
+    unattended?: boolean;
     status?: TaskStatus;
   }): TaskRecord {
     const id = input.id ?? createId("tsk");
     const now = nowIso();
     this.db.sqlite
       .prepare(
-        `INSERT INTO task (id, session_id, parent_task_id, title, goal, strategy, join_group_id, delivery_mode, working_dir, status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO task (id, session_id, parent_task_id, title, goal, strategy, join_group_id, delivery_mode, working_dir, unattended, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -148,6 +149,7 @@ export class KernelStore {
         input.joinGroupId ?? null,
         input.deliveryMode ?? "notify",
         input.workingDir ?? null,
+        input.unattended ? 1 : 0,
         input.status ?? "queued",
         now,
         now,
@@ -409,6 +411,31 @@ export class KernelStore {
       .prepare(`UPDATE interaction SET status = 'resolved', decision_json = ?, resolved_at = ? WHERE id = ?`)
       .run(JSON.stringify(decision), now, id);
     return this.getInteractionOrThrow(id);
+  }
+
+  cancelPendingInteractions(taskId: string): void {
+    const now = nowIso();
+    this.db.sqlite
+      .prepare(`UPDATE interaction SET status = 'cancelled', resolved_at = ? WHERE task_id = ? AND status = 'pending'`)
+      .run(now, taskId);
+  }
+
+  // Returns the latest resolved interaction for a task that has not yet been applied in run_event.
+  getUnappliedResolvedInteraction(taskId: string): InteractionRecord | null {
+    const resolved = this.listInteractions({ taskId, status: "resolved" });
+    if (resolved.length === 0) return null;
+    const appliedIds = new Set<string>();
+    for (const e of this.listTaskEvents(taskId)) {
+      if (e.eventType === "interaction.resolved") {
+        const iid = (e.payload as { interactionId?: string }).interactionId;
+        if (iid) appliedIds.add(iid);
+      }
+    }
+    for (let i = resolved.length - 1; i >= 0; i--) {
+      const candidate = resolved[i]!;
+      if (!appliedIds.has(candidate.id)) return candidate;
+    }
+    return null;
   }
 
   // --- Inbox ---

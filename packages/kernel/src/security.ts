@@ -1,11 +1,36 @@
 // 4-layer Local Capability Security gateway. See docs/01-architecture/protocol-and-gateway.md.
-import { resolve } from "node:path";
+import { existsSync, realpathSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import type { CapabilityGrant, SecurityCheck, SecurityDecision } from "@nango/shared";
 
 export interface PolicyRule {
   toolPattern: RegExp;
   action: "allow" | "deny" | "require_approval";
   reason: string;
+}
+
+// Resolve symlinks on the nearest existing ancestor so new-file writes cannot escape via symlinked parent dirs.
+function resolveRealPath(p: string): string {
+  const abs = resolve(p);
+  if (existsSync(abs)) return realpathSync(abs);
+  const tail: string[] = [];
+  let cur = abs;
+  while (true) {
+    const parent = dirname(cur);
+    if (parent === cur) return abs;
+    tail.unshift(cur.slice(parent.length).replace(/^[/\\]+/, ""));
+    cur = parent;
+    if (existsSync(cur)) {
+      return join(realpathSync(cur), ...tail);
+    }
+  }
+}
+
+function isWithinRoot(root: string, target: string): boolean {
+  const norm = (s: string) => (process.platform === "win32" ? s.toLowerCase() : s);
+  const r = norm(resolveRealPath(root));
+  const t = norm(resolveRealPath(resolve(root, target)));
+  return t === r || t.startsWith(r + "\\") || t.startsWith(r + "/");
 }
 
 export class SecurityGateway implements SecurityCheck {
@@ -39,26 +64,27 @@ export class SecurityGateway implements SecurityCheck {
       }
     }
 
-    // Layer 3: Path jail check if args contains a target path.
+    // Layer 3: Path jail check (blocks traversal and symlink escapes).
     if (req.workingDir && req.args && typeof req.args === "object") {
       const target = (req.args as Record<string, unknown>).path;
-      if (typeof target === "string") {
-        const root = resolve(req.workingDir);
-        const resolved = resolve(root, target);
-        if (resolved !== root && !resolved.startsWith(root + "\\") && !resolved.startsWith(root + "/")) {
-          return { action: "deny", reason: `Path '${target}' escapes workingDir '${root}'` };
-        }
+      if (typeof target === "string" && !isWithinRoot(req.workingDir, target)) {
+        return { action: "deny", reason: `Path '${target}' escapes workingDir '${resolve(req.workingDir)}'` };
       }
     }
 
-    // Layer 3: Explicit policy rules.
+    // Layer 3: Explicit policy rules (deny / require_approval short-circuit; allow still respects Layer 4).
+    let matchedAllow = false;
     for (const rule of this.rules) {
       if (rule.toolPattern.test(req.toolName)) {
-        return { action: rule.action, reason: rule.reason };
+        if (rule.action === "deny" || rule.action === "require_approval") {
+          return { action: rule.action, reason: rule.reason };
+        }
+        matchedAllow = true;
+        break;
       }
     }
 
-    // Layer 4: Unattended writes always suspend for human approval — never silently allow.
+    // SECURITY: Layer 4 — Unattended/disallowed writes ALWAYS suspend for human approval, even if a rule matched allow.
     if (req.isWrite && (req.unattended || (grant && !grant.allowWrites))) {
       return {
         action: "require_approval",
@@ -66,6 +92,6 @@ export class SecurityGateway implements SecurityCheck {
       };
     }
 
-    return { action: "allow" };
+    return matchedAllow ? { action: "allow" } : { action: "allow" };
   }
 }

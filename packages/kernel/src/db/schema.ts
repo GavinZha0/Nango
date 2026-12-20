@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS task (
   delivery_mode TEXT NOT NULL DEFAULT 'notify',
   wait_for_json TEXT,
   working_dir TEXT,
+  unattended INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'queued',
   outcome_summary TEXT,
   error TEXT,
@@ -81,7 +82,8 @@ CREATE TABLE IF NOT EXISTS run_event (
   event_type TEXT NOT NULL,
   payload_json TEXT NOT NULL,
   raw_json TEXT,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  UNIQUE(run_id, seq)
 );
 CREATE INDEX IF NOT EXISTS idx_run_event_run_seq ON run_event(run_id, seq);
 
@@ -128,6 +130,18 @@ CREATE TABLE IF NOT EXISTS outbox (
 CREATE INDEX IF NOT EXISTS idx_outbox_status ON outbox(status, next_retry_at);
 `;
 
+export interface SchemaMigration {
+  readonly version: number;
+  readonly sql: string;
+}
+
+// Forward-only SQLite migrations tracked via PRAGMA user_version (zero external ORM deps).
+export const MIGRATIONS: readonly SchemaMigration[] = [
+  { version: 1, sql: SCHEMA_SQL },
+];
+
+export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;
+
 type Row = Record<string, unknown>;
 
 const parseJson = <T>(val: unknown): T | null =>
@@ -160,6 +174,7 @@ export function mapTask(r: Row): TaskRecord {
     deliveryMode: r.delivery_mode as DeliveryMode,
     waitFor: parseJson<WaitForCondition>(r.wait_for_json),
     workingDir: (r.working_dir as string | null) ?? null,
+    unattended: Boolean(r.unattended),
     status: r.status as TaskStatus,
     outcomeSummary: (r.outcome_summary as string | null) ?? null,
     error: (r.error as string | null) ?? null,

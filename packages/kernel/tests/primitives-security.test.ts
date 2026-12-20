@@ -75,9 +75,10 @@ describe("7 primitives & SecurityGateway", () => {
     db.close();
   });
 
-  it("enforces path jail and forces approval for unattended writes", () => {
+  it("enforces path jail and forces approval for unattended writes even with allow rule", () => {
     const sec = new SecurityGateway();
     sec.setGrant({ agentId: "worker", allowedTools: ["read_file", "write_file"], allowWrites: false });
+    sec.addRule({ toolPattern: /^write_/, action: "allow", reason: "broad allow rule" });
 
     expect(
       sec.evaluateToolCall({
@@ -99,6 +100,7 @@ describe("7 primitives & SecurityGateway", () => {
       }).action,
     ).toBe("deny");
 
+    // SECURITY: broad allow rule must NEVER bypass unattended write approval.
     expect(
       sec.evaluateToolCall({
         toolName: "write_file",

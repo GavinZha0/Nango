@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BlobRef } from "@nango/shared";
 
@@ -49,7 +49,9 @@ export class BlobStore {
     const absPath = join(this.rootDir, relPath);
     if (!existsSync(absPath)) {
       mkdirSync(join(this.rootDir, month), { recursive: true });
-      writeFileSync(absPath, buf);
+      const tmpPath = `${absPath}.${process.pid}.${Date.now()}.tmp`;
+      writeFileSync(tmpPath, buf);
+      renameSync(tmpPath, absPath);
     }
     return {
       blobId: `blob_${sha256.slice(0, 16)}`,

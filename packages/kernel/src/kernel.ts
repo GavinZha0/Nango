@@ -48,7 +48,6 @@ export class NangoKernel extends EventEmitter {
 
   private readonly executors = new Map<string, Executor>();
   private readonly activeRuns = new Map<string, ActiveRunHandle>();
-  private readonly resumeHints = new Map<string, RunContext["resumeInteraction"]>();
   private booted = false;
 
   constructor(opts: KernelOptions) {
@@ -74,6 +73,10 @@ export class NangoKernel extends EventEmitter {
   boot(): RecoveryReport {
     const report = recoverOnBoot(this.store);
     this.booted = true;
+    // Resume any tasks left queued (e.g. requeued by graceful shutdown or resolved interactions).
+    for (const task of this.store.listTasks({ status: "queued" })) {
+      this.scheduleTask(task.id);
+    }
     return report;
   }
 
@@ -104,6 +107,7 @@ export class NangoKernel extends EventEmitter {
     parentTaskId?: string | null;
     joinGroupId?: string | null;
     deliveryMode?: "notify" | "continue" | "join_all";
+    unattended?: boolean;
   }): TaskRecord {
     this.store.getSessionOrThrow(input.sessionId);
     const task = this.store.createTask({
@@ -115,6 +119,7 @@ export class NangoKernel extends EventEmitter {
       joinGroupId: input.joinGroupId ?? null,
       deliveryMode: input.deliveryMode ?? "notify",
       workingDir: input.workingDir ?? null,
+      unattended: input.unattended ?? input.parentTaskId != null,
       status: "queued",
     });
     this.scheduleTask(task.id);
@@ -128,22 +133,19 @@ export class NangoKernel extends EventEmitter {
   }
 
   resolveInteraction(interactionId: string, decision: unknown): InteractionRecord {
-    const resolved = this.store.resolveInteraction(interactionId, decision);
-    const task = this.store.getTaskOrThrow(resolved.taskId);
-    this.store.enqueueInbox({
-      sessionId: task.sessionId,
-      source: "interaction",
-      eventType: "interaction.resolved",
-      dedupeKey: `interaction_resolved:${interactionId}`,
-      payload: { interactionId, toolCallId: resolved.toolCallId, kind: resolved.kind, decision },
+    const { resolved, task } = this.db.tx(() => {
+      const resolved = this.store.resolveInteraction(interactionId, decision);
+      const task = this.store.getTaskOrThrow(resolved.taskId);
+      this.store.enqueueInbox({
+        sessionId: task.sessionId,
+        source: "interaction",
+        eventType: "interaction.resolved",
+        dedupeKey: `interaction_resolved:${interactionId}`,
+        payload: { interactionId, toolCallId: resolved.toolCallId, kind: resolved.kind, decision },
+      });
+      this.store.updateTask(task.id, { status: "queued" });
+      return { resolved, task };
     });
-    this.resumeHints.set(task.id, {
-      id: resolved.id,
-      toolCallId: resolved.toolCallId,
-      kind: resolved.kind,
-      decision,
-    });
-    this.store.updateTask(task.id, { status: "queued" });
     this.scheduleTask(task.id);
     return resolved;
   }
@@ -151,7 +153,10 @@ export class NangoKernel extends EventEmitter {
   cancelTask(taskId: string): void {
     const task = this.store.getTaskOrThrow(taskId);
     if (isTerminalTaskStatus(task.status)) return;
-    this.store.updateTask(taskId, { status: "cancelled", completedAt: new Date().toISOString() });
+    this.db.tx(() => {
+      this.store.updateTask(taskId, { status: "cancelled", completedAt: new Date().toISOString() });
+      this.store.cancelPendingInteractions(taskId);
+    });
     for (const [runId, handle] of this.activeRuns) {
       if (handle.task.id === taskId) {
         handle.controller.abort(new NangoError("ABORTED", "cancelled"));
@@ -211,8 +216,16 @@ export class NangoKernel extends EventEmitter {
     this.activeRuns.set(run.id, { runId: run.id, task, controller });
 
     let currentStep = run.stepCursor;
-    const resumeInteraction = this.resumeHints.get(task.id);
-    this.resumeHints.delete(task.id);
+    const pendingResume = this.store.getUnappliedResolvedInteraction(task.id);
+    const resumeInteraction: RunContext["resumeInteraction"] = pendingResume
+      ? {
+          id: pendingResume.id,
+          toolCallId: pendingResume.toolCallId,
+          kind: pendingResume.kind,
+          payload: pendingResume.payload,
+          decision: pendingResume.decision,
+        }
+      : undefined;
 
     const primitives = createPrimitives({
       store: this.store,
@@ -231,7 +244,7 @@ export class NangoKernel extends EventEmitter {
       run,
       agentId: session.activeAgentId,
       workingDir: task.workingDir ?? session.workingDir,
-      unattended: task.parentTaskId !== null,
+      unattended: task.unattended,
       resumeInteraction,
       primitives,
       security: this.security,

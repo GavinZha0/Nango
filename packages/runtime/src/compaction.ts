@@ -48,8 +48,16 @@ export function compactMessages(
   }
 
   // Tier 2: fold older messages into a concise rolling summary while preserving recent turns.
-  const older = trimmed.slice(0, trimmed.length - keepRecent);
-  const recent = trimmed.slice(trimmed.length - keepRecent);
+  // Align split boundary so we never orphan a leading 'tool' message from its 'assistant' tool-call.
+  let splitIdx = trimmed.length - keepRecent;
+  while (splitIdx > 0 && trimmed[splitIdx]?.role === "tool") {
+    splitIdx--;
+  }
+  if (splitIdx === 0) {
+    return { messages: trimmed, compacted };
+  }
+  const older = trimmed.slice(0, splitIdx);
+  const recent = trimmed.slice(splitIdx);
   const digest = older
     .map((m) => {
       const text = typeof m.content === "string" ? m.content : JSON.stringify(m.content);

@@ -141,21 +141,27 @@ describe("Kernel orchestration & crash recovery (real child process SIGKILL)", (
         preservedInteractions: number;
       };
 
-      // 4. Verify crash recovery: pending approval survived intact; interrupted C marked failed (not blindly replayed).
+      // 4. Verify crash recovery: pending approval survived intact; interrupted C marked failed and backfilled.
       expect(recovery.preservedInteractions).toBe(1);
       expect(recovery.crashedTasks.length).toBeGreaterThanOrEqual(1);
+      expect(recovery.backfilledToolCalls).toBe(1);
 
-      // 5. Approve B's write tool & retry crashed C -> all 3 finish -> join_all wakes Supervisor EXACTLY ONCE.
+      // 5. Approve B's write tool & retry crashed C -> B's frozen write tool actually executes -> join_all wakes Supervisor ONCE.
       const resumed = await w2.call("approve_and_retry_all");
+      expect(resumed.publishReportCalls).toEqual(["B"]);
       const joinEvents = resumed.inbox as Array<{ eventType: string }>;
       expect(joinEvents).toHaveLength(1);
 
       const boardFinal = resumed.board as Array<{
         task: { title: string; status: string; outcomeSummary: string | null };
+        runs: Array<{ usage: { inputTokens: number; outputTokens: number; totalTokens: number } | null }>;
       }>;
       const supervisorRow = boardFinal.find((b) => b.task.title === "Analyze A, B, C");
       expect(supervisorRow?.task.status).toBe("completed");
       expect(supervisorRow?.task.outcomeSummary).toContain("FINAL_REPORT");
+      // Verify usage is not double-counted (single 10+5=15 step on Analyze A).
+      const childARow = boardFinal.find((b) => b.task.title === "Analyze A");
+      expect(childARow?.runs[0]?.usage?.totalTokens).toBe(15);
 
       const notifications = resumed.notifications as unknown[];
       expect(notifications.length).toBeGreaterThanOrEqual(1);

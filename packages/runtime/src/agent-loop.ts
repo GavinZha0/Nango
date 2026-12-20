@@ -25,6 +25,7 @@ export interface AgentLoopConfig {
   maxSteps?: number;
   maxContextChars?: number;
   initialMessages?: ModelMessage[];
+  finalizeTask?: boolean;
 }
 
 export interface AgentLoopOutcome {
@@ -106,17 +107,69 @@ export async function runAgentLoop(
     store.appendRunEvent(ctx.run.id, 0, "text.message", { role: "user", text: ctx.task.goal });
   }
 
+  const rawTools = cfg.tools ?? {};
+
   // Resume from a resolved HITL interaction with explicit decision context.
   if (ctx.resumeInteraction) {
     const r = ctx.resumeInteraction;
+    const approved = Boolean((r.decision as { approved?: boolean } | null)?.approved ?? true);
     store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "interaction.resolved", {
       interactionId: r.id,
-      approved: Boolean((r.decision as { approved?: boolean } | null)?.approved ?? true),
+      approved,
       decision: r.decision,
     });
-    const decisionMsg = `Interaction ${r.id} (${r.kind}) resolved: ${JSON.stringify(r.decision)}`;
-    messages.push({ role: "user", content: decisionMsg });
-    store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "text.message", { role: "user", text: decisionMsg });
+
+    if (r.kind === "approval" && r.toolCallId) {
+      // CONTRACT: Execute the frozen approved tool call directly (or record denial) so the
+      // tool-call / tool-result pair is balanced for real LLM APIs.
+      const frozen = (r.payload ?? {}) as { toolName?: string; args?: unknown };
+      const toolName = frozen.toolName ?? "unknown";
+      const targetTool = rawTools[toolName] as
+        | { execute?: (input: unknown, opts: { toolCallId: string; messages: ModelMessage[]; abortSignal: AbortSignal }) => Promise<unknown> }
+        | undefined;
+
+      let toolOutput: unknown;
+      let isError = false;
+      if (approved && targetTool?.execute) {
+        try {
+          toolOutput = await targetTool.execute(frozen.args ?? {}, {
+            toolCallId: r.toolCallId,
+            messages,
+            abortSignal: signal,
+          });
+        } catch (err) {
+          isError = true;
+          toolOutput = { status: "error", message: err instanceof Error ? err.message : String(err) };
+        }
+      } else {
+        isError = true;
+        toolOutput = approved
+          ? { status: "error", message: `Approved tool '${toolName}' is not registered` }
+          : { status: "denied", message: "Tool call denied by user" };
+      }
+
+      store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "tool.result", {
+        toolCallId: r.toolCallId,
+        toolName,
+        result: toolOutput,
+        isError,
+      });
+      messages.push({
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: r.toolCallId,
+            toolName,
+            output: { type: "json", value: (toolOutput ?? null) as never },
+          },
+        ],
+      });
+    } else {
+      const decisionMsg = `Interaction ${r.id} (${r.kind}) resolved: ${JSON.stringify(r.decision)}`;
+      messages.push({ role: "user", content: decisionMsg });
+      store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "text.message", { role: "user", text: decisionMsg });
+    }
   }
 
   // Zero always-on prompt tax: inject unread inbox items only when present, framed as untrusted data.
@@ -146,19 +199,36 @@ export async function runAgentLoop(
     });
   }
 
-  const tools = cfg.tools ?? {};
+  // CONTRACT: Persist tool.call BEFORE tool.execute runs so a mid-tool SIGKILL always leaves
+  // an unmatched tool.call in SQLite for recoverOnBoot() to backfill INTERRUPTED_TOOL_RESULT.
+  const persistedToolCallIds = new Set<string>();
+  let stepCounter = ctx.run.stepCursor;
+  const tools: ToolSet = {};
+  for (const [name, def] of Object.entries(rawTools)) {
+    const t = def as { execute?: (input: unknown, opts: { toolCallId: string }) => unknown };
+    if (typeof t.execute === "function") {
+      const origExecute = t.execute;
+      tools[name] = {
+        ...def,
+        execute: async (input: unknown, opts: { toolCallId: string }) => {
+          if (opts?.toolCallId && !persistedToolCallIds.has(opts.toolCallId)) {
+            store.appendRunEvent(ctx.run.id, stepCounter + 1, "tool.call", {
+              toolCallId: opts.toolCallId,
+              toolName: name,
+              args: input,
+            });
+            persistedToolCallIds.add(opts.toolCallId);
+          }
+          return origExecute(input, opts);
+        },
+      } as ToolSet[string];
+    } else {
+      tools[name] = def;
+    }
+  }
+
   const toolApproval: ToolApprovalConfiguration<ToolSet, unknown> = ({ toolCall }) => {
     const isWrite = cfg.writeTools?.has(toolCall.toolName) ?? false;
-    // Allow resumed approved tool call to execute once without re-suspending.
-    if (
-      ctx.resumeInteraction?.toolCallId &&
-      ctx.resumeInteraction.toolCallId === toolCall.toolCallId
-    ) {
-      const approved = Boolean((ctx.resumeInteraction.decision as { approved?: boolean } | null)?.approved);
-      return approved
-        ? "approved"
-        : { type: "denied", reason: "Denied by user" };
-    }
     const verdict = ctx.security.evaluateToolCall({
       toolName: toolCall.toolName,
       args: toolCall.input,
@@ -186,7 +256,6 @@ export async function runAgentLoop(
     } as CanonicalEvent);
   };
 
-  let stepCounter = ctx.run.stepCursor;
   let finalText = "";
   let pendingApproval: { toolCallId: string; toolName: string; args: unknown; reason?: string } | undefined;
   const totalUsage: TokenUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
@@ -222,10 +291,13 @@ export async function runAgentLoop(
         events.push({ eventType: "text.message", payload: { role: "assistant", text: step.text } });
       }
       for (const tc of step.toolCalls) {
-        events.push({
-          eventType: "tool.call",
-          payload: { toolCallId: tc.toolCallId, toolName: tc.toolName, args: tc.input },
-        });
+        if (!persistedToolCallIds.has(tc.toolCallId)) {
+          events.push({
+            eventType: "tool.call",
+            payload: { toolCallId: tc.toolCallId, toolName: tc.toolName, args: tc.input },
+          });
+          persistedToolCallIds.add(tc.toolCallId);
+        }
       }
       for (const tr of step.toolResults) {
         events.push({
@@ -320,18 +392,19 @@ export async function runAgentLoop(
     return { status: "sleeping", text: finalText, usage: totalUsage };
   }
 
-  store.commitStepCheckpoint({
-    runId: ctx.run.id,
-    taskId: ctx.task.id,
-    stepNo: stepCounter,
-    events: [
-      { eventType: "run.finished", payload: { status: "completed", summary: finalText, usage: totalUsage } },
-    ],
-    usage: totalUsage,
-    taskStatus: "completed",
-    runStatus: "completed",
-    outcomeSummary: finalText,
-  });
+  if (cfg.finalizeTask !== false) {
+    store.commitStepCheckpoint({
+      runId: ctx.run.id,
+      taskId: ctx.task.id,
+      stepNo: stepCounter,
+      events: [
+        { eventType: "run.finished", payload: { status: "completed", summary: finalText, usage: totalUsage } },
+      ],
+      taskStatus: "completed",
+      runStatus: "completed",
+      outcomeSummary: finalText,
+    });
+  }
 
   return { status: "completed", text: finalText, usage: totalUsage };
 }

@@ -20,6 +20,7 @@ if (!dataDir) throw new Error("Missing dataDir argv[2]");
 
 const phase = process.env.NANGO_WORKER_PHASE ?? "1";
 const desktopNotifications: unknown[] = [];
+const publishReportCalls: string[] = [];
 
 const makeUsage = (i = 10, o = 5) => ({
   inputTokens: { total: i, noCache: i, cacheRead: 0, cacheWrite: 0 },
@@ -74,7 +75,10 @@ const sendMsg = (msg: unknown) => {
 const writeTool = tool({
   description: "Dangerous write operation requiring approval",
   inputSchema: z.object({ dataset: z.string() }),
-  execute: async ({ dataset }) => ({ written: true, dataset }),
+  execute: async ({ dataset }) => {
+    publishReportCalls.push(dataset);
+    return { written: true, dataset };
+  },
 });
 
 const slowTool = tool({
@@ -227,6 +231,7 @@ rl.on("line", async (line) => {
         ok: true,
         board: kernel.getTaskBoard(),
         notifications: desktopNotifications,
+        publishReportCalls,
         inbox: kernel.store.listInbox().filter((i) => i.eventType === "join_group.completed"),
       });
     } else if (cmd.op === "router_handoff") {

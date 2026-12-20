@@ -1,6 +1,7 @@
 // Eight first-class extension points. See docs/01-architecture/overview.md.
 import type {
   DeliveryMode,
+  InboxSource,
   InteractionKind,
   OutboxRecord,
   RunRecord,
@@ -21,6 +22,7 @@ export interface RunContext {
     id: string;
     toolCallId: string | null;
     kind: InteractionKind;
+    payload: unknown;
     decision: unknown;
   };
   primitives: KernelPrimitives;
@@ -53,6 +55,7 @@ export interface SpawnSpec {
   joinGroupId?: string;
   deliveryMode?: DeliveryMode;
   workingDir?: string | null;
+  unattended?: boolean;
 }
 
 export interface AskSpec {
@@ -135,7 +138,7 @@ export interface SecurityCheck {
 
 export interface NewInboxEvent {
   sessionId: string;
-  source: "cron" | "heartbeat" | "trigger" | "task_result" | "user" | "interaction" | "steering";
+  source: InboxSource;
   eventType: string;
   dedupeKey: string;
   payload: unknown;
