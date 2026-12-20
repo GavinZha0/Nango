@@ -1,0 +1,123 @@
+// The 7 orthogonal orchestration primitives. See docs/02-kernel/orchestration.md.
+import { isTerminalTaskStatus } from "@nango/shared";
+import type {
+  AskSpec,
+  KernelPrimitives,
+  PlanStep,
+  SpawnSpec,
+  TaskRecord,
+  WaitForCondition,
+} from "@nango/shared";
+import type { InboxManager } from "./inbox-outbox.js";
+import type { KernelStore } from "./store.js";
+
+export interface PrimitivesContext {
+  store: KernelStore;
+  inbox: InboxManager;
+  sessionId: string;
+  taskId: string;
+  runId: string;
+  stepNo: () => number;
+  scheduleTask: (taskId: string) => void;
+  onEvent?: (eventType: string, payload: unknown) => void;
+}
+
+export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
+  const { store, inbox } = ctx;
+
+  return {
+    async spawn(spec: SpawnSpec): Promise<TaskRecord> {
+      const parent = store.getTaskOrThrow(ctx.taskId);
+      const session = store.getSessionOrThrow(ctx.sessionId);
+      const childSession =
+        spec.deliveryMode === "notify"
+          ? session
+          : store.createSession({
+              activeAgentId: spec.agentId ?? session.activeAgentId,
+              workingDir: spec.workingDir ?? parent.workingDir ?? session.workingDir,
+            });
+
+      const child = store.createTask({
+        sessionId: childSession.id,
+        parentTaskId: parent.id,
+        title: spec.title,
+        goal: spec.goal,
+        strategy: spec.strategy ?? "react",
+        joinGroupId: spec.joinGroupId ?? null,
+        deliveryMode: spec.deliveryMode ?? "continue",
+        workingDir: spec.workingDir ?? parent.workingDir ?? session.workingDir,
+        status: "queued",
+      });
+      ctx.scheduleTask(child.id);
+      return child;
+    },
+
+    async join(groupId: string): Promise<{ completed: boolean; tasks: TaskRecord[] }> {
+      const tasks = store.listTasks({ joinGroupId: groupId });
+      const completed = tasks.length > 0 && tasks.every((t) => isTerminalTaskStatus(t.status));
+      return { completed, tasks };
+    },
+
+    async send(targetTaskId: string, message: string): Promise<void> {
+      const target = store.getTaskOrThrow(targetTaskId);
+      const { wokenTasks } = inbox.enqueue({
+        sessionId: target.sessionId,
+        source: "steering",
+        eventType: "task.message",
+        dedupeKey: `msg:${ctx.runId}:${targetTaskId}:${Date.now()}`,
+        payload: { fromTaskId: ctx.taskId, text: message },
+      });
+      for (const t of wokenTasks) ctx.scheduleTask(t.id);
+    },
+
+    async handoff(targetAgentId: string, summary: string): Promise<{ fromAgentId: string; toAgentId: string }> {
+      const session = store.getSessionOrThrow(ctx.sessionId);
+      const fromAgentId = session.activeAgentId;
+      store.updateSession(session.id, { activeAgentId: targetAgentId, summary });
+      const payload = { fromAgentId, toAgentId: targetAgentId, summary };
+      store.appendRunEvent(ctx.runId, ctx.stepNo(), "handoff.completed", payload);
+      ctx.onEvent?.("handoff.completed", payload);
+      return { fromAgentId, toAgentId: targetAgentId };
+    },
+
+    async waitFor(condition: WaitForCondition): Promise<void> {
+      store.updateTask(ctx.taskId, { status: "sleeping", waitFor: condition });
+    },
+
+    async updatePlan(steps: PlanStep[]): Promise<void> {
+      store.updateTask(ctx.taskId, { plan: steps });
+      const payload = { steps };
+      store.appendRunEvent(ctx.runId, ctx.stepNo(), "plan.updated", payload);
+      ctx.onEvent?.("plan.updated", payload);
+    },
+
+    async ask(spec: AskSpec): Promise<{ interactionId: string }> {
+      const { interaction } = store.commitStepCheckpoint({
+        runId: ctx.runId,
+        taskId: ctx.taskId,
+        stepNo: ctx.stepNo(),
+        events: [],
+        taskStatus: "waiting_interaction",
+        runStatus: "waiting",
+        interaction: {
+          toolCallId: spec.toolCallId ?? null,
+          kind: spec.kind,
+          title: spec.title,
+          payload: spec.payload,
+          expiresAt: spec.expiresAt ?? null,
+        },
+        outbox: [
+          {
+            channel: "desktop",
+            payload: { type: "interaction.requested", taskId: ctx.taskId, kind: spec.kind, title: spec.title },
+          },
+        ],
+      });
+      const interactionId = interaction!.id;
+      const evtPayload = { interactionId, kind: spec.kind, title: spec.title, payload: spec.payload };
+      store.appendRunEvent(ctx.runId, ctx.stepNo(), "interaction.requested", evtPayload);
+      ctx.onEvent?.("interaction.requested", evtPayload);
+      return { interactionId };
+    },
+  };
+}

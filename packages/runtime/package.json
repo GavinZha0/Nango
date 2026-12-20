@@ -1,0 +1,19 @@
+{
+  "name": "@nango/runtime",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@ai-sdk/openai-compatible": "^3.0.109",
+    "@nango/kernel": "workspace:*",
+    "@nango/shared": "workspace:*",
+    "ai": "^7.1.15",
+    "zod": "^4.6.7"
+  }
+}

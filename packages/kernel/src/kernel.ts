@@ -1,0 +1,312 @@
+// Micro-kernel facade combining store, recovery, scheduler, inbox/outbox, security, and 7 primitives.
+import { EventEmitter } from "node:events";
+import { join } from "node:path";
+import type {
+  CanonicalEvent,
+  DeliveryChannel,
+  Executor,
+  InteractionRecord,
+  NewInboxEvent,
+  RunContext,
+  SessionRecord,
+  TaskRecord,
+  TaskStrategy,
+} from "@nango/shared";
+import { NangoError, isTerminalTaskStatus } from "@nango/shared";
+import { BlobStore } from "./db/blobs.js";
+import { openKernelDb, type KernelDb } from "./db/client.js";
+import { InboxManager, OutboxDispatcher } from "./inbox-outbox.js";
+import { createPrimitives } from "./primitives.js";
+import { markGracefulShutdown, recoverOnBoot, type RecoveryReport } from "./recovery.js";
+import { LaneScheduler } from "./scheduler.js";
+import { SecurityGateway } from "./security.js";
+import { KernelStore } from "./store.js";
+
+export interface KernelOptions {
+  dataDir: string;
+  dbPath?: string;
+  maxConcurrentRuns?: number;
+  defaultAgentId?: string;
+  blobThresholdBytes?: number;
+}
+
+interface ActiveRunHandle {
+  runId: string;
+  task: TaskRecord;
+  controller: AbortController;
+}
+
+export class NangoKernel extends EventEmitter {
+  readonly db: KernelDb;
+  readonly blobs: BlobStore;
+  readonly store: KernelStore;
+  readonly scheduler: LaneScheduler;
+  readonly inbox: InboxManager;
+  readonly outbox: OutboxDispatcher;
+  readonly security: SecurityGateway;
+  readonly defaultAgentId: string;
+
+  private readonly executors = new Map<string, Executor>();
+  private readonly activeRuns = new Map<string, ActiveRunHandle>();
+  private readonly resumeHints = new Map<string, RunContext["resumeInteraction"]>();
+  private booted = false;
+
+  constructor(opts: KernelOptions) {
+    super();
+    this.db = openKernelDb(opts.dbPath ?? join(opts.dataDir, "nango.db"));
+    this.blobs = new BlobStore(join(opts.dataDir, "blobs"), opts.blobThresholdBytes);
+    this.store = new KernelStore(this.db, this.blobs);
+    this.scheduler = new LaneScheduler(opts.maxConcurrentRuns ?? 4);
+    this.inbox = new InboxManager(this.store);
+    this.outbox = new OutboxDispatcher(this.store);
+    this.security = new SecurityGateway();
+    this.defaultAgentId = opts.defaultAgentId ?? "supervisor";
+  }
+
+  registerExecutor(executor: Executor): void {
+    this.executors.set(executor.kind, executor);
+  }
+
+  registerDeliveryChannel(channel: DeliveryChannel): void {
+    this.outbox.register(channel);
+  }
+
+  boot(): RecoveryReport {
+    const report = recoverOnBoot(this.store);
+    this.booted = true;
+    return report;
+  }
+
+  async shutdown(): Promise<void> {
+    const active = [...this.activeRuns.values()].map((h) => ({ runId: h.runId, task: h.task }));
+    for (const h of this.activeRuns.values()) {
+      h.controller.abort(new NangoError("ABORTED", "graceful_shutdown"));
+    }
+    await this.scheduler.drain();
+    markGracefulShutdown(this.store, active);
+    this.db.close();
+  }
+
+  createSession(input?: { id?: string; activeAgentId?: string; workingDir?: string | null }): SessionRecord {
+    return this.store.createSession({
+      id: input?.id,
+      activeAgentId: input?.activeAgentId ?? this.defaultAgentId,
+      workingDir: input?.workingDir ?? null,
+    });
+  }
+
+  submitTask(input: {
+    sessionId: string;
+    title: string;
+    goal: string;
+    strategy?: TaskStrategy;
+    workingDir?: string | null;
+    parentTaskId?: string | null;
+    joinGroupId?: string | null;
+    deliveryMode?: "notify" | "continue" | "join_all";
+  }): TaskRecord {
+    this.store.getSessionOrThrow(input.sessionId);
+    const task = this.store.createTask({
+      sessionId: input.sessionId,
+      parentTaskId: input.parentTaskId ?? null,
+      title: input.title,
+      goal: input.goal,
+      strategy: input.strategy ?? "react",
+      joinGroupId: input.joinGroupId ?? null,
+      deliveryMode: input.deliveryMode ?? "notify",
+      workingDir: input.workingDir ?? null,
+      status: "queued",
+    });
+    this.scheduleTask(task.id);
+    return task;
+  }
+
+  submitInboxEvent(event: NewInboxEvent): { inserted: boolean; wokenTasks: TaskRecord[] } {
+    const res = this.inbox.enqueue(event);
+    for (const t of res.wokenTasks) this.scheduleTask(t.id);
+    return { inserted: res.inserted, wokenTasks: res.wokenTasks };
+  }
+
+  resolveInteraction(interactionId: string, decision: unknown): InteractionRecord {
+    const resolved = this.store.resolveInteraction(interactionId, decision);
+    const task = this.store.getTaskOrThrow(resolved.taskId);
+    this.store.enqueueInbox({
+      sessionId: task.sessionId,
+      source: "interaction",
+      eventType: "interaction.resolved",
+      dedupeKey: `interaction_resolved:${interactionId}`,
+      payload: { interactionId, toolCallId: resolved.toolCallId, kind: resolved.kind, decision },
+    });
+    this.resumeHints.set(task.id, {
+      id: resolved.id,
+      toolCallId: resolved.toolCallId,
+      kind: resolved.kind,
+      decision,
+    });
+    this.store.updateTask(task.id, { status: "queued" });
+    this.scheduleTask(task.id);
+    return resolved;
+  }
+
+  cancelTask(taskId: string): void {
+    const task = this.store.getTaskOrThrow(taskId);
+    if (isTerminalTaskStatus(task.status)) return;
+    this.store.updateTask(taskId, { status: "cancelled", completedAt: new Date().toISOString() });
+    for (const [runId, handle] of this.activeRuns) {
+      if (handle.task.id === taskId) {
+        handle.controller.abort(new NangoError("ABORTED", "cancelled"));
+        const exec = this.executors.get(this.store.getRun(runId)?.executorKind ?? "builtin");
+        void exec?.cancel(runId);
+      }
+    }
+    const children = this.store.listTasks({ parentTaskId: taskId });
+    for (const c of children) this.cancelTask(c.id);
+  }
+
+  retryTask(taskId: string): TaskRecord {
+    const task = this.store.getTaskOrThrow(taskId);
+    if (task.status !== "failed" && task.status !== "cancelled") {
+      throw new NangoError("INVALID_STATE", `Cannot retry task in status '${task.status}'`);
+    }
+    this.store.updateTask(taskId, { status: "queued", error: null, completedAt: null });
+    this.scheduleTask(taskId);
+    return this.store.getTaskOrThrow(taskId);
+  }
+
+  getTaskBoard(sessionId?: string) {
+    const tasks = this.store.listTasks(sessionId ? { sessionId } : undefined);
+    return tasks.map((task) => ({
+      task,
+      runs: this.store.listRuns({ taskId: task.id }),
+      pendingInteractions: this.store.listInteractions({ taskId: task.id, status: "pending" }),
+    }));
+  }
+
+  scheduleTask(taskId: string): void {
+    if (!this.booted) return;
+    const task = this.store.getTask(taskId);
+    if (!task || task.status !== "queued") return;
+    this.scheduler.enqueue(task.sessionId, task.id, () => this.executeTask(task.id));
+  }
+
+  async waitForIdle(): Promise<void> {
+    await this.scheduler.waitForIdle();
+    await this.outbox.flush();
+  }
+
+  private async executeTask(taskId: string): Promise<void> {
+    const task = this.store.getTask(taskId);
+    if (!task || task.status !== "queued") return;
+
+    const session = this.store.getSessionOrThrow(task.sessionId);
+    const executorKind = task.strategy === "external" ? "external" : task.strategy === "workflow" ? "workflow" : "builtin";
+    const executor = this.executors.get(executorKind) ?? this.executors.get("builtin");
+    if (!executor) throw new NangoError("NOT_FOUND", `No executor registered for '${executorKind}'`);
+
+    const run = this.store.createRun({ taskId: task.id, executorKind: executor.kind, agentId: session.activeAgentId });
+    this.store.updateTask(task.id, { status: "running" });
+    this.store.updateSession(session.id, { state: "busy" });
+
+    const controller = new AbortController();
+    this.activeRuns.set(run.id, { runId: run.id, task, controller });
+
+    let currentStep = run.stepCursor;
+    const resumeInteraction = this.resumeHints.get(task.id);
+    this.resumeHints.delete(task.id);
+
+    const primitives = createPrimitives({
+      store: this.store,
+      inbox: this.inbox,
+      sessionId: session.id,
+      taskId: task.id,
+      runId: run.id,
+      stepNo: () => currentStep,
+      scheduleTask: (id) => this.scheduleTask(id),
+      onEvent: (type, payload) => this.emit("kernel.event", { type, runId: run.id, taskId: task.id, sessionId: session.id, payload }),
+    });
+
+    const ctx: RunContext = {
+      sessionId: session.id,
+      task: this.store.getTaskOrThrow(task.id),
+      run,
+      agentId: session.activeAgentId,
+      workingDir: task.workingDir ?? session.workingDir,
+      unattended: task.parentTaskId !== null,
+      resumeInteraction,
+      primitives,
+      security: this.security,
+      emit: (event: CanonicalEvent) => {
+        if (event.stepNo > currentStep) currentStep = event.stepNo;
+        this.emit("event", event);
+      },
+    };
+
+    try {
+      for await (const event of executor.start(ctx, controller.signal)) {
+        ctx.emit(event);
+      }
+      const latestTask = this.store.getTaskOrThrow(task.id);
+      if (latestTask.status === "running") {
+        this.store.updateTask(task.id, { status: "completed", completedAt: new Date().toISOString() });
+        this.store.db.sqlite
+          .prepare(`UPDATE run SET status = 'completed', finished_at = ? WHERE id = ? AND status = 'running'`)
+          .run(new Date().toISOString(), run.id);
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.store.db.sqlite
+          .prepare(`UPDATE run SET status = 'failed', finished_at = ?, error = ? WHERE id = ?`)
+          .run(new Date().toISOString(), msg, run.id);
+        this.store.updateTask(task.id, { status: "failed", error: msg, completedAt: new Date().toISOString() });
+        this.store.enqueueOutbox(task.id, "desktop", { type: "task.failed", taskId: task.id, error: msg });
+      }
+    } finally {
+      this.activeRuns.delete(run.id);
+      const finalTask = this.store.getTaskOrThrow(task.id);
+      const finalSessionState =
+        finalTask.status === "sleeping" ? "sleeping" : "idle";
+      this.store.updateSession(session.id, { state: finalSessionState });
+
+      if (isTerminalTaskStatus(finalTask.status)) {
+        this.handleTaskTerminal(finalTask);
+      }
+      await this.outbox.flush();
+    }
+  }
+
+  private handleTaskTerminal(task: TaskRecord): void {
+    if (task.deliveryMode === "notify") {
+      this.store.enqueueOutbox(task.id, "desktop", {
+        type: `task.${task.status}`,
+        taskId: task.id,
+        title: task.title,
+        summary: task.outcomeSummary,
+        error: task.error,
+      });
+    }
+
+    if (task.joinGroupId) {
+      const join = this.inbox.checkJoinGroupCompletion(task.joinGroupId);
+      if (join.completed && join.emitted && join.parentTaskId) {
+        const parent = this.store.getTask(join.parentTaskId);
+        if (parent && parent.status === "sleeping") {
+          this.store.updateTask(parent.id, { status: "queued", waitFor: null });
+          this.scheduleTask(parent.id);
+        }
+      }
+    } else if (task.deliveryMode === "continue" && task.parentTaskId) {
+      const parent = this.store.getTask(task.parentTaskId);
+      if (parent) {
+        const { wokenTasks } = this.inbox.enqueue({
+          sessionId: parent.sessionId,
+          source: "task_result",
+          eventType: "subtask.completed",
+          dedupeKey: `subtask_done:${task.id}`,
+          payload: { taskId: task.id, title: task.title, status: task.status, summary: task.outcomeSummary },
+        });
+        for (const t of wokenTasks) this.scheduleTask(t.id);
+      }
+    }
+  }
+}

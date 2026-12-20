@@ -1,0 +1,113 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  BlobStore,
+  InboxManager,
+  KernelStore,
+  SecurityGateway,
+  createPrimitives,
+  openKernelDb,
+} from "../src/index.js";
+
+const dirs: string[] = [];
+const makeTemp = () => {
+  const dir = mkdtempSync(join(tmpdir(), "nango-prim-"));
+  dirs.push(dir);
+  return dir;
+};
+
+afterEach(() => {
+  while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
+});
+
+describe("7 primitives & SecurityGateway", () => {
+  it("supports handoff, updatePlan, spawn, send, join, waitFor, and ask", async () => {
+    const dir = makeTemp();
+    const db = openKernelDb(join(dir, "nango.db"));
+    const store = new KernelStore(db, new BlobStore(join(dir, "blobs")));
+    const inbox = new InboxManager(store);
+
+    const ses = store.createSession({ activeAgentId: "router" });
+    const task = store.createTask({ sessionId: ses.id, title: "Main", goal: "g", status: "running" });
+    const run = store.createRun({ taskId: task.id, executorKind: "builtin", agentId: "router" });
+    const scheduled: string[] = [];
+
+    const prim = createPrimitives({
+      store,
+      inbox,
+      sessionId: ses.id,
+      taskId: task.id,
+      runId: run.id,
+      stepNo: () => 1,
+      scheduleTask: (id) => scheduled.push(id),
+    });
+
+    // handoff mutates session.activeAgentId at runtime
+    const ho = await prim.handoff("analyst", "Routing to data analyst");
+    expect(ho).toEqual({ fromAgentId: "router", toAgentId: "analyst" });
+    expect(store.getSessionOrThrow(ses.id).activeAgentId).toBe("analyst");
+
+    // updatePlan
+    await prim.updatePlan([{ id: "p1", title: "Step 1", status: "pending" }]);
+    expect(store.getTaskOrThrow(task.id).plan).toHaveLength(1);
+
+    // spawn + join
+    const child = await prim.spawn({ title: "Sub", goal: "do sub", joinGroupId: "grp1", deliveryMode: "join_all" });
+    expect(scheduled).toContain(child.id);
+    expect((await prim.join("grp1")).completed).toBe(false);
+
+    // send
+    await prim.send(child.id, "focus on Q4");
+    expect(store.listInbox({ sessionId: child.sessionId, status: "unread" })).toHaveLength(1);
+
+    // waitFor
+    await prim.waitFor({ eventTypes: ["join_group.completed"] });
+    expect(store.getTaskOrThrow(task.id).status).toBe("sleeping");
+
+    // ask suspends run and emits outbox notification
+    const { interactionId } = await prim.ask({ kind: "plan_confirm", title: "OK?", payload: { steps: 1 } });
+    expect(store.getInteractionOrThrow(interactionId).status).toBe("pending");
+    expect(store.getTaskOrThrow(task.id).status).toBe("waiting_interaction");
+    expect(store.listOutbox(task.id)).toHaveLength(1);
+
+    db.close();
+  });
+
+  it("enforces path jail and forces approval for unattended writes", () => {
+    const sec = new SecurityGateway();
+    sec.setGrant({ agentId: "worker", allowedTools: ["read_file", "write_file"], allowWrites: false });
+
+    expect(
+      sec.evaluateToolCall({
+        toolName: "delete_all",
+        args: {},
+        agentId: "worker",
+        unattended: false,
+        workingDir: null,
+      }).action,
+    ).toBe("deny");
+
+    expect(
+      sec.evaluateToolCall({
+        toolName: "read_file",
+        args: { path: "../../etc/passwd" },
+        agentId: "worker",
+        unattended: false,
+        workingDir: "D:\\workspace\\repo",
+      }).action,
+    ).toBe("deny");
+
+    expect(
+      sec.evaluateToolCall({
+        toolName: "write_file",
+        args: { path: "notes.md" },
+        agentId: "worker",
+        unattended: true,
+        workingDir: "D:\\workspace\\repo",
+        isWrite: true,
+      }).action,
+    ).toBe("require_approval");
+  });
+});

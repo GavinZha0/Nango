@@ -1,0 +1,237 @@
+// Composable orchestration strategies over the 7 kernel primitives.
+// See docs/02-kernel/orchestration.md.
+import type { KernelStore, InboxManager } from "@nango/kernel";
+import type { OrchestrationStrategy, PlanStep, RunContext, StrategyResult } from "@nango/shared";
+import { createId } from "@nango/shared";
+import type { LanguageModel, ToolSet } from "ai";
+import { tool } from "ai";
+import { z } from "zod";
+import { runAgentLoop } from "./agent-loop.js";
+import type { TurnQueue } from "./steering.js";
+
+export interface StrategyDeps {
+  store: KernelStore;
+  inbox: InboxManager;
+  turns: TurnQueue;
+  resolveModel: (agentId: string, ctx: RunContext) => LanguageModel;
+  resolveTools?: (agentId: string, ctx: RunContext) => { tools: ToolSet; writeTools?: Set<string> };
+  resolveSystem?: (agentId: string) => string | undefined;
+}
+
+export function createReactStrategy(deps: StrategyDeps): OrchestrationStrategy {
+  return {
+    id: "react",
+    async execute(ctx, signal): Promise<StrategyResult> {
+      const resolved = deps.resolveTools?.(ctx.agentId, ctx);
+      const out = await runAgentLoop(
+        ctx,
+        {
+          store: deps.store,
+          inbox: deps.inbox,
+          turns: deps.turns,
+          model: deps.resolveModel(ctx.agentId, ctx),
+          system: deps.resolveSystem?.(ctx.agentId),
+          tools: resolved?.tools,
+          writeTools: resolved?.writeTools,
+        },
+        signal,
+      );
+      return { status: out.status === "interrupted" ? "waiting" : out.status, summary: out.text };
+    },
+  };
+}
+
+export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrategy {
+  return {
+    id: "supervisor",
+    async execute(ctx, signal): Promise<StrategyResult> {
+      const resolved = deps.resolveTools?.(ctx.agentId, ctx);
+      const orchTools: ToolSet = {
+        ...(resolved?.tools ?? {}),
+        spawn: tool({
+          description: "Spawn a child task (background or joined group).",
+          inputSchema: z.object({
+            title: z.string(),
+            goal: z.string(),
+            agentId: z.string().optional(),
+            joinGroupId: z.string().optional(),
+            deliveryMode: z.enum(["notify", "continue", "join_all"]).optional(),
+          }),
+          execute: async (input) => ctx.primitives.spawn(input),
+        }),
+        handoff: tool({
+          description: "Hand off the current session to another agent.",
+          inputSchema: z.object({ targetAgentId: z.string(), summary: z.string() }),
+          execute: async ({ targetAgentId, summary }) => ctx.primitives.handoff(targetAgentId, summary),
+        }),
+        update_plan: tool({
+          description: "Update the structured task plan shown on the board.",
+          inputSchema: z.object({
+            steps: z.array(
+              z.object({
+                id: z.string(),
+                title: z.string(),
+                status: z.enum(["pending", "running", "done", "failed", "skipped"]),
+                agentId: z.string().optional(),
+              }),
+            ),
+          }),
+          execute: async ({ steps }) => {
+            await ctx.primitives.updatePlan(steps);
+            return { ok: true, count: steps.length };
+          },
+        }),
+        ask: tool({
+          description: "Suspend and ask the user for confirmation or input.",
+          inputSchema: z.object({
+            kind: z.enum(["approval", "question", "form", "plan_confirm"]),
+            title: z.string(),
+            payload: z.unknown(),
+          }),
+          execute: async (input) => ctx.primitives.ask(input),
+        }),
+        wait_for_join: tool({
+          description: "Sleep until all tasks in a join group finish.",
+          inputSchema: z.object({ groupId: z.string() }),
+          execute: async ({ groupId }) => {
+            await ctx.primitives.waitFor({ eventTypes: ["join_group.completed"], meta: { groupId } });
+            return { sleeping: true, groupId };
+          },
+        }),
+      };
+
+      const out = await runAgentLoop(
+        ctx,
+        {
+          store: deps.store,
+          inbox: deps.inbox,
+          turns: deps.turns,
+          model: deps.resolveModel(ctx.agentId, ctx),
+          system: deps.resolveSystem?.(ctx.agentId),
+          tools: orchTools,
+          writeTools: resolved?.writeTools,
+        },
+        signal,
+      );
+      return { status: out.status === "interrupted" ? "waiting" : out.status, summary: out.text };
+    },
+  };
+}
+
+// Plan-Execute: plan -> optional confirm -> parallel spawn(join_all) -> sleep -> synthesize on single wake.
+export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStrategy {
+  return {
+    id: "plan_execute",
+    async execute(ctx, signal): Promise<StrategyResult> {
+      const task = deps.store.getTaskOrThrow(ctx.task.id);
+
+      // Phase 3: Resumed after join_group completed -> synthesize final report.
+      const unread = deps.store.listInbox({ sessionId: ctx.sessionId, status: "unread" });
+      const joinEvent = unread.find((i) => i.eventType === "join_group.completed");
+      if (joinEvent) {
+        const currentPlan = task.plan?.map((s) => ({ ...s, status: "done" as const })) ?? null;
+        if (currentPlan) await ctx.primitives.updatePlan(currentPlan);
+        const out = await runAgentLoop(
+          ctx,
+          {
+            store: deps.store,
+            inbox: deps.inbox,
+            turns: deps.turns,
+            model: deps.resolveModel(ctx.agentId, ctx),
+            system: "Synthesize the completed subtask results into a concise final report.",
+          },
+          signal,
+        );
+        return { status: out.status === "interrupted" ? "waiting" : out.status, summary: out.text };
+      }
+
+      // Phase 2: Resumed after user confirmed plan -> fan out child tasks & wait for join_all.
+      if (ctx.resumeInteraction?.kind === "plan_confirm") {
+        const decision = ctx.resumeInteraction.decision as { approved?: boolean } | null;
+        if (!decision?.approved) {
+          deps.store.updateTask(task.id, { status: "cancelled", error: "plan_rejected", completedAt: new Date().toISOString() });
+          return { status: "failed", error: "plan_rejected" };
+        }
+        const plan = task.plan ?? [];
+        const groupId = createId("grp");
+        const updated: PlanStep[] = [];
+        for (const step of plan) {
+          const child = await ctx.primitives.spawn({
+            title: step.title,
+            goal: `Execute plan step: ${step.title}`,
+            agentId: step.agentId,
+            strategy: "react",
+            joinGroupId: groupId,
+            deliveryMode: "join_all",
+          });
+          updated.push({ ...step, status: "running", taskId: child.id });
+        }
+        await ctx.primitives.updatePlan(updated);
+        await ctx.primitives.waitFor({ eventTypes: ["join_group.completed"], meta: { groupId } });
+        return { status: "sleeping" };
+      }
+
+      // Phase 1: Ask planner model for structured plan, persist, and pause for confirmation.
+      const planOut = await runAgentLoop(
+        ctx,
+        {
+          store: deps.store,
+          inbox: deps.inbox,
+          turns: deps.turns,
+          model: deps.resolveModel(ctx.agentId, ctx),
+          system: "Respond with a JSON array of plan steps: [{\"id\":\"s1\",\"title\":\"...\",\"status\":\"pending\"}].",
+          maxSteps: 2,
+        },
+        signal,
+      );
+      if (planOut.status !== "completed") {
+        return { status: planOut.status === "interrupted" ? "waiting" : planOut.status };
+      }
+
+      const steps = parsePlanSteps(planOut.text);
+      await ctx.primitives.updatePlan(steps);
+      await ctx.primitives.ask({
+        kind: "plan_confirm",
+        title: `Confirm plan (${steps.length} steps)`,
+        payload: { steps },
+      });
+      return { status: "waiting" };
+    },
+  };
+}
+
+// Router: classify once -> runtime handoff to target agent -> continue in react loop.
+export function createRouterStrategy(
+  deps: StrategyDeps,
+  classify: (goal: string) => Promise<{ targetAgentId: string; summary: string }>,
+): OrchestrationStrategy {
+  return {
+    id: "router",
+    async execute(ctx, signal): Promise<StrategyResult> {
+      const route = await classify(ctx.task.goal);
+      await ctx.primitives.handoff(route.targetAgentId, route.summary);
+      const nextCtx: RunContext = { ...ctx, agentId: route.targetAgentId };
+      return createReactStrategy(deps).execute(nextCtx, signal);
+    },
+  };
+}
+
+function parsePlanSteps(text: string): PlanStep[] {
+  const match = text.match(/\[[\s\S]*\]/);
+  if (match) {
+    try {
+      const parsed = JSON.parse(match[0]) as Array<{ id?: string; title?: string; agentId?: string }>;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed.map((s, idx) => ({
+          id: s.id ?? `s${idx + 1}`,
+          title: s.title ?? `Step ${idx + 1}`,
+          status: "pending",
+          ...(s.agentId ? { agentId: s.agentId } : {}),
+        }));
+      }
+    } catch {
+      // Fallback to single-step plan below.
+    }
+  }
+  return [{ id: "s1", title: text.slice(0, 120) || "Execute task", status: "pending" }];
+}

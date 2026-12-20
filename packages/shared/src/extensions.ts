@@ -1,0 +1,204 @@
+// Eight first-class extension points. See docs/01-architecture/overview.md.
+import type {
+  DeliveryMode,
+  InteractionKind,
+  OutboxRecord,
+  RunRecord,
+  TaskRecord,
+  TaskStrategy,
+  WaitForCondition,
+} from "./contracts.js";
+import type { CanonicalEvent, PlanStep } from "./events.js";
+
+export interface RunContext {
+  sessionId: string;
+  task: TaskRecord;
+  run: RunRecord;
+  agentId: string;
+  workingDir: string | null;
+  unattended: boolean;
+  resumeInteraction?: {
+    id: string;
+    toolCallId: string | null;
+    kind: InteractionKind;
+    decision: unknown;
+  };
+  primitives: KernelPrimitives;
+  security: SecurityCheck;
+  emit: (event: CanonicalEvent) => void;
+}
+
+export interface ExecutorCapabilities {
+  streaming: boolean;
+  asyncTasks: boolean;
+  hitl: boolean;
+  resume: boolean;
+}
+
+// 1. Executor
+export interface Executor {
+  readonly kind: string;
+  discoverCapabilities?(): Promise<ExecutorCapabilities>;
+  start(ctx: RunContext, signal: AbortSignal): AsyncIterable<CanonicalEvent>;
+  respond?(interactionId: string, decision: unknown): Promise<void>;
+  cancel(runId: string): Promise<void>;
+  resume?(run: RunRecord): Promise<"resumed" | "unsupported">;
+}
+
+export interface SpawnSpec {
+  title: string;
+  goal: string;
+  agentId?: string;
+  strategy?: TaskStrategy;
+  joinGroupId?: string;
+  deliveryMode?: DeliveryMode;
+  workingDir?: string | null;
+}
+
+export interface AskSpec {
+  kind: InteractionKind;
+  title: string;
+  payload: unknown;
+  toolCallId?: string | null;
+  expiresAt?: string | null;
+}
+
+export interface KernelPrimitives {
+  spawn(spec: SpawnSpec): Promise<TaskRecord>;
+  join(groupId: string): Promise<{ completed: boolean; tasks: TaskRecord[] }>;
+  send(targetTaskId: string, message: string): Promise<void>;
+  handoff(targetAgentId: string, summary: string): Promise<{ fromAgentId: string; toAgentId: string }>;
+  waitFor(condition: WaitForCondition): Promise<void>;
+  updatePlan(steps: PlanStep[]): Promise<void>;
+  ask(spec: AskSpec): Promise<{ interactionId: string }>;
+}
+
+export interface StrategyResult {
+  status: "completed" | "waiting" | "sleeping" | "failed";
+  summary?: string;
+  error?: string;
+}
+
+// 2. OrchestrationStrategy
+export interface OrchestrationStrategy {
+  readonly id: string;
+  execute(ctx: RunContext, signal: AbortSignal): Promise<StrategyResult>;
+}
+
+export interface CapabilityGrant {
+  agentId: string;
+  allowedTools?: string[];
+  deniedTools?: string[];
+  allowedDirs?: string[];
+  allowWrites: boolean;
+}
+
+export interface ToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  isWrite?: boolean;
+}
+
+export interface ToolExecContext {
+  sessionId: string;
+  taskId: string;
+  runId: string;
+  agentId: string;
+  workingDir: string | null;
+  unattended: boolean;
+  signal: AbortSignal;
+}
+
+// 3. ToolProvider
+export interface ToolProvider {
+  readonly namespace: string;
+  listTools(caps: CapabilityGrant): Promise<ToolDefinition[]>;
+  invoke(toolName: string, args: unknown, ctx: ToolExecContext): Promise<unknown>;
+}
+
+export type SecurityDecision =
+  | { action: "allow" }
+  | { action: "deny"; reason: string }
+  | { action: "require_approval"; reason: string };
+
+export interface SecurityCheck {
+  evaluateToolCall(req: {
+    toolName: string;
+    args: unknown;
+    agentId: string;
+    unattended: boolean;
+    workingDir: string | null;
+    isWrite?: boolean;
+  }): SecurityDecision;
+}
+
+export interface NewInboxEvent {
+  sessionId: string;
+  source: "cron" | "heartbeat" | "trigger" | "task_result" | "user" | "interaction" | "steering";
+  eventType: string;
+  dedupeKey: string;
+  payload: unknown;
+}
+
+// 4. Trigger
+export interface Trigger {
+  readonly kind: string;
+  start(emit: (event: NewInboxEvent) => Promise<void>, signal: AbortSignal): Promise<void>;
+}
+
+// 5. DeliveryChannel
+export interface DeliveryChannel {
+  readonly id: string;
+  send(item: OutboxRecord): Promise<void>;
+}
+
+// 6. OutcomeRenderer (frontend contract)
+export interface OutcomeRenderer<TProps = unknown> {
+  readonly kind: string;
+  canRender(artifactType: string): boolean;
+  render(props: TProps): unknown;
+}
+
+// 7. UIAutomationDriver
+export interface UIAutomationResult {
+  output: unknown;
+  screenshots: Array<{ mimeType: string; path: string }>;
+  domSnapshot?: string;
+  logs?: string[];
+  metadata?: Record<string, unknown>;
+}
+
+export interface UIAutomationDriver {
+  readonly id: string;
+  readonly kind: "mcp" | "cli" | "native";
+  execute(spec: unknown, ctx: ToolExecContext): Promise<UIAutomationResult>;
+}
+
+// 8. ArtifactStorage & SharePublisher
+export interface ArtifactMeta {
+  key: string;
+  contentType: string;
+  sizeBytes?: number;
+  createdAt: string;
+  metadata?: Record<string, string>;
+}
+
+export interface ArtifactStorage {
+  readonly kind: "local-fs" | "s3";
+  put(key: string, body: Uint8Array | ReadableStream, meta: ArtifactMeta): Promise<{ key: string; uri: string }>;
+  get(key: string): Promise<ReadableStream>;
+  delete(key: string): Promise<void>;
+  list(prefix?: string): Promise<ArtifactMeta[]>;
+}
+
+export interface SharePublisher {
+  readonly kind: "s3-link" | "lan-http";
+  publish(artifactId: string, opts?: { expiresInSec?: number; passphrase?: string }): Promise<{
+    shareId: string;
+    url: string;
+    expiresAt?: string;
+    token: string;
+  }>;
+  revoke(shareId: string): Promise<void>;
+}

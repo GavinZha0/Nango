@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.tmp/
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.local
+coverage/

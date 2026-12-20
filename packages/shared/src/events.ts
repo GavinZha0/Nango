@@ -1,0 +1,54 @@
+// Canonical event union. See docs/01-architecture/protocol-and-gateway.md.
+
+export interface EventEnvelope<T extends string = string, P = unknown> {
+  type: T;
+  runId: string;
+  taskId: string;
+  sessionId: string;
+  stepNo: number;
+  seq: number;
+  timestamp: string;
+  payload: P;
+  raw?: unknown;
+}
+
+export type CanonicalEvent =
+  | EventEnvelope<"run.started", { executorKind: string; agentId: string; attemptNo: number }>
+  | EventEnvelope<"step.started", { stepNo: number }>
+  | EventEnvelope<"text.delta", { delta: string }>
+  | EventEnvelope<"text.message", { role: "user" | "assistant" | "system"; text: string }>
+  | EventEnvelope<"tool.call", { toolCallId: string; toolName: string; args: unknown; isRisky?: boolean }>
+  | EventEnvelope<"tool.result", { toolCallId: string; toolName: string; result: unknown; isError?: boolean; blobRef?: BlobRef }>
+  | EventEnvelope<"interaction.requested", { interactionId: string; kind: string; title: string; payload: unknown }>
+  | EventEnvelope<"interaction.resolved", { interactionId: string; approved: boolean; decision: unknown }>
+  | EventEnvelope<"plan.updated", { steps: PlanStep[] }>
+  | EventEnvelope<"handoff.completed", { fromAgentId: string | null; toAgentId: string; summary: string }>
+  | EventEnvelope<"inbox.injected", { inboxIds: string[]; count: number }>
+  | EventEnvelope<"run.finished", { status: "completed" | "waiting" | "sleeping" | "interrupted"; summary?: string; usage?: TokenUsage }>
+  | EventEnvelope<"run.failed", { error: string; code?: string }>
+  | EventEnvelope<"custom", { name: string; data: unknown }>;
+
+export interface BlobRef {
+  blobId: string;
+  path: string;
+  sha256: string;
+  sizeBytes: number;
+  preview: string;
+  contentType: string;
+}
+
+export interface TokenUsage {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+}
+
+export interface PlanStep {
+  id: string;
+  title: string;
+  status: "pending" | "running" | "done" | "failed" | "skipped";
+  agentId?: string;
+  taskId?: string;
+  dependsOn?: string[];
+  notes?: string;
+}

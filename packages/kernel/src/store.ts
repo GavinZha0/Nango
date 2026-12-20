@@ -1,0 +1,527 @@
+// Atomic SQLite persistence for all 7 kernel tables.
+import type {
+  BlobRef,
+  CanonicalEvent,
+  DeliveryMode,
+  InboxRecord,
+  InboxSource,
+  InboxStatus,
+  InteractionKind,
+  InteractionRecord,
+  InteractionStatus,
+  OutboxRecord,
+  PlanStep,
+  RunEventRecord,
+  RunRecord,
+  RunStatus,
+  SessionRecord,
+  SessionState,
+  TaskRecord,
+  TaskStatus,
+  TaskStrategy,
+  TokenUsage,
+  WaitForCondition,
+} from "@nango/shared";
+import { NangoError, createId } from "@nango/shared";
+import type { BlobStore } from "./db/blobs.js";
+import type { KernelDb } from "./db/client.js";
+import {
+  mapInbox,
+  mapInteraction,
+  mapOutbox,
+  mapRun,
+  mapRunEvent,
+  mapSession,
+  mapTask,
+} from "./db/schema.js";
+
+const nowIso = () => new Date().toISOString();
+
+export interface StepCheckpointInput {
+  runId: string;
+  taskId: string;
+  stepNo: number;
+  events: Array<{
+    eventType: CanonicalEvent["type"];
+    payload: unknown;
+    raw?: unknown;
+  }>;
+  usage?: TokenUsage;
+  taskStatus?: TaskStatus;
+  runStatus?: RunStatus;
+  outcomeSummary?: string | null;
+  error?: string | null;
+  plan?: PlanStep[] | null;
+  waitFor?: WaitForCondition | null;
+  interaction?: {
+    id?: string;
+    toolCallId?: string | null;
+    kind: InteractionKind;
+    title: string;
+    payload: unknown;
+    expiresAt?: string | null;
+  };
+  outbox?: Array<{
+    channel: string;
+    payload: unknown;
+  }>;
+  inbox?: Array<{
+    sessionId: string;
+    source: InboxSource;
+    eventType: string;
+    dedupeKey: string;
+    payload: unknown;
+  }>;
+}
+
+export class KernelStore {
+  readonly db: KernelDb;
+  readonly blobs: BlobStore;
+
+  constructor(db: KernelDb, blobs: BlobStore) {
+    this.db = db;
+    this.blobs = blobs;
+  }
+
+  // --- Session ---
+  createSession(input: { id?: string; activeAgentId: string; workingDir?: string | null }): SessionRecord {
+    const id = input.id ?? createId("ses");
+    const now = nowIso();
+    this.db.sqlite
+      .prepare(
+        `INSERT INTO session (id, active_agent_id, state, working_dir, created_at, updated_at)
+         VALUES (?, ?, 'idle', ?, ?, ?)`,
+      )
+      .run(id, input.activeAgentId, input.workingDir ?? null, now, now);
+    return this.getSessionOrThrow(id);
+  }
+
+  getSession(id: string): SessionRecord | null {
+    const row = this.db.sqlite.prepare(`SELECT * FROM session WHERE id = ?`).get(id) as Record<string, unknown> | undefined;
+    return row ? mapSession(row) : null;
+  }
+
+  getSessionOrThrow(id: string): SessionRecord {
+    const s = this.getSession(id);
+    if (!s) throw new NangoError("NOT_FOUND", `Session not found: ${id}`);
+    return s;
+  }
+
+  updateSession(id: string, patch: { activeAgentId?: string; state?: SessionState; summary?: string | null; workingDir?: string | null }): void {
+    const sets: string[] = ["updated_at = ?"];
+    const args: Array<string | null> = [nowIso()];
+    if (patch.activeAgentId !== undefined) { sets.push("active_agent_id = ?"); args.push(patch.activeAgentId); }
+    if (patch.state !== undefined) { sets.push("state = ?"); args.push(patch.state); }
+    if (patch.summary !== undefined) { sets.push("summary = ?"); args.push(patch.summary); }
+    if (patch.workingDir !== undefined) { sets.push("working_dir = ?"); args.push(patch.workingDir); }
+    args.push(id);
+    this.db.sqlite.prepare(`UPDATE session SET ${sets.join(", ")} WHERE id = ?`).run(...args);
+  }
+
+  // --- Task ---
+  createTask(input: {
+    id?: string;
+    sessionId: string;
+    parentTaskId?: string | null;
+    title: string;
+    goal: string;
+    strategy?: TaskStrategy;
+    joinGroupId?: string | null;
+    deliveryMode?: DeliveryMode;
+    workingDir?: string | null;
+    status?: TaskStatus;
+  }): TaskRecord {
+    const id = input.id ?? createId("tsk");
+    const now = nowIso();
+    this.db.sqlite
+      .prepare(
+        `INSERT INTO task (id, session_id, parent_task_id, title, goal, strategy, join_group_id, delivery_mode, working_dir, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        input.sessionId,
+        input.parentTaskId ?? null,
+        input.title,
+        input.goal,
+        input.strategy ?? "react",
+        input.joinGroupId ?? null,
+        input.deliveryMode ?? "notify",
+        input.workingDir ?? null,
+        input.status ?? "queued",
+        now,
+        now,
+      );
+    return this.getTaskOrThrow(id);
+  }
+
+  getTask(id: string): TaskRecord | null {
+    const row = this.db.sqlite.prepare(`SELECT * FROM task WHERE id = ?`).get(id) as Record<string, unknown> | undefined;
+    return row ? mapTask(row) : null;
+  }
+
+  getTaskOrThrow(id: string): TaskRecord {
+    const t = this.getTask(id);
+    if (!t) throw new NangoError("NOT_FOUND", `Task not found: ${id}`);
+    return t;
+  }
+
+  listTasks(filter?: { sessionId?: string; status?: TaskStatus; joinGroupId?: string; parentTaskId?: string }): TaskRecord[] {
+    const conds: string[] = [];
+    const args: string[] = [];
+    if (filter?.sessionId) { conds.push("session_id = ?"); args.push(filter.sessionId); }
+    if (filter?.status) { conds.push("status = ?"); args.push(filter.status); }
+    if (filter?.joinGroupId) { conds.push("join_group_id = ?"); args.push(filter.joinGroupId); }
+    if (filter?.parentTaskId) { conds.push("parent_task_id = ?"); args.push(filter.parentTaskId); }
+    const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
+    const rows = this.db.sqlite.prepare(`SELECT * FROM task ${where} ORDER BY created_at ASC`).all(...args) as Array<Record<string, unknown>>;
+    return rows.map(mapTask);
+  }
+
+  updateTask(id: string, patch: {
+    status?: TaskStatus;
+    plan?: PlanStep[] | null;
+    waitFor?: WaitForCondition | null;
+    outcomeSummary?: string | null;
+    error?: string | null;
+    completedAt?: string | null;
+  }): void {
+    const sets: string[] = ["updated_at = ?"];
+    const args: Array<string | null> = [nowIso()];
+    if (patch.status !== undefined) { sets.push("status = ?"); args.push(patch.status); }
+    if (patch.plan !== undefined) { sets.push("plan_json = ?"); args.push(patch.plan ? JSON.stringify(patch.plan) : null); }
+    if (patch.waitFor !== undefined) { sets.push("wait_for_json = ?"); args.push(patch.waitFor ? JSON.stringify(patch.waitFor) : null); }
+    if (patch.outcomeSummary !== undefined) { sets.push("outcome_summary = ?"); args.push(patch.outcomeSummary); }
+    if (patch.error !== undefined) { sets.push("error = ?"); args.push(patch.error); }
+    if (patch.completedAt !== undefined) { sets.push("completed_at = ?"); args.push(patch.completedAt); }
+    args.push(id);
+    this.db.sqlite.prepare(`UPDATE task SET ${sets.join(", ")} WHERE id = ?`).run(...args);
+  }
+
+  // --- Run & Events ---
+  createRun(input: { taskId: string; executorKind: string; agentId: string }): RunRecord {
+    const row = this.db.sqlite
+      .prepare(`SELECT COALESCE(MAX(attempt_no), 0) AS max_no FROM run WHERE task_id = ?`)
+      .get(input.taskId) as { max_no: number };
+    const id = createId("run");
+    const now = nowIso();
+    this.db.sqlite
+      .prepare(
+        `INSERT INTO run (id, task_id, executor_kind, agent_id, attempt_no, step_cursor, status, started_at)
+         VALUES (?, ?, ?, ?, ?, 0, 'running', ?)`,
+      )
+      .run(id, input.taskId, input.executorKind, input.agentId, Number(row.max_no) + 1, now);
+    return this.getRunOrThrow(id);
+  }
+
+  getRun(id: string): RunRecord | null {
+    const row = this.db.sqlite.prepare(`SELECT * FROM run WHERE id = ?`).get(id) as Record<string, unknown> | undefined;
+    return row ? mapRun(row) : null;
+  }
+
+  getRunOrThrow(id: string): RunRecord {
+    const r = this.getRun(id);
+    if (!r) throw new NangoError("NOT_FOUND", `Run not found: ${id}`);
+    return r;
+  }
+
+  listRuns(filter?: { taskId?: string; status?: RunStatus }): RunRecord[] {
+    const conds: string[] = [];
+    const args: string[] = [];
+    if (filter?.taskId) { conds.push("task_id = ?"); args.push(filter.taskId); }
+    if (filter?.status) { conds.push("status = ?"); args.push(filter.status); }
+    const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
+    const rows = this.db.sqlite.prepare(`SELECT * FROM run ${where} ORDER BY started_at ASC`).all(...args) as Array<Record<string, unknown>>;
+    return rows.map(mapRun);
+  }
+
+  nextEventSeq(runId: string): number {
+    const row = this.db.sqlite
+      .prepare(`SELECT COALESCE(MAX(seq), 0) AS max_seq FROM run_event WHERE run_id = ?`)
+      .get(runId) as { max_seq: number };
+    return Number(row.max_seq) + 1;
+  }
+
+  appendRunEvent(runId: string, stepNo: number, eventType: string, payload: unknown, raw?: unknown): RunEventRecord {
+    let finalPayload = payload;
+    if (eventType === "tool.result" && payload && typeof payload === "object") {
+      const p = payload as Record<string, unknown>;
+      const ext = this.blobs.maybeExternalize(p.result);
+      if (ext.blobRef) {
+        finalPayload = { ...p, result: ext.blobRef.preview, blobRef: ext.blobRef };
+      }
+    }
+    const id = createId("evt");
+    const seq = this.nextEventSeq(runId);
+    const now = nowIso();
+    this.db.sqlite
+      .prepare(
+        `INSERT INTO run_event (id, run_id, step_no, seq, event_type, payload_json, raw_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(id, runId, stepNo, seq, eventType, JSON.stringify(finalPayload), raw === undefined ? null : JSON.stringify(raw), now);
+    return { id, runId, stepNo, seq, eventType, payload: finalPayload, raw: raw ?? null, createdAt: now };
+  }
+
+  listRunEvents(runId: string): RunEventRecord[] {
+    const rows = this.db.sqlite
+      .prepare(`SELECT * FROM run_event WHERE run_id = ? ORDER BY seq ASC`)
+      .all(runId) as Array<Record<string, unknown>>;
+    return rows.map(mapRunEvent);
+  }
+
+  listTaskEvents(taskId: string): RunEventRecord[] {
+    const rows = this.db.sqlite
+      .prepare(
+        `SELECT re.* FROM run_event re
+         JOIN run r ON r.id = re.run_id
+         WHERE r.task_id = ?
+         ORDER BY r.attempt_no ASC, re.seq ASC`,
+      )
+      .all(taskId) as Array<Record<string, unknown>>;
+    return rows.map(mapRunEvent);
+  }
+
+  // CONTRACT: single ACID transaction committing events, cursor, interaction, outbox, and inbox together.
+  commitStepCheckpoint(input: StepCheckpointInput): {
+    events: RunEventRecord[];
+    interaction?: InteractionRecord;
+  } {
+    return this.db.tx(() => {
+      const now = nowIso();
+      const events = input.events.map((e) =>
+        this.appendRunEvent(input.runId, input.stepNo, e.eventType, e.payload, e.raw),
+      );
+
+      const runSets = ["step_cursor = MAX(step_cursor, ?)"];
+      const runArgs: Array<string | number | null> = [input.stepNo];
+      if (input.usage) {
+        const current = this.getRun(input.runId)?.usage;
+        const merged: TokenUsage = {
+          inputTokens: (current?.inputTokens ?? 0) + input.usage.inputTokens,
+          outputTokens: (current?.outputTokens ?? 0) + input.usage.outputTokens,
+          totalTokens: (current?.totalTokens ?? 0) + input.usage.totalTokens,
+        };
+        runSets.push("usage_json = ?");
+        runArgs.push(JSON.stringify(merged));
+      }
+      if (input.runStatus) {
+        runSets.push("status = ?");
+        runArgs.push(input.runStatus);
+        if (input.runStatus !== "running") {
+          runSets.push("finished_at = ?");
+          runArgs.push(now);
+        }
+      }
+      if (input.error !== undefined) {
+        runSets.push("error = ?");
+        runArgs.push(input.error);
+      }
+      runArgs.push(input.runId);
+      this.db.sqlite.prepare(`UPDATE run SET ${runSets.join(", ")} WHERE id = ?`).run(...runArgs);
+
+      let interaction: InteractionRecord | undefined;
+      if (input.interaction) {
+        const iid = input.interaction.id ?? createId("int");
+        this.db.sqlite
+          .prepare(
+            `INSERT INTO interaction (id, task_id, run_id, tool_call_id, kind, title, payload_json, status, expires_at, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+          )
+          .run(
+            iid,
+            input.taskId,
+            input.runId,
+            input.interaction.toolCallId ?? null,
+            input.interaction.kind,
+            input.interaction.title,
+            JSON.stringify(input.interaction.payload),
+            input.interaction.expiresAt ?? null,
+            now,
+          );
+        interaction = this.getInteractionOrThrow(iid);
+      }
+
+      if (
+        input.taskStatus !== undefined ||
+        input.outcomeSummary !== undefined ||
+        input.error !== undefined ||
+        input.plan !== undefined ||
+        input.waitFor !== undefined
+      ) {
+        this.updateTask(input.taskId, {
+          ...(input.taskStatus !== undefined ? { status: input.taskStatus } : {}),
+          ...(input.outcomeSummary !== undefined ? { outcomeSummary: input.outcomeSummary } : {}),
+          ...(input.error !== undefined ? { error: input.error } : {}),
+          ...(input.plan !== undefined ? { plan: input.plan } : {}),
+          ...(input.waitFor !== undefined ? { waitFor: input.waitFor } : {}),
+          ...(input.taskStatus === "completed" || input.taskStatus === "failed" || input.taskStatus === "cancelled"
+            ? { completedAt: now }
+            : {}),
+        });
+      }
+
+      if (input.outbox) {
+        for (const o of input.outbox) {
+          this.enqueueOutbox(input.taskId, o.channel, o.payload);
+        }
+      }
+
+      if (input.inbox) {
+        for (const i of input.inbox) {
+          this.enqueueInbox(i);
+        }
+      }
+
+      return { events, interaction };
+    });
+  }
+
+  // --- Interaction ---
+  getInteraction(id: string): InteractionRecord | null {
+    const row = this.db.sqlite.prepare(`SELECT * FROM interaction WHERE id = ?`).get(id) as Record<string, unknown> | undefined;
+    return row ? mapInteraction(row) : null;
+  }
+
+  getInteractionOrThrow(id: string): InteractionRecord {
+    const i = this.getInteraction(id);
+    if (!i) throw new NangoError("NOT_FOUND", `Interaction not found: ${id}`);
+    return i;
+  }
+
+  listInteractions(filter?: { taskId?: string; status?: InteractionStatus }): InteractionRecord[] {
+    const conds: string[] = [];
+    const args: string[] = [];
+    if (filter?.taskId) { conds.push("task_id = ?"); args.push(filter.taskId); }
+    if (filter?.status) { conds.push("status = ?"); args.push(filter.status); }
+    const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
+    const rows = this.db.sqlite.prepare(`SELECT * FROM interaction ${where} ORDER BY created_at ASC`).all(...args) as Array<Record<string, unknown>>;
+    return rows.map(mapInteraction);
+  }
+
+  resolveInteraction(id: string, decision: unknown): InteractionRecord {
+    const existing = this.getInteractionOrThrow(id);
+    if (existing.status !== "pending") {
+      throw new NangoError("INVALID_STATE", `Interaction ${id} is already ${existing.status}`);
+    }
+    const now = nowIso();
+    this.db.sqlite
+      .prepare(`UPDATE interaction SET status = 'resolved', decision_json = ?, resolved_at = ? WHERE id = ?`)
+      .run(JSON.stringify(decision), now, id);
+    return this.getInteractionOrThrow(id);
+  }
+
+  // --- Inbox ---
+  enqueueInbox(input: {
+    sessionId: string;
+    source: InboxSource;
+    eventType: string;
+    dedupeKey: string;
+    payload: unknown;
+  }): { record: InboxRecord; inserted: boolean } {
+    const id = createId("inb");
+    const now = nowIso();
+    const res = this.db.sqlite
+      .prepare(
+        `INSERT OR IGNORE INTO inbox (id, session_id, source, event_type, dedupe_key, payload_json, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'unread', ?)`,
+      )
+      .run(id, input.sessionId, input.source, input.eventType, input.dedupeKey, JSON.stringify(input.payload), now);
+    if (res.changes > 0) {
+      const row = this.db.sqlite.prepare(`SELECT * FROM inbox WHERE id = ?`).get(id) as Record<string, unknown>;
+      return { record: mapInbox(row), inserted: true };
+    }
+    const existing = this.db.sqlite
+      .prepare(`SELECT * FROM inbox WHERE dedupe_key = ?`)
+      .get(input.dedupeKey) as Record<string, unknown>;
+    return { record: mapInbox(existing), inserted: false };
+  }
+
+  listInbox(filter?: { sessionId?: string; status?: InboxStatus }): InboxRecord[] {
+    const conds: string[] = [];
+    const args: string[] = [];
+    if (filter?.sessionId) { conds.push("session_id = ?"); args.push(filter.sessionId); }
+    if (filter?.status) { conds.push("status = ?"); args.push(filter.status); }
+    const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
+    const rows = this.db.sqlite.prepare(`SELECT * FROM inbox ${where} ORDER BY created_at ASC`).all(...args) as Array<Record<string, unknown>>;
+    return rows.map(mapInbox);
+  }
+
+  markInboxStatus(ids: string[], status: InboxStatus): void {
+    if (ids.length === 0) return;
+    const placeholders = ids.map(() => "?").join(",");
+    this.db.sqlite.prepare(`UPDATE inbox SET status = ? WHERE id IN (${placeholders})`).run(status, ...ids);
+  }
+
+  // --- Outbox ---
+  enqueueOutbox(taskId: string, channel: string, payload: unknown): OutboxRecord {
+    const id = createId("out");
+    const now = nowIso();
+    this.db.sqlite
+      .prepare(
+        `INSERT INTO outbox (id, task_id, channel, payload_json, status, attempts, created_at)
+         VALUES (?, ?, ?, ?, 'pending', 0, ?)`,
+      )
+      .run(id, taskId, channel, JSON.stringify(payload), now);
+    const row = this.db.sqlite.prepare(`SELECT * FROM outbox WHERE id = ?`).get(id) as Record<string, unknown>;
+    return mapOutbox(row);
+  }
+
+  listPendingOutbox(now = nowIso()): OutboxRecord[] {
+    const rows = this.db.sqlite
+      .prepare(
+        `SELECT * FROM outbox
+         WHERE status = 'pending' AND (next_retry_at IS NULL OR next_retry_at <= ?)
+         ORDER BY created_at ASC`,
+      )
+      .all(now) as Array<Record<string, unknown>>;
+    return rows.map(mapOutbox);
+  }
+
+  listOutbox(taskId?: string): OutboxRecord[] {
+    const rows = (
+      taskId
+        ? this.db.sqlite.prepare(`SELECT * FROM outbox WHERE task_id = ? ORDER BY created_at ASC`).all(taskId)
+        : this.db.sqlite.prepare(`SELECT * FROM outbox ORDER BY created_at ASC`).all()
+    ) as Array<Record<string, unknown>>;
+    return rows.map(mapOutbox);
+  }
+
+  markOutboxSent(id: string): void {
+    this.db.sqlite
+      .prepare(`UPDATE outbox SET status = 'sent', attempts = attempts + 1, next_retry_at = NULL WHERE id = ?`)
+      .run(id);
+  }
+
+  markOutboxRetry(id: string, error: string, nextRetryAt: string | null): void {
+    const status = nextRetryAt ? "pending" : "failed";
+    this.db.sqlite
+      .prepare(`UPDATE outbox SET status = ?, attempts = attempts + 1, last_error = ?, next_retry_at = ? WHERE id = ?`)
+      .run(status, error, nextRetryAt, id);
+  }
+
+  // Export readable transcript on demand.
+  exportSessionMarkdown(sessionId: string): string {
+    const session = this.getSessionOrThrow(sessionId);
+    const tasks = this.listTasks({ sessionId });
+    const lines = [`# Session ${session.id}`, "", `- Active agent: \`${session.activeAgentId}\``, `- State: \`${session.state}\``, ""];
+    for (const t of tasks) {
+      lines.push(`## Task: ${t.title} (\`${t.status}\`)`, "", `> ${t.goal}`, "");
+      const events = this.listTaskEvents(t.id);
+      for (const e of events) {
+        const p = e.payload as Record<string, unknown>;
+        if (e.eventType === "text.message") {
+          lines.push(`**${String(p.role)}**: ${String(p.text)}`, "");
+        } else if (e.eventType === "tool.call") {
+          lines.push(`- Tool call \`${String(p.toolName)}\`: \`${JSON.stringify(p.args)}\``);
+        } else if (e.eventType === "tool.result") {
+          const ref = p.blobRef as BlobRef | undefined;
+          const summary = ref ? `${ref.preview} (blob: ${ref.path})` : JSON.stringify(p.result);
+          lines.push(`- Tool result \`${String(p.toolName)}\`: \`${summary}\``);
+        }
+      }
+      if (t.outcomeSummary) lines.push("", `**Summary**: ${t.outcomeSummary}`, "");
+    }
+    return lines.join("\n");
+  }
+}

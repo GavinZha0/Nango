@@ -1,0 +1,243 @@
+// 7-table SQLite schema & row mappers. See docs/02-kernel/state-machine-and-recovery.md.
+import type {
+  DeliveryMode,
+  InboxRecord,
+  InboxSource,
+  InboxStatus,
+  InteractionKind,
+  InteractionRecord,
+  InteractionStatus,
+  OutboxRecord,
+  OutboxStatus,
+  RunEventRecord,
+  RunRecord,
+  RunStatus,
+  SessionRecord,
+  SessionState,
+  TaskRecord,
+  TaskStatus,
+  TaskStrategy,
+  WaitForCondition,
+} from "@nango/shared";
+import type { PlanStep, TokenUsage } from "@nango/shared";
+
+export const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS session (
+  id TEXT PRIMARY KEY,
+  active_agent_id TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'idle',
+  working_dir TEXT,
+  summary TEXT,
+  steering_cursor INTEGER NOT NULL DEFAULT 0,
+  followup_cursor INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS task (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE,
+  parent_task_id TEXT REFERENCES task(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  goal TEXT NOT NULL,
+  strategy TEXT NOT NULL DEFAULT 'react',
+  plan_json TEXT,
+  join_group_id TEXT,
+  delivery_mode TEXT NOT NULL DEFAULT 'notify',
+  wait_for_json TEXT,
+  working_dir TEXT,
+  status TEXT NOT NULL DEFAULT 'queued',
+  outcome_summary TEXT,
+  error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  completed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_task_session_status ON task(session_id, status);
+CREATE INDEX IF NOT EXISTS idx_task_join_group ON task(join_group_id) WHERE join_group_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_task_parent ON task(parent_task_id) WHERE parent_task_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS run (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+  executor_kind TEXT NOT NULL,
+  agent_id TEXT NOT NULL,
+  attempt_no INTEGER NOT NULL,
+  step_cursor INTEGER NOT NULL DEFAULT 0,
+  usage_json TEXT,
+  status TEXT NOT NULL DEFAULT 'running',
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_run_task ON run(task_id, attempt_no);
+CREATE INDEX IF NOT EXISTS idx_run_status ON run(status);
+
+CREATE TABLE IF NOT EXISTS run_event (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES run(id) ON DELETE CASCADE,
+  step_no INTEGER NOT NULL,
+  seq INTEGER NOT NULL,
+  event_type TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  raw_json TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_run_event_run_seq ON run_event(run_id, seq);
+
+CREATE TABLE IF NOT EXISTS interaction (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+  run_id TEXT NOT NULL REFERENCES run(id) ON DELETE CASCADE,
+  tool_call_id TEXT,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  decision_json TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  expires_at TEXT,
+  created_at TEXT NOT NULL,
+  resolved_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_interaction_status ON interaction(status);
+CREATE INDEX IF NOT EXISTS idx_interaction_task ON interaction(task_id);
+
+CREATE TABLE IF NOT EXISTS inbox (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE,
+  source TEXT NOT NULL,
+  event_type TEXT NOT NULL,
+  dedupe_key TEXT NOT NULL UNIQUE,
+  payload_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'unread',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_inbox_session_status ON inbox(session_id, status);
+
+CREATE TABLE IF NOT EXISTS outbox (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+  channel TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_retry_at TEXT,
+  last_error TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_outbox_status ON outbox(status, next_retry_at);
+`;
+
+type Row = Record<string, unknown>;
+
+const parseJson = <T>(val: unknown): T | null =>
+  typeof val === "string" ? (JSON.parse(val) as T) : null;
+
+export function mapSession(r: Row): SessionRecord {
+  return {
+    id: r.id as string,
+    activeAgentId: r.active_agent_id as string,
+    state: r.state as SessionState,
+    workingDir: (r.working_dir as string | null) ?? null,
+    summary: (r.summary as string | null) ?? null,
+    steeringCursor: Number(r.steering_cursor),
+    followupCursor: Number(r.followup_cursor),
+    createdAt: r.created_at as string,
+    updatedAt: r.updated_at as string,
+  };
+}
+
+export function mapTask(r: Row): TaskRecord {
+  return {
+    id: r.id as string,
+    sessionId: r.session_id as string,
+    parentTaskId: (r.parent_task_id as string | null) ?? null,
+    title: r.title as string,
+    goal: r.goal as string,
+    strategy: r.strategy as TaskStrategy,
+    plan: parseJson<PlanStep[]>(r.plan_json),
+    joinGroupId: (r.join_group_id as string | null) ?? null,
+    deliveryMode: r.delivery_mode as DeliveryMode,
+    waitFor: parseJson<WaitForCondition>(r.wait_for_json),
+    workingDir: (r.working_dir as string | null) ?? null,
+    status: r.status as TaskStatus,
+    outcomeSummary: (r.outcome_summary as string | null) ?? null,
+    error: (r.error as string | null) ?? null,
+    createdAt: r.created_at as string,
+    updatedAt: r.updated_at as string,
+    completedAt: (r.completed_at as string | null) ?? null,
+  };
+}
+
+export function mapRun(r: Row): RunRecord {
+  return {
+    id: r.id as string,
+    taskId: r.task_id as string,
+    executorKind: r.executor_kind as string,
+    agentId: r.agent_id as string,
+    attemptNo: Number(r.attempt_no),
+    stepCursor: Number(r.step_cursor),
+    usage: parseJson<TokenUsage>(r.usage_json),
+    status: r.status as RunStatus,
+    startedAt: r.started_at as string,
+    finishedAt: (r.finished_at as string | null) ?? null,
+    error: (r.error as string | null) ?? null,
+  };
+}
+
+export function mapRunEvent(r: Row): RunEventRecord {
+  return {
+    id: r.id as string,
+    runId: r.run_id as string,
+    stepNo: Number(r.step_no),
+    seq: Number(r.seq),
+    eventType: r.event_type as string,
+    payload: JSON.parse(r.payload_json as string),
+    raw: parseJson<unknown>(r.raw_json),
+    createdAt: r.created_at as string,
+  };
+}
+
+export function mapInteraction(r: Row): InteractionRecord {
+  return {
+    id: r.id as string,
+    taskId: r.task_id as string,
+    runId: r.run_id as string,
+    toolCallId: (r.tool_call_id as string | null) ?? null,
+    kind: r.kind as InteractionKind,
+    title: r.title as string,
+    payload: JSON.parse(r.payload_json as string),
+    decision: parseJson<unknown>(r.decision_json),
+    status: r.status as InteractionStatus,
+    expiresAt: (r.expires_at as string | null) ?? null,
+    createdAt: r.created_at as string,
+    resolvedAt: (r.resolved_at as string | null) ?? null,
+  };
+}
+
+export function mapInbox(r: Row): InboxRecord {
+  return {
+    id: r.id as string,
+    sessionId: r.session_id as string,
+    source: r.source as InboxSource,
+    eventType: r.event_type as string,
+    dedupeKey: r.dedupe_key as string,
+    payload: JSON.parse(r.payload_json as string),
+    status: r.status as InboxStatus,
+    createdAt: r.created_at as string,
+  };
+}
+
+export function mapOutbox(r: Row): OutboxRecord {
+  return {
+    id: r.id as string,
+    taskId: r.task_id as string,
+    channel: r.channel as string,
+    payload: JSON.parse(r.payload_json as string),
+    status: r.status as OutboxStatus,
+    attempts: Number(r.attempts),
+    nextRetryAt: (r.next_retry_at as string | null) ?? null,
+    lastError: (r.last_error as string | null) ?? null,
+    createdAt: r.created_at as string,
+  };
+}
