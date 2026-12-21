@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { LocalFsToolProvider } from "@nango/domain-local-fs";
 import { McpHubToolProvider } from "@nango/domain-mcp-hub";
 import { NangoKernel } from "@nango/kernel";
+import { tool, type ToolSet } from "ai";
+import { z } from "zod";
 import {
   BuiltinExecutor,
   ConfigStore,
@@ -70,6 +72,8 @@ const mcpHub = new McpHubToolProvider({
 });
 tools.register(mcpHub);
 
+const gatewayRef: { current: RuntimeGateway | null } = { current: null };
+
 const deps = {
   store: kernel.store,
   inbox: kernel.inbox,
@@ -80,21 +84,19 @@ const deps = {
       config,
       vault,
     }),
-  resolveTools: (
+  resolveTools: async (
     agentId: string,
-    ctx: Parameters<typeof tools.buildToolSet>[1] extends never
-      ? never
-      : {
-          sessionId: string;
-          task: { id: string };
-          run: { id: string };
-          workingDir: string | null;
-          unattended: boolean;
-        },
+    ctx: {
+      sessionId: string;
+      task: { id: string };
+      run: { id: string };
+      workingDir: string | null;
+      unattended: boolean;
+    },
     signal: AbortSignal,
   ) => {
     const agent = workspace.getSnapshot().agents.get(agentId);
-    return tools.buildToolSet(
+    const built = await tools.buildToolSet(
       {
         agentId,
         allowedTools: agent?.allowedTools,
@@ -111,11 +113,58 @@ const deps = {
         signal,
       },
     );
+
+    // Non-destructive UI co-editing tools: propose/discard draft only; user clicks Save to persist.
+    const coeditTools: ToolSet = {
+      propose_page_edit: tool({
+        description:
+          "Propose a draft edit to the currently open editor on the left panel. Never persists automatically; the user reviews the diff and clicks Save.",
+        inputSchema: z.object({
+          resourceType: z.enum(["agent", "skill", "mcp"]),
+          draftData: z.record(z.string(), z.unknown()),
+        }),
+        execute: async ({ resourceType, draftData }) => {
+          const gw = gatewayRef.current;
+          if (!gw) return { isError: true, message: "Gateway unavailable" };
+          return await gw.invokeClientTool({
+            sessionId: ctx.sessionId,
+            taskId: ctx.task.id,
+            name: "propose_page_edit",
+            args: { resourceType, draftData },
+          });
+        },
+      }),
+      discard_page_edit: tool({
+        description: "Discard uncommitted AI draft edits on the active editor.",
+        inputSchema: z.object({
+          resourceType: z.enum(["agent", "skill", "mcp"]),
+        }),
+        execute: async ({ resourceType }) => {
+          const gw = gatewayRef.current;
+          if (!gw) return { isError: true, message: "Gateway unavailable" };
+          return await gw.invokeClientTool({
+            sessionId: ctx.sessionId,
+            taskId: ctx.task.id,
+            name: "discard_page_edit",
+            args: { resourceType },
+          });
+        },
+      }),
+    };
+
+    return { tools: { ...built.tools, ...coeditTools }, writeTools: built.writeTools };
   },
-  resolveSystem: (agentId: string) => {
-    const base = workspace.getSnapshot().agents.get(agentId)?.systemPrompt ?? "";
+  resolveSystem: (agentId: string, ctx: { sessionId: string }) => {
+    const parts: string[] = [];
+    const base = workspace.getSnapshot().agents.get(agentId)?.systemPrompt;
+    if (base) parts.push(base);
     const userName = auth.getDisplayName();
-    return userName ? `${base}\n\nUser's preferred name: ${userName}`.trim() : base || undefined;
+    if (userName) parts.push(`User's preferred name: ${userName}`);
+    const wsCtx = gatewayRef.current?.getWorkspaceContext(ctx.sessionId);
+    if (wsCtx) {
+      parts.push(`## Active Workspace Context (read-only)\n${JSON.stringify(wsCtx)}`);
+    }
+    return parts.length ? parts.join("\n\n") : undefined;
   },
 };
 
@@ -127,6 +176,7 @@ kernel.registerExecutor(exec);
 kernel.boot();
 
 const gateway = new RuntimeGateway({ kernel, turns, workspace, auth, config, vault });
+gatewayRef.current = gateway;
 const info = await gateway.start(RUNTIME_PORT);
 console.log(`Nango Runtime listening on ${info.url} (workspace: ${spaceDir}, data: ${dataDir})`);
 

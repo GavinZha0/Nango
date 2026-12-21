@@ -1,4 +1,5 @@
-import { Lock, Moon, PanelLeft, PanelRight, Sun, Wifi, WifiOff } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Lock, Moon, PanelRight, Sun, WifiOff } from "lucide-react";
 import { useWorkbenchStore } from "../store/workbench";
 
 interface HeaderProps {
@@ -9,17 +10,36 @@ interface HeaderProps {
 }
 
 export function Header({ connected, displayName, pendingApprovals, onLogout }: HeaderProps) {
-  const { theme, toggleTheme, toggleLeft, toggleRight, workspace } = useWorkbenchStore();
+  const { theme, toggleTheme, toggleRight } = useWorkbenchStore();
   const initial = displayName?.[0]?.toUpperCase() ?? "U";
+  const [showDisconnected, setShowDisconnected] = useState(false);
+
+  // Delay disconnect banner so normal page refresh handshakes (~20ms) never flash an alert.
+  useEffect(() => {
+    if (connected) {
+      const clear = setTimeout(() => setShowDisconnected(false), 0);
+      return () => clearTimeout(clear);
+    }
+    const timer = setTimeout(() => setShowDisconnected(true), 600);
+    return () => clearTimeout(timer);
+  }, [connected]);
 
   return (
     <header className="flex h-12 flex-shrink-0 items-center justify-between border-b border-border bg-background px-3">
       <div className="flex items-center gap-2.5">
         <img src="/logo.png" alt="Nango" className="h-7 w-7 rounded-full ring-1 ring-border" />
         <span className="text-sm font-semibold tracking-tight">Nango</span>
-        {workspace && (
-          <span className="hidden rounded bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground md:inline">
-            NangoSpace
+      </div>
+
+      {/* Center alert slot: only visible when runtime WebSocket stays disconnected */}
+      <div className="flex min-w-0 flex-1 items-center justify-center px-4">
+        {showDisconnected && (
+          <span
+            role="alert"
+            className="flex items-center gap-1.5 text-xs font-medium text-destructive"
+          >
+            <WifiOff className="h-3.5 w-3.5 flex-shrink-0" />
+            <span className="truncate">Runtime unavailable — reconnecting…</span>
           </span>
         )}
       </div>
@@ -30,23 +50,7 @@ export function Header({ connected, displayName, pendingApprovals, onLogout }: H
             {pendingApprovals} approval{pendingApprovals > 1 ? "s" : ""}
           </span>
         )}
-        <span
-          className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-xs ${
-            connected ? "bg-emerald-500/15 text-emerald-500" : "bg-destructive/15 text-destructive"
-          }`}
-        >
-          {connected ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
-          <span className="hidden sm:inline">{connected ? "Live" : "Offline"}</span>
-        </span>
 
-        <button
-          type="button"
-          onClick={toggleLeft}
-          title="Toggle left panel"
-          className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-        >
-          <PanelLeft className="h-4 w-4" />
-        </button>
         <button
           type="button"
           onClick={toggleRight}

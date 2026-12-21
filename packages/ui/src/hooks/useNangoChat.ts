@@ -1,7 +1,15 @@
 // Self-owned WebSocket chat hook replacing CopilotKit (CanonicalEvent + Steering + HITL + client_tool).
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CanonicalEvent, TaskStrategy, WsClientMessage, WsServerMessage } from "@nango/shared";
-import { getStoredToken } from "../lib/api";
+import type {
+  CanonicalEvent,
+  RunEventRecord,
+  SessionRecord,
+  TaskStrategy,
+  WorkspaceContext,
+  WsClientMessage,
+  WsServerMessage,
+} from "@nango/shared";
+import { api, getStoredToken } from "../lib/api";
 
 export type ChatItem =
   | {
@@ -33,13 +41,50 @@ export type ChatItem =
 
 export interface UseNangoChatOptions {
   enabled: boolean;
+  getWorkspaceContext?: () => WorkspaceContext | null;
   onBoardChange?: () => void;
   onWorkspaceUpdated?: () => void;
   onClientTool?: (name: string, args: unknown) => Promise<unknown>;
 }
 
+function eventsToChatItems(events: Array<RunEventRecord & { taskId: string }>): ChatItem[] {
+  const out: ChatItem[] = [];
+  for (const ev of events) {
+    const p = (ev.payload ?? {}) as Record<string, unknown>;
+    if (ev.eventType === "text.message") {
+      const role = p.role as "user" | "assistant" | "system";
+      if (role === "user" || role === "assistant") {
+        out.push({ id: `hist_${ev.id}`, kind: "message", role, text: String(p.text ?? "") });
+      }
+    } else if (ev.eventType === "tool.call") {
+      out.push({
+        id: `hist_tc_${ev.id}`,
+        kind: "tool",
+        toolCallId: String(p.toolCallId),
+        toolName: String(p.toolName),
+        args: p.args,
+      });
+    } else if (ev.eventType === "tool.result") {
+      const callId = String(p.toolCallId);
+      const target = out.find((it) => it.kind === "tool" && it.toolCallId === callId);
+      if (target && target.kind === "tool") {
+        target.result = p.result;
+        target.isError = Boolean(p.isError);
+      }
+    } else if (ev.eventType === "handoff.completed") {
+      out.push({
+        id: `hist_ho_${ev.id}`,
+        kind: "notice",
+        text: `Handed off to ${String(p.toAgentId)}: ${String(p.summary ?? "")}`,
+      });
+    }
+  }
+  return out;
+}
+
 export function useNangoChat(opts: UseNangoChatOptions) {
   const [connected, setConnected] = useState(false);
+  const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [activeAgentId, setActiveAgentId] = useState("supervisor");
   const [running, setRunning] = useState(false);
@@ -171,12 +216,25 @@ export function useNangoChat(opts: UseNangoChatOptions) {
 
       ws.onopen = async () => {
         setConnected(true);
-        const res = await rpc<{ session: { id: string; activeAgentId: string } }>({
-          type: "session.create",
-        });
+        try {
+          const listed = await api.listSessions(20);
+          setSessions(listed.items);
+          const latest = listed.items[0];
+          if (latest) {
+            setSessionId(latest.id);
+            setActiveAgentId(latest.activeAgentId);
+            const hist = await api.getSessionEvents(latest.id);
+            setItems(eventsToChatItems(hist.events));
+            return;
+          }
+        } catch {
+          // Fall through to creating a fresh session.
+        }
+        const res = await rpc<{ session: SessionRecord }>({ type: "session.create" });
         if (res?.session) {
           setSessionId(res.session.id);
           setActiveAgentId(res.session.activeAgentId);
+          setSessions([res.session]);
         }
       };
 
@@ -246,7 +304,14 @@ export function useNangoChat(opts: UseNangoChatOptions) {
         await rpc({ type: "steering.send", sessionId, text: trimmed });
       } else {
         setRunning(true);
-        await rpc({ type: "run.start", sessionId, goal: trimmed, strategy });
+        const workspaceContext = optsRef.current.getWorkspaceContext?.() ?? undefined;
+        await rpc({
+          type: "run.start",
+          sessionId,
+          goal: trimmed,
+          strategy,
+          ...(workspaceContext ? { workspaceContext } : {}),
+        });
         optsRef.current.onBoardChange?.();
       }
     },
@@ -286,15 +351,24 @@ export function useNangoChat(opts: UseNangoChatOptions) {
     [rpc],
   );
 
+  const selectSession = useCallback(async (id: string) => {
+    const hist = await api.getSessionEvents(id);
+    setSessionId(hist.session.id);
+    setActiveAgentId(hist.session.activeAgentId);
+    setItems(eventsToChatItems(hist.events));
+    setRunning(false);
+  }, []);
+
   const newSession = useCallback(
     async (agentId?: string) => {
-      const res = await rpc<{ session: { id: string; activeAgentId: string } }>({
+      const res = await rpc<{ session: SessionRecord }>({
         type: "session.create",
         activeAgentId: agentId,
       });
       if (res?.session) {
         setSessionId(res.session.id);
         setActiveAgentId(res.session.activeAgentId);
+        setSessions((prev) => [res.session, ...prev]);
         setItems([]);
         setRunning(false);
       }
@@ -304,6 +378,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
 
   return {
     connected,
+    sessions,
     sessionId,
     activeAgentId,
     running,
@@ -312,6 +387,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
     resolveInteraction,
     cancelTask,
     retryTask,
+    selectSession,
     newSession,
   };
 }

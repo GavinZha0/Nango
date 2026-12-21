@@ -1,7 +1,7 @@
-import { Bot, BookOpen, ListTodo, Plug, Users } from "lucide-react";
+import { Bot, BookOpen, KeyRound, ListTodo, Plug, Settings, Users } from "lucide-react";
 import { useWorkbenchStore, type NavSection } from "../store/workbench";
 
-const ITEMS: Array<{ id: NavSection; label: string; icon: typeof ListTodo }> = [
+const TOP_ITEMS: Array<{ id: NavSection; label: string; icon: typeof ListTodo }> = [
   { id: "tasks", label: "Tasks & Approvals", icon: ListTodo },
   { id: "agents", label: "Agents", icon: Bot },
   { id: "teams", label: "Teams", icon: Users },
@@ -9,32 +9,43 @@ const ITEMS: Array<{ id: NavSection; label: string; icon: typeof ListTodo }> = [
   { id: "mcp", label: "MCP Servers", icon: Plug },
 ];
 
+const BOTTOM_ITEMS: Array<{ id: NavSection; label: string; icon: typeof ListTodo }> = [
+  { id: "credentials", label: "Credentials", icon: KeyRound },
+  { id: "settings", label: "Settings", icon: Settings },
+];
+
 export function LeftRail({ pendingApprovals }: { pendingApprovals: number }) {
   const { activeSection, leftOpen, setSection } = useWorkbenchStore();
 
+  const renderItem = ({ id, label, icon: Icon }: (typeof TOP_ITEMS)[number]) => {
+    const isFullView = id === "credentials" || id === "settings";
+    const active = isFullView ? activeSection === id : leftOpen && activeSection === id;
+    return (
+      <button
+        key={id}
+        type="button"
+        title={label}
+        onClick={() => setSection(id)}
+        className={`relative flex h-9 w-9 items-center justify-center rounded-lg transition ${
+          active
+            ? "bg-accent text-foreground"
+            : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+        }`}
+      >
+        <Icon className="h-4 w-4" />
+        {id === "tasks" && pendingApprovals > 0 && (
+          <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-amber-500" />
+        )}
+      </button>
+    );
+  };
+
   return (
-    <nav className="flex w-12 flex-shrink-0 flex-col items-center gap-1 border-r border-border bg-background py-2">
-      {ITEMS.map(({ id, label, icon: Icon }) => {
-        const active = leftOpen && activeSection === id;
-        return (
-          <button
-            key={id}
-            type="button"
-            title={label}
-            onClick={() => setSection(id)}
-            className={`relative flex h-9 w-9 items-center justify-center rounded-lg transition ${
-              active
-                ? "bg-accent text-foreground"
-                : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-            }`}
-          >
-            <Icon className="h-4 w-4" />
-            {id === "tasks" && pendingApprovals > 0 && (
-              <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-amber-500" />
-            )}
-          </button>
-        );
-      })}
+    <nav className="flex w-12 flex-shrink-0 flex-col items-center justify-between border-r border-border bg-background py-2">
+      <div className="flex flex-col items-center gap-1">{TOP_ITEMS.map(renderItem)}</div>
+      <div className="flex flex-col items-center gap-1 border-t border-border pt-2">
+        {BOTTOM_ITEMS.map(renderItem)}
+      </div>
     </nav>
   );
 }

@@ -1,5 +1,19 @@
-import { Check, Download, RotateCcw, ShieldAlert, X } from "lucide-react";
+import {
+  Check,
+  Crown,
+  Download,
+  Fan,
+  FlaskConical,
+  MessageSquareMore,
+  RotateCcw,
+  ShieldAlert,
+  TrendingUp,
+  X,
+} from "lucide-react";
 import { useWorkbenchStore } from "../store/workbench";
+import { AssetEditor } from "./AssetEditor";
+import { CredentialsView } from "./CredentialsView";
+import { SettingsView } from "./SettingsView";
 
 interface CenterPanelProps {
   onApprove: (interactionId: string, approved: boolean) => void;
@@ -9,6 +23,9 @@ interface CenterPanelProps {
 
 export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPanelProps) {
   const { activeSection, selectedId, workspace, board } = useWorkbenchStore();
+
+  if (activeSection === "credentials") return <CredentialsView />;
+  if (activeSection === "settings") return <SettingsView />;
 
   // Task detail view
   if (activeSection === "tasks" && selectedId) {
@@ -147,26 +164,63 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
     }
   }
 
-  // Workspace asset inspector (Agent / Team / Skill / MCP)
-  if (selectedId && workspace) {
-    const asset =
-      activeSection === "agents"
-        ? workspace.agents.find((a) => a.id === selectedId)
-        : activeSection === "teams"
-          ? workspace.teams.find((t) => t.id === selectedId)
-          : activeSection === "skills"
-            ? workspace.skills.find((s) => s.id === selectedId)
-            : activeSection === "mcp"
-              ? workspace.mcpServers.find((m) => m.id === selectedId)
-              : undefined;
+  // Co-editable Agent / Skill / MCP editor
+  if (
+    selectedId &&
+    (activeSection === "agents" || activeSection === "skills" || activeSection === "mcp")
+  ) {
+    if (activeSection === "agents") {
+      const existing = workspace?.agents.find((a) => a.id === selectedId);
+      const baseline = existing
+        ? { ...existing }
+        : { name: selectedId, strategy: "react", allowWrites: false, systemPrompt: "" };
+      return (
+        <AssetEditor
+          key={`agent:${selectedId}`}
+          resourceType="agent"
+          resourceId={selectedId}
+          baseline={baseline}
+        />
+      );
+    }
+    if (activeSection === "skills") {
+      const existing = workspace?.skills.find((s) => s.id === selectedId);
+      const baseline = existing
+        ? { ...existing }
+        : { name: selectedId, version: "1.0.0", description: "", body: "" };
+      return (
+        <AssetEditor
+          key={`skill:${selectedId}`}
+          resourceType="skill"
+          resourceId={selectedId}
+          baseline={baseline}
+        />
+      );
+    }
+    const existing = workspace?.mcpServers.find((m) => m.id === selectedId);
+    const baseline = existing
+      ? { ...existing }
+      : { transport: "stdio", command: "", enabled: true };
+    return (
+      <AssetEditor
+        key={`mcp:${selectedId}`}
+        resourceType="mcp"
+        resourceId={selectedId}
+        baseline={baseline}
+      />
+    );
+  }
 
-    if (asset) {
+  // Team read-only inspector
+  if (selectedId && activeSection === "teams" && workspace) {
+    const team = workspace.teams.find((t) => t.id === selectedId);
+    if (team) {
       return (
         <main className="flex-1 overflow-y-auto p-6">
           <div className="mx-auto max-w-3xl space-y-4">
-            <h1 className="text-lg font-semibold">{"name" in asset ? asset.name : asset.id}</h1>
+            <h1 className="text-lg font-semibold">{team.name}</h1>
             <pre className="overflow-auto rounded-lg border border-border bg-card p-4 font-mono text-xs leading-relaxed">
-              {JSON.stringify(asset, null, 2)}
+              {JSON.stringify(team, null, 2)}
             </pre>
           </div>
         </main>
@@ -174,32 +228,52 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
     }
   }
 
-  // Default welcome canvas
-  const pendingCount = board.reduce((s, b) => s + b.pendingInteractions.length, 0);
+  // Default welcome canvas — mirrors Nango v1 WelcomePage
   return (
-    <main className="flex flex-1 flex-col items-center justify-center p-8 text-center">
-      <img src="/logo.png" alt="Nango" className="h-16 w-16 rounded-full ring-2 ring-border" />
-      <h1 className="mt-4 text-xl font-semibold">Nango Workbench</h1>
-      <p className="mt-1 max-w-md text-sm text-muted-foreground">
-        Local-first personal AI engineering workbench. Select a task or workspace asset on the left,
-        or start chatting on the right.
-      </p>
-      <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+    <main className="flex min-w-0 flex-1 flex-col items-center justify-center gap-6 overflow-y-auto p-8 text-center">
+      <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-primary/10">
+        <Crown className="h-8 w-8 text-primary" />
+      </div>
+
+      <div className="max-w-md space-y-2">
+        <h1 className="text-2xl font-bold tracking-tight">Welcome to Nango</h1>
+      </div>
+
+      <div className="mt-4 grid w-full max-w-2xl grid-cols-1 gap-4 sm:grid-cols-2">
         {[
-          { label: "Tasks", value: board.length },
-          { label: "Approvals", value: pendingCount },
-          { label: "Agents", value: workspace?.agents.length ?? 0 },
-          { label: "Skills", value: workspace?.skills.length ?? 0 },
-        ].map((stat) => (
-          <div key={stat.label} className="rounded-lg border border-border bg-card px-5 py-3">
-            <div className="text-lg font-semibold">{stat.value}</div>
-            <div className="text-xs text-muted-foreground">{stat.label}</div>
+          {
+            icon: MessageSquareMore,
+            title: "AI Chat",
+            desc: "Talk to Nango and specialist agents. They call tools, delegate, and ask before acting",
+          },
+          {
+            icon: TrendingUp,
+            title: "Data Analysis",
+            desc: "Connect a database, ask in plain language, and get charts backed by governed SQL",
+          },
+          {
+            icon: FlaskConical,
+            title: "Automation",
+            desc: "Test agents and tools with deterministic assertions, LLM review, and real-browser regression",
+          },
+          {
+            icon: Fan,
+            title: "Artifacts",
+            desc: "Save results as reusable artifacts; workflow-backed ones refresh without AI",
+          },
+        ].map(({ icon: Icon, title, desc }) => (
+          <div
+            key={title}
+            className="rounded-xl border border-border bg-card p-5 text-left shadow-sm"
+          >
+            <Icon className="mb-3 h-6 w-6 text-primary" />
+            <h3 className="font-semibold">{title}</h3>
+            <p className="mt-1 text-sm text-muted-foreground">{desc}</p>
           </div>
         ))}
       </div>
-      {workspace && (
-        <p className="mt-6 font-mono text-[11px] text-muted-foreground">{workspace.rootDir}</p>
-      )}
+
+      <p className="mt-6 text-xs text-muted-foreground">AI-powered agentic workbench</p>
     </main>
   );
 }

@@ -21,7 +21,7 @@ export interface StrategyDeps {
   ) =>
     | { tools: ToolSet; writeTools?: Set<string> }
     | Promise<{ tools: ToolSet; writeTools?: Set<string> }>;
-  resolveSystem?: (agentId: string) => string | undefined;
+  resolveSystem?: (agentId: string, ctx: RunContext) => string | undefined;
 }
 
 export function createReactStrategy(deps: StrategyDeps): OrchestrationStrategy {
@@ -36,7 +36,7 @@ export function createReactStrategy(deps: StrategyDeps): OrchestrationStrategy {
           inbox: deps.inbox,
           turns: deps.turns,
           model: deps.resolveModel(ctx.agentId, ctx),
-          system: deps.resolveSystem?.(ctx.agentId),
+          system: deps.resolveSystem?.(ctx.agentId, ctx),
           tools: resolved?.tools,
           writeTools: resolved?.writeTools,
         },
@@ -117,7 +117,7 @@ export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrat
           inbox: deps.inbox,
           turns: deps.turns,
           model: deps.resolveModel(ctx.agentId, ctx),
-          system: deps.resolveSystem?.(ctx.agentId),
+          system: deps.resolveSystem?.(ctx.agentId, ctx),
           tools: orchTools,
           writeTools: resolved?.writeTools,
         },

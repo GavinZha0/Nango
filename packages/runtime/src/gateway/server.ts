@@ -11,7 +11,8 @@ import {
   CreateCredentialRequestSchema,
   CredentialServiceTypeSchema,
   NangoError,
-  RevealCredentialRequestSchema,
+  ProbeCredentialRequestSchema,
+  UnlockCredentialsRequestSchema,
   UpdateCredentialRequestSchema,
   WsClientMessageSchema,
   createId,
@@ -29,6 +30,7 @@ import type { ConfigStore } from "../config/store.js";
 import type { CredentialVault } from "../credentials/vault.js";
 import type { TurnQueue } from "../steering.js";
 import type { WorkspaceManager } from "../workspace/watcher.js";
+import { saveAgentFile, saveMcpServerConfig, saveSkillFile } from "../workspace/writer.js";
 import type { LocalAuthManager } from "./auth.js";
 
 const SESSION_COOKIE = "nango_session";
@@ -256,6 +258,70 @@ export class RuntimeGateway {
       return c.json({ ok: true, loadedAt: snap.loadedAt, errors: snap.errors });
     });
 
+    this.app.put("/api/workspace/agents/:id", async (c) => {
+      const body = await c.req.json().catch(() => null);
+      if (!body || typeof body !== "object") {
+        return c.json({ code: "INVALID_STATE", error: "JSON object required" }, 400);
+      }
+      try {
+        const saved = saveAgentFile(
+          this.workspace.rootDir,
+          c.req.param("id"),
+          body as Record<string, unknown>,
+        );
+        this.workspace.reload();
+        this.workspace.syncSecurity(this.kernel.security);
+        return c.json({ item: saved });
+      } catch (err) {
+        return c.json(
+          { code: "INVALID_STATE", error: err instanceof Error ? err.message : String(err) },
+          400,
+        );
+      }
+    });
+
+    this.app.put("/api/workspace/skills/:id", async (c) => {
+      const body = await c.req.json().catch(() => null);
+      if (!body || typeof body !== "object") {
+        return c.json({ code: "INVALID_STATE", error: "JSON object required" }, 400);
+      }
+      try {
+        const saved = saveSkillFile(
+          this.workspace.rootDir,
+          c.req.param("id"),
+          body as Record<string, unknown>,
+        );
+        this.workspace.reload();
+        return c.json({ item: saved });
+      } catch (err) {
+        return c.json(
+          { code: "INVALID_STATE", error: err instanceof Error ? err.message : String(err) },
+          400,
+        );
+      }
+    });
+
+    this.app.put("/api/workspace/mcp/:id", async (c) => {
+      const body = await c.req.json().catch(() => null);
+      if (!body || typeof body !== "object") {
+        return c.json({ code: "INVALID_STATE", error: "JSON object required" }, 400);
+      }
+      try {
+        const saved = saveMcpServerConfig(
+          this.workspace.rootDir,
+          c.req.param("id"),
+          body as Record<string, unknown>,
+        );
+        this.workspace.reload();
+        return c.json({ item: saved });
+      } catch (err) {
+        return c.json(
+          { code: "INVALID_STATE", error: err instanceof Error ? err.message : String(err) },
+          400,
+        );
+      }
+    });
+
     this.app.get("/api/board", (c) => {
       const sessionId = c.req.query("sessionId") ?? undefined;
       return c.json({ items: this.kernel.getTaskBoard(sessionId) });
@@ -289,7 +355,11 @@ export class RuntimeGateway {
 
     this.app.get("/api/config", (c) => {
       if (!this.config) return c.json({ error: "Config store not mounted" }, 503);
-      return c.json({ values: this.config.getAll(), defaults: CONFIG_DEFAULTS });
+      return c.json({
+        values: this.config.getAll(),
+        previousValues: this.config.getPreviousValues(),
+        defaults: CONFIG_DEFAULTS,
+      });
     });
 
     this.app.patch("/api/config", async (c) => {
@@ -300,7 +370,7 @@ export class RuntimeGateway {
       }
       try {
         const values = this.config.patch(body as Record<string, unknown>);
-        return c.json({ ok: true, values });
+        return c.json({ ok: true, values, previousValues: this.config.getPreviousValues() });
       } catch (err) {
         return c.json(
           { code: "INVALID_STATE", error: err instanceof Error ? err.message : String(err) },
@@ -363,10 +433,10 @@ export class RuntimeGateway {
       }
     });
 
-    // SECURITY: Explicit plaintext reveal requires re-verifying the user's local login password.
-    this.app.post("/api/credentials/:id/reveal", async (c) => {
+    // SECURITY: Explicit timed unlock requires re-verifying the user's local login password.
+    this.app.post("/api/credentials/unlock", async (c) => {
       if (!this.vault) return c.json({ error: "Credential vault not mounted" }, 503);
-      const parsed = RevealCredentialRequestSchema.safeParse(await c.req.json().catch(() => null));
+      const parsed = UnlockCredentialsRequestSchema.safeParse(await c.req.json().catch(() => null));
       if (!parsed.success) {
         return c.json({ code: "INVALID_STATE", error: "Password is required" }, 400);
       }
@@ -375,11 +445,56 @@ export class RuntimeGateway {
       } catch {
         return c.json({ code: "POLICY_DENIED", error: "Invalid password" }, 401);
       }
-      const resolved = this.vault.resolveSecret(c.req.param("id"));
-      if (!resolved) {
-        return c.json({ code: "NOT_FOUND", error: "Credential not found" }, 404);
+      return c.json({ secrets: this.vault.unlockAll(), ttlSec: 300 });
+    });
+
+    // Server-side LLM endpoint connectivity test & live /models discovery (secret never logged).
+    this.app.post("/api/credentials/probe", async (c) => {
+      const parsed = ProbeCredentialRequestSchema.safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) {
+        return c.json(
+          { ok: false, models: [], error: parsed.error.issues[0]?.message ?? "Invalid URL" },
+          400,
+        );
       }
-      return c.json({ secret: resolved.secret });
+      const { baseUrl, secret, provider, apiProtocol } = parsed.data;
+      const endpoint = `${baseUrl.replace(/\/+$/, "")}/models`;
+      const isAnthropic =
+        apiProtocol === "anthropic" || (!apiProtocol && provider?.toLowerCase() === "anthropic");
+      try {
+        const res = await fetch(endpoint, {
+          headers: {
+            ...(secret
+              ? isAnthropic
+                ? { "x-api-key": secret, "anthropic-version": "2023-06-01" }
+                : { authorization: `Bearer ${secret}` }
+              : isAnthropic
+                ? { "anthropic-version": "2023-06-01" }
+                : {}),
+            accept: "application/json",
+          },
+          signal: AbortSignal.timeout(8_000),
+        });
+        if (!res.ok) {
+          return c.json({ ok: false, models: [], error: `HTTP ${res.status} from ${endpoint}` });
+        }
+        const json = (await res.json().catch(() => null)) as {
+          data?: Array<{ id?: string }>;
+          models?: Array<{ name?: string; id?: string }>;
+        } | null;
+        const rawIds = [
+          ...(json?.data?.map((m) => m.id) ?? []),
+          ...(json?.models?.map((m) => m.id ?? m.name) ?? []),
+        ].filter((id): id is string => typeof id === "string" && id.length > 0);
+        const models = [...new Set(rawIds)].sort();
+        return c.json({ ok: true, models });
+      } catch (err) {
+        return c.json({
+          ok: false,
+          models: [],
+          error: err instanceof Error ? err.message : "Connection failed",
+        });
+      }
     });
 
     this.app.use("/ws", async (c, next) => {

@@ -5,6 +5,7 @@ export * from "./strategies.js";
 export * from "./builtin-executor.js";
 export * from "./workspace/loader.js";
 export * from "./workspace/watcher.js";
+export * from "./workspace/writer.js";
 export * from "./config/store.js";
 export * from "./credentials/vault.js";
 export * from "./llm/provider.js";

@@ -12,7 +12,7 @@ test.describe("auth", () => {
 
     await page.getByLabel("Password").fill(E2E_USER_PASSWORD);
     await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page.getByRole("heading", { name: "Nango Workbench" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Welcome to Nango" })).toBeVisible();
     await expect(page.getByText(E2E_USER_NAME)).toBeVisible();
 
     await page.getByRole("button", { name: "Sign out" }).click();

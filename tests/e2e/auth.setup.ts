@@ -11,7 +11,7 @@ setup("initialize local account and save auth state", async ({ page }) => {
   await page.getByLabel("Confirm Password").fill(E2E_USER_PASSWORD);
   await page.getByRole("button", { name: "Get Started" }).click();
 
-  await expect(page.getByRole("heading", { name: "Nango Workbench" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Welcome to Nango" })).toBeVisible();
   await expect(page.getByText(E2E_USER_NAME)).toBeVisible();
 
   const statePath = join(process.env.NANGO_E2E_ROOT!, "auth-state.json");

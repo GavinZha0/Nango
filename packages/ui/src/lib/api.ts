@@ -1,12 +1,21 @@
 import type {
   AgentDefinition,
   AuthStatusResponse,
+  ConfigEntrySpec,
+  ConfigKey,
+  ConfigValues,
+  CreateCredentialRequest,
   InteractionRecord,
+  LlmApiProtocol,
   McpServerConfig,
+  PublicCredentialRecord,
+  RunEventRecord,
   RunRecord,
+  SessionRecord,
   SkillDefinition,
   TaskRecord,
   TeamDefinition,
+  UpdateCredentialRequest,
   WorkspaceLoadError,
 } from "@nango/shared";
 
@@ -84,8 +93,73 @@ export const api = {
   getWorkspace: () => request<WorkspaceDto>("/api/workspace"),
   reloadWorkspace: () =>
     request<{ ok: boolean; loadedAt: string }>("/api/workspace/reload", { method: "POST" }),
+  saveAgent: (id: string, data: Record<string, unknown>) =>
+    request<{ item: AgentDefinition }>(`/api/workspace/agents/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(data),
+    }),
+  saveSkill: (id: string, data: Record<string, unknown>) =>
+    request<{ item: SkillDefinition }>(`/api/workspace/skills/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(data),
+    }),
+  saveMcpServer: (id: string, data: Record<string, unknown>) =>
+    request<{ item: McpServerConfig }>(`/api/workspace/mcp/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(data),
+    }),
   getBoard: (sessionId?: string) =>
     request<{ items: TaskBoardItem[] }>(
       sessionId ? `/api/board?sessionId=${encodeURIComponent(sessionId)}` : "/api/board",
     ),
+  listSessions: (limit = 30) => request<{ items: SessionRecord[] }>(`/api/sessions?limit=${limit}`),
+  getSessionEvents: (sessionId: string) =>
+    request<{ session: SessionRecord; events: Array<RunEventRecord & { taskId: string }> }>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/events`,
+    ),
+  getConfig: () =>
+    request<{
+      values: ConfigValues;
+      previousValues: Partial<ConfigValues>;
+      defaults: Record<ConfigKey, Omit<ConfigEntrySpec, "key">>;
+    }>("/api/config"),
+  patchConfig: (updates: Partial<ConfigValues>) =>
+    request<{ ok: boolean; values: ConfigValues; previousValues: Partial<ConfigValues> }>(
+      "/api/config",
+      {
+        method: "PATCH",
+        body: JSON.stringify(updates),
+      },
+    ),
+  listCredentials: () => request<{ items: PublicCredentialRecord[] }>("/api/credentials"),
+  createCredential: (payload: CreateCredentialRequest) =>
+    request<{ item: PublicCredentialRecord }>("/api/credentials", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateCredential: (id: string, payload: UpdateCredentialRequest) =>
+    request<{ item: PublicCredentialRecord }>(`/api/credentials/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteCredential: (id: string) =>
+    request<{ ok: boolean }>(`/api/credentials/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  unlockCredentials: (password: string) =>
+    request<{ secrets: Record<string, Record<string, string>>; ttlSec: number }>(
+      "/api/credentials/unlock",
+      {
+        method: "POST",
+        body: JSON.stringify({ password }),
+      },
+    ),
+  probeCredential: (payload: {
+    baseUrl: string;
+    secret?: string;
+    provider?: string;
+    apiProtocol?: LlmApiProtocol;
+  }) =>
+    request<{ ok: boolean; models: string[]; error?: string }>("/api/credentials/probe", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };

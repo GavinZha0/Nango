@@ -1,7 +1,14 @@
 import { create } from "zustand";
 import { api, type TaskBoardItem, type WorkspaceDto } from "../lib/api";
 
-export type NavSection = "tasks" | "agents" | "teams" | "skills" | "mcp";
+export type NavSection =
+  | "tasks"
+  | "agents"
+  | "teams"
+  | "skills"
+  | "mcp"
+  | "credentials"
+  | "settings";
 
 interface WorkbenchState {
   activeSection: NavSection;

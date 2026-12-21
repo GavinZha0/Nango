@@ -78,16 +78,18 @@ describe("P1.3A foundation: config, credentials, session history, ToolRegistry, 
         body: JSON.stringify({
           name: "OpenAI Main",
           serviceType: "llm",
+          authType: "api_key",
           provider: "openai",
-          secret: rawSecret,
+          payload: { key: rawSecret },
           metadata: { defaultModel: "gpt-4o" },
         }),
       });
       expect(createCred.status).toBe(201);
       const { item } = (await createCred.json()) as {
-        item: { id: string; metadata: { keyPreview?: string }; secret?: string };
+        item: { id: string; authType: string; metadata: { keyPreview?: string }; secret?: string };
       };
       expect(item.secret).toBeUndefined();
+      expect(item.authType).toBe("api_key");
       expect(item.metadata.keyPreview).toBe("…9999");
 
       // Encrypted file on disk must never contain plaintext secret
@@ -95,25 +97,42 @@ describe("P1.3A foundation: config, credentials, session history, ToolRegistry, 
       expect(diskText).not.toContain(rawSecret);
       expect(vault.resolveSecret(item.id)?.secret).toBe(rawSecret);
 
-      // Plaintext reveal requires re-verifying login password
-      const badReveal = await fetch(`${url}/api/credentials/${item.id}/reveal`, {
+      // Unlocking secrets requires re-verifying login password
+      const badUnlock = await fetch(`${url}/api/credentials/unlock`, {
         method: "POST",
         headers,
         body: JSON.stringify({ password: "wrong-password" }),
       });
-      expect(badReveal.status).toBe(401);
-      const okReveal = await fetch(`${url}/api/credentials/${item.id}/reveal`, {
+      expect(badUnlock.status).toBe(401);
+      const okUnlock = await fetch(`${url}/api/credentials/unlock`, {
         method: "POST",
         headers,
         body: JSON.stringify({ password: "secret-123" }),
       });
-      expect(okReveal.status).toBe(200);
-      expect(((await okReveal.json()) as { secret: string }).secret).toBe(rawSecret);
+      expect(okUnlock.status).toBe(200);
+      const unlocked = (await okUnlock.json()) as {
+        secrets: Record<string, Record<string, string>>;
+        ttlSec: number;
+      };
+      expect(unlocked.secrets[item.id]?.key).toBe(rawSecret);
+      expect(unlocked.ttlSec).toBe(300);
 
-      // Model resolver switches from local echo to real provider when configured
+      // Model resolver switches from local echo to real provider (OpenAI-compatible & Anthropic)
       config.patch({ "agent.default_credential_id": item.id });
       const resolvedModel = resolveLanguageModel({ config, vault }) as { provider?: string };
       expect(resolvedModel.provider).toBe("openai.chat");
+
+      const claudeCred = vault.create({
+        name: "Claude Main",
+        serviceType: "llm",
+        authType: "api_key",
+        provider: "anthropic",
+        payload: { key: "sk-ant-test-1234" },
+        metadata: { apiProtocol: "anthropic", defaultModel: "claude-sonnet-4-5" },
+      });
+      config.patch({ "agent.default_credential_id": claudeCred.id });
+      const resolvedAnthropic = resolveLanguageModel({ config, vault }) as { provider?: string };
+      expect(resolvedAnthropic.provider).toBe("anthropic.messages");
 
       // 3. Session history persistence query
       const ses = kernel.createSession();
@@ -134,6 +153,19 @@ describe("P1.3A foundation: config, credentials, session history, ToolRegistry, 
       expect(eventsRes.status).toBe(200);
       const { events } = (await eventsRes.json()) as { events: Array<{ eventType: string }> };
       expect(events.some((e) => e.eventType === "text.message")).toBe(true);
+
+      // 4. Workspace file-first save API writes ~/NangoSpace/agents/<id>.md and reloads snapshot
+      const saveAgentRes = await fetch(`${url}/api/workspace/agents/coder`, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({
+          name: "Coder Agent",
+          strategy: "react",
+          systemPrompt: "Write clean TypeScript.",
+        }),
+      });
+      expect(saveAgentRes.status).toBe(200);
+      expect(workspace.getSnapshot().agents.get("coder")?.name).toBe("Coder Agent");
     } finally {
       await gw.close();
       await kernel.shutdown();

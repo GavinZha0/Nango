@@ -6,7 +6,9 @@ import { dirname, join } from "node:path";
 import {
   NangoError,
   createId,
+  extractPrimarySecret,
   type CreateCredentialRequest,
+  type CredentialAuthType,
   type CredentialMetadata,
   type CredentialServiceType,
   type PublicCredentialRecord,
@@ -46,16 +48,79 @@ interface StoredCredentialEntry {
   id: string;
   name: string;
   serviceType: CredentialServiceType;
+  authType: CredentialAuthType;
   provider: string;
-  ciphertext: string; // "v1:<ivHex>:<authTagHex>:<dataB64>"
+  ciphertext: string; // "v1:<ivHex>:<authTagHex>:<dataB64>" encrypting JSON payload
   metadata: CredentialMetadata;
   createdAt: string;
   updatedAt: string;
 }
 
-function makePreview(secret: string): string {
+// SECURITY: Only sensitive secret fields are encrypted; non-sensitive fields (username, headerName, clientId, tokenUrl) stay plaintext in metadata.
+const SECRET_PAYLOAD_KEYS = new Set([
+  "key",
+  "token",
+  "password",
+  "privateKey",
+  "passphrase",
+  "clientSecret",
+]);
+
+function extractSecretFields(payload: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(payload)) {
+    if (SECRET_PAYLOAD_KEYS.has(k) && v) out[k] = v;
+  }
+  return out;
+}
+
+function mergePublicAndSecretFields(
+  metadata: CredentialMetadata,
+  secrets: Record<string, string>,
+): Record<string, string> {
+  return {
+    ...(metadata.headerName ? { headerName: metadata.headerName } : {}),
+    ...(metadata.username ? { username: metadata.username } : {}),
+    ...(metadata.clientId ? { clientId: metadata.clientId } : {}),
+    ...(metadata.tokenUrl ? { tokenUrl: metadata.tokenUrl } : {}),
+    ...secrets,
+  };
+}
+
+function makePreview(authType: CredentialAuthType, secrets: Record<string, string>): string {
+  if (authType === "none") return "No Auth";
+  const secret = extractPrimarySecret(authType, secrets);
+  if (!secret) return "—";
+  if (authType === "private_key") return "PEM Key";
   if (secret.length <= 4) return "••••";
   return `…${secret.slice(-4)}`;
+}
+
+function derivePublicMetadata(
+  base: CredentialMetadata | undefined,
+  authType: CredentialAuthType,
+  payload: Record<string, string>,
+  secrets: Record<string, string>,
+): CredentialMetadata {
+  const next: CredentialMetadata = { ...(base ?? {}) };
+  if ("headerName" in payload) {
+    if (payload.headerName) next.headerName = payload.headerName;
+    else delete next.headerName;
+  }
+  if ("username" in payload) {
+    if (payload.username) next.username = payload.username;
+    else delete next.username;
+  }
+  if ("clientId" in payload) {
+    if (payload.clientId) next.clientId = payload.clientId;
+    else delete next.clientId;
+  }
+  if ("tokenUrl" in payload) {
+    if (payload.tokenUrl) next.tokenUrl = payload.tokenUrl;
+    else delete next.tokenUrl;
+  }
+  next.keyPreview = makePreview(authType, secrets);
+  return next;
 }
 
 export class CredentialVault {
@@ -86,13 +151,16 @@ export class CredentialVault {
       throw new NangoError("INVALID_STATE", `Credential named '${req.name}' already exists`);
     }
     const now = new Date().toISOString();
+    const payload = req.payload ?? {};
+    const secrets = extractSecretFields(payload);
     const entry: StoredCredentialEntry = {
       id: createId("crd"),
       name: req.name,
       serviceType: req.serviceType,
+      authType: req.authType,
       provider: req.provider,
-      ciphertext: this.encrypt(req.secret),
-      metadata: { ...(req.metadata ?? {}), keyPreview: makePreview(req.secret) },
+      ciphertext: this.encrypt(JSON.stringify(secrets)),
+      metadata: derivePublicMetadata(req.metadata, req.authType, payload, secrets),
       createdAt: now,
       updatedAt: now,
     };
@@ -106,19 +174,34 @@ export class CredentialVault {
     if (!existing) throw new NangoError("NOT_FOUND", `Credential not found: ${id}`);
     if (req.name && req.name !== existing.name) {
       const dup = [...this.entries.values()].find((e) => e.name === req.name && e.id !== id);
-      if (dup)
+      if (dup) {
         throw new NangoError("INVALID_STATE", `Credential named '${req.name}' already exists`);
+      }
     }
+    const nextAuthType = req.authType ?? existing.authType;
+    const prevSecrets = this.decryptPayload(existing.ciphertext);
+    const incomingSecrets = req.payload ? extractSecretFields(req.payload) : {};
+    const nextSecrets =
+      nextAuthType === "none"
+        ? {}
+        : req.authType && req.authType !== existing.authType
+          ? incomingSecrets
+          : { ...prevSecrets, ...incomingSecrets };
     const updated: StoredCredentialEntry = {
       ...existing,
       name: req.name ?? existing.name,
+      authType: nextAuthType,
       provider: req.provider ?? existing.provider,
-      ciphertext: req.secret ? this.encrypt(req.secret) : existing.ciphertext,
-      metadata: {
-        ...existing.metadata,
-        ...(req.metadata ?? {}),
-        ...(req.secret ? { keyPreview: makePreview(req.secret) } : {}),
-      },
+      ciphertext:
+        Object.keys(incomingSecrets).length > 0 || req.authType
+          ? this.encrypt(JSON.stringify(nextSecrets))
+          : existing.ciphertext,
+      metadata: derivePublicMetadata(
+        { ...existing.metadata, ...(req.metadata ?? {}) },
+        nextAuthType,
+        req.payload ?? {},
+        nextSecrets,
+      ),
       updatedAt: new Date().toISOString(),
     };
     this.entries.set(id, updated);
@@ -133,11 +216,30 @@ export class CredentialVault {
     this.save();
   }
 
-  // SECURITY: Server-internal secret resolution only — never expose over REST/WS.
-  resolveSecret(idOrName: string): { record: PublicCredentialRecord; secret: string } | null {
+  // SECURITY: Server-internal secret resolution only — never expose over unauthenticated routes.
+  resolveSecret(idOrName: string): {
+    record: PublicCredentialRecord;
+    secret: string;
+    payload: Record<string, string>;
+  } | null {
     const entry = this.findEntry(idOrName);
     if (!entry) return null;
-    return { record: this.toPublic(entry), secret: this.decrypt(entry.ciphertext) };
+    const secrets = this.decryptPayload(entry.ciphertext);
+    const payload = mergePublicAndSecretFields(entry.metadata, secrets);
+    const secret = extractPrimarySecret(entry.authType, secrets);
+    return { record: this.toPublic(entry), secret, payload };
+  }
+
+  // SECURITY: Only called by POST /api/credentials/unlock after re-verifying login password.
+  unlockAll(): Record<string, Record<string, string>> {
+    const out: Record<string, Record<string, string>> = {};
+    for (const entry of this.entries.values()) {
+      out[entry.id] = mergePublicAndSecretFields(
+        entry.metadata,
+        this.decryptPayload(entry.ciphertext),
+      );
+    }
+    return out;
   }
 
   private findEntry(idOrName: string): StoredCredentialEntry | undefined {
@@ -151,11 +253,16 @@ export class CredentialVault {
       id: e.id,
       name: e.name,
       serviceType: e.serviceType,
+      authType: e.authType,
       provider: e.provider,
       metadata: e.metadata,
       createdAt: e.createdAt,
       updatedAt: e.updatedAt,
     };
+  }
+
+  private decryptPayload(ciphertext: string): Record<string, string> {
+    return JSON.parse(this.decrypt(ciphertext)) as Record<string, string>;
   }
 
   private encrypt(plaintext: string): string {
@@ -184,7 +291,9 @@ export class CredentialVault {
     this.entries.clear();
     if (!existsSync(this.filePath)) return;
     const list = JSON.parse(readFileSync(this.filePath, "utf8")) as StoredCredentialEntry[];
-    for (const e of list) this.entries.set(e.id, e);
+    for (const e of list) {
+      if (e.authType) this.entries.set(e.id, e);
+    }
   }
 
   private save(): void {

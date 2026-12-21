@@ -1,4 +1,5 @@
-import { RefreshCw } from "lucide-react";
+import { useState } from "react";
+import { Plus, RefreshCw } from "lucide-react";
 import { api } from "../lib/api";
 import { useWorkbenchStore } from "../store/workbench";
 
@@ -12,7 +13,7 @@ const STATUS_DOT: Record<string, string> = {
   cancelled: "bg-zinc-500",
 };
 
-export function LeftPanel() {
+export function LeftPanel({ width }: { width: number }) {
   const {
     activeSection,
     selectedId,
@@ -22,6 +23,15 @@ export function LeftPanel() {
     refreshWorkspace,
     refreshBoard,
   } = useWorkbenchStore();
+  const [creatingId, setCreatingId] = useState("");
+  const [showCreate, setShowCreate] = useState(false);
+
+  if (activeSection === "credentials" || activeSection === "settings") {
+    return null;
+  }
+
+  const canCreate =
+    activeSection === "agents" || activeSection === "skills" || activeSection === "mcp";
 
   async function handleRefresh() {
     if (activeSection === "tasks") {
@@ -32,21 +42,64 @@ export function LeftPanel() {
     }
   }
 
+  function handleCreateConfirm() {
+    const id = creatingId.trim();
+    if (!id) return;
+    selectItem(id);
+    setCreatingId("");
+    setShowCreate(false);
+  }
+
   return (
-    <aside className="flex w-72 flex-shrink-0 flex-col border-r border-border bg-panel">
+    <aside
+      style={{ width }}
+      className="flex flex-shrink-0 flex-col border-r border-border bg-panel"
+    >
       <div className="flex h-10 items-center justify-between border-b border-border px-3">
         <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
           {activeSection}
         </span>
-        <button
-          type="button"
-          onClick={() => void handleRefresh()}
-          title="Refresh"
-          className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
-        </button>
+        <div className="flex items-center gap-1">
+          {canCreate && (
+            <button
+              type="button"
+              onClick={() => setShowCreate((v) => !v)}
+              title={`New ${activeSection.slice(0, -1)}`}
+              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void handleRefresh()}
+            title="Refresh"
+            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
+
+      {showCreate && canCreate && (
+        <div className="flex items-center gap-1.5 border-b border-border p-2">
+          <input
+            autoFocus
+            value={creatingId}
+            onChange={(e) => setCreatingId(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && handleCreateConfirm()}
+            placeholder={`New ${activeSection.slice(0, -1)} id…`}
+            className="min-w-0 flex-1 rounded border border-input bg-background px-2 py-1 font-mono text-xs outline-none"
+          />
+          <button
+            type="button"
+            onClick={handleCreateConfirm}
+            className="rounded bg-indigo-600 px-2 py-1 text-xs font-medium text-white hover:bg-indigo-500"
+          >
+            Add
+          </button>
+        </div>
+      )}
 
       <div className="flex-1 overflow-y-auto p-2 space-y-1">
         {activeSection === "tasks" &&

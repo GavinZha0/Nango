@@ -7,7 +7,16 @@ import { LeftRail } from "./components/LeftRail";
 import { LoginPage } from "./components/LoginPage";
 import { useNangoChat } from "./hooks/useNangoChat";
 import { api } from "./lib/api";
+import { useCoeditingStore } from "./store/coediting";
 import { useWorkbenchStore } from "./store/workbench";
+
+const LEFT_MIN_PX = 280;
+const LEFT_DEFAULT_PX = 320;
+const LEFT_MAX_PX = 540;
+const CENTER_MIN_PX = 400;
+const RIGHT_MIN_PX = 480;
+const RIGHT_DEFAULT_PX = 520;
+const RAIL_PX = 48;
 
 export function App() {
   const [authState, setAuthState] = useState<{
@@ -20,8 +29,43 @@ export function App() {
     initialized: true,
     authenticated: false,
   });
+  const [leftWidth, setLeftWidth] = useState(LEFT_DEFAULT_PX);
+  const [rightWidth, setRightWidth] = useState(RIGHT_DEFAULT_PX);
 
-  const { leftOpen, rightOpen, board, refreshWorkspace, refreshBoard } = useWorkbenchStore();
+  const { activeSection, leftOpen, rightOpen, board, refreshWorkspace, refreshBoard } =
+    useWorkbenchStore();
+
+  const showLeftPanel = leftOpen && activeSection !== "credentials" && activeSection !== "settings";
+
+  function startResize(side: "left" | "right", startX: number) {
+    const startW = side === "left" ? leftWidth : rightWidth;
+    const onMove = (ev: PointerEvent) => {
+      const delta = side === "left" ? ev.clientX - startX : startX - ev.clientX;
+      if (side === "left") {
+        const maxAllowed = Math.min(
+          LEFT_MAX_PX,
+          window.innerWidth - RAIL_PX - CENTER_MIN_PX - (rightOpen ? rightWidth : 0),
+        );
+        setLeftWidth(Math.max(LEFT_MIN_PX, Math.min(maxAllowed, startW + delta)));
+      } else {
+        const maxAllowed = Math.max(
+          RIGHT_MIN_PX,
+          window.innerWidth - RAIL_PX - CENTER_MIN_PX - (showLeftPanel ? leftWidth : 0),
+        );
+        setRightWidth(Math.max(RIGHT_MIN_PX, Math.min(maxAllowed, startW + delta)));
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  }
 
   useEffect(() => {
     let active = true;
@@ -53,8 +97,10 @@ export function App() {
 
   const chat = useNangoChat({
     enabled: authState.authenticated,
+    getWorkspaceContext: () => useCoeditingStore.getState().workspaceContext,
     onBoardChange: () => void refreshBoard(),
     onWorkspaceUpdated: () => void refreshWorkspace(),
+    onClientTool: (name, args) => useCoeditingStore.getState().handleClientTool(name, args),
   });
 
   async function handleLogout() {
@@ -93,22 +139,44 @@ export function App() {
       />
       <div className="flex min-h-0 flex-1">
         <LeftRail pendingApprovals={pendingApprovals} />
-        {leftOpen && <LeftPanel />}
+        {showLeftPanel && (
+          <>
+            <LeftPanel width={leftWidth} />
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              onPointerDown={(e) => startResize("left", e.clientX)}
+              className="w-1 flex-shrink-0 cursor-col-resize bg-transparent transition hover:bg-indigo-500/40"
+            />
+          </>
+        )}
         <CenterPanel
           onApprove={(id, approved) => void chat.resolveInteraction(id, approved)}
           onCancelTask={(id) => void chat.cancelTask(id)}
           onRetryTask={(id) => void chat.retryTask(id)}
         />
         {rightOpen && (
-          <ChatPanel
-            connected={chat.connected}
-            activeAgentId={chat.activeAgentId}
-            running={chat.running}
-            items={chat.items}
-            onSend={(text, strategy) => void chat.sendMessage(text, strategy)}
-            onResolveInteraction={(id, approved) => void chat.resolveInteraction(id, approved)}
-            onNewSession={() => void chat.newSession()}
-          />
+          <>
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              onPointerDown={(e) => startResize("right", e.clientX)}
+              className="w-1 flex-shrink-0 cursor-col-resize bg-transparent transition hover:bg-indigo-500/40"
+            />
+            <ChatPanel
+              width={rightWidth}
+              connected={chat.connected}
+              sessions={chat.sessions}
+              sessionId={chat.sessionId}
+              activeAgentId={chat.activeAgentId}
+              running={chat.running}
+              items={chat.items}
+              onSend={(text, strategy) => void chat.sendMessage(text, strategy)}
+              onResolveInteraction={(id, approved) => void chat.resolveInteraction(id, approved)}
+              onSelectSession={(id) => void chat.selectSession(id)}
+              onNewSession={() => void chat.newSession()}
+            />
+          </>
         )}
       </div>
     </div>
