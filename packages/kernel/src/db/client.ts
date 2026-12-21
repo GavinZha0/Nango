@@ -38,9 +38,13 @@ export function openKernelDb(dbPath: string): KernelDb {
   sqlite.exec("PRAGMA busy_timeout = 5000;");
   applyMigrations(sqlite);
 
+  let txDepth = 0;
+
   return {
     sqlite,
     tx<T>(fn: () => T): T {
+      if (txDepth > 0) return fn();
+      txDepth++;
       sqlite.exec("BEGIN IMMEDIATE;");
       try {
         const result = fn();
@@ -49,6 +53,8 @@ export function openKernelDb(dbPath: string): KernelDb {
       } catch (err) {
         sqlite.exec("ROLLBACK;");
         throw err;
+      } finally {
+        txDepth--;
       }
     },
     close() {

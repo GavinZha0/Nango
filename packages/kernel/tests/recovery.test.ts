@@ -145,7 +145,7 @@ describe("recovery & graceful shutdown", () => {
     });
   });
 
-  it("cancels pending interactions when cancelling a task", () => {
+  it("cancels pending interactions when cancelling a task", async () => {
     const dir = makeTemp();
     const kernel = new NangoKernel({ dataDir: dir });
     kernel.boot();
@@ -174,6 +174,71 @@ describe("recovery & graceful shutdown", () => {
     kernel.cancelTask(task.id);
     expect(kernel.store.getTaskOrThrow(task.id).status).toBe("cancelled");
     expect(kernel.store.getInteractionOrThrow(interaction!.id).status).toBe("cancelled");
-    kernel.db.close();
+    expect(kernel.store.getRunOrThrow(run.id).status).toBe("cancelled");
+    await kernel.shutdown();
+  });
+
+  it("broadcasts primitive/failure CanonicalEvents and wakes join_all parent when waiting child is cancelled", async () => {
+    const dir = makeTemp();
+    const kernel = new NangoKernel({ dataDir: dir });
+    const seenTypes: string[] = [];
+    kernel.on("event", (ev: { type: string }) => seenTypes.push(ev.type));
+
+    kernel.registerExecutor({
+      kind: "builtin",
+      start(ctx) {
+        return {
+          [Symbol.asyncIterator]: () => {
+            let done = false;
+            return {
+              next: async () => {
+                if (!done) {
+                  done = true;
+                  if (ctx.task.title === "Boom") {
+                    await ctx.primitives.handoff("specialist", "hand off before fail");
+                    throw new Error("simulated failure");
+                  }
+                }
+                return { value: undefined as never, done: true };
+              },
+            };
+          },
+        };
+      },
+      async cancel() {},
+    });
+    kernel.boot();
+
+    // 1. Primitive handoff & executor error both emit CanonicalEvents on kernel "event"
+    const ses = kernel.createSession();
+    kernel.submitTask({ sessionId: ses.id, title: "Boom", goal: "fail" });
+    await kernel.waitForIdle();
+    expect(seenTypes).toContain("handoff.completed");
+    expect(seenTypes).toContain("run.failed");
+
+    // 2. Cancelling a waiting_interaction child in a join_group wakes the sleeping parent
+    const parent = kernel.store.createTask({
+      sessionId: ses.id,
+      title: "Parent",
+      goal: "wait",
+      status: "sleeping",
+    });
+    kernel.store.updateTask(parent.id, {
+      waitFor: { eventTypes: ["join_group.completed"], meta: { groupId: "g_cancel" } },
+    });
+    const child = kernel.store.createTask({
+      sessionId: ses.id,
+      parentTaskId: parent.id,
+      title: "Child",
+      goal: "c",
+      joinGroupId: "g_cancel",
+      deliveryMode: "join_all",
+      status: "waiting_interaction",
+    });
+    kernel.cancelTask(child.id);
+    await kernel.waitForIdle();
+    expect(kernel.store.getTaskOrThrow(parent.id).status).toBe("completed");
+
+    await kernel.shutdown();
   });
 });

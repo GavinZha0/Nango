@@ -8,7 +8,7 @@ import type {
   TaskRecord,
   WaitForCondition,
 } from "@nango/shared";
-import type { InboxManager } from "./inbox-outbox.js";
+import { matchesWaitCondition, type InboxManager } from "./inbox-outbox.js";
 import type { KernelStore } from "./store.js";
 
 export interface PrimitivesContext {
@@ -75,23 +75,45 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
       targetAgentId: string,
       summary: string,
     ): Promise<{ fromAgentId: string; toAgentId: string }> {
-      const session = store.getSessionOrThrow(ctx.sessionId);
-      const fromAgentId = session.activeAgentId;
-      store.updateSession(session.id, { activeAgentId: targetAgentId, summary });
-      const payload = { fromAgentId, toAgentId: targetAgentId, summary };
-      store.appendRunEvent(ctx.runId, ctx.stepNo(), "handoff.completed", payload);
+      const payload = store.db.tx(() => {
+        const session = store.getSessionOrThrow(ctx.sessionId);
+        const fromAgentId = session.activeAgentId;
+        store.updateSession(session.id, { activeAgentId: targetAgentId, summary });
+        const p = { fromAgentId, toAgentId: targetAgentId, summary };
+        store.appendRunEvent(ctx.runId, ctx.stepNo(), "handoff.completed", p);
+        return p;
+      });
       ctx.onEvent?.("handoff.completed", payload);
-      return { fromAgentId, toAgentId: targetAgentId };
+      return { fromAgentId: payload.fromAgentId, toAgentId: payload.toAgentId };
     },
 
     async waitFor(condition: WaitForCondition): Promise<void> {
-      store.updateTask(ctx.taskId, { status: "sleeping", waitFor: condition });
+      const alreadyArrived = store.db.tx(() => {
+        const unread = store.listInbox({ sessionId: ctx.sessionId, status: "unread" });
+        const matched = unread.some((item) => matchesWaitCondition(condition, item));
+        store.commitStepCheckpoint({
+          runId: ctx.runId,
+          taskId: ctx.taskId,
+          stepNo: ctx.stepNo(),
+          events: [{ eventType: "run.finished", payload: { status: "sleeping" } }],
+          runStatus: "sleeping",
+          taskStatus: matched ? "queued" : "sleeping",
+          waitFor: matched ? null : condition,
+        });
+        return matched;
+      });
+      ctx.onEvent?.("run.finished", { status: "sleeping" });
+      if (alreadyArrived) {
+        ctx.scheduleTask(ctx.taskId);
+      }
     },
 
     async updatePlan(steps: PlanStep[]): Promise<void> {
-      store.updateTask(ctx.taskId, { plan: steps });
       const payload = { steps };
-      store.appendRunEvent(ctx.runId, ctx.stepNo(), "plan.updated", payload);
+      store.db.tx(() => {
+        store.updateTask(ctx.taskId, { plan: steps });
+        store.appendRunEvent(ctx.runId, ctx.stepNo(), "plan.updated", payload);
+      });
       ctx.onEvent?.("plan.updated", payload);
     },
 

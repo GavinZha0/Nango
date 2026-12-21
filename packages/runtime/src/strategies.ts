@@ -158,10 +158,24 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
           decision: ctx.resumeInteraction.decision,
         });
         if (!decision?.approved) {
-          deps.store.updateTask(task.id, {
-            status: "cancelled",
+          deps.store.commitStepCheckpoint({
+            runId: ctx.run.id,
+            taskId: task.id,
+            stepNo: ctx.run.stepCursor,
+            events: [{ eventType: "run.failed", payload: { error: "plan_rejected" } }],
+            runStatus: "cancelled",
+            taskStatus: "cancelled",
             error: "plan_rejected",
-            completedAt: new Date().toISOString(),
+          });
+          ctx.emit({
+            type: "run.failed",
+            runId: ctx.run.id,
+            taskId: task.id,
+            sessionId: ctx.sessionId,
+            stepNo: ctx.run.stepCursor,
+            seq: deps.store.nextEventSeq(ctx.run.id),
+            timestamp: new Date().toISOString(),
+            payload: { error: "plan_rejected" },
           });
           return { status: "failed", error: "plan_rejected" };
         }

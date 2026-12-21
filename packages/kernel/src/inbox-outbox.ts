@@ -1,7 +1,33 @@
 // Event Inbox & Transactional Outbox. See docs/02-kernel/always-on-inbox-outbox.md.
 import { isTerminalTaskStatus } from "@nango/shared";
-import type { DeliveryChannel, InboxRecord, NewInboxEvent, TaskRecord } from "@nango/shared";
+import type {
+  DeliveryChannel,
+  InboxRecord,
+  NewInboxEvent,
+  TaskRecord,
+  WaitForCondition,
+} from "@nango/shared";
 import type { KernelStore } from "./store.js";
+
+export function matchesWaitCondition(
+  cond: WaitForCondition,
+  event: { eventType: string; source: string; payload: unknown },
+): boolean {
+  const typeMatch = cond.eventTypes.includes(event.eventType) || cond.eventTypes.includes("*");
+  if (!typeMatch) return false;
+  if (cond.source && cond.source !== event.source) return false;
+  if (cond.meta) {
+    const payload =
+      event.payload && typeof event.payload === "object"
+        ? (event.payload as Record<string, unknown>)
+        : {};
+    for (const [key, expected] of Object.entries(cond.meta)) {
+      const actual = key === "groupId" ? (payload.joinGroupId ?? payload.groupId) : payload[key];
+      if (actual !== expected) return false;
+    }
+  }
+  return true;
+}
 
 export interface UntrustedInboxPayload {
   notice: string;
@@ -41,25 +67,22 @@ export class InboxManager {
     inserted: boolean;
     wokenTasks: TaskRecord[];
   } {
-    const { record, inserted } = this.store.enqueueInbox(event);
-    const wokenTasks: TaskRecord[] = [];
+    return this.store.db.tx(() => {
+      const { record, inserted } = this.store.enqueueInbox(event);
+      const wokenTasks: TaskRecord[] = [];
 
-    if (inserted) {
-      const sleeping = this.store.listTasks({ sessionId: event.sessionId, status: "sleeping" });
-      for (const t of sleeping) {
-        const cond = t.waitFor;
-        if (!cond) continue;
-        const typeMatch =
-          cond.eventTypes.includes(event.eventType) || cond.eventTypes.includes("*");
-        const sourceMatch = !cond.source || cond.source === event.source;
-        if (typeMatch && sourceMatch) {
-          this.store.updateTask(t.id, { status: "queued", waitFor: null });
-          wokenTasks.push(this.store.getTaskOrThrow(t.id));
+      if (inserted) {
+        const sleeping = this.store.listTasks({ sessionId: event.sessionId, status: "sleeping" });
+        for (const t of sleeping) {
+          if (t.waitFor && matchesWaitCondition(t.waitFor, event)) {
+            this.store.updateTask(t.id, { status: "queued", waitFor: null });
+            wokenTasks.push(this.store.getTaskOrThrow(t.id));
+          }
         }
       }
-    }
 
-    return { record, inserted, wokenTasks };
+      return { record, inserted, wokenTasks };
+    });
   }
 
   // Checks if all tasks in a join_group reached terminal state; if so, emits EXACTLY ONE wake event.
@@ -117,15 +140,18 @@ export class InboxManager {
     const woken: TaskRecord[] = [];
     for (const t of sleeping) {
       if (t.waitFor?.timeoutAt && t.waitFor.timeoutAt <= nowIso) {
-        this.store.enqueueInbox({
-          sessionId: t.sessionId,
-          source: "cron",
-          eventType: "wait_for.timeout",
-          dedupeKey: `wait_timeout:${t.id}:${t.waitFor.timeoutAt}`,
-          payload: { taskId: t.id, waitFor: t.waitFor },
+        const woke = this.store.db.tx(() => {
+          this.store.enqueueInbox({
+            sessionId: t.sessionId,
+            source: "cron",
+            eventType: "wait_for.timeout",
+            dedupeKey: `wait_timeout:${t.id}:${t.waitFor!.timeoutAt}`,
+            payload: { taskId: t.id, waitFor: t.waitFor },
+          });
+          this.store.updateTask(t.id, { status: "queued", waitFor: null });
+          return this.store.getTaskOrThrow(t.id);
         });
-        this.store.updateTask(t.id, { status: "queued", waitFor: null });
-        woken.push(this.store.getTaskOrThrow(t.id));
+        woken.push(woke);
       }
     }
     return woken;

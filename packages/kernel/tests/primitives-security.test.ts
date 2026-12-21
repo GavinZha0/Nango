@@ -72,9 +72,47 @@ describe("7 primitives & SecurityGateway", () => {
     await prim.send(child.id, "focus on Q4");
     expect(store.listInbox({ sessionId: child.sessionId, status: "unread" })).toHaveLength(1);
 
-    // waitFor
-    await prim.waitFor({ eventTypes: ["join_group.completed"] });
+    // waitFor marks both task and run sleeping, and respects meta.groupId
+    await prim.waitFor({ eventTypes: ["join_group.completed"], meta: { groupId: "grp1" } });
     expect(store.getTaskOrThrow(task.id).status).toBe("sleeping");
+    expect(store.getRunOrThrow(run.id).status).toBe("sleeping");
+
+    // Non-matching groupId must NOT wake task; matching groupId wakes it
+    const wrongWake = inbox.enqueue({
+      sessionId: ses.id,
+      source: "task_result",
+      eventType: "join_group.completed",
+      dedupeKey: "wrong_grp",
+      payload: { joinGroupId: "grp_other" },
+    });
+    expect(wrongWake.wokenTasks).toHaveLength(0);
+    expect(store.getTaskOrThrow(task.id).status).toBe("sleeping");
+
+    // Event-arrived-before-waitFor race: waitFor immediately requeues instead of sleeping forever
+    inbox.enqueue({
+      sessionId: ses.id,
+      source: "task_result",
+      eventType: "join_group.completed",
+      dedupeKey: "arrived_early",
+      payload: { joinGroupId: "grp_fast" },
+    });
+    const fastRun = store.createRun({
+      taskId: task.id,
+      executorKind: "builtin",
+      agentId: "analyst",
+    });
+    const fastPrim = createPrimitives({
+      store,
+      inbox,
+      sessionId: ses.id,
+      taskId: task.id,
+      runId: fastRun.id,
+      stepNo: () => 2,
+      scheduleTask: (id) => scheduled.push(id),
+    });
+    await fastPrim.waitFor({ eventTypes: ["join_group.completed"], meta: { groupId: "grp_fast" } });
+    expect(store.getTaskOrThrow(task.id).status).toBe("queued");
+    expect(store.getRunOrThrow(fastRun.id).status).toBe("sleeping");
 
     // ask suspends run and emits outbox notification
     const { interactionId } = await prim.ask({

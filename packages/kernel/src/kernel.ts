@@ -48,6 +48,7 @@ export class NangoKernel extends EventEmitter {
 
   private readonly executors = new Map<string, Executor>();
   private readonly activeRuns = new Map<string, ActiveRunHandle>();
+  private timeoutTimer: ReturnType<typeof setInterval> | null = null;
   private booted = false;
 
   constructor(opts: KernelOptions) {
@@ -77,10 +78,24 @@ export class NangoKernel extends EventEmitter {
     for (const task of this.store.listTasks({ status: "queued" })) {
       this.scheduleTask(task.id);
     }
+    if (!this.timeoutTimer) {
+      this.timeoutTimer = setInterval(() => this.tickTimeouts(), 1000);
+      this.timeoutTimer.unref();
+    }
     return report;
   }
 
+  tickTimeouts(nowIso?: string): TaskRecord[] {
+    const woken = this.inbox.checkTimeouts(nowIso);
+    for (const t of woken) this.scheduleTask(t.id);
+    return woken;
+  }
+
   async shutdown(): Promise<void> {
+    if (this.timeoutTimer) {
+      clearInterval(this.timeoutTimer);
+      this.timeoutTimer = null;
+    }
     const active = [...this.activeRuns.values()].map((h) => ({ runId: h.runId, task: h.task }));
     for (const h of this.activeRuns.values()) {
       h.controller.abort(new NangoError("ABORTED", "graceful_shutdown"));
@@ -157,16 +172,28 @@ export class NangoKernel extends EventEmitter {
   cancelTask(taskId: string): void {
     const task = this.store.getTaskOrThrow(taskId);
     if (isTerminalTaskStatus(task.status)) return;
+    const now = new Date().toISOString();
     this.db.tx(() => {
-      this.store.updateTask(taskId, { status: "cancelled", completedAt: new Date().toISOString() });
+      this.store.updateTask(taskId, { status: "cancelled", completedAt: now });
       this.store.cancelPendingInteractions(taskId);
+      this.store.db.sqlite
+        .prepare(
+          `UPDATE run SET status = 'cancelled', finished_at = ? WHERE task_id = ? AND status IN ('running', 'waiting', 'sleeping')`,
+        )
+        .run(now, taskId);
     });
+    let wasActive = false;
     for (const [runId, handle] of this.activeRuns) {
       if (handle.task.id === taskId) {
+        wasActive = true;
         handle.controller.abort(new NangoError("ABORTED", "cancelled"));
         const exec = this.executors.get(this.store.getRun(runId)?.executorKind ?? "builtin");
         void exec?.cancel(runId);
       }
+    }
+    if (!wasActive) {
+      this.handleTaskTerminal(this.store.getTaskOrThrow(taskId));
+      void this.outbox.flush();
     }
     const children = this.store.listTasks({ parentTaskId: taskId });
     for (const c of children) this.cancelTask(c.id);
@@ -241,6 +268,11 @@ export class NangoKernel extends EventEmitter {
         }
       : undefined;
 
+    const emitCanonical = (event: CanonicalEvent) => {
+      if (event.stepNo > currentStep) currentStep = event.stepNo;
+      this.emit("event", event);
+    };
+
     const primitives = createPrimitives({
       store: this.store,
       inbox: this.inbox,
@@ -250,13 +282,16 @@ export class NangoKernel extends EventEmitter {
       stepNo: () => currentStep,
       scheduleTask: (id) => this.scheduleTask(id),
       onEvent: (type, payload) =>
-        this.emit("kernel.event", {
+        emitCanonical({
           type,
           runId: run.id,
           taskId: task.id,
           sessionId: session.id,
+          stepNo: currentStep,
+          seq: this.store.nextEventSeq(run.id),
+          timestamp: new Date().toISOString(),
           payload,
-        }),
+        } as CanonicalEvent),
     });
 
     const ctx: RunContext = {
@@ -269,10 +304,7 @@ export class NangoKernel extends EventEmitter {
       resumeInteraction,
       primitives,
       security: this.security,
-      emit: (event: CanonicalEvent) => {
-        if (event.stepNo > currentStep) currentStep = event.stepNo;
-        this.emit("event", event);
-      },
+      emit: emitCanonical,
     };
 
     try {
@@ -294,18 +326,31 @@ export class NangoKernel extends EventEmitter {
     } catch (err) {
       if (!controller.signal.aborted) {
         const msg = err instanceof Error ? err.message : String(err);
-        this.store.db.sqlite
-          .prepare(`UPDATE run SET status = 'failed', finished_at = ?, error = ? WHERE id = ?`)
-          .run(new Date().toISOString(), msg, run.id);
-        this.store.updateTask(task.id, {
-          status: "failed",
-          error: msg,
-          completedAt: new Date().toISOString(),
+        this.db.tx(() => {
+          this.store.db.sqlite
+            .prepare(`UPDATE run SET status = 'failed', finished_at = ?, error = ? WHERE id = ?`)
+            .run(new Date().toISOString(), msg, run.id);
+          this.store.updateTask(task.id, {
+            status: "failed",
+            error: msg,
+            completedAt: new Date().toISOString(),
+          });
+          this.store.appendRunEvent(run.id, currentStep, "run.failed", { error: msg });
+          this.store.enqueueOutbox(task.id, "desktop", {
+            type: "task.failed",
+            taskId: task.id,
+            error: msg,
+          });
         });
-        this.store.enqueueOutbox(task.id, "desktop", {
-          type: "task.failed",
+        emitCanonical({
+          type: "run.failed",
+          runId: run.id,
           taskId: task.id,
-          error: msg,
+          sessionId: session.id,
+          stepNo: currentStep,
+          seq: this.store.nextEventSeq(run.id),
+          timestamp: new Date().toISOString(),
+          payload: { error: msg },
         });
       }
     } finally {

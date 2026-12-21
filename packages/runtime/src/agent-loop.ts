@@ -38,6 +38,7 @@ export interface AgentLoopOutcome {
 function reconstructHistory(store: KernelStore, taskId: string): ModelMessage[] {
   const events = store.listTaskEvents(taskId);
   const messages: ModelMessage[] = [];
+  const seenToolCalls = new Set<string>();
   for (const e of events) {
     const p = e.payload as Record<string, unknown>;
     if (e.eventType === "text.message") {
@@ -65,12 +66,15 @@ function reconstructHistory(store: KernelStore, taskId: string): ModelMessage[] 
         ],
       });
     } else if (e.eventType === "tool.call") {
+      const callId = String(p.toolCallId);
+      if (seenToolCalls.has(callId)) continue;
+      seenToolCalls.add(callId);
       messages.push({
         role: "assistant",
         content: [
           {
             type: "tool-call",
-            toolCallId: String(p.toolCallId),
+            toolCallId: callId,
             toolName: String(p.toolName),
             input: p.args ?? {},
           },
@@ -138,6 +142,13 @@ export async function runAgentLoop(
       let toolOutput: unknown;
       let isError = false;
       if (approved && targetTool?.execute) {
+        // CONTRACT: Persist tool.call onto the current active run before executing the frozen tool
+        // so a mid-tool crash leaves an unmatched call for recoverOnBoot() to backfill.
+        store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "tool.call", {
+          toolCallId: r.toolCallId,
+          toolName,
+          args: frozen.args ?? {},
+        });
         try {
           toolOutput = await targetTool.execute(frozen.args ?? {}, {
             toolCallId: r.toolCallId,
