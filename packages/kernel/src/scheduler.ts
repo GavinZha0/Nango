@@ -56,7 +56,9 @@ export class LaneScheduler {
 
   private pump(): void {
     while (this.activeCount < this.maxConcurrentRuns && this.laneOrder.length > 0) {
-      const idx = this.laneOrder.findIndex((sid) => !this.activeSessions.has(sid) && (this.queues.get(sid)?.length ?? 0) > 0);
+      const idx = this.laneOrder.findIndex(
+        (sid) => !this.activeSessions.has(sid) && (this.queues.get(sid)?.length ?? 0) > 0,
+      );
       if (idx === -1) break;
       const [sessionId] = this.laneOrder.splice(idx, 1);
       if (!sessionId) break;

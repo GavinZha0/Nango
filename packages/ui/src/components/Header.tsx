@@ -68,7 +68,9 @@ export function Header({ connected, displayName, pendingApprovals, onLogout }: H
             <span className="flex h-6 w-6 items-center justify-center rounded-full bg-accent text-xs font-semibold text-accent-foreground">
               {initial}
             </span>
-            <span className="hidden text-xs font-medium text-muted-foreground sm:inline">{displayName}</span>
+            <span className="hidden text-xs font-medium text-muted-foreground sm:inline">
+              {displayName}
+            </span>
           </div>
         )}
         <button

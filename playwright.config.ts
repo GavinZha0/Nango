@@ -1,0 +1,60 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { defineConfig, devices } from "@playwright/test";
+
+// Share one isolated temp directory across Playwright main + worker processes, cleaned in globalTeardown.
+const e2eRoot = (process.env.NANGO_E2E_ROOT ??= mkdtempSync(join(tmpdir(), "nango-e2e-")));
+const dataDir = join(e2eRoot, "data");
+const spaceDir = join(e2eRoot, "NangoSpace");
+const authStatePath = join(e2eRoot, "auth-state.json");
+
+export default defineConfig({
+  testDir: "./tests/e2e",
+  timeout: 30_000,
+  fullyParallel: false,
+  forbidOnly: !!process.env.CI,
+  retries: process.env.CI ? 1 : 0,
+  workers: 1,
+  reporter: process.env.CI ? [["html", { open: "never" }], ["list"]] : [["list"]],
+  globalTeardown: "./tests/e2e/teardown.global.ts",
+  use: {
+    baseURL: "http://localhost:9320",
+    trace: "on-first-retry",
+    screenshot: "only-on-failure",
+    ...devices["Desktop Chrome"],
+    viewport: { width: 1440, height: 900 },
+  },
+  projects: [
+    {
+      name: "setup",
+      testMatch: /auth\.setup\.ts/,
+    },
+    {
+      name: "workbench",
+      dependencies: ["setup"],
+      testMatch: /workbench\/.*\.spec\.ts/,
+      use: { storageState: authStatePath },
+    },
+    {
+      name: "auth",
+      dependencies: ["setup"],
+      testMatch: /auth\/.*\.spec\.ts/,
+      use: { storageState: { cookies: [], origins: [] } },
+    },
+  ],
+  webServer: [
+    {
+      command: `pnpm exec tsx packages/runtime/src/dev-server.ts --data-dir "${dataDir}" --space-dir "${spaceDir}"`,
+      url: "http://127.0.0.1:9310/api/health",
+      reuseExistingServer: false,
+      timeout: 30_000,
+    },
+    {
+      command: "pnpm --filter @nango/ui dev",
+      url: "http://localhost:9320",
+      reuseExistingServer: false,
+      timeout: 30_000,
+    },
+  ],
+});

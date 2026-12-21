@@ -4,9 +4,31 @@ import type { CanonicalEvent, TaskStrategy, WsClientMessage, WsServerMessage } f
 import { getStoredToken } from "../lib/api";
 
 export type ChatItem =
-  | { id: string; kind: "message"; role: "user" | "assistant" | "system"; text: string; streaming?: boolean }
-  | { id: string; kind: "tool"; toolCallId: string; toolName: string; args: unknown; result?: unknown; isError?: boolean }
-  | { id: string; kind: "interaction"; interactionId: string; interactionKind: string; title: string; payload: unknown; resolved?: boolean }
+  | {
+      id: string;
+      kind: "message";
+      role: "user" | "assistant" | "system";
+      text: string;
+      streaming?: boolean;
+    }
+  | {
+      id: string;
+      kind: "tool";
+      toolCallId: string;
+      toolName: string;
+      args: unknown;
+      result?: unknown;
+      isError?: boolean;
+    }
+  | {
+      id: string;
+      kind: "interaction";
+      interactionId: string;
+      interactionKind: string;
+      title: string;
+      payload: unknown;
+      resolved?: boolean;
+    }
   | { id: string; kind: "notice"; text: string };
 
 export interface UseNangoChatOptions {
@@ -27,7 +49,9 @@ export function useNangoChat(opts: UseNangoChatOptions) {
   const reqSeq = useRef(0);
   const pendingAcks = useRef(new Map<string, (data: unknown) => void>());
   const optsRef = useRef(opts);
-  optsRef.current = opts;
+  useEffect(() => {
+    optsRef.current = opts;
+  }, [opts]);
 
   const sendRaw = useCallback((msg: WsClientMessage) => {
     const ws = wsRef.current;
@@ -56,7 +80,13 @@ export function useNangoChat(opts: UseNangoChatOptions) {
         }
         return [
           ...prev,
-          { id: `stream_${ev.runId}_${ev.stepNo}`, kind: "message", role: "assistant", text: ev.payload.delta, streaming: true },
+          {
+            id: `stream_${ev.runId}_${ev.stepNo}`,
+            kind: "message",
+            role: "assistant",
+            text: ev.payload.delta,
+            streaming: true,
+          },
         ];
       });
     } else if (ev.type === "text.message") {
@@ -66,7 +96,15 @@ export function useNangoChat(opts: UseNangoChatOptions) {
           if (last && last.kind === "message" && last.role === "assistant" && last.streaming) {
             return [...prev.slice(0, -1), { ...last, text: ev.payload.text, streaming: false }];
           }
-          return [...prev, { id: `msg_${ev.runId}_${ev.seq}`, kind: "message", role: "assistant", text: ev.payload.text }];
+          return [
+            ...prev,
+            {
+              id: `msg_${ev.runId}_${ev.seq}`,
+              kind: "message",
+              role: "assistant",
+              text: ev.payload.text,
+            },
+          ];
         });
       }
     } else if (ev.type === "tool.call") {
@@ -106,7 +144,11 @@ export function useNangoChat(opts: UseNangoChatOptions) {
       setActiveAgentId(ev.payload.toAgentId);
       setItems((prev) => [
         ...prev,
-        { id: `ho_${ev.seq}`, kind: "notice", text: `Handed off to ${ev.payload.toAgentId}: ${ev.payload.summary}` },
+        {
+          id: `ho_${ev.seq}`,
+          kind: "notice",
+          text: `Handed off to ${ev.payload.toAgentId}: ${ev.payload.summary}`,
+        },
       ]);
     } else if (ev.type === "run.finished" || ev.type === "run.failed") {
       setRunning(false);
@@ -129,7 +171,9 @@ export function useNangoChat(opts: UseNangoChatOptions) {
 
       ws.onopen = async () => {
         setConnected(true);
-        const res = await rpc<{ session: { id: string; activeAgentId: string } }>({ type: "session.create" });
+        const res = await rpc<{ session: { id: string; activeAgentId: string } }>({
+          type: "session.create",
+        });
         if (res?.session) {
           setSessionId(res.session.id);
           setActiveAgentId(res.session.activeAgentId);
@@ -151,7 +195,12 @@ export function useNangoChat(opts: UseNangoChatOptions) {
         } else if (msg.type === "client_tool.request") {
           const handler = optsRef.current.onClientTool;
           if (!handler) {
-            sendRaw({ type: "client_tool.result", callId: msg.callId, ok: false, error: "No client_tool handler" });
+            sendRaw({
+              type: "client_tool.result",
+              callId: msg.callId,
+              ok: false,
+              error: "No client_tool handler",
+            });
             return;
           }
           try {
@@ -189,7 +238,10 @@ export function useNangoChat(opts: UseNangoChatOptions) {
     async (text: string, strategy: TaskStrategy = "react") => {
       const trimmed = text.trim();
       if (!trimmed || !sessionId) return;
-      setItems((prev) => [...prev, { id: `u_${Date.now()}`, kind: "message", role: "user", text: trimmed }]);
+      setItems((prev) => [
+        ...prev,
+        { id: `u_${Date.now()}`, kind: "message", role: "user", text: trimmed },
+      ]);
       if (running) {
         await rpc({ type: "steering.send", sessionId, text: trimmed });
       } else {
@@ -205,7 +257,9 @@ export function useNangoChat(opts: UseNangoChatOptions) {
     async (interactionId: string, approved: boolean) => {
       setItems((prev) =>
         prev.map((it) =>
-          it.kind === "interaction" && it.interactionId === interactionId ? { ...it, resolved: true } : it,
+          it.kind === "interaction" && it.interactionId === interactionId
+            ? { ...it, resolved: true }
+            : it,
         ),
       );
       setRunning(true);

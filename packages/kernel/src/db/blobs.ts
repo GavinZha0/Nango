@@ -16,7 +16,10 @@ export class BlobStore {
     this.thresholdBytes = thresholdBytes;
   }
 
-  maybeExternalize(value: unknown, contentType = "application/json"): { stored: unknown; blobRef?: BlobRef } {
+  maybeExternalize(
+    value: unknown,
+    contentType = "application/json",
+  ): { stored: unknown; blobRef?: BlobRef } {
     if (value instanceof Uint8Array) {
       const ref = this.writeBuffer(value, contentType, `<binary ${value.byteLength} bytes>`);
       return { stored: { __blobRef: ref }, blobRef: ref };
@@ -30,7 +33,11 @@ export class BlobStore {
       text.length <= PREVIEW_CHARS
         ? text
         : `${text.slice(0, PREVIEW_CHARS)}... [truncated, ${buf.byteLength} bytes total]`;
-    const ref = this.writeBuffer(buf, typeof value === "string" ? "text/plain" : contentType, preview);
+    const ref = this.writeBuffer(
+      buf,
+      typeof value === "string" ? "text/plain" : contentType,
+      preview,
+    );
     return { stored: { __blobRef: ref }, blobRef: ref };
   }
 

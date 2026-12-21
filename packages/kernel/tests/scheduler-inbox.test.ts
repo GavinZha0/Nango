@@ -56,12 +56,29 @@ describe("LaneScheduler, InboxManager & OutboxDispatcher", () => {
     const inbox = new InboxManager(store);
 
     const ses = store.createSession({ activeAgentId: "supervisor" });
-    const parent = store.createTask({ sessionId: ses.id, title: "Parent", goal: "p", status: "sleeping" });
+    const parent = store.createTask({
+      sessionId: ses.id,
+      title: "Parent",
+      goal: "p",
+      status: "sleeping",
+    });
     store.updateTask(parent.id, { waitFor: { eventTypes: ["join_group.completed"] } });
 
     // Dedupe
-    const a = inbox.enqueue({ sessionId: ses.id, source: "trigger", eventType: "ci", dedupeKey: "k1", payload: { ok: true } });
-    const b = inbox.enqueue({ sessionId: ses.id, source: "trigger", eventType: "ci", dedupeKey: "k1", payload: { ok: false } });
+    const a = inbox.enqueue({
+      sessionId: ses.id,
+      source: "trigger",
+      eventType: "ci",
+      dedupeKey: "k1",
+      payload: { ok: true },
+    });
+    const b = inbox.enqueue({
+      sessionId: ses.id,
+      source: "trigger",
+      eventType: "ci",
+      dedupeKey: "k1",
+      payload: { ok: false },
+    });
     expect(a.inserted).toBe(true);
     expect(b.inserted).toBe(false);
 
@@ -69,8 +86,24 @@ describe("LaneScheduler, InboxManager & OutboxDispatcher", () => {
     expect(framed.notice).toMatch(/UNTRUSTED EXTERNAL DATA/i);
 
     // Join group: 2 children; wake emits EXACTLY ONCE when both are terminal.
-    const c1 = store.createTask({ sessionId: ses.id, parentTaskId: parent.id, title: "C1", goal: "1", joinGroupId: "g1", deliveryMode: "join_all", status: "completed" });
-    const c2 = store.createTask({ sessionId: ses.id, parentTaskId: parent.id, title: "C2", goal: "2", joinGroupId: "g1", deliveryMode: "join_all", status: "running" });
+    const c1 = store.createTask({
+      sessionId: ses.id,
+      parentTaskId: parent.id,
+      title: "C1",
+      goal: "1",
+      joinGroupId: "g1",
+      deliveryMode: "join_all",
+      status: "completed",
+    });
+    const c2 = store.createTask({
+      sessionId: ses.id,
+      parentTaskId: parent.id,
+      title: "C2",
+      goal: "2",
+      joinGroupId: "g1",
+      deliveryMode: "join_all",
+      status: "running",
+    });
     expect(c1.status).toBe("completed");
     expect(inbox.checkJoinGroupCompletion("g1").completed).toBe(false);
 
@@ -81,8 +114,15 @@ describe("LaneScheduler, InboxManager & OutboxDispatcher", () => {
     expect(second.completed && second.emitted).toBe(false);
 
     // Timeout wake
-    const sleeper = store.createTask({ sessionId: ses.id, title: "Sleep", goal: "w", status: "sleeping" });
-    store.updateTask(sleeper.id, { waitFor: { eventTypes: ["never"], timeoutAt: "2020-01-01T00:00:00.000Z" } });
+    const sleeper = store.createTask({
+      sessionId: ses.id,
+      title: "Sleep",
+      goal: "w",
+      status: "sleeping",
+    });
+    store.updateTask(sleeper.id, {
+      waitFor: { eventTypes: ["never"], timeoutAt: "2020-01-01T00:00:00.000Z" },
+    });
     const woken = inbox.checkTimeouts("2026-01-01T00:00:00.000Z");
     expect(woken.map((t) => t.id)).toEqual([sleeper.id]);
 

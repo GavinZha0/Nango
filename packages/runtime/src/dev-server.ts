@@ -21,7 +21,19 @@ function createDefaultModel(): LanguageModel {
   return new MockLanguageModelV4({
     doStream: async ({ prompt }) => {
       const last = [...prompt].reverse().find((m) => m.role === "user");
-      const text = typeof last?.content === "string" ? last.content : JSON.stringify(last?.content ?? "");
+      const content = last?.content;
+      const text =
+        typeof content === "string"
+          ? content
+          : Array.isArray(content)
+            ? content
+                .map((p) =>
+                  typeof p === "object" && p && "text" in p
+                    ? String((p as { text: unknown }).text)
+                    : "",
+                )
+                .join("")
+            : JSON.stringify(content ?? "");
       const reply = `[Local Echo Mode — configure a model in Credentials once added]\n\nReceived: ${text}`;
       return {
         stream: simulateReadableStream({
@@ -44,8 +56,13 @@ function createDefaultModel(): LanguageModel {
   });
 }
 
-const dataDir = join(homedir(), ".nango");
-const spaceDir = resolveDefaultWorkspaceDir();
+function readCliArg(flag: string): string | undefined {
+  const idx = process.argv.indexOf(flag);
+  return idx !== -1 ? process.argv[idx + 1] : undefined;
+}
+
+const dataDir = readCliArg("--data-dir") ?? join(homedir(), ".nango");
+const spaceDir = readCliArg("--space-dir") ?? resolveDefaultWorkspaceDir();
 const RUNTIME_PORT = 9310;
 
 const kernel = new NangoKernel({ dataDir });

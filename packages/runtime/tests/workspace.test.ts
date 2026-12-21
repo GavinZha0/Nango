@@ -39,7 +39,9 @@ describe("NangoSpace WorkspaceManager", () => {
     writeFileSync(join(root, "skills", "sql-check", "scripts", "lint.py"), "print('ok')\n");
     writeFileSync(
       join(root, "config", "mcp.json"),
-      JSON.stringify({ servers: { github: { transport: "stdio", command: "npx", args: ["-y", "mcp-gh"] } } }),
+      JSON.stringify({
+        servers: { github: { transport: "stdio", command: "npx", args: ["-y", "mcp-gh"] } },
+      }),
     );
     writeFileSync(
       join(root, "config", "policies.yaml"),

@@ -152,7 +152,10 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
         new Promise<Record<string, unknown>>((resolve, reject) => {
           const existing = received.find(pred);
           if (existing) return resolve(existing);
-          const timer = setTimeout(() => reject(new Error("Timed out waiting for WS message")), timeoutMs);
+          const timer = setTimeout(
+            () => reject(new Error("Timed out waiting for WS message")),
+            timeoutMs,
+          );
           const check = () => {
             const hit = received.find(pred);
             if (hit) {
@@ -171,7 +174,7 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
       // session.create
       ws.send(JSON.stringify({ type: "session.create", requestId: "r1" }));
       const sesAck = await waitForMsg((m) => m.type === "rpc.ack" && m.requestId === "r1");
-      const sessionId = ((sesAck.data as { session: { id: string } }).session).id;
+      const sessionId = (sesAck.data as { session: { id: string } }).session.id;
 
       // run.start with workspaceContext -> streams text.delta & text.message
       ws.send(
@@ -209,7 +212,8 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
       });
       expect(logoutRes.status).toBe(200);
       expect(
-        (await fetch(`${url}/api/workspace`, { headers: { authorization: `Bearer ${token}` } })).status,
+        (await fetch(`${url}/api/workspace`, { headers: { authorization: `Bearer ${token}` } }))
+          .status,
       ).toBe(401);
     } finally {
       await gw.close();

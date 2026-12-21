@@ -33,15 +33,40 @@ describe("recovery & graceful shutdown", () => {
     store.updateSession(ses.id, { state: "busy" });
 
     // Task A crashed mid-flight with an unfinished tool call.
-    const taskA = store.createTask({ sessionId: ses.id, title: "A", goal: "gA", status: "running" });
-    const runA = store.createRun({ taskId: taskA.id, executorKind: "builtin", agentId: "supervisor" });
+    const taskA = store.createTask({
+      sessionId: ses.id,
+      title: "A",
+      goal: "gA",
+      status: "running",
+    });
+    const runA = store.createRun({
+      taskId: taskA.id,
+      executorKind: "builtin",
+      agentId: "supervisor",
+    });
     store.appendRunEvent(runA.id, 1, "tool.call", { toolCallId: "tc_done", toolName: "read" });
-    store.appendRunEvent(runA.id, 1, "tool.result", { toolCallId: "tc_done", toolName: "read", result: "ok" });
-    store.appendRunEvent(runA.id, 2, "tool.call", { toolCallId: "tc_orphan", toolName: "write_db" });
+    store.appendRunEvent(runA.id, 1, "tool.result", {
+      toolCallId: "tc_done",
+      toolName: "read",
+      result: "ok",
+    });
+    store.appendRunEvent(runA.id, 2, "tool.call", {
+      toolCallId: "tc_orphan",
+      toolName: "write_db",
+    });
 
     // Task B is waiting for user approval — MUST remain untouched across restart.
-    const taskB = store.createTask({ sessionId: ses.id, title: "B", goal: "gB", status: "waiting_interaction" });
-    const runB = store.createRun({ taskId: taskB.id, executorKind: "builtin", agentId: "supervisor" });
+    const taskB = store.createTask({
+      sessionId: ses.id,
+      title: "B",
+      goal: "gB",
+      status: "waiting_interaction",
+    });
+    const runB = store.createRun({
+      taskId: taskB.id,
+      executorKind: "builtin",
+      agentId: "supervisor",
+    });
     store.commitStepCheckpoint({
       runId: runB.id,
       taskId: taskB.id,
@@ -65,7 +90,9 @@ describe("recovery & graceful shutdown", () => {
 
     const evtsA = store.listRunEvents(runA.id);
     const backfilled = evtsA.find(
-      (e) => e.eventType === "tool.result" && (e.payload as { toolCallId: string }).toolCallId === "tc_orphan",
+      (e) =>
+        e.eventType === "tool.result" &&
+        (e.payload as { toolCallId: string }).toolCallId === "tc_orphan",
     );
     expect(backfilled).toBeDefined();
     expect((backfilled!.payload as { result: unknown }).result).toEqual(INTERRUPTED_TOOL_RESULT);
@@ -78,8 +105,17 @@ describe("recovery & graceful shutdown", () => {
     const store = new KernelStore(db, new BlobStore(join(dir, "blobs")));
 
     const ses = store.createSession({ activeAgentId: "supervisor" });
-    const task = store.createTask({ sessionId: ses.id, title: "Graceful", goal: "g", status: "running" });
-    const run = store.createRun({ taskId: task.id, executorKind: "builtin", agentId: "supervisor" });
+    const task = store.createTask({
+      sessionId: ses.id,
+      title: "Graceful",
+      goal: "g",
+      status: "running",
+    });
+    const run = store.createRun({
+      taskId: task.id,
+      executorKind: "builtin",
+      agentId: "supervisor",
+    });
 
     markGracefulShutdown(store, [{ runId: run.id, task }]);
     expect(store.getRunOrThrow(run.id).status).toBe("interrupted");
@@ -91,8 +127,13 @@ describe("recovery & graceful shutdown", () => {
     const executed: string[] = [];
     kernel.registerExecutor({
       kind: "builtin",
-      async *start(ctx) {
+      start(ctx) {
         executed.push(ctx.task.id);
+        return {
+          [Symbol.asyncIterator]: () => ({
+            next: async () => ({ value: undefined as never, done: true }),
+          }),
+        };
       },
       async cancel() {},
     });
@@ -109,8 +150,17 @@ describe("recovery & graceful shutdown", () => {
     const kernel = new NangoKernel({ dataDir: dir });
     kernel.boot();
     const ses = kernel.createSession();
-    const task = kernel.store.createTask({ sessionId: ses.id, title: "Wait", goal: "g", status: "waiting_interaction" });
-    const run = kernel.store.createRun({ taskId: task.id, executorKind: "builtin", agentId: "supervisor" });
+    const task = kernel.store.createTask({
+      sessionId: ses.id,
+      title: "Wait",
+      goal: "g",
+      status: "waiting_interaction",
+    });
+    const run = kernel.store.createRun({
+      taskId: task.id,
+      executorKind: "builtin",
+      agentId: "supervisor",
+    });
     const { interaction } = kernel.store.commitStepCheckpoint({
       runId: run.id,
       taskId: task.id,

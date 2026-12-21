@@ -13,12 +13,25 @@ export class BuiltinExecutor implements Executor {
     return { streaming: true, asyncTasks: true, hitl: true, resume: true };
   }
 
-  async *start(ctx: RunContext, signal: AbortSignal): AsyncIterable<CanonicalEvent> {
+  start(ctx: RunContext, signal: AbortSignal): AsyncIterable<CanonicalEvent> {
     const strategy = this.strategies.get(ctx.task.strategy) ?? this.strategies.get("react");
     if (!strategy) {
       throw new NangoError("NOT_FOUND", `No strategy registered for '${ctx.task.strategy}'`);
     }
-    await strategy.execute(ctx, signal);
+    return {
+      [Symbol.asyncIterator]: () => {
+        let done = false;
+        return {
+          next: async () => {
+            if (!done) {
+              done = true;
+              await strategy.execute(ctx, signal);
+            }
+            return { value: undefined as never, done: true };
+          },
+        };
+      },
+    };
   }
 
   async cancel(_runId: string): Promise<void> {

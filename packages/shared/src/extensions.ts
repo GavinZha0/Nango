@@ -70,7 +70,10 @@ export interface KernelPrimitives {
   spawn(spec: SpawnSpec): Promise<TaskRecord>;
   join(groupId: string): Promise<{ completed: boolean; tasks: TaskRecord[] }>;
   send(targetTaskId: string, message: string): Promise<void>;
-  handoff(targetAgentId: string, summary: string): Promise<{ fromAgentId: string; toAgentId: string }>;
+  handoff(
+    targetAgentId: string,
+    summary: string,
+  ): Promise<{ fromAgentId: string; toAgentId: string }>;
   waitFor(condition: WaitForCondition): Promise<void>;
   updatePlan(steps: PlanStep[]): Promise<void>;
   ask(spec: AskSpec): Promise<{ interactionId: string }>;
@@ -189,7 +192,11 @@ export interface ArtifactMeta {
 
 export interface ArtifactStorage {
   readonly kind: "local-fs" | "s3";
-  put(key: string, body: Uint8Array | ReadableStream, meta: ArtifactMeta): Promise<{ key: string; uri: string }>;
+  put(
+    key: string,
+    body: Uint8Array | ReadableStream,
+    meta: ArtifactMeta,
+  ): Promise<{ key: string; uri: string }>;
   get(key: string): Promise<ReadableStream>;
   delete(key: string): Promise<void>;
   list(prefix?: string): Promise<ArtifactMeta[]>;
@@ -197,7 +204,10 @@ export interface ArtifactStorage {
 
 export interface SharePublisher {
   readonly kind: "s3-link" | "lan-http";
-  publish(artifactId: string, opts?: { expiresInSec?: number; passphrase?: string }): Promise<{
+  publish(
+    artifactId: string,
+    opts?: { expiresInSec?: number; passphrase?: string },
+  ): Promise<{
     shareId: string;
     url: string;
     expiresAt?: string;

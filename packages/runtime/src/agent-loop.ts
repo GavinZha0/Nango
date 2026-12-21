@@ -49,7 +49,9 @@ function reconstructHistory(store: KernelStore, taskId: string): ModelMessage[] 
       const data = p.data ?? p;
       messages.push({
         role: "assistant",
-        content: [{ type: "tool-call", toolCallId: `inb_${e.id}`, toolName: "read_inbox", input: {} }],
+        content: [
+          { type: "tool-call", toolCallId: `inb_${e.id}`, toolName: "read_inbox", input: {} },
+        ],
       });
       messages.push({
         role: "tool",
@@ -125,7 +127,12 @@ export async function runAgentLoop(
       const frozen = (r.payload ?? {}) as { toolName?: string; args?: unknown };
       const toolName = frozen.toolName ?? "unknown";
       const targetTool = rawTools[toolName] as
-        | { execute?: (input: unknown, opts: { toolCallId: string; messages: ModelMessage[]; abortSignal: AbortSignal }) => Promise<unknown> }
+        | {
+            execute?: (
+              input: unknown,
+              opts: { toolCallId: string; messages: ModelMessage[]; abortSignal: AbortSignal },
+            ) => Promise<unknown>;
+          }
         | undefined;
 
       let toolOutput: unknown;
@@ -139,7 +146,10 @@ export async function runAgentLoop(
           });
         } catch (err) {
           isError = true;
-          toolOutput = { status: "error", message: err instanceof Error ? err.message : String(err) };
+          toolOutput = {
+            status: "error",
+            message: err instanceof Error ? err.message : String(err),
+          };
         }
       } else {
         isError = true;
@@ -168,7 +178,10 @@ export async function runAgentLoop(
     } else {
       const decisionMsg = `Interaction ${r.id} (${r.kind}) resolved: ${JSON.stringify(r.decision)}`;
       messages.push({ role: "user", content: decisionMsg });
-      store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "text.message", { role: "user", text: decisionMsg });
+      store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "text.message", {
+        role: "user",
+        text: decisionMsg,
+      });
     }
   }
 
@@ -238,7 +251,8 @@ export async function runAgentLoop(
       isWrite,
     });
     if (verdict.action === "deny") return { type: "denied", reason: verdict.reason };
-    if (verdict.action === "require_approval") return { type: "user-approval", reason: verdict.reason };
+    if (verdict.action === "require_approval")
+      return { type: "user-approval", reason: verdict.reason };
     return "approved";
   };
 
@@ -257,7 +271,9 @@ export async function runAgentLoop(
   };
 
   let finalText = "";
-  let pendingApproval: { toolCallId: string; toolName: string; args: unknown; reason?: string } | undefined;
+  let pendingApproval:
+    | { toolCallId: string; toolName: string; args: unknown; reason?: string }
+    | undefined;
   const totalUsage: TokenUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
 
   const result = streamText({
@@ -273,9 +289,16 @@ export async function runAgentLoop(
       const next: ModelMessage[] = [...stepMsgs];
       for (const s of steered) {
         next.push({ role: "user", content: s.text });
-        store.appendRunEvent(ctx.run.id, stepCounter, "text.message", { role: "user", text: s.text });
+        store.appendRunEvent(ctx.run.id, stepCounter, "text.message", {
+          role: "user",
+          text: s.text,
+        });
       }
-      const { messages: compacted, compacted: didCompact, summary } = compactMessages(next, {
+      const {
+        messages: compacted,
+        compacted: didCompact,
+        summary,
+      } = compactMessages(next, {
         maxChars: cfg.maxContextChars,
       });
       if (didCompact && summary) {
@@ -393,17 +416,17 @@ export async function runAgentLoop(
   }
 
   if (cfg.finalizeTask !== false) {
+    const finishPayload = { status: "completed" as const, summary: finalText, usage: totalUsage };
     store.commitStepCheckpoint({
       runId: ctx.run.id,
       taskId: ctx.task.id,
       stepNo: stepCounter,
-      events: [
-        { eventType: "run.finished", payload: { status: "completed", summary: finalText, usage: totalUsage } },
-      ],
+      events: [{ eventType: "run.finished", payload: finishPayload }],
       taskStatus: "completed",
       runStatus: "completed",
       outcomeSummary: finalText,
     });
+    emit("run.finished", stepCounter, finishPayload);
   }
 
   return { status: "completed", text: finalText, usage: totalUsage };

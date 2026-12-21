@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { CenterPanel } from "./components/CenterPanel";
 import { ChatPanel } from "./components/ChatPanel";
 import { Header } from "./components/Header";
@@ -23,23 +23,27 @@ export function App() {
 
   const { leftOpen, rightOpen, board, refreshWorkspace, refreshBoard } = useWorkbenchStore();
 
-  const checkAuth = useCallback(async () => {
-    try {
-      const status = await api.authStatus();
-      setAuthState({
-        loading: false,
-        initialized: status.initialized,
-        authenticated: status.authenticated,
-        displayName: status.displayName,
-      });
-    } catch {
-      setAuthState({ loading: false, initialized: true, authenticated: false });
-    }
-  }, []);
-
   useEffect(() => {
-    void checkAuth();
-  }, [checkAuth]);
+    let active = true;
+    api
+      .authStatus()
+      .then((status) => {
+        if (!active) return;
+        setAuthState({
+          loading: false,
+          initialized: status.initialized,
+          authenticated: status.authenticated,
+          displayName: status.displayName,
+        });
+      })
+      .catch(() => {
+        if (!active) return;
+        setAuthState({ loading: false, initialized: true, authenticated: false });
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!authState.authenticated) return;

@@ -136,9 +136,7 @@ export interface SchemaMigration {
 }
 
 // Forward-only SQLite migrations tracked via PRAGMA user_version (zero external ORM deps).
-export const MIGRATIONS: readonly SchemaMigration[] = [
-  { version: 1, sql: SCHEMA_SQL },
-];
+export const MIGRATIONS: readonly SchemaMigration[] = [{ version: 1, sql: SCHEMA_SQL }];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;
 

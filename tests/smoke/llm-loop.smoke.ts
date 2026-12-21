@@ -18,7 +18,9 @@ const baseURL = process.env.NANGO_LLM_BASE_URL;
 const modelId = process.env.NANGO_LLM_MODEL;
 
 if (!apiKey || !baseURL || !modelId) {
-  console.log("Set NANGO_LLM_API_KEY, NANGO_LLM_BASE_URL, and NANGO_LLM_MODEL to run real-LLM smoke test.");
+  console.log(
+    "Set NANGO_LLM_API_KEY, NANGO_LLM_BASE_URL, and NANGO_LLM_MODEL to run real-LLM smoke test.",
+  );
   process.exit(0);
 }
 

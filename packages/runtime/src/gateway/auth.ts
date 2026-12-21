@@ -116,7 +116,9 @@ export class LocalAuthManager {
     const dot = token.indexOf(".");
     if (dot <= 0) return;
     try {
-      const payload = JSON.parse(Buffer.from(token.slice(0, dot), "base64url").toString("utf8")) as { sid?: string };
+      const payload = JSON.parse(
+        Buffer.from(token.slice(0, dot), "base64url").toString("utf8"),
+      ) as { sid?: string };
       if (payload.sid) this.revokedSids.add(payload.sid);
     } catch {
       // Ignore malformed token on logout.

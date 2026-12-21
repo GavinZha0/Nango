@@ -62,10 +62,16 @@ export class SecurityGateway implements SecurityCheck {
     const grant = this.grants.get(req.agentId);
     if (grant) {
       if (grant.deniedTools?.includes(req.toolName)) {
-        return { action: "deny", reason: `Tool '${req.toolName}' denied for agent '${req.agentId}'` };
+        return {
+          action: "deny",
+          reason: `Tool '${req.toolName}' denied for agent '${req.agentId}'`,
+        };
       }
       if (grant.allowedTools && !grant.allowedTools.includes(req.toolName)) {
-        return { action: "deny", reason: `Tool '${req.toolName}' not in allowedTools for agent '${req.agentId}'` };
+        return {
+          action: "deny",
+          reason: `Tool '${req.toolName}' not in allowedTools for agent '${req.agentId}'`,
+        };
       }
     }
 
@@ -73,7 +79,10 @@ export class SecurityGateway implements SecurityCheck {
     if (req.workingDir && req.args && typeof req.args === "object") {
       const target = (req.args as Record<string, unknown>).path;
       if (typeof target === "string" && !isWithinRoot(req.workingDir, target)) {
-        return { action: "deny", reason: `Path '${target}' escapes workingDir '${resolve(req.workingDir)}'` };
+        return {
+          action: "deny",
+          reason: `Path '${target}' escapes workingDir '${resolve(req.workingDir)}'`,
+        };
       }
     }
 

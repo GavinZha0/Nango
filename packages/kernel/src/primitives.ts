@@ -71,7 +71,10 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
       for (const t of wokenTasks) ctx.scheduleTask(t.id);
     },
 
-    async handoff(targetAgentId: string, summary: string): Promise<{ fromAgentId: string; toAgentId: string }> {
+    async handoff(
+      targetAgentId: string,
+      summary: string,
+    ): Promise<{ fromAgentId: string; toAgentId: string }> {
       const session = store.getSessionOrThrow(ctx.sessionId);
       const fromAgentId = session.activeAgentId;
       store.updateSession(session.id, { activeAgentId: targetAgentId, summary });
@@ -94,7 +97,12 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
 
     async ask(spec: AskSpec): Promise<{ interactionId: string }> {
       const interactionId = createId("int");
-      const evtPayload = { interactionId, kind: spec.kind, title: spec.title, payload: spec.payload };
+      const evtPayload = {
+        interactionId,
+        kind: spec.kind,
+        title: spec.title,
+        payload: spec.payload,
+      };
       store.commitStepCheckpoint({
         runId: ctx.runId,
         taskId: ctx.taskId,
@@ -113,7 +121,12 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
         outbox: [
           {
             channel: "desktop",
-            payload: { type: "interaction.requested", taskId: ctx.taskId, kind: spec.kind, title: spec.title },
+            payload: {
+              type: "interaction.requested",
+              taskId: ctx.taskId,
+              kind: spec.kind,
+              title: spec.title,
+            },
           },
         ],
       });

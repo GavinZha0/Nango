@@ -45,7 +45,11 @@ export function LoginPage({ initialized, onAuthenticated }: LoginPageProps) {
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_30%_40%,rgba(99,120,255,0.25)_0%,transparent_65%)]" />
         <div className="relative z-10 flex h-full flex-col px-12 py-10">
           <div className="flex items-center gap-3">
-            <img src="/logo.png" alt="Nango logo" className="h-10 w-10 rounded-full ring-2 ring-white/20" />
+            <img
+              src="/logo.png"
+              alt="Nango logo"
+              className="h-10 w-10 rounded-full ring-2 ring-white/20"
+            />
             <span className="text-xl font-bold tracking-wide text-white">Nango</span>
           </div>
           <div className="flex flex-1 items-center justify-center py-8">
@@ -56,7 +60,9 @@ export function LoginPage({ initialized, onAuthenticated }: LoginPageProps) {
             />
           </div>
           <div className="pb-4">
-            <p className="text-2xl font-bold leading-snug text-white">Turn ideas into reality, together.</p>
+            <p className="text-2xl font-bold leading-snug text-white">
+              Turn ideas into reality, together.
+            </p>
             <p className="mt-3 text-sm leading-relaxed text-white/60">
               Nango — your local-first personal AI engineering workbench.
             </p>
@@ -70,7 +76,11 @@ export function LoginPage({ initialized, onAuthenticated }: LoginPageProps) {
       <div className="flex flex-1 items-center justify-center px-8">
         <div className="w-full max-w-sm">
           <div className="mb-8 flex items-center gap-3 xl:hidden">
-            <img src="/logo.png" alt="Nango logo" className="h-9 w-9 rounded-full ring-2 ring-white/20" />
+            <img
+              src="/logo.png"
+              alt="Nango logo"
+              className="h-9 w-9 rounded-full ring-2 ring-white/20"
+            />
             <span className="text-xl font-bold tracking-tight text-white">Nango</span>
           </div>
 
@@ -84,16 +94,14 @@ export function LoginPage({ initialized, onAuthenticated }: LoginPageProps) {
               {initialized ? "Sign in to Nango" : "Create Local Account"}
             </h1>
           </div>
-          <p className="mb-6 text-sm text-white/60">
-            {initialized
-              ? "Enter your password to unlock the Nango workbench."
-              : "Choose how Nango should address you and set a password."}
-          </p>
 
           <form onSubmit={handleSubmit} className="space-y-4">
             {!initialized && (
               <div>
-                <label className="mb-1.5 block text-xs font-medium text-white/75" htmlFor="displayName">
+                <label
+                  className="mb-1.5 block text-xs font-medium text-white/75"
+                  htmlFor="displayName"
+                >
                   Name
                 </label>
                 <input

@@ -13,8 +13,15 @@ const STATUS_DOT: Record<string, string> = {
 };
 
 export function LeftPanel() {
-  const { activeSection, selectedId, selectItem, workspace, board, refreshWorkspace, refreshBoard } =
-    useWorkbenchStore();
+  const {
+    activeSection,
+    selectedId,
+    selectItem,
+    workspace,
+    board,
+    refreshWorkspace,
+    refreshBoard,
+  } = useWorkbenchStore();
 
   async function handleRefresh() {
     if (activeSection === "tasks") {
@@ -28,7 +35,9 @@ export function LeftPanel() {
   return (
     <aside className="flex w-72 flex-shrink-0 flex-col border-r border-border bg-panel">
       <div className="flex h-10 items-center justify-between border-b border-border px-3">
-        <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{activeSection}</span>
+        <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          {activeSection}
+        </span>
         <button
           type="button"
           onClick={() => void handleRefresh()}
@@ -42,7 +51,9 @@ export function LeftPanel() {
       <div className="flex-1 overflow-y-auto p-2 space-y-1">
         {activeSection === "tasks" &&
           (board.length === 0 ? (
-            <p className="px-2 py-6 text-center text-xs text-muted-foreground">No tasks yet. Start a chat on the right.</p>
+            <p className="px-2 py-6 text-center text-xs text-muted-foreground">
+              No tasks yet. Start a chat on the right.
+            </p>
           ) : (
             [...board].reverse().map(({ task, pendingInteractions }) => (
               <button
@@ -50,10 +61,14 @@ export function LeftPanel() {
                 type="button"
                 onClick={() => selectItem(task.id)}
                 className={`flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${
-                  selectedId === task.id ? "bg-accent text-foreground" : "hover:bg-accent/50 text-foreground/90"
+                  selectedId === task.id
+                    ? "bg-accent text-foreground"
+                    : "hover:bg-accent/50 text-foreground/90"
                 }`}
               >
-                <span className={`mt-1 h-2 w-2 flex-shrink-0 rounded-full ${STATUS_DOT[task.status] ?? "bg-zinc-400"}`} />
+                <span
+                  className={`mt-1 h-2 w-2 flex-shrink-0 rounded-full ${STATUS_DOT[task.status] ?? "bg-zinc-400"}`}
+                />
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-medium">{task.title}</div>
                   <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
@@ -79,11 +94,15 @@ export function LeftPanel() {
                 }`}
               >
                 <div className="font-medium">{a.name}</div>
-                <div className="truncate text-[11px] text-muted-foreground">{a.strategy} · {a.id}</div>
+                <div className="truncate text-[11px] text-muted-foreground">
+                  {a.strategy} · {a.id}
+                </div>
               </button>
             ))
           ) : (
-            <p className="px-2 py-6 text-center text-xs text-muted-foreground">No agents in ~/NangoSpace/agents/</p>
+            <p className="px-2 py-6 text-center text-xs text-muted-foreground">
+              No agents in ~/NangoSpace/agents/
+            </p>
           ))}
 
         {activeSection === "teams" &&
@@ -98,11 +117,15 @@ export function LeftPanel() {
                 }`}
               >
                 <div className="font-medium">{t.name}</div>
-                <div className="truncate text-[11px] text-muted-foreground">{t.mode} · lead: {t.leadAgentId}</div>
+                <div className="truncate text-[11px] text-muted-foreground">
+                  {t.mode} · lead: {t.leadAgentId}
+                </div>
               </button>
             ))
           ) : (
-            <p className="px-2 py-6 text-center text-xs text-muted-foreground">No teams in ~/NangoSpace/teams/</p>
+            <p className="px-2 py-6 text-center text-xs text-muted-foreground">
+              No teams in ~/NangoSpace/teams/
+            </p>
           ))}
 
         {activeSection === "skills" &&
@@ -117,11 +140,15 @@ export function LeftPanel() {
                 }`}
               >
                 <div className="font-medium">{s.name}</div>
-                <div className="truncate text-[11px] text-muted-foreground">v{s.version} · {s.files.length} files</div>
+                <div className="truncate text-[11px] text-muted-foreground">
+                  v{s.version} · {s.files.length} files
+                </div>
               </button>
             ))
           ) : (
-            <p className="px-2 py-6 text-center text-xs text-muted-foreground">No skills in ~/NangoSpace/skills/</p>
+            <p className="px-2 py-6 text-center text-xs text-muted-foreground">
+              No skills in ~/NangoSpace/skills/
+            </p>
           ))}
 
         {activeSection === "mcp" &&
@@ -140,7 +167,9 @@ export function LeftPanel() {
               </button>
             ))
           ) : (
-            <p className="px-2 py-6 text-center text-xs text-muted-foreground">No MCP servers in config/mcp.json</p>
+            <p className="px-2 py-6 text-center text-xs text-muted-foreground">
+              No MCP servers in config/mcp.json
+            </p>
           ))}
       </div>
     </aside>

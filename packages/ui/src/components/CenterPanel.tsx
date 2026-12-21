@@ -16,7 +16,11 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
     if (item) {
       const { task, runs, pendingInteractions } = item;
       const totalTokens = runs.reduce((sum, r) => sum + (r.usage?.totalTokens ?? 0), 0);
-      const canCancel = task.status === "queued" || task.status === "running" || task.status === "waiting_interaction" || task.status === "sleeping";
+      const canCancel =
+        task.status === "queued" ||
+        task.status === "running" ||
+        task.status === "waiting_interaction" ||
+        task.status === "sleeping";
       const canRetry = task.status === "failed" || task.status === "cancelled";
 
       return (
@@ -26,7 +30,8 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
               <div>
                 <h1 className="text-lg font-semibold">{task.title}</h1>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  {task.status} · strategy: {task.strategy} · runs: {runs.length} · tokens: {totalTokens}
+                  {task.status} · strategy: {task.strategy} · runs: {runs.length} · tokens:{" "}
+                  {totalTokens}
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -60,18 +65,25 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
             </div>
 
             <section className="rounded-lg border border-border bg-card p-4">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Goal</h2>
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Goal
+              </h2>
               <p className="mt-1.5 whitespace-pre-wrap text-sm">{task.goal}</p>
             </section>
 
             {pendingInteractions.length > 0 && (
               <section className="space-y-3">
                 {pendingInteractions.map((int) => (
-                  <div key={int.id} className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-4">
+                  <div
+                    key={int.id}
+                    className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-4"
+                  >
                     <div className="flex items-center gap-2 text-sm font-medium text-amber-400">
                       <ShieldAlert className="h-4 w-4" />
                       <span>{int.title}</span>
-                      <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[11px]">{int.kind}</span>
+                      <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[11px]">
+                        {int.kind}
+                      </span>
                     </div>
                     <pre className="mt-2 max-h-48 overflow-auto rounded bg-background/60 p-2.5 font-mono text-xs">
                       {JSON.stringify(int.payload, null, 2)}
@@ -99,12 +111,16 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
 
             {task.plan && task.plan.length > 0 && (
               <section className="rounded-lg border border-border bg-card p-4">
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Plan</h2>
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Plan
+                </h2>
                 <ul className="mt-2 space-y-1.5">
                   {task.plan.map((s) => (
                     <li key={s.id} className="flex items-center justify-between text-xs">
                       <span>{s.title}</span>
-                      <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{s.status}</span>
+                      <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                        {s.status}
+                      </span>
                     </li>
                   ))}
                 </ul>
@@ -113,7 +129,9 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
 
             {task.outcomeSummary && (
               <section className="rounded-lg border border-border bg-card p-4">
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Outcome</h2>
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Outcome
+                </h2>
                 <p className="mt-1.5 whitespace-pre-wrap text-sm">{task.outcomeSummary}</p>
               </section>
             )}
@@ -163,8 +181,8 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
       <img src="/logo.png" alt="Nango" className="h-16 w-16 rounded-full ring-2 ring-border" />
       <h1 className="mt-4 text-xl font-semibold">Nango Workbench</h1>
       <p className="mt-1 max-w-md text-sm text-muted-foreground">
-        Local-first personal AI engineering workbench. Select a task or workspace asset on the left, or start chatting on
-        the right.
+        Local-first personal AI engineering workbench. Select a task or workspace asset on the left,
+        or start chatting on the right.
       </p>
       <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[

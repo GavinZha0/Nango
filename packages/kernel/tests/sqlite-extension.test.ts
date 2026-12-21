@@ -59,8 +59,16 @@ describe("node:sqlite kernel db & BlobStore", () => {
       const store = new KernelStore(db, blobs);
 
       const session = store.createSession({ activeAgentId: "supervisor" });
-      const task = store.createTask({ sessionId: session.id, title: "Big Output", goal: "Read huge log" });
-      const run = store.createRun({ taskId: task.id, executorKind: "builtin", agentId: "supervisor" });
+      const task = store.createTask({
+        sessionId: session.id,
+        title: "Big Output",
+        goal: "Read huge log",
+      });
+      const run = store.createRun({
+        taskId: task.id,
+        executorKind: "builtin",
+        agentId: "supervisor",
+      });
 
       const bigText = "X".repeat(1024);
       const evt = store.appendRunEvent(run.id, 1, "tool.result", {

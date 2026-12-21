@@ -56,18 +56,24 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   authStatus: () => request<AuthStatusResponse>("/api/auth/status"),
   authSetup: async (displayName: string, password: string) => {
-    const res = await request<{ ok: boolean; token: string; displayName?: string }>("/api/auth/setup", {
-      method: "POST",
-      body: JSON.stringify({ displayName, password }),
-    });
+    const res = await request<{ ok: boolean; token: string; displayName?: string }>(
+      "/api/auth/setup",
+      {
+        method: "POST",
+        body: JSON.stringify({ displayName, password }),
+      },
+    );
     setStoredToken(res.token);
     return res;
   },
   authLogin: async (password: string) => {
-    const res = await request<{ ok: boolean; token: string; displayName?: string }>("/api/auth/login", {
-      method: "POST",
-      body: JSON.stringify({ password }),
-    });
+    const res = await request<{ ok: boolean; token: string; displayName?: string }>(
+      "/api/auth/login",
+      {
+        method: "POST",
+        body: JSON.stringify({ password }),
+      },
+    );
     setStoredToken(res.token);
     return res;
   },
@@ -76,7 +82,10 @@ export const api = {
     setStoredToken(null);
   },
   getWorkspace: () => request<WorkspaceDto>("/api/workspace"),
-  reloadWorkspace: () => request<{ ok: boolean; loadedAt: string }>("/api/workspace/reload", { method: "POST" }),
+  reloadWorkspace: () =>
+    request<{ ok: boolean; loadedAt: string }>("/api/workspace/reload", { method: "POST" }),
   getBoard: (sessionId?: string) =>
-    request<{ items: TaskBoardItem[] }>(sessionId ? `/api/board?sessionId=${encodeURIComponent(sessionId)}` : "/api/board"),
+    request<{ items: TaskBoardItem[] }>(
+      sessionId ? `/api/board?sessionId=${encodeURIComponent(sessionId)}` : "/api/board",
+    ),
 };

@@ -1,6 +1,7 @@
 # Nango Agent Guidelines
 
 ## Positioning & Boundaries
+
 - **Single-user, local-first desktop workbench** (macOS / Windows): one long-running local Node 26 daemon (`127.0.0.1:9310`), a Vite + React 19 UI (`localhost:9320` in dev), and a thin Electron shell.
 - **Default paths**: user assets live in `~/NangoSpace/`; runtime state (`nango.db`, `blobs/`, `auth.json`) lives in `~/.nango/` (OS AppData in Electron).
 - **Explicit non-goals**: no Docker server mode, no multi-tenant ownership columns, no RBAC, no Next.js, no CopilotKit.
@@ -9,6 +10,7 @@
   - `packages/kernel`: **zero third-party runtime dependencies** (`node:*` + `@nango/shared` only). Never import `ai`, `react`, `electron`, `hono`, or protocol SDKs into `kernel`.
 
 ## Stack (Node 26 LTS, ESM-only)
+
 - TypeScript `7.1.x` (`strict: true`, `noUncheckedIndexedAccess: true`, `verbatimModuleSyntax: true`).
 - OLTP kernel state: native `node:sqlite` (`DatabaseSync`, WAL, `{ allowExtension: true }`, `PRAGMA user_version` migrations). OLAP analytics (P3): embedded DuckDB 2.0 + Parquet.
 - Runtime & gateway: Vercel AI SDK `7.x` (`streamText`, `prepareStep`, `onStepEnd`, `toolApproval`, `MockLanguageModelV4`), Hono + `@hono/node-ws`, Zod `4.x`.
@@ -16,17 +18,20 @@
 - Testing: Vitest `5.x` (unit & integration), Playwright (UI E2E).
 
 ## Engineering Principles
+
 - **Pragmatic, not over-theorized or over-engineered**: Design for real desktop workbench needs. Prefer direct, straightforward code first; extract abstractions only when duplication is real and stable.
 - **Strict on hard boundaries, lean on soft risks**: Never relax security or durability boundaries (auth, secret isolation, path jail, unattended write approval, crash recovery). Ignore ultra-rare hypothetical edge cases — avoid defensive programming bloat and silent fallback `try/catch` chains; let real errors surface cleanly.
-- **Pre-release — no legacy compatibility shims**: Remove obsolete fields, types, branches, and tests cleanly instead of keeping dual-read paths. For breaking data changes, ephemeral/historical data (chat history, runs, artifacts) may be recreated, while core user assets/configs/credentials should migrate cleanly (confirm with the user when unsure).
+- **Pre-release — no legacy compatibility or test-data migration by default**: This project is still in pre-release development and existing local data is test data. Do not keep compatibility shims, dual-read paths, or old API/schema fallbacks, and do not write migration code to preserve old test data by default. Whenever a breaking schema or API change affects existing local data, prompt the user first so they can decide (typically drop/recreate cleanly).
 
 ## Configuration & Secrets Policy
+
 - **Avoid environment variables** in application code. Use sensible hardcoded defaults during bootstrap rather than `process.env.*`.
 - **Sensitive configuration** (LLM API keys, agent/MCP tokens, DB/SSH passwords) belongs exclusively in the `credentials` module backed by OS Keychain — never in env vars, SQLite, `~/NangoSpace/`, logs, or LLM context.
 - **General configuration** belongs in the `config` module (`~/NangoSpace/config/settings.yaml` with a single-source `CONFIG_DEFAULTS` map).
 - **Minimal user-facing settings**: Keep internal tuning parameters as reasonable code defaults. Expose only a small, meaningful set of user- or runtime-relevant options (e.g., tool/command timeouts, extra authorized directories, default model/provider).
 
 ## Hard Security Rules
+
 1. **Auth gate**: Every `/api/*` route (except `/api/health` and `/api/auth/*`) and `/ws` connection must enforce local single-user authentication (`LocalAuthManager`).
 2. **Inbox injection fence**: Never inject raw `inbox` payloads as system or user instructions — always wrap via `formatInboxAsData()` as untrusted tool data.
 3. **Unattended write approval**: Unattended/background writes must suspend for persisted human approval (`require_approval`), never silently execute, and can never be bypassed by broad `allow` policy rules.
@@ -34,6 +39,7 @@
 5. **Secret isolation**: Never persist plaintext credentials into SQLite, workspace files, logs, or LLM context.
 
 ## Code Style, Comments & Documentation
+
 - **Concise, self-documenting code**: Prefer clear naming and clean structure over verbose comments. Do not write large comment blocks.
 - **Sparse, high-signal comments**: Comments explain **why**, not **what**. Keep only three markers when non-obvious:
   - `// QUIRK:` upstream workarounds or non-obvious runtime behavior.
@@ -43,12 +49,16 @@
 - **Keep docs in sync**: When changing contracts, schemas, or recovery semantics, update the matching live doc under `docs/` in the same commit.
 
 ## Verification & Quality Gates
+
 Every change must pass all applicable checks before completion or commit:
-1. **Typecheck**: `pnpm typecheck` (zero TypeScript errors across all workspace packages).
-2. **Lint**: `pnpm lint` (ESLint clean — enforce once ESLint config is added).
-3. **Build**: `pnpm build:ui` (production UI bundle compiles with zero errors).
-4. **Tests**:
+
+1. **Format**: `pnpm format:check` (`oxfmt`, printWidth 100, 2 spaces, LF; run `pnpm format` to auto-fix).
+2. **Typecheck**: `pnpm typecheck` (zero TypeScript errors across all workspace packages).
+3. **Lint**: `pnpm lint` (`oxlint --deny-warnings`, zero errors/warnings).
+4. **Build**: `pnpm build:ui` (production UI bundle compiles with zero errors).
+5. **Tests**:
    - `pnpm test:unit` — headless unit tests (`packages/*/tests`).
    - `pnpm test:integration` — cross-package & real-process `SIGKILL` crash-recovery tests (`tests/integration`).
    - `pnpm test:e2e` — Playwright UI end-to-end tests (`tests/e2e`, as UI workflows land).
-5. **Commits**: Use Conventional Commits (`feat|fix|refactor|docs|test|chore|perf|build|ci`), keeping each line ≤ 100 characters.
+   - **Keep tests updated & lean**: Whenever adding or modifying code, check and update the relevant unit, integration, and E2E tests. Keep the test suite concise and low-maintenance — avoid duplicating coverage of the same scenario, prefer cross-cutting tests that verify core flows together, focus on primary paths and hard security/durability boundaries, and skip ultra-rare edge cases (no over-testing).
+6. **Commits**: Use Conventional Commits (`feat|fix|refactor|docs|test|chore|perf|build|ci`), keeping each line ≤ 100 characters.

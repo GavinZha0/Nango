@@ -1,28 +1,40 @@
 {
   "name": "nango",
-  "private": true,
-  "type": "module",
   "version": "0.1.0",
+  "private": true,
   "description": "Local-first personal AI engineering workbench",
-  "packageManager": "pnpm@12.30.0",
-  "engines": {
-    "node": ">=26"
-  },
+  "type": "module",
   "scripts": {
     "dev:runtime": "tsx packages/runtime/src/dev-server.ts",
     "dev:ui": "pnpm --filter @nango/ui dev",
     "build:ui": "pnpm --filter @nango/ui build",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "lint": "oxlint --deny-warnings",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
     "test:unit": "vitest run packages",
     "test:integration": "vitest run tests/integration",
+    "test:e2e": "playwright test",
     "test:watch": "vitest",
-    "smoke:llm": "tsx tests/smoke/llm-loop.smoke.ts"
+    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm build:ui && pnpm test",
+    "smoke:llm": "tsx tests/smoke/llm-loop.smoke.ts",
+    "prepare": "husky"
   },
   "devDependencies": {
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
+    "husky": "^9.1.7",
+    "oxfmt": "^0.83.0",
+    "oxlint": "^1.98.0",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"
-  }
+  },
+  "engines": {
+    "node": ">=26"
+  },
+  "packageManager": "pnpm@12.30.0"
 }

@@ -80,14 +80,18 @@ export class RuntimeGateway {
     timeoutMs?: number;
   }): Promise<unknown> {
     if (this.sockets.size === 0) {
-      return Promise.reject(new NangoError("INVALID_STATE", "No connected UI client to handle client_tool"));
+      return Promise.reject(
+        new NangoError("INVALID_STATE", "No connected UI client to handle client_tool"),
+      );
     }
     const callId = createId("ctool");
     const timeoutMs = req.timeoutMs ?? 15_000;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pendingClientTools.delete(callId);
-        reject(new NangoError("ABORTED", `Client tool '${req.name}' timed out after ${timeoutMs}ms`));
+        reject(
+          new NangoError("ABORTED", `Client tool '${req.name}' timed out after ${timeoutMs}ms`),
+        );
       }, timeoutMs);
       this.pendingClientTools.set(callId, { resolve, reject, timer });
       this.broadcast({
@@ -101,7 +105,10 @@ export class RuntimeGateway {
     });
   }
 
-  async start(port = 0, hostname = "127.0.0.1"): Promise<{ port: number; url: string; wsUrl: string }> {
+  async start(
+    port = 0,
+    hostname = "127.0.0.1",
+  ): Promise<{ port: number; url: string; wsUrl: string }> {
     return new Promise((resolve) => {
       this.server = serve({ fetch: this.app.fetch, port, hostname }, (info: AddressInfo) => {
         const url = `http://${hostname}:${info.port}`;
@@ -153,7 +160,9 @@ export class RuntimeGateway {
     });
   }
 
-  private registerRoutes(upgradeWebSocket: ReturnType<typeof createNodeWebSocket>["upgradeWebSocket"]): void {
+  private registerRoutes(
+    upgradeWebSocket: ReturnType<typeof createNodeWebSocket>["upgradeWebSocket"],
+  ): void {
     // Public health & auth routes
     this.app.get("/api/health", (c) => c.json({ ok: true, version: "0.1.0" }));
 
@@ -170,7 +179,10 @@ export class RuntimeGateway {
     this.app.post("/api/auth/setup", async (c) => {
       const body = AuthSetupRequestSchema.safeParse(await c.req.json().catch(() => null));
       if (!body.success) {
-        return c.json({ code: "INVALID_STATE", error: body.error.issues[0]?.message ?? "Invalid request" }, 400);
+        return c.json(
+          { code: "INVALID_STATE", error: body.error.issues[0]?.message ?? "Invalid request" },
+          400,
+        );
       }
       try {
         const token = this.auth.setup(body.data.password, body.data.displayName);
@@ -339,7 +351,8 @@ export class RuntimeGateway {
     }
 
     const ackOk = (data?: unknown) => {
-      if (msg.requestId) this.send(ws, { type: "rpc.ack", requestId: msg.requestId, ok: true, data });
+      if (msg.requestId)
+        this.send(ws, { type: "rpc.ack", requestId: msg.requestId, ok: true, data });
     };
 
     try {

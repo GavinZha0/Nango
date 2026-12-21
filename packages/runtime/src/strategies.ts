@@ -62,7 +62,8 @@ export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrat
         handoff: tool({
           description: "Hand off the current session to another agent.",
           inputSchema: z.object({ targetAgentId: z.string(), summary: z.string() }),
-          execute: async ({ targetAgentId, summary }) => ctx.primitives.handoff(targetAgentId, summary),
+          execute: async ({ targetAgentId, summary }) =>
+            ctx.primitives.handoff(targetAgentId, summary),
         }),
         update_plan: tool({
           description: "Update the structured task plan shown on the board.",
@@ -94,7 +95,10 @@ export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrat
           description: "Sleep until all tasks in a join group finish.",
           inputSchema: z.object({ groupId: z.string() }),
           execute: async ({ groupId }) => {
-            await ctx.primitives.waitFor({ eventTypes: ["join_group.completed"], meta: { groupId } });
+            await ctx.primitives.waitFor({
+              eventTypes: ["join_group.completed"],
+              meta: { groupId },
+            });
             return { sleeping: true, groupId };
           },
         }),
@@ -154,7 +158,11 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
           decision: ctx.resumeInteraction.decision,
         });
         if (!decision?.approved) {
-          deps.store.updateTask(task.id, { status: "cancelled", error: "plan_rejected", completedAt: new Date().toISOString() });
+          deps.store.updateTask(task.id, {
+            status: "cancelled",
+            error: "plan_rejected",
+            completedAt: new Date().toISOString(),
+          });
           return { status: "failed", error: "plan_rejected" };
         }
         const plan = task.plan ?? [];
@@ -184,7 +192,8 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
           inbox: deps.inbox,
           turns: deps.turns,
           model: deps.resolveModel(ctx.agentId, ctx),
-          system: "Respond with a JSON array of plan steps: [{\"id\":\"s1\",\"title\":\"...\",\"status\":\"pending\"}].",
+          system:
+            'Respond with a JSON array of plan steps: [{"id":"s1","title":"...","status":"pending"}].',
           maxSteps: 2,
           finalizeTask: false,
         },
@@ -226,7 +235,11 @@ function parsePlanSteps(text: string): PlanStep[] {
   const match = text.match(/\[[\s\S]*\]/);
   if (match) {
     try {
-      const parsed = JSON.parse(match[0]) as Array<{ id?: string; title?: string; agentId?: string }>;
+      const parsed = JSON.parse(match[0]) as Array<{
+        id?: string;
+        title?: string;
+        agentId?: string;
+      }>;
       if (Array.isArray(parsed) && parsed.length > 0) {
         return parsed.map((s, idx) => ({
           id: s.id ?? `s${idx + 1}`,

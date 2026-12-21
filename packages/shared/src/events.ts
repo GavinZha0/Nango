@@ -17,14 +17,42 @@ export type CanonicalEvent =
   | EventEnvelope<"step.started", { stepNo: number }>
   | EventEnvelope<"text.delta", { delta: string }>
   | EventEnvelope<"text.message", { role: "user" | "assistant" | "system"; text: string }>
-  | EventEnvelope<"tool.call", { toolCallId: string; toolName: string; args: unknown; isRisky?: boolean }>
-  | EventEnvelope<"tool.result", { toolCallId: string; toolName: string; result: unknown; isError?: boolean; blobRef?: BlobRef }>
-  | EventEnvelope<"interaction.requested", { interactionId: string; kind: string; title: string; payload: unknown }>
-  | EventEnvelope<"interaction.resolved", { interactionId: string; approved: boolean; decision: unknown }>
+  | EventEnvelope<
+      "tool.call",
+      { toolCallId: string; toolName: string; args: unknown; isRisky?: boolean }
+    >
+  | EventEnvelope<
+      "tool.result",
+      {
+        toolCallId: string;
+        toolName: string;
+        result: unknown;
+        isError?: boolean;
+        blobRef?: BlobRef;
+      }
+    >
+  | EventEnvelope<
+      "interaction.requested",
+      { interactionId: string; kind: string; title: string; payload: unknown }
+    >
+  | EventEnvelope<
+      "interaction.resolved",
+      { interactionId: string; approved: boolean; decision: unknown }
+    >
   | EventEnvelope<"plan.updated", { steps: PlanStep[] }>
-  | EventEnvelope<"handoff.completed", { fromAgentId: string | null; toAgentId: string; summary: string }>
+  | EventEnvelope<
+      "handoff.completed",
+      { fromAgentId: string | null; toAgentId: string; summary: string }
+    >
   | EventEnvelope<"inbox.injected", { inboxIds: string[]; count: number }>
-  | EventEnvelope<"run.finished", { status: "completed" | "waiting" | "sleeping" | "interrupted"; summary?: string; usage?: TokenUsage }>
+  | EventEnvelope<
+      "run.finished",
+      {
+        status: "completed" | "waiting" | "sleeping" | "interrupted";
+        summary?: string;
+        usage?: TokenUsage;
+      }
+    >
   | EventEnvelope<"run.failed", { error: string; code?: string }>
   | EventEnvelope<"custom", { name: string; data: unknown }>;
 

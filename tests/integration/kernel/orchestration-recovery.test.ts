@@ -77,7 +77,10 @@ function startWorker(dataDir: string, phase: "1" | "2"): WorkerClient {
       if (existing) return Promise.resolve(existing);
       return new Promise((res, rej) => {
         const timer = setTimeout(
-          () => rej(new Error(`Timed out waiting for event: ${name}\nstderr:\n${stderrLines.join("")}`)),
+          () =>
+            rej(
+              new Error(`Timed out waiting for event: ${name}\nstderr:\n${stderrLines.join("")}`),
+            ),
           timeoutMs,
         );
         const list = waiters.get(name) ?? [];
@@ -125,7 +128,9 @@ describe("Kernel orchestration & crash recovery (real child process SIGKILL)", (
       task: { title: string; status: string };
       pendingInteractions: Array<{ kind: string }>;
     }>;
-    expect(board2.find((b) => b.task.title === "Analyze B")?.pendingInteractions[0]?.kind).toBe("approval");
+    expect(board2.find((b) => b.task.title === "Analyze B")?.pendingInteractions[0]?.kind).toBe(
+      "approval",
+    );
 
     // 3. REAL SIGKILL mid-flight while C is running and B is awaiting approval!
     await w1.killHard();
@@ -154,7 +159,10 @@ describe("Kernel orchestration & crash recovery (real child process SIGKILL)", (
 
       const boardFinal = resumed.board as Array<{
         task: { title: string; status: string; outcomeSummary: string | null };
-        runs: Array<{ status: string; usage: { inputTokens: number; outputTokens: number; totalTokens: number } | null }>;
+        runs: Array<{
+          status: string;
+          usage: { inputTokens: number; outputTokens: number; totalTokens: number } | null;
+        }>;
       }>;
       const supervisorRow = boardFinal.find((b) => b.task.title === "Analyze A, B, C");
       expect(supervisorRow?.task.status).toBe("completed");
@@ -169,11 +177,17 @@ describe("Kernel orchestration & crash recovery (real child process SIGKILL)", (
       // 6. Router -> runtime Handoff switches session.activeAgentId.
       const routed = await w2.call("router_handoff");
       expect((routed.session as { activeAgentId: string }).activeAgentId).toBe("sql-expert");
-      expect((routed.task as { outcomeSummary: string }).outcomeSummary).toBe("HANDOFF_TO_SQL_EXPERT_OK");
+      expect((routed.task as { outcomeSummary: string }).outcomeSummary).toBe(
+        "HANDOFF_TO_SQL_EXPERT_OK",
+      );
 
       // 7. Mid-run Steering injects redirect at next step boundary.
       const steered = await w2.call("steering_check");
-      const steeredTask = steered.task as { status: string; error: string | null; outcomeSummary: string | null };
+      const steeredTask = steered.task as {
+        status: string;
+        error: string | null;
+        outcomeSummary: string | null;
+      };
       expect(steeredTask, JSON.stringify(steeredTask)).toMatchObject({
         status: "completed",
         outcomeSummary: "STEERED_OK",

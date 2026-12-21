@@ -44,7 +44,10 @@ export function ensureWorkspaceScaffold(rootDir: string): void {
   }
 }
 
-export function parseMarkdownFrontmatter(raw: string): { meta: Record<string, unknown>; body: string } {
+export function parseMarkdownFrontmatter(raw: string): {
+  meta: Record<string, unknown>;
+  body: string;
+} {
   const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
   if (!match) return { meta: {}, body: raw.trim() };
   const parsed = parseYaml(match[1] ?? "");
@@ -150,10 +153,17 @@ export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
   const mcpPath = join(rootDir, "config", "mcp.json");
   if (existsSync(mcpPath)) {
     try {
-      const raw = JSON.parse(readFileSync(mcpPath, "utf8")) as { servers?: Record<string, unknown> } | Record<string, unknown>;
-      const entries = (raw && typeof raw === "object" && "servers" in raw && raw.servers && typeof raw.servers === "object")
-        ? Object.entries(raw.servers as Record<string, unknown>)
-        : Object.entries(raw ?? {});
+      const raw = JSON.parse(readFileSync(mcpPath, "utf8")) as
+        | { servers?: Record<string, unknown> }
+        | Record<string, unknown>;
+      const entries =
+        raw &&
+        typeof raw === "object" &&
+        "servers" in raw &&
+        raw.servers &&
+        typeof raw.servers === "object"
+          ? Object.entries(raw.servers as Record<string, unknown>)
+          : Object.entries(raw ?? {});
       for (const [id, cfg] of entries) {
         const parsed = McpServerConfigSchema.parse({ ...(cfg as Record<string, unknown>), id });
         mcpServers.set(parsed.id, parsed);

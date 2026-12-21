@@ -30,7 +30,12 @@ describe("7 primitives & SecurityGateway", () => {
     const inbox = new InboxManager(store);
 
     const ses = store.createSession({ activeAgentId: "router" });
-    const task = store.createTask({ sessionId: ses.id, title: "Main", goal: "g", status: "running" });
+    const task = store.createTask({
+      sessionId: ses.id,
+      title: "Main",
+      goal: "g",
+      status: "running",
+    });
     const run = store.createRun({ taskId: task.id, executorKind: "builtin", agentId: "router" });
     const scheduled: string[] = [];
 
@@ -54,7 +59,12 @@ describe("7 primitives & SecurityGateway", () => {
     expect(store.getTaskOrThrow(task.id).plan).toHaveLength(1);
 
     // spawn + join
-    const child = await prim.spawn({ title: "Sub", goal: "do sub", joinGroupId: "grp1", deliveryMode: "join_all" });
+    const child = await prim.spawn({
+      title: "Sub",
+      goal: "do sub",
+      joinGroupId: "grp1",
+      deliveryMode: "join_all",
+    });
     expect(scheduled).toContain(child.id);
     expect((await prim.join("grp1")).completed).toBe(false);
 
@@ -67,7 +77,11 @@ describe("7 primitives & SecurityGateway", () => {
     expect(store.getTaskOrThrow(task.id).status).toBe("sleeping");
 
     // ask suspends run and emits outbox notification
-    const { interactionId } = await prim.ask({ kind: "plan_confirm", title: "OK?", payload: { steps: 1 } });
+    const { interactionId } = await prim.ask({
+      kind: "plan_confirm",
+      title: "OK?",
+      payload: { steps: 1 },
+    });
     expect(store.getInteractionOrThrow(interactionId).status).toBe("pending");
     expect(store.getTaskOrThrow(task.id).status).toBe("waiting_interaction");
     expect(store.listOutbox(task.id)).toHaveLength(1);
@@ -77,7 +91,11 @@ describe("7 primitives & SecurityGateway", () => {
 
   it("enforces path jail and forces approval for unattended writes even with allow rule", () => {
     const sec = new SecurityGateway();
-    sec.setGrant({ agentId: "worker", allowedTools: ["read_file", "write_file"], allowWrites: false });
+    sec.setGrant({
+      agentId: "worker",
+      allowedTools: ["read_file", "write_file"],
+      allowWrites: false,
+    });
     sec.addRule({ toolPattern: /^write_/, action: "allow", reason: "broad allow rule" });
 
     expect(

@@ -84,7 +84,11 @@ export class KernelStore {
   }
 
   // --- Session ---
-  createSession(input: { id?: string; activeAgentId: string; workingDir?: string | null }): SessionRecord {
+  createSession(input: {
+    id?: string;
+    activeAgentId: string;
+    workingDir?: string | null;
+  }): SessionRecord {
     const id = input.id ?? createId("ses");
     const now = nowIso();
     this.db.sqlite
@@ -97,7 +101,9 @@ export class KernelStore {
   }
 
   getSession(id: string): SessionRecord | null {
-    const row = this.db.sqlite.prepare(`SELECT * FROM session WHERE id = ?`).get(id) as Record<string, unknown> | undefined;
+    const row = this.db.sqlite.prepare(`SELECT * FROM session WHERE id = ?`).get(id) as
+      | Record<string, unknown>
+      | undefined;
     return row ? mapSession(row) : null;
   }
 
@@ -107,13 +113,33 @@ export class KernelStore {
     return s;
   }
 
-  updateSession(id: string, patch: { activeAgentId?: string; state?: SessionState; summary?: string | null; workingDir?: string | null }): void {
+  updateSession(
+    id: string,
+    patch: {
+      activeAgentId?: string;
+      state?: SessionState;
+      summary?: string | null;
+      workingDir?: string | null;
+    },
+  ): void {
     const sets: string[] = ["updated_at = ?"];
     const args: Array<string | null> = [nowIso()];
-    if (patch.activeAgentId !== undefined) { sets.push("active_agent_id = ?"); args.push(patch.activeAgentId); }
-    if (patch.state !== undefined) { sets.push("state = ?"); args.push(patch.state); }
-    if (patch.summary !== undefined) { sets.push("summary = ?"); args.push(patch.summary); }
-    if (patch.workingDir !== undefined) { sets.push("working_dir = ?"); args.push(patch.workingDir); }
+    if (patch.activeAgentId !== undefined) {
+      sets.push("active_agent_id = ?");
+      args.push(patch.activeAgentId);
+    }
+    if (patch.state !== undefined) {
+      sets.push("state = ?");
+      args.push(patch.state);
+    }
+    if (patch.summary !== undefined) {
+      sets.push("summary = ?");
+      args.push(patch.summary);
+    }
+    if (patch.workingDir !== undefined) {
+      sets.push("working_dir = ?");
+      args.push(patch.workingDir);
+    }
     args.push(id);
     this.db.sqlite.prepare(`UPDATE session SET ${sets.join(", ")} WHERE id = ?`).run(...args);
   }
@@ -158,7 +184,9 @@ export class KernelStore {
   }
 
   getTask(id: string): TaskRecord | null {
-    const row = this.db.sqlite.prepare(`SELECT * FROM task WHERE id = ?`).get(id) as Record<string, unknown> | undefined;
+    const row = this.db.sqlite.prepare(`SELECT * FROM task WHERE id = ?`).get(id) as
+      | Record<string, unknown>
+      | undefined;
     return row ? mapTask(row) : null;
   }
 
@@ -168,34 +196,74 @@ export class KernelStore {
     return t;
   }
 
-  listTasks(filter?: { sessionId?: string; status?: TaskStatus; joinGroupId?: string; parentTaskId?: string }): TaskRecord[] {
+  listTasks(filter?: {
+    sessionId?: string;
+    status?: TaskStatus;
+    joinGroupId?: string;
+    parentTaskId?: string;
+  }): TaskRecord[] {
     const conds: string[] = [];
     const args: string[] = [];
-    if (filter?.sessionId) { conds.push("session_id = ?"); args.push(filter.sessionId); }
-    if (filter?.status) { conds.push("status = ?"); args.push(filter.status); }
-    if (filter?.joinGroupId) { conds.push("join_group_id = ?"); args.push(filter.joinGroupId); }
-    if (filter?.parentTaskId) { conds.push("parent_task_id = ?"); args.push(filter.parentTaskId); }
+    if (filter?.sessionId) {
+      conds.push("session_id = ?");
+      args.push(filter.sessionId);
+    }
+    if (filter?.status) {
+      conds.push("status = ?");
+      args.push(filter.status);
+    }
+    if (filter?.joinGroupId) {
+      conds.push("join_group_id = ?");
+      args.push(filter.joinGroupId);
+    }
+    if (filter?.parentTaskId) {
+      conds.push("parent_task_id = ?");
+      args.push(filter.parentTaskId);
+    }
     const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
-    const rows = this.db.sqlite.prepare(`SELECT * FROM task ${where} ORDER BY created_at ASC`).all(...args) as Array<Record<string, unknown>>;
+    const rows = this.db.sqlite
+      .prepare(`SELECT * FROM task ${where} ORDER BY created_at ASC`)
+      .all(...args) as Array<Record<string, unknown>>;
     return rows.map(mapTask);
   }
 
-  updateTask(id: string, patch: {
-    status?: TaskStatus;
-    plan?: PlanStep[] | null;
-    waitFor?: WaitForCondition | null;
-    outcomeSummary?: string | null;
-    error?: string | null;
-    completedAt?: string | null;
-  }): void {
+  updateTask(
+    id: string,
+    patch: {
+      status?: TaskStatus;
+      plan?: PlanStep[] | null;
+      waitFor?: WaitForCondition | null;
+      outcomeSummary?: string | null;
+      error?: string | null;
+      completedAt?: string | null;
+    },
+  ): void {
     const sets: string[] = ["updated_at = ?"];
     const args: Array<string | null> = [nowIso()];
-    if (patch.status !== undefined) { sets.push("status = ?"); args.push(patch.status); }
-    if (patch.plan !== undefined) { sets.push("plan_json = ?"); args.push(patch.plan ? JSON.stringify(patch.plan) : null); }
-    if (patch.waitFor !== undefined) { sets.push("wait_for_json = ?"); args.push(patch.waitFor ? JSON.stringify(patch.waitFor) : null); }
-    if (patch.outcomeSummary !== undefined) { sets.push("outcome_summary = ?"); args.push(patch.outcomeSummary); }
-    if (patch.error !== undefined) { sets.push("error = ?"); args.push(patch.error); }
-    if (patch.completedAt !== undefined) { sets.push("completed_at = ?"); args.push(patch.completedAt); }
+    if (patch.status !== undefined) {
+      sets.push("status = ?");
+      args.push(patch.status);
+    }
+    if (patch.plan !== undefined) {
+      sets.push("plan_json = ?");
+      args.push(patch.plan ? JSON.stringify(patch.plan) : null);
+    }
+    if (patch.waitFor !== undefined) {
+      sets.push("wait_for_json = ?");
+      args.push(patch.waitFor ? JSON.stringify(patch.waitFor) : null);
+    }
+    if (patch.outcomeSummary !== undefined) {
+      sets.push("outcome_summary = ?");
+      args.push(patch.outcomeSummary);
+    }
+    if (patch.error !== undefined) {
+      sets.push("error = ?");
+      args.push(patch.error);
+    }
+    if (patch.completedAt !== undefined) {
+      sets.push("completed_at = ?");
+      args.push(patch.completedAt);
+    }
     args.push(id);
     this.db.sqlite.prepare(`UPDATE task SET ${sets.join(", ")} WHERE id = ?`).run(...args);
   }
@@ -217,7 +285,9 @@ export class KernelStore {
   }
 
   getRun(id: string): RunRecord | null {
-    const row = this.db.sqlite.prepare(`SELECT * FROM run WHERE id = ?`).get(id) as Record<string, unknown> | undefined;
+    const row = this.db.sqlite.prepare(`SELECT * FROM run WHERE id = ?`).get(id) as
+      | Record<string, unknown>
+      | undefined;
     return row ? mapRun(row) : null;
   }
 
@@ -230,10 +300,18 @@ export class KernelStore {
   listRuns(filter?: { taskId?: string; status?: RunStatus }): RunRecord[] {
     const conds: string[] = [];
     const args: string[] = [];
-    if (filter?.taskId) { conds.push("task_id = ?"); args.push(filter.taskId); }
-    if (filter?.status) { conds.push("status = ?"); args.push(filter.status); }
+    if (filter?.taskId) {
+      conds.push("task_id = ?");
+      args.push(filter.taskId);
+    }
+    if (filter?.status) {
+      conds.push("status = ?");
+      args.push(filter.status);
+    }
     const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
-    const rows = this.db.sqlite.prepare(`SELECT * FROM run ${where} ORDER BY started_at ASC`).all(...args) as Array<Record<string, unknown>>;
+    const rows = this.db.sqlite
+      .prepare(`SELECT * FROM run ${where} ORDER BY started_at ASC`)
+      .all(...args) as Array<Record<string, unknown>>;
     return rows.map(mapRun);
   }
 
@@ -244,7 +322,13 @@ export class KernelStore {
     return Number(row.max_seq) + 1;
   }
 
-  appendRunEvent(runId: string, stepNo: number, eventType: string, payload: unknown, raw?: unknown): RunEventRecord {
+  appendRunEvent(
+    runId: string,
+    stepNo: number,
+    eventType: string,
+    payload: unknown,
+    raw?: unknown,
+  ): RunEventRecord {
     let finalPayload = payload;
     if (eventType === "tool.result" && payload && typeof payload === "object") {
       const p = payload as Record<string, unknown>;
@@ -261,8 +345,26 @@ export class KernelStore {
         `INSERT INTO run_event (id, run_id, step_no, seq, event_type, payload_json, raw_json, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(id, runId, stepNo, seq, eventType, JSON.stringify(finalPayload), raw === undefined ? null : JSON.stringify(raw), now);
-    return { id, runId, stepNo, seq, eventType, payload: finalPayload, raw: raw ?? null, createdAt: now };
+      .run(
+        id,
+        runId,
+        stepNo,
+        seq,
+        eventType,
+        JSON.stringify(finalPayload),
+        raw === undefined ? null : JSON.stringify(raw),
+        now,
+      );
+    return {
+      id,
+      runId,
+      stepNo,
+      seq,
+      eventType,
+      payload: finalPayload,
+      raw: raw ?? null,
+      createdAt: now,
+    };
   }
 
   listRunEvents(runId: string): RunEventRecord[] {
@@ -357,7 +459,9 @@ export class KernelStore {
           ...(input.error !== undefined ? { error: input.error } : {}),
           ...(input.plan !== undefined ? { plan: input.plan } : {}),
           ...(input.waitFor !== undefined ? { waitFor: input.waitFor } : {}),
-          ...(input.taskStatus === "completed" || input.taskStatus === "failed" || input.taskStatus === "cancelled"
+          ...(input.taskStatus === "completed" ||
+          input.taskStatus === "failed" ||
+          input.taskStatus === "cancelled"
             ? { completedAt: now }
             : {}),
         });
@@ -381,7 +485,9 @@ export class KernelStore {
 
   // --- Interaction ---
   getInteraction(id: string): InteractionRecord | null {
-    const row = this.db.sqlite.prepare(`SELECT * FROM interaction WHERE id = ?`).get(id) as Record<string, unknown> | undefined;
+    const row = this.db.sqlite.prepare(`SELECT * FROM interaction WHERE id = ?`).get(id) as
+      | Record<string, unknown>
+      | undefined;
     return row ? mapInteraction(row) : null;
   }
 
@@ -394,10 +500,18 @@ export class KernelStore {
   listInteractions(filter?: { taskId?: string; status?: InteractionStatus }): InteractionRecord[] {
     const conds: string[] = [];
     const args: string[] = [];
-    if (filter?.taskId) { conds.push("task_id = ?"); args.push(filter.taskId); }
-    if (filter?.status) { conds.push("status = ?"); args.push(filter.status); }
+    if (filter?.taskId) {
+      conds.push("task_id = ?");
+      args.push(filter.taskId);
+    }
+    if (filter?.status) {
+      conds.push("status = ?");
+      args.push(filter.status);
+    }
     const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
-    const rows = this.db.sqlite.prepare(`SELECT * FROM interaction ${where} ORDER BY created_at ASC`).all(...args) as Array<Record<string, unknown>>;
+    const rows = this.db.sqlite
+      .prepare(`SELECT * FROM interaction ${where} ORDER BY created_at ASC`)
+      .all(...args) as Array<Record<string, unknown>>;
     return rows.map(mapInteraction);
   }
 
@@ -408,7 +522,9 @@ export class KernelStore {
     }
     const now = nowIso();
     this.db.sqlite
-      .prepare(`UPDATE interaction SET status = 'resolved', decision_json = ?, resolved_at = ? WHERE id = ?`)
+      .prepare(
+        `UPDATE interaction SET status = 'resolved', decision_json = ?, resolved_at = ? WHERE id = ?`,
+      )
       .run(JSON.stringify(decision), now, id);
     return this.getInteractionOrThrow(id);
   }
@@ -416,7 +532,9 @@ export class KernelStore {
   cancelPendingInteractions(taskId: string): void {
     const now = nowIso();
     this.db.sqlite
-      .prepare(`UPDATE interaction SET status = 'cancelled', resolved_at = ? WHERE task_id = ? AND status = 'pending'`)
+      .prepare(
+        `UPDATE interaction SET status = 'cancelled', resolved_at = ? WHERE task_id = ? AND status = 'pending'`,
+      )
       .run(now, taskId);
   }
 
@@ -453,9 +571,20 @@ export class KernelStore {
         `INSERT OR IGNORE INTO inbox (id, session_id, source, event_type, dedupe_key, payload_json, status, created_at)
          VALUES (?, ?, ?, ?, ?, ?, 'unread', ?)`,
       )
-      .run(id, input.sessionId, input.source, input.eventType, input.dedupeKey, JSON.stringify(input.payload), now);
+      .run(
+        id,
+        input.sessionId,
+        input.source,
+        input.eventType,
+        input.dedupeKey,
+        JSON.stringify(input.payload),
+        now,
+      );
     if (res.changes > 0) {
-      const row = this.db.sqlite.prepare(`SELECT * FROM inbox WHERE id = ?`).get(id) as Record<string, unknown>;
+      const row = this.db.sqlite.prepare(`SELECT * FROM inbox WHERE id = ?`).get(id) as Record<
+        string,
+        unknown
+      >;
       return { record: mapInbox(row), inserted: true };
     }
     const existing = this.db.sqlite
@@ -467,17 +596,27 @@ export class KernelStore {
   listInbox(filter?: { sessionId?: string; status?: InboxStatus }): InboxRecord[] {
     const conds: string[] = [];
     const args: string[] = [];
-    if (filter?.sessionId) { conds.push("session_id = ?"); args.push(filter.sessionId); }
-    if (filter?.status) { conds.push("status = ?"); args.push(filter.status); }
+    if (filter?.sessionId) {
+      conds.push("session_id = ?");
+      args.push(filter.sessionId);
+    }
+    if (filter?.status) {
+      conds.push("status = ?");
+      args.push(filter.status);
+    }
     const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
-    const rows = this.db.sqlite.prepare(`SELECT * FROM inbox ${where} ORDER BY created_at ASC`).all(...args) as Array<Record<string, unknown>>;
+    const rows = this.db.sqlite
+      .prepare(`SELECT * FROM inbox ${where} ORDER BY created_at ASC`)
+      .all(...args) as Array<Record<string, unknown>>;
     return rows.map(mapInbox);
   }
 
   markInboxStatus(ids: string[], status: InboxStatus): void {
     if (ids.length === 0) return;
     const placeholders = ids.map(() => "?").join(",");
-    this.db.sqlite.prepare(`UPDATE inbox SET status = ? WHERE id IN (${placeholders})`).run(status, ...ids);
+    this.db.sqlite
+      .prepare(`UPDATE inbox SET status = ? WHERE id IN (${placeholders})`)
+      .run(status, ...ids);
   }
 
   // --- Outbox ---
@@ -490,7 +629,10 @@ export class KernelStore {
          VALUES (?, ?, ?, ?, 'pending', 0, ?)`,
       )
       .run(id, taskId, channel, JSON.stringify(payload), now);
-    const row = this.db.sqlite.prepare(`SELECT * FROM outbox WHERE id = ?`).get(id) as Record<string, unknown>;
+    const row = this.db.sqlite.prepare(`SELECT * FROM outbox WHERE id = ?`).get(id) as Record<
+      string,
+      unknown
+    >;
     return mapOutbox(row);
   }
 
@@ -508,7 +650,9 @@ export class KernelStore {
   listOutbox(taskId?: string): OutboxRecord[] {
     const rows = (
       taskId
-        ? this.db.sqlite.prepare(`SELECT * FROM outbox WHERE task_id = ? ORDER BY created_at ASC`).all(taskId)
+        ? this.db.sqlite
+            .prepare(`SELECT * FROM outbox WHERE task_id = ? ORDER BY created_at ASC`)
+            .all(taskId)
         : this.db.sqlite.prepare(`SELECT * FROM outbox ORDER BY created_at ASC`).all()
     ) as Array<Record<string, unknown>>;
     return rows.map(mapOutbox);
@@ -516,14 +660,18 @@ export class KernelStore {
 
   markOutboxSent(id: string): void {
     this.db.sqlite
-      .prepare(`UPDATE outbox SET status = 'sent', attempts = attempts + 1, next_retry_at = NULL WHERE id = ?`)
+      .prepare(
+        `UPDATE outbox SET status = 'sent', attempts = attempts + 1, next_retry_at = NULL WHERE id = ?`,
+      )
       .run(id);
   }
 
   markOutboxRetry(id: string, error: string, nextRetryAt: string | null): void {
     const status = nextRetryAt ? "pending" : "failed";
     this.db.sqlite
-      .prepare(`UPDATE outbox SET status = ?, attempts = attempts + 1, last_error = ?, next_retry_at = ? WHERE id = ?`)
+      .prepare(
+        `UPDATE outbox SET status = ?, attempts = attempts + 1, last_error = ?, next_retry_at = ? WHERE id = ?`,
+      )
       .run(status, error, nextRetryAt, id);
   }
 
@@ -531,7 +679,13 @@ export class KernelStore {
   exportSessionMarkdown(sessionId: string): string {
     const session = this.getSessionOrThrow(sessionId);
     const tasks = this.listTasks({ sessionId });
-    const lines = [`# Session ${session.id}`, "", `- Active agent: \`${session.activeAgentId}\``, `- State: \`${session.state}\``, ""];
+    const lines = [
+      `# Session ${session.id}`,
+      "",
+      `- Active agent: \`${session.activeAgentId}\``,
+      `- State: \`${session.state}\``,
+      "",
+    ];
     for (const t of tasks) {
       lines.push(`## Task: ${t.title} (\`${t.status}\`)`, "", `> ${t.goal}`, "");
       const events = this.listTaskEvents(t.id);

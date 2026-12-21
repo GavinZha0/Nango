@@ -49,7 +49,9 @@ export function recoverOnBoot(store: KernelStore): RecoveryReport {
       }
 
       store.db.sqlite
-        .prepare(`UPDATE run SET status = 'crashed', finished_at = ?, error = 'process_crashed' WHERE id = ?`)
+        .prepare(
+          `UPDATE run SET status = 'crashed', finished_at = ?, error = 'process_crashed' WHERE id = ?`,
+        )
         .run(now, run.id);
       recoveredRuns.push(run.id);
 
@@ -68,7 +70,9 @@ export function recoverOnBoot(store: KernelStore): RecoveryReport {
     }
 
     // Reset any session stuck in 'busy'.
-    store.db.sqlite.prepare(`UPDATE session SET state = 'idle', updated_at = ? WHERE state = 'busy'`).run(now);
+    store.db.sqlite
+      .prepare(`UPDATE session SET state = 'idle', updated_at = ? WHERE state = 'busy'`)
+      .run(now);
 
     const preservedInteractions = store.listInteractions({ status: "pending" }).length;
     return { recoveredRuns, crashedTasks, backfilledToolCalls, preservedInteractions };
@@ -76,18 +80,25 @@ export function recoverOnBoot(store: KernelStore): RecoveryReport {
 }
 
 // Graceful shutdown requeues active tasks so they resume transparently on next boot.
-export function markGracefulShutdown(store: KernelStore, active: Array<{ runId: string; task: TaskRecord }>): void {
+export function markGracefulShutdown(
+  store: KernelStore,
+  active: Array<{ runId: string; task: TaskRecord }>,
+): void {
   store.db.tx(() => {
     const now = new Date().toISOString();
     for (const item of active) {
       store.db.sqlite
-        .prepare(`UPDATE run SET status = 'interrupted', finished_at = ?, error = 'graceful_shutdown' WHERE id = ? AND status = 'running'`)
+        .prepare(
+          `UPDATE run SET status = 'interrupted', finished_at = ?, error = 'graceful_shutdown' WHERE id = ? AND status = 'running'`,
+        )
         .run(now, item.runId);
       const current = store.getTask(item.task.id);
       if (current && current.status === "running") {
         store.updateTask(current.id, { status: "queued", error: null });
       }
     }
-    store.db.sqlite.prepare(`UPDATE session SET state = 'idle', updated_at = ? WHERE state = 'busy'`).run(now);
+    store.db.sqlite
+      .prepare(`UPDATE session SET state = 'idle', updated_at = ? WHERE state = 'busy'`)
+      .run(now);
   });
 }

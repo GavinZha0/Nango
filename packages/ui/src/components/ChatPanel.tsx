@@ -27,8 +27,10 @@ export function ChatPanel({
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [items]);
+    if (items.length > 0) {
+      bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [items.length]);
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -70,7 +72,9 @@ export function ChatPanel({
           <div className="flex h-full flex-col items-center justify-center text-center text-xs text-muted-foreground">
             <img src="/logo.png" alt="Nango" className="mb-3 h-10 w-10 rounded-full opacity-80" />
             <p>Ask Nango anything.</p>
-            <p className="mt-1 text-[11px]">Messages sent while running automatically steer the next step.</p>
+            <p className="mt-1 text-[11px]">
+              Messages sent while running automatically steer the next step.
+            </p>
           </div>
         )}
 
@@ -94,7 +98,10 @@ export function ChatPanel({
 
           if (item.kind === "tool") {
             return (
-              <details key={item.id} className="rounded-lg border border-border bg-card/70 px-3 py-2 text-xs">
+              <details
+                key={item.id}
+                className="rounded-lg border border-border bg-card/70 px-3 py-2 text-xs"
+              >
                 <summary className="flex cursor-pointer items-center gap-1.5 font-mono text-muted-foreground">
                   <Wrench className="h-3 w-3" />
                   <span>{item.toolName}</span>
@@ -113,7 +120,10 @@ export function ChatPanel({
 
           if (item.kind === "interaction") {
             return (
-              <div key={item.id} className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
+              <div
+                key={item.id}
+                className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs"
+              >
                 <div className="flex items-center gap-1.5 font-medium text-amber-400">
                   <ShieldAlert className="h-3.5 w-3.5" />
                   <span>{item.title}</span>

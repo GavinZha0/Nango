@@ -11,7 +11,10 @@ import {
   createSupervisorStrategy,
   type StrategyDeps,
 } from "../../../packages/runtime/src/index.js";
-import { simulateReadableStream, tool } from "../../../packages/runtime/node_modules/ai/dist/index.js";
+import {
+  simulateReadableStream,
+  tool,
+} from "../../../packages/runtime/node_modules/ai/dist/index.js";
 import { MockLanguageModelV4 } from "../../../packages/runtime/node_modules/ai/dist/test/index.js";
 import { z } from "../../../packages/runtime/node_modules/zod/index.js";
 
@@ -101,7 +104,10 @@ const deps: StrategyDeps = {
   turns,
   resolveTools: (agentId) => {
     if (agentId === "data-worker") {
-      return { tools: { publish_report: writeTool, slow_scan: slowTool }, writeTools: new Set(["publish_report"]) };
+      return {
+        tools: { publish_report: writeTool, slow_scan: slowTool },
+        writeTools: new Set(["publish_report"]),
+      };
     }
     return { tools: {} };
   },
@@ -203,9 +209,17 @@ rl.on("line", async (line) => {
         strategy: "plan_execute",
       });
       await kernel.waitForIdle();
-      sendMsg({ id: cmd.id, ok: true, sessionId: ses.id, taskId: task.id, board: kernel.getTaskBoard() });
+      sendMsg({
+        id: cmd.id,
+        ok: true,
+        sessionId: ses.id,
+        taskId: task.id,
+        board: kernel.getTaskBoard(),
+      });
     } else if (cmd.op === "approve_plan") {
-      const pending = kernel.store.listInteractions({ status: "pending" }).find((i) => i.kind === "plan_confirm");
+      const pending = kernel.store
+        .listInteractions({ status: "pending" })
+        .find((i) => i.kind === "plan_confirm");
       if (!pending) throw new Error("No pending plan_confirm interaction");
       kernel.resolveInteraction(pending.id, { approved: true });
       // Return once child tasks are spawned and child B is waiting for approval.
