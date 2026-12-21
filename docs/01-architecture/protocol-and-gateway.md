@@ -13,6 +13,10 @@ Typed `NangoError(code, message, details?)` with codes: `INVALID_STATE`, `NOT_FO
 - Single-user password lock stored in `<AppData>/nango/auth.json` (`scrypt` + random salt + `timingSafeEqual`, zero external auth library).
 - Public endpoints: `GET /api/health`, `GET /api/auth/status`, `POST /api/auth/setup`, `POST /api/auth/login`, `POST /api/auth/logout`.
 - All other `/api/*` endpoints and `/ws` require a valid HMAC-SHA256 session token (`Authorization: Bearer <token>`, `HttpOnly; SameSite=Strict` cookie `nango_session`, or `?token=` query param for browser WebSockets).
+- Core authenticated REST endpoints:
+  - Workspace & board: `GET /api/workspace`, `POST /api/workspace/reload`, `GET /api/board`
+  - Session history & export: `GET /api/sessions`, `GET /api/sessions/:id/events`, `GET /api/sessions/:id/export`
+  - Configuration & credentials: `GET/PATCH /api/config` (`~/NangoSpace/config/settings.yaml`), `GET/POST/PATCH/DELETE /api/credentials` (AES-256-GCM at rest, `keyPreview` only over REST)
 
 ## WebSocket RPC Protocol (`RuntimeGateway` over Hono + `@hono/node-ws`)
 - **Client → Server (`WsClientMessageSchema`)**: `ping`, `session.create`, `run.start` (carries optional read-only `workspaceContext`), `steering.send`, `followup.send`, `interaction.resolve`, `task.cancel`, `task.retry`, `board.get`, `client_tool.result`.

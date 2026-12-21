@@ -1,0 +1,209 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { LocalFsToolProvider } from "@nango/domain-local-fs";
+import { classifyMcpToolWrite, namespaceMcpTool } from "@nango/domain-mcp-hub";
+import { NangoKernel } from "@nango/kernel";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  BuiltinExecutor,
+  ConfigStore,
+  CredentialVault,
+  LocalAuthManager,
+  RuntimeGateway,
+  ToolRegistry,
+  TurnQueue,
+  WorkspaceManager,
+  createReactStrategy,
+  resolveLanguageModel,
+} from "../src/index.js";
+
+const dirs: string[] = [];
+const makeTemp = () => {
+  const d = mkdtempSync(join(tmpdir(), "nango-p13a-"));
+  dirs.push(d);
+  return d;
+};
+
+afterEach(() => {
+  while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
+});
+
+describe("P1.3A foundation: config, credentials, session history, ToolRegistry, local-fs & mcp helpers", () => {
+  it("persists config, encrypts credentials at rest, exposes REST APIs, and queries session history", async () => {
+    const root = makeTemp();
+    const dataDir = join(root, "data");
+    const spaceDir = join(root, "NangoSpace");
+
+    const kernel = new NangoKernel({ dataDir });
+    const turns = new TurnQueue();
+    const workspace = new WorkspaceManager(spaceDir);
+    const config = new ConfigStore(spaceDir);
+    const vault = new CredentialVault(dataDir);
+    const auth = new LocalAuthManager(dataDir);
+
+    const exec = new BuiltinExecutor();
+    exec.registerStrategy(
+      createReactStrategy({
+        store: kernel.store,
+        inbox: kernel.inbox,
+        turns,
+        resolveModel: () => resolveLanguageModel({ config, vault }),
+      }),
+    );
+    kernel.registerExecutor(exec);
+    kernel.boot();
+
+    const gw = new RuntimeGateway({ kernel, turns, workspace, auth, config, vault });
+    const { url } = await gw.start(0);
+
+    try {
+      const token = auth.setup("secret-123", "Gavin");
+      const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+
+      // 1. Config GET & PATCH persisted to ~/NangoSpace/config/settings.yaml
+      const patchCfg = await fetch(`${url}/api/config`, {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ "host.shell.timeout_sec": 45, "agent.default_model": "gpt-4o" }),
+      });
+      expect(patchCfg.status).toBe(200);
+      expect(config.reload()["host.shell.timeout_sec"]).toBe(45);
+
+      // 2. Credential vault encrypts secrets at rest and never leaks plaintext over REST
+      const rawSecret = "sk-super-secret-value-9999";
+      const createCred = await fetch(`${url}/api/credentials`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          name: "OpenAI Main",
+          serviceType: "llm",
+          provider: "openai",
+          secret: rawSecret,
+          metadata: { defaultModel: "gpt-4o" },
+        }),
+      });
+      expect(createCred.status).toBe(201);
+      const { item } = (await createCred.json()) as {
+        item: { id: string; metadata: { keyPreview?: string }; secret?: string };
+      };
+      expect(item.secret).toBeUndefined();
+      expect(item.metadata.keyPreview).toBe("…9999");
+
+      // Encrypted file on disk must never contain plaintext secret
+      const diskText = readFileSync(vault.filePath, "utf8");
+      expect(diskText).not.toContain(rawSecret);
+      expect(vault.resolveSecret(item.id)?.secret).toBe(rawSecret);
+
+      // Plaintext reveal requires re-verifying login password
+      const badReveal = await fetch(`${url}/api/credentials/${item.id}/reveal`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ password: "wrong-password" }),
+      });
+      expect(badReveal.status).toBe(401);
+      const okReveal = await fetch(`${url}/api/credentials/${item.id}/reveal`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ password: "secret-123" }),
+      });
+      expect(okReveal.status).toBe(200);
+      expect(((await okReveal.json()) as { secret: string }).secret).toBe(rawSecret);
+
+      // Model resolver switches from local echo to real provider when configured
+      config.patch({ "agent.default_credential_id": item.id });
+      const resolvedModel = resolveLanguageModel({ config, vault }) as { provider?: string };
+      expect(resolvedModel.provider).toBe("openai.chat");
+
+      // 3. Session history persistence query
+      const ses = kernel.createSession();
+      kernel.store.appendRunEvent(
+        kernel.store.createRun({
+          taskId: kernel.store.createTask({ sessionId: ses.id, title: "Hi", goal: "Hello" }).id,
+          executorKind: "builtin",
+          agentId: "supervisor",
+        }).id,
+        1,
+        "text.message",
+        { role: "assistant", text: "Persisted reply" },
+      );
+
+      const sessionsRes = await fetch(`${url}/api/sessions`, { headers });
+      expect(sessionsRes.status).toBe(200);
+      const eventsRes = await fetch(`${url}/api/sessions/${ses.id}/events`, { headers });
+      expect(eventsRes.status).toBe(200);
+      const { events } = (await eventsRes.json()) as { events: Array<{ eventType: string }> };
+      expect(events.some((e) => e.eventType === "text.message")).toBe(true);
+    } finally {
+      await gw.close();
+      await kernel.shutdown();
+      workspace.stop();
+    }
+  });
+
+  it("wires ToolRegistry + LocalFsToolProvider with path jail, ro extra roots, and structured errors", async () => {
+    const root = makeTemp();
+    const spaceDir = join(root, "NangoSpace");
+    const roDir = join(root, "ReadOnlyDocs");
+    mkdirSync(spaceDir, { recursive: true });
+    mkdirSync(roDir, { recursive: true });
+    writeFileSync(join(roDir, "guide.txt"), "hello ro\n", "utf8");
+
+    const registry = new ToolRegistry();
+    registry.register(
+      new LocalFsToolProvider({
+        defaultRoot: spaceDir,
+        getAuthorizedPaths: () => [{ path: roDir, access: "ro", label: "docs" }],
+      }),
+    );
+
+    const controller = new AbortController();
+    const { tools, writeTools } = await registry.buildToolSet(
+      { agentId: "worker", allowWrites: true },
+      {
+        sessionId: "ses_1",
+        taskId: "tsk_1",
+        runId: "run_1",
+        agentId: "worker",
+        workingDir: spaceDir,
+        unattended: false,
+        signal: controller.signal,
+      },
+    );
+
+    expect(writeTools.has("write_file")).toBe(true);
+    expect(writeTools.has("run_cmd")).toBe(true);
+    expect(writeTools.has("read_file")).toBe(false);
+
+    const writeExec = (tools.write_file as { execute: (args: unknown) => Promise<unknown> })
+      .execute;
+    const readExec = (tools.read_file as { execute: (args: unknown) => Promise<unknown> }).execute;
+
+    // Write & read inside workspace
+    const wRes = (await writeExec({ path: "notes.txt", content: "line1\nline2" })) as {
+      ok: boolean;
+    };
+    expect(wRes.ok).toBe(true);
+    const rRes = (await readExec({ path: "notes.txt" })) as { content: string };
+    expect(rRes.content).toContain("line2");
+
+    // Read from ro extra root succeeds; write to ro extra root returns structured error (never throws)
+    const roRead = (await readExec({ path: join(roDir, "guide.txt") })) as { content: string };
+    expect(roRead.content).toContain("hello ro");
+    const roWrite = (await writeExec({ path: join(roDir, "hack.txt"), content: "no" })) as {
+      isError?: boolean;
+      message?: string;
+    };
+    expect(roWrite.isError).toBe(true);
+    expect(roWrite.message).toMatch(/read-only/i);
+
+    // Path traversal outside authorized roots is blocked
+    const escape = (await readExec({ path: "../../etc/passwd" })) as { isError?: boolean };
+    expect(escape.isError).toBe(true);
+
+    // MCP namespace & risk classification helpers
+    expect(namespaceMcpTool("github-prod", "create_issue")).toBe("github_prod_create_issue");
+    expect(classifyMcpToolWrite({ readOnlyHint: true })).toBe(false);
+    expect(classifyMcpToolWrite({ destructiveHint: true })).toBe(true);
+  });
+});

@@ -14,7 +14,13 @@ export interface StrategyDeps {
   inbox: InboxManager;
   turns: TurnQueue;
   resolveModel: (agentId: string, ctx: RunContext) => LanguageModel;
-  resolveTools?: (agentId: string, ctx: RunContext) => { tools: ToolSet; writeTools?: Set<string> };
+  resolveTools?: (
+    agentId: string,
+    ctx: RunContext,
+    signal: AbortSignal,
+  ) =>
+    | { tools: ToolSet; writeTools?: Set<string> }
+    | Promise<{ tools: ToolSet; writeTools?: Set<string> }>;
   resolveSystem?: (agentId: string) => string | undefined;
 }
 
@@ -22,7 +28,7 @@ export function createReactStrategy(deps: StrategyDeps): OrchestrationStrategy {
   return {
     id: "react",
     async execute(ctx, signal): Promise<StrategyResult> {
-      const resolved = deps.resolveTools?.(ctx.agentId, ctx);
+      const resolved = await deps.resolveTools?.(ctx.agentId, ctx, signal);
       const out = await runAgentLoop(
         ctx,
         {
@@ -45,7 +51,7 @@ export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrat
   return {
     id: "supervisor",
     async execute(ctx, signal): Promise<StrategyResult> {
-      const resolved = deps.resolveTools?.(ctx.agentId, ctx);
+      const resolved = await deps.resolveTools?.(ctx.agentId, ctx, signal);
       const orchTools: ToolSet = {
         ...(resolved?.tools ?? {}),
         spawn: tool({

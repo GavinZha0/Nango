@@ -10,6 +10,7 @@ export const AgentDefinitionSchema = z.object({
   description: z.string().optional(),
   model: z.string().min(1).optional(),
   provider: z.string().min(1).optional(),
+  credentialId: z.string().min(1).optional(),
   strategy: z.enum(["react", "plan_execute", "router", "supervisor"]).default("react"),
   allowedTools: z.array(z.string()).optional(),
   deniedTools: z.array(z.string()).optional(),
@@ -46,7 +47,7 @@ export type SkillDefinition = z.infer<typeof SkillDefinitionSchema>;
 
 export const McpServerConfigSchema = z.object({
   id: z.string().min(1),
-  transport: z.enum(["stdio", "sse", "streamable-http"]),
+  transport: z.enum(["stdio", "streamable-http"]),
   command: z.string().optional(),
   args: z.array(z.string()).optional(),
   url: z.string().optional(),

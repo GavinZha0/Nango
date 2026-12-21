@@ -113,6 +113,13 @@ export class KernelStore {
     return s;
   }
 
+  listSessions(limit = 50): SessionRecord[] {
+    const rows = this.db.sqlite
+      .prepare(`SELECT * FROM session ORDER BY updated_at DESC LIMIT ?`)
+      .all(limit) as Array<Record<string, unknown>>;
+    return rows.map(mapSession);
+  }
+
   updateSession(
     id: string,
     patch: {
@@ -384,6 +391,19 @@ export class KernelStore {
       )
       .all(taskId) as Array<Record<string, unknown>>;
     return rows.map(mapRunEvent);
+  }
+
+  listSessionEvents(sessionId: string): Array<RunEventRecord & { taskId: string }> {
+    const rows = this.db.sqlite
+      .prepare(
+        `SELECT re.*, r.task_id FROM run_event re
+         JOIN run r ON r.id = re.run_id
+         JOIN task t ON t.id = r.task_id
+         WHERE t.session_id = ?
+         ORDER BY t.created_at ASC, r.attempt_no ASC, re.seq ASC`,
+      )
+      .all(sessionId) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({ ...mapRunEvent(r), taskId: r.task_id as string }));
   }
 
   // CONTRACT: single ACID transaction committing events, cursor, interaction, outbox, and inbox together.

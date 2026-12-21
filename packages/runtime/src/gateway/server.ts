@@ -7,7 +7,12 @@ import type { NangoKernel } from "@nango/kernel";
 import {
   AuthLoginRequestSchema,
   AuthSetupRequestSchema,
+  CONFIG_DEFAULTS,
+  CreateCredentialRequestSchema,
+  CredentialServiceTypeSchema,
   NangoError,
+  RevealCredentialRequestSchema,
+  UpdateCredentialRequestSchema,
   WsClientMessageSchema,
   createId,
   isNangoError,
@@ -20,6 +25,8 @@ import { Hono, type Context } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import type { WSContext } from "hono/ws";
 import type { AddressInfo } from "node:net";
+import type { ConfigStore } from "../config/store.js";
+import type { CredentialVault } from "../credentials/vault.js";
 import type { TurnQueue } from "../steering.js";
 import type { WorkspaceManager } from "../workspace/watcher.js";
 import type { LocalAuthManager } from "./auth.js";
@@ -31,6 +38,8 @@ export interface RuntimeGatewayOptions {
   turns: TurnQueue;
   workspace: WorkspaceManager;
   auth: LocalAuthManager;
+  config?: ConfigStore;
+  vault?: CredentialVault;
 }
 
 interface PendingClientTool {
@@ -45,6 +54,8 @@ export class RuntimeGateway {
   private readonly turns: TurnQueue;
   private readonly workspace: WorkspaceManager;
   private readonly auth: LocalAuthManager;
+  private readonly config?: ConfigStore;
+  private readonly vault?: CredentialVault;
   private readonly sockets = new Set<WSContext>();
   private readonly pendingClientTools = new Map<string, PendingClientTool>();
   private readonly sessionContexts = new Map<string, WorkspaceContext>();
@@ -58,6 +69,8 @@ export class RuntimeGateway {
     this.turns = opts.turns;
     this.workspace = opts.workspace;
     this.auth = opts.auth;
+    this.config = opts.config;
+    this.vault = opts.vault;
     this.app = new Hono();
 
     const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app: this.app });
@@ -248,6 +261,22 @@ export class RuntimeGateway {
       return c.json({ items: this.kernel.getTaskBoard(sessionId) });
     });
 
+    this.app.get("/api/sessions", (c) => {
+      const limit = Number(c.req.query("limit") ?? 50);
+      return c.json({ items: this.kernel.store.listSessions(Number.isFinite(limit) ? limit : 50) });
+    });
+
+    this.app.get("/api/sessions/:id/events", (c) => {
+      try {
+        const session = this.kernel.store.getSessionOrThrow(c.req.param("id"));
+        const events = this.kernel.store.listSessionEvents(session.id);
+        return c.json({ session, events });
+      } catch (err) {
+        const status = isNangoError(err) && err.code === "NOT_FOUND" ? 404 : 500;
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, status);
+      }
+    });
+
     this.app.get("/api/sessions/:id/export", (c) => {
       try {
         const md = this.kernel.store.exportSessionMarkdown(c.req.param("id"));
@@ -256,6 +285,101 @@ export class RuntimeGateway {
         const status = isNangoError(err) && err.code === "NOT_FOUND" ? 404 : 500;
         return c.json({ error: err instanceof Error ? err.message : String(err) }, status);
       }
+    });
+
+    this.app.get("/api/config", (c) => {
+      if (!this.config) return c.json({ error: "Config store not mounted" }, 503);
+      return c.json({ values: this.config.getAll(), defaults: CONFIG_DEFAULTS });
+    });
+
+    this.app.patch("/api/config", async (c) => {
+      if (!this.config) return c.json({ error: "Config store not mounted" }, 503);
+      const body = await c.req.json().catch(() => null);
+      if (!body || typeof body !== "object") {
+        return c.json({ code: "INVALID_STATE", error: "JSON object required" }, 400);
+      }
+      try {
+        const values = this.config.patch(body as Record<string, unknown>);
+        return c.json({ ok: true, values });
+      } catch (err) {
+        return c.json(
+          { code: "INVALID_STATE", error: err instanceof Error ? err.message : String(err) },
+          400,
+        );
+      }
+    });
+
+    this.app.get("/api/credentials", (c) => {
+      if (!this.vault) return c.json({ error: "Credential vault not mounted" }, 503);
+      const st = c.req.query("serviceType");
+      const parsed = st ? CredentialServiceTypeSchema.safeParse(st) : null;
+      return c.json({ items: this.vault.list(parsed?.success ? parsed.data : undefined) });
+    });
+
+    this.app.post("/api/credentials", async (c) => {
+      if (!this.vault) return c.json({ error: "Credential vault not mounted" }, 503);
+      const parsed = CreateCredentialRequestSchema.safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) {
+        return c.json(
+          { code: "INVALID_STATE", error: parsed.error.issues[0]?.message ?? "Invalid credential" },
+          400,
+        );
+      }
+      try {
+        return c.json({ item: this.vault.create(parsed.data) }, 201);
+      } catch (err) {
+        return c.json(
+          { code: "INVALID_STATE", error: err instanceof Error ? err.message : String(err) },
+          409,
+        );
+      }
+    });
+
+    this.app.patch("/api/credentials/:id", async (c) => {
+      if (!this.vault) return c.json({ error: "Credential vault not mounted" }, 503);
+      const parsed = UpdateCredentialRequestSchema.safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) {
+        return c.json(
+          { code: "INVALID_STATE", error: parsed.error.issues[0]?.message ?? "Invalid update" },
+          400,
+        );
+      }
+      try {
+        return c.json({ item: this.vault.update(c.req.param("id"), parsed.data) });
+      } catch (err) {
+        const status = isNangoError(err) && err.code === "NOT_FOUND" ? 404 : 409;
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, status);
+      }
+    });
+
+    this.app.delete("/api/credentials/:id", (c) => {
+      if (!this.vault) return c.json({ error: "Credential vault not mounted" }, 503);
+      try {
+        this.vault.delete(c.req.param("id"));
+        return c.json({ ok: true });
+      } catch (err) {
+        const status = isNangoError(err) && err.code === "NOT_FOUND" ? 404 : 500;
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, status);
+      }
+    });
+
+    // SECURITY: Explicit plaintext reveal requires re-verifying the user's local login password.
+    this.app.post("/api/credentials/:id/reveal", async (c) => {
+      if (!this.vault) return c.json({ error: "Credential vault not mounted" }, 503);
+      const parsed = RevealCredentialRequestSchema.safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) {
+        return c.json({ code: "INVALID_STATE", error: "Password is required" }, 400);
+      }
+      try {
+        this.auth.login(parsed.data.password);
+      } catch {
+        return c.json({ code: "POLICY_DENIED", error: "Invalid password" }, 401);
+      }
+      const resolved = this.vault.resolveSecret(c.req.param("id"));
+      if (!resolved) {
+        return c.json({ code: "NOT_FOUND", error: "Credential not found" }, 404);
+      }
+      return c.json({ secret: resolved.secret });
     });
 
     this.app.use("/ws", async (c, next) => {
@@ -288,6 +412,7 @@ export class RuntimeGateway {
     this.kernel.on("event", this.onKernelEvent);
 
     this.onWorkspaceUpdated = (snap: WorkspaceSnapshot) => {
+      this.config?.reload();
       this.workspace.syncSecurity(this.kernel.security);
       this.broadcast({
         type: "workspace.updated",

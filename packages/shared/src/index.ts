@@ -5,3 +5,5 @@ export * from "./contracts.js";
 export * from "./extensions.js";
 export * from "./workspace.js";
 export * from "./protocol.js";
+export * from "./config.js";
+export * from "./credentials.js";

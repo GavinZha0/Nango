@@ -75,14 +75,17 @@ export class SecurityGateway implements SecurityCheck {
       }
     }
 
-    // Layer 3: Path jail check (blocks traversal and symlink escapes).
+    // Layer 3: Path jail check (blocks traversal and symlink escapes across common path args).
     if (req.workingDir && req.args && typeof req.args === "object") {
-      const target = (req.args as Record<string, unknown>).path;
-      if (typeof target === "string" && !isWithinRoot(req.workingDir, target)) {
-        return {
-          action: "deny",
-          reason: `Path '${target}' escapes workingDir '${resolve(req.workingDir)}'`,
-        };
+      const argObj = req.args as Record<string, unknown>;
+      for (const key of ["path", "targetPath", "from", "to", "cwd"] as const) {
+        const target = argObj[key];
+        if (typeof target === "string" && !isWithinRoot(req.workingDir, target)) {
+          return {
+            action: "deny",
+            reason: `Path '${target}' (${key}) escapes workingDir '${resolve(req.workingDir)}'`,
+          };
+        }
       }
     }
 

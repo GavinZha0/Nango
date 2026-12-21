@@ -1,0 +1,56 @@
+// Unified ToolRegistry assembling ToolProviders into AI SDK ToolSets with structured error wrapping.
+import type { CapabilityGrant, ToolExecContext, ToolProvider } from "@nango/shared";
+import { jsonSchema, tool, type ToolSet } from "ai";
+
+export class ToolRegistry {
+  private readonly providers = new Map<string, ToolProvider>();
+
+  register(provider: ToolProvider): void {
+    this.providers.set(provider.namespace, provider);
+  }
+
+  unregister(namespace: string): void {
+    this.providers.delete(namespace);
+  }
+
+  listNamespaces(): string[] {
+    return [...this.providers.keys()];
+  }
+
+  async buildToolSet(
+    caps: CapabilityGrant,
+    ctx: ToolExecContext,
+  ): Promise<{ tools: ToolSet; writeTools: Set<string> }> {
+    const tools: ToolSet = {};
+    const writeTools = new Set<string>();
+
+    for (const provider of this.providers.values()) {
+      const defs = await provider.listTools(caps);
+      for (const def of defs) {
+        if (caps.deniedTools?.includes(def.name)) continue;
+        if (caps.allowedTools && !caps.allowedTools.includes(def.name)) continue;
+
+        if (def.isWrite) writeTools.add(def.name);
+
+        tools[def.name] = tool({
+          description: def.description,
+          inputSchema: jsonSchema(def.inputSchema),
+          // CONTRACT: Never throw out of tool execute; return structured failure so the LLM can recover.
+          execute: async (input: unknown) => {
+            try {
+              return await provider.invoke(def.name, input, ctx);
+            } catch (err) {
+              return {
+                isError: true,
+                toolName: def.name,
+                message: err instanceof Error ? err.message : String(err),
+              };
+            }
+          },
+        });
+      }
+    }
+
+    return { tools, writeTools };
+  }
+}
