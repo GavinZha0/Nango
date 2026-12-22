@@ -27,6 +27,7 @@ export type ChatItem =
       args: unknown;
       result?: unknown;
       isError?: boolean;
+      durationMs?: number;
     }
   | {
       id: string;
@@ -70,6 +71,7 @@ function eventsToChatItems(events: Array<RunEventRecord & { taskId: string }>): 
       if (target && target.kind === "tool") {
         target.result = p.result;
         target.isError = Boolean(p.isError);
+        if (typeof p.durationMs === "number") target.durationMs = p.durationMs;
       }
     } else if (ev.eventType === "handoff.completed") {
       out.push({
@@ -167,7 +169,12 @@ export function useNangoChat(opts: UseNangoChatOptions) {
       setItems((prev) =>
         prev.map((it) =>
           it.kind === "tool" && it.toolCallId === ev.payload.toolCallId
-            ? { ...it, result: ev.payload.result, isError: ev.payload.isError }
+            ? {
+                ...it,
+                result: ev.payload.result,
+                isError: ev.payload.isError,
+                durationMs: ev.payload.durationMs,
+              }
             : it,
         ),
       );

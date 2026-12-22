@@ -2,7 +2,7 @@
 
 > **Audience**: Engineers working on P1–P4 runtime, protocols, domains, and UI integration  
 > **Scope**: Current effective contracts and implementation across `packages/shared`, `packages/kernel`, and `packages/runtime`  
-> **Deep-Dive Specs**: [State Machine & Recovery](./state-machine-and-recovery.md) · [Orchestration](./orchestration.md) · [Always-On Inbox & Outbox](./always-on-inbox-outbox.md) · [Agent Loop & Context](./agent-loop-and-context.md) · [HITL Interactions](./hitl-interactions.md)
+> **Deep-Dive Specs**: [State Machine & Recovery](./state-machine-and-recovery.md) · [Orchestration](./orchestration.md) · [Always-On Inbox & Outbox](./always-on-inbox-outbox.md) · [Agent Loop & Context](./agent-loop-and-context.md) · [HITL Interactions](./hitl-interactions.md) · [Long-Running Tasks](./long-running-tasks.md)
 
 ---
 
