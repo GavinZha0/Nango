@@ -64,6 +64,7 @@ export class RuntimeGateway {
   private readonly injectWebSocket: ReturnType<typeof createNodeWebSocket>["injectWebSocket"];
   private server: ServerType | null = null;
   private onKernelEvent: ((event: CanonicalEvent) => void) | null = null;
+  private onSessionIdle: ((sessionId: string) => void) | null = null;
   private onWorkspaceUpdated: ((snap: WorkspaceSnapshot) => void) | null = null;
 
   constructor(opts: RuntimeGatewayOptions) {
@@ -138,6 +139,10 @@ export class RuntimeGateway {
     if (this.onKernelEvent) {
       this.kernel.off("event", this.onKernelEvent);
       this.onKernelEvent = null;
+    }
+    if (this.onSessionIdle) {
+      this.kernel.off("session.idle", this.onSessionIdle);
+      this.onSessionIdle = null;
     }
     if (this.onWorkspaceUpdated) {
       this.workspace.off("updated", this.onWorkspaceUpdated);
@@ -254,7 +259,7 @@ export class RuntimeGateway {
 
     this.app.post("/api/workspace/reload", (c) => {
       const snap = this.workspace.reload();
-      this.workspace.syncSecurity(this.kernel.security);
+      this.workspace.syncSecurity(this.kernel.security, this.config?.getAuthorizedPaths());
       return c.json({ ok: true, loadedAt: snap.loadedAt, errors: snap.errors });
     });
 
@@ -270,7 +275,7 @@ export class RuntimeGateway {
           body as Record<string, unknown>,
         );
         this.workspace.reload();
-        this.workspace.syncSecurity(this.kernel.security);
+        this.workspace.syncSecurity(this.kernel.security, this.config?.getAuthorizedPaths());
         return c.json({ item: saved });
       } catch (err) {
         return c.json(
@@ -329,7 +334,13 @@ export class RuntimeGateway {
 
     this.app.get("/api/sessions", (c) => {
       const limit = Number(c.req.query("limit") ?? 50);
-      return c.json({ items: this.kernel.store.listSessions(Number.isFinite(limit) ? limit : 50) });
+      const includeInternal = c.req.query("includeInternal") === "true";
+      return c.json({
+        items: this.kernel.store.listSessions(
+          Number.isFinite(limit) ? limit : 50,
+          includeInternal ? undefined : { kind: "chat" },
+        ),
+      });
     });
 
     this.app.get("/api/sessions/:id/events", (c) => {
@@ -370,6 +381,7 @@ export class RuntimeGateway {
       }
       try {
         const values = this.config.patch(body as Record<string, unknown>);
+        this.kernel.security.setAuthorizedPaths(this.config.getAuthorizedPaths());
         return c.json({ ok: true, values, previousValues: this.config.getPreviousValues() });
       } catch (err) {
         return c.json(
@@ -526,9 +538,22 @@ export class RuntimeGateway {
     };
     this.kernel.on("event", this.onKernelEvent);
 
+    // Automatically dequeue the next queued Follow-up turn when a session becomes idle.
+    this.onSessionIdle = (sessionId: string) => {
+      const next = this.turns.shiftFollowUp(sessionId);
+      if (!next) return;
+      this.kernel.submitTask({
+        sessionId,
+        title: next.text.slice(0, 60),
+        goal: next.text,
+        strategy: "react",
+      });
+    };
+    this.kernel.on("session.idle", this.onSessionIdle);
+
     this.onWorkspaceUpdated = (snap: WorkspaceSnapshot) => {
       this.config?.reload();
-      this.workspace.syncSecurity(this.kernel.security);
+      this.workspace.syncSecurity(this.kernel.security, this.config?.getAuthorizedPaths());
       this.broadcast({
         type: "workspace.updated",
         loadedAt: snap.loadedAt,

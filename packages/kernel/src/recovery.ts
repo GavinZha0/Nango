@@ -1,5 +1,5 @@
 // Boot recovery & graceful shutdown semantics. See docs/02-kernel/state-machine-and-recovery.md.
-import type { TaskRecord } from "@nango/shared";
+import { NangoError, type TaskRecord } from "@nango/shared";
 import type { KernelStore } from "./store.js";
 
 export interface RecoveryReport {
@@ -7,6 +7,9 @@ export interface RecoveryReport {
   crashedTasks: string[];
   backfilledToolCalls: number;
   preservedInteractions: number;
+  orphanInteractionsCancelled: number;
+  expiredInteractions: number;
+  healedWaitingTasks: number;
 }
 
 export const INTERRUPTED_TOOL_RESULT = {
@@ -17,6 +20,16 @@ export const INTERRUPTED_TOOL_RESULT = {
 
 // SECURITY/CONTRACT: Never blindly replay side-effectful tool calls after a crash.
 export function recoverOnBoot(store: KernelStore): RecoveryReport {
+  const check = store.db.sqlite.prepare("PRAGMA quick_check").get() as
+    | { quick_check?: string }
+    | undefined;
+  if (check?.quick_check !== "ok") {
+    throw new NangoError(
+      "INTERNAL",
+      `SQLite integrity check failed on boot: ${String(check?.quick_check ?? "unknown")}`,
+    );
+  }
+
   return store.db.tx(() => {
     const now = new Date().toISOString();
     const staleRuns = store.listRuns({ status: "running" });
@@ -74,8 +87,55 @@ export function recoverOnBoot(store: KernelStore): RecoveryReport {
       .prepare(`UPDATE session SET state = 'idle', updated_at = ? WHERE state = 'busy'`)
       .run(now);
 
+    // Cancel orphan pending interactions whose task is already terminal.
+    const orphanRes = store.db.sqlite
+      .prepare(
+        `UPDATE interaction SET status = 'cancelled', resolved_at = ?
+         WHERE status = 'pending' AND task_id IN (
+           SELECT id FROM task WHERE status IN ('completed', 'failed', 'cancelled')
+         )`,
+      )
+      .run(now);
+    const orphanInteractionsCancelled = Number(orphanRes.changes);
+
+    // Expire pending interactions whose deadline already passed.
+    const expiredRes = store.db.sqlite
+      .prepare(
+        `UPDATE interaction SET status = 'expired', resolved_at = ?
+         WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at <= ?`,
+      )
+      .run(now, now);
+    const expiredInteractions = Number(expiredRes.changes);
+
+    // Heal tasks stuck in 'waiting_interaction' with no pending interactions left.
+    let healedWaitingTasks = 0;
+    for (const wt of store.listTasks({ status: "waiting_interaction" })) {
+      const stillPending = store.listInteractions({ taskId: wt.id, status: "pending" });
+      if (stillPending.length === 0) {
+        const unapplied = store.getUnappliedResolvedInteractions(wt.id);
+        if (unapplied.length > 0) {
+          store.updateTask(wt.id, { status: "queued" });
+        } else {
+          store.updateTask(wt.id, {
+            status: "failed",
+            error: "interaction_expired",
+            completedAt: now,
+          });
+        }
+        healedWaitingTasks++;
+      }
+    }
+
     const preservedInteractions = store.listInteractions({ status: "pending" }).length;
-    return { recoveredRuns, crashedTasks, backfilledToolCalls, preservedInteractions };
+    return {
+      recoveredRuns,
+      crashedTasks,
+      backfilledToolCalls,
+      preservedInteractions,
+      orphanInteractionsCancelled,
+      expiredInteractions,
+      healedWaitingTasks,
+    };
   });
 }
 

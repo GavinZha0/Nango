@@ -8,6 +8,7 @@ import type {
   InteractionRecord,
   NewInboxEvent,
   RunContext,
+  SessionKind,
   SessionRecord,
   TaskRecord,
   TaskStrategy,
@@ -88,6 +89,9 @@ export class NangoKernel extends EventEmitter {
   tickTimeouts(nowIso?: string): TaskRecord[] {
     const woken = this.inbox.checkTimeouts(nowIso);
     for (const t of woken) this.scheduleTask(t.id);
+    const expired = this.store.expirePendingInteractions(nowIso);
+    for (const t of expired) this.handleTaskTerminal(t);
+    void this.outbox.flush();
     return woken;
   }
 
@@ -107,11 +111,13 @@ export class NangoKernel extends EventEmitter {
 
   createSession(input?: {
     id?: string;
+    kind?: SessionKind;
     activeAgentId?: string;
     workingDir?: string | null;
   }): SessionRecord {
     return this.store.createSession({
       id: input?.id,
+      kind: input?.kind ?? "chat",
       activeAgentId: input?.activeAgentId ?? this.defaultAgentId,
       workingDir: input?.workingDir ?? null,
     });
@@ -121,6 +127,9 @@ export class NangoKernel extends EventEmitter {
     sessionId: string;
     title: string;
     goal: string;
+    agentId?: string | null;
+    executorKind?: string | null;
+    input?: unknown;
     strategy?: TaskStrategy;
     workingDir?: string | null;
     parentTaskId?: string | null;
@@ -132,8 +141,11 @@ export class NangoKernel extends EventEmitter {
     const task = this.store.createTask({
       sessionId: input.sessionId,
       parentTaskId: input.parentTaskId ?? null,
+      agentId: input.agentId ?? null,
+      executorKind: input.executorKind ?? null,
       title: input.title,
       goal: input.goal,
+      input: input.input,
       strategy: input.strategy ?? "react",
       joinGroupId: input.joinGroupId ?? null,
       deliveryMode: input.deliveryMode ?? "notify",
@@ -162,10 +174,17 @@ export class NangoKernel extends EventEmitter {
         dedupeKey: `interaction_resolved:${interactionId}`,
         payload: { interactionId, toolCallId: resolved.toolCallId, kind: resolved.kind, decision },
       });
-      this.store.updateTask(task.id, { status: "queued" });
-      return { resolved, task };
+      // Only resume the task once ALL pending interactions for this step have been resolved.
+      const remaining = this.store.listInteractions({ taskId: task.id, status: "pending" });
+      const ready = remaining.length === 0;
+      if (ready) {
+        this.store.updateTask(task.id, { status: "queued" });
+      }
+      return { resolved, task, ready };
     });
-    this.scheduleTask(result.task.id);
+    if (result.ready) {
+      this.scheduleTask(result.task.id);
+    }
     return result.resolved;
   }
 
@@ -192,6 +211,9 @@ export class NangoKernel extends EventEmitter {
       }
     }
     if (!wasActive) {
+      const hasSleeping =
+        this.store.listTasks({ sessionId: task.sessionId, status: "sleeping" }).length > 0;
+      this.store.updateSession(task.sessionId, { state: hasSleeping ? "sleeping" : "idle" });
       this.handleTaskTerminal(this.store.getTaskOrThrow(taskId));
       void this.outbox.flush();
     }
@@ -236,19 +258,21 @@ export class NangoKernel extends EventEmitter {
 
     const session = this.store.getSessionOrThrow(task.sessionId);
     const executorKind =
-      task.strategy === "external"
+      task.executorKind ??
+      (task.strategy === "external"
         ? "external"
         : task.strategy === "workflow"
           ? "workflow"
-          : "builtin";
+          : "builtin");
     const executor = this.executors.get(executorKind) ?? this.executors.get("builtin");
     if (!executor)
       throw new NangoError("NOT_FOUND", `No executor registered for '${executorKind}'`);
 
+    const effectiveAgentId = task.agentId ?? session.activeAgentId;
     const run = this.store.createRun({
       taskId: task.id,
       executorKind: executor.kind,
-      agentId: session.activeAgentId,
+      agentId: effectiveAgentId,
     });
     this.store.updateTask(task.id, { status: "running" });
     this.store.updateSession(session.id, { state: "busy" });
@@ -257,16 +281,15 @@ export class NangoKernel extends EventEmitter {
     this.activeRuns.set(run.id, { runId: run.id, task, controller });
 
     let currentStep = run.stepCursor;
-    const pendingResume = this.store.getUnappliedResolvedInteraction(task.id);
-    const resumeInteraction: RunContext["resumeInteraction"] = pendingResume
-      ? {
-          id: pendingResume.id,
-          toolCallId: pendingResume.toolCallId,
-          kind: pendingResume.kind,
-          payload: pendingResume.payload,
-          decision: pendingResume.decision,
-        }
-      : undefined;
+    const resumeInteractions: RunContext["resumeInteractions"] = this.store
+      .getUnappliedResolvedInteractions(task.id)
+      .map((item) => ({
+        id: item.id,
+        toolCallId: item.toolCallId,
+        kind: item.kind,
+        payload: item.payload,
+        decision: item.decision,
+      }));
 
     const emitCanonical = (event: CanonicalEvent) => {
       if (event.stepNo > currentStep) currentStep = event.stepNo;
@@ -281,14 +304,14 @@ export class NangoKernel extends EventEmitter {
       runId: run.id,
       stepNo: () => currentStep,
       scheduleTask: (id) => this.scheduleTask(id),
-      onEvent: (type, payload) =>
+      onEvent: (type, payload, seq) =>
         emitCanonical({
           type,
           runId: run.id,
           taskId: task.id,
           sessionId: session.id,
           stepNo: currentStep,
-          seq: this.store.nextEventSeq(run.id),
+          seq: seq ?? this.store.nextEventSeq(run.id),
           timestamp: new Date().toISOString(),
           payload,
         } as CanonicalEvent),
@@ -298,10 +321,10 @@ export class NangoKernel extends EventEmitter {
       sessionId: session.id,
       task: this.store.getTaskOrThrow(task.id),
       run,
-      agentId: session.activeAgentId,
+      agentId: effectiveAgentId,
       workingDir: task.workingDir ?? session.workingDir,
       unattended: task.unattended,
-      resumeInteraction,
+      resumeInteractions,
       primitives,
       security: this.security,
       emit: emitCanonical,
@@ -326,7 +349,7 @@ export class NangoKernel extends EventEmitter {
     } catch (err) {
       if (!controller.signal.aborted) {
         const msg = err instanceof Error ? err.message : String(err);
-        this.db.tx(() => {
+        const failEvt = this.db.tx(() => {
           this.store.db.sqlite
             .prepare(`UPDATE run SET status = 'failed', finished_at = ?, error = ? WHERE id = ?`)
             .run(new Date().toISOString(), msg, run.id);
@@ -335,12 +358,13 @@ export class NangoKernel extends EventEmitter {
             error: msg,
             completedAt: new Date().toISOString(),
           });
-          this.store.appendRunEvent(run.id, currentStep, "run.failed", { error: msg });
+          const evt = this.store.appendRunEvent(run.id, currentStep, "run.failed", { error: msg });
           this.store.enqueueOutbox(task.id, "desktop", {
             type: "task.failed",
             taskId: task.id,
             error: msg,
           });
+          return evt;
         });
         emitCanonical({
           type: "run.failed",
@@ -348,21 +372,26 @@ export class NangoKernel extends EventEmitter {
           taskId: task.id,
           sessionId: session.id,
           stepNo: currentStep,
-          seq: this.store.nextEventSeq(run.id),
-          timestamp: new Date().toISOString(),
+          seq: failEvt.seq,
+          timestamp: failEvt.createdAt,
           payload: { error: msg },
         });
       }
     } finally {
       this.activeRuns.delete(run.id);
       const finalTask = this.store.getTaskOrThrow(task.id);
-      const finalSessionState = finalTask.status === "sleeping" ? "sleeping" : "idle";
+      const hasSleeping =
+        this.store.listTasks({ sessionId: session.id, status: "sleeping" }).length > 0;
+      const finalSessionState = hasSleeping ? "sleeping" : "idle";
       this.store.updateSession(session.id, { state: finalSessionState });
 
       if (isTerminalTaskStatus(finalTask.status)) {
         this.handleTaskTerminal(finalTask);
       }
       await this.outbox.flush();
+      if (finalSessionState === "idle" && isTerminalTaskStatus(finalTask.status)) {
+        this.emit("session.idle", session.id);
+      }
     }
   }
 

@@ -58,6 +58,30 @@ describe("7 primitives & SecurityGateway", () => {
     await prim.updatePlan([{ id: "p1", title: "Step 1", status: "pending" }]);
     expect(store.getTaskOrThrow(task.id).plan).toHaveLength(1);
 
+    // spawnBatch creates internal child sessions (never polluting chat list) & persists agentId/input
+    const batch = await prim.spawnBatch([
+      {
+        title: "Batch 1",
+        goal: "g1",
+        agentId: "analyst",
+        executorKind: "workflow",
+        input: { quarter: "Q4" },
+        joinGroupId: "grp_batch",
+        deliveryMode: "join_all",
+      },
+      {
+        title: "Batch 2",
+        goal: "g2",
+        joinGroupId: "grp_batch",
+        deliveryMode: "join_all",
+      },
+    ]);
+    expect(batch).toHaveLength(2);
+    expect(batch[0]!.agentId).toBe("analyst");
+    expect(batch[0]!.executorKind).toBe("workflow");
+    expect(batch[0]!.input).toEqual({ quarter: "Q4" });
+    expect(store.listSessions(50, { kind: "chat" }).map((s) => s.id)).toEqual([ses.id]);
+
     // spawn + join
     const child = await prim.spawn({
       title: "Sub",
@@ -156,7 +180,7 @@ describe("7 primitives & SecurityGateway", () => {
       }).action,
     ).toBe("deny");
 
-    // SECURITY: broad allow rule must NEVER bypass unattended write approval.
+    // SECURITY: broad allow rule must NEVER bypass unattended write approval in 'auto' mode.
     expect(
       sec.evaluateToolCall({
         toolName: "write_file",
@@ -167,5 +191,54 @@ describe("7 primitives & SecurityGateway", () => {
         isWrite: true,
       }).action,
     ).toBe("require_approval");
+
+    // SECURITY: deny rule always beats an earlier broad allow rule.
+    sec.addRule({ toolPattern: /^write_file$/, action: "deny", reason: "blocked by policy" });
+    expect(
+      sec.evaluateToolCall({
+        toolName: "write_file",
+        args: { path: "notes.md" },
+        agentId: "worker",
+        unattended: false,
+        workingDir: "D:\\workspace\\repo",
+        isWrite: true,
+      }).action,
+    ).toBe("deny");
+
+    // Authorized directories (ro vs rw) and 2-tier approvalMode ('never' skips HITL, never Layer 1).
+    const autoSec = new SecurityGateway();
+    autoSec.setAuthorizedPaths([
+      { path: "D:\\shared\\readonly", access: "ro" },
+      { path: "D:\\shared\\output", access: "rw" },
+    ]);
+    autoSec.setGrant({
+      agentId: "autonomous",
+      allowWrites: true,
+      approvalMode: "never",
+    });
+
+    // 'never' allows unattended writes inside authorized rw dir without HITL prompt.
+    expect(
+      autoSec.evaluateToolCall({
+        toolName: "write_file",
+        args: { path: "D:\\shared\\output\\report.md" },
+        agentId: "autonomous",
+        unattended: true,
+        workingDir: "D:\\workspace\\repo",
+        isWrite: true,
+      }).action,
+    ).toBe("allow");
+
+    // Layer 1 path jail STILL blocks writes to read-only authorized dir even under approvalMode: 'never'.
+    expect(
+      autoSec.evaluateToolCall({
+        toolName: "write_file",
+        args: { path: "D:\\shared\\readonly\\secret.md" },
+        agentId: "autonomous",
+        unattended: true,
+        workingDir: "D:\\workspace\\repo",
+        isWrite: true,
+      }).action,
+    ).toBe("deny");
   });
 });

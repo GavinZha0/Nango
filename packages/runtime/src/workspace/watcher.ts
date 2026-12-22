@@ -2,7 +2,7 @@
 import { EventEmitter } from "node:events";
 import { watch, type FSWatcher } from "node:fs";
 import type { SecurityGateway } from "@nango/kernel";
-import type { WorkspaceSnapshot } from "@nango/shared";
+import type { AuthorizedPath, WorkspaceSnapshot } from "@nango/shared";
 import { ensureWorkspaceScaffold, loadWorkspaceSnapshot } from "./loader.js";
 
 export class WorkspaceManager extends EventEmitter {
@@ -50,14 +50,15 @@ export class WorkspaceManager extends EventEmitter {
     this.watcher = null;
   }
 
-  // Sync loaded agent capabilities & policy rules into the kernel SecurityGateway.
-  syncSecurity(security: SecurityGateway): void {
+  // Sync loaded agent capabilities, policy rules, and global authorized directories into SecurityGateway.
+  syncSecurity(security: SecurityGateway, authorizedPaths?: readonly AuthorizedPath[]): void {
     for (const agent of this.snapshot.agents.values()) {
       security.setGrant({
         agentId: agent.id,
         allowedTools: agent.allowedTools,
         deniedTools: agent.deniedTools,
         allowWrites: agent.allowWrites,
+        approvalMode: agent.approvalMode,
       });
     }
     security.setRules(
@@ -67,5 +68,8 @@ export class WorkspaceManager extends EventEmitter {
         reason: rule.reason,
       })),
     );
+    if (authorizedPaths) {
+      security.setAuthorizedPaths(authorizedPaths);
+    }
   }
 }

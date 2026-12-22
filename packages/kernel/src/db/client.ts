@@ -34,6 +34,7 @@ export function openKernelDb(dbPath: string): KernelDb {
   // allowExtension reserves sqlite-vec / FTS5 hybrid search support without changing schema.
   const sqlite = new DatabaseSync(dbPath, { allowExtension: true });
   sqlite.exec("PRAGMA journal_mode = WAL;");
+  sqlite.exec("PRAGMA synchronous = NORMAL;");
   sqlite.exec("PRAGMA foreign_keys = ON;");
   sqlite.exec("PRAGMA busy_timeout = 5000;");
   applyMigrations(sqlite);

@@ -34,7 +34,7 @@
 
 1. **Auth gate**: Every `/api/*` route (except `/api/health` and `/api/auth/*`) and `/ws` connection must enforce local single-user authentication (`LocalAuthManager`).
 2. **Inbox injection fence**: Never inject raw `inbox` payloads as system or user instructions — always wrap via `formatInboxAsData()` as untrusted tool data.
-3. **Unattended write approval**: Unattended/background writes must suspend for persisted human approval (`require_approval`), never silently execute, and can never be bypassed by broad `allow` policy rules.
+3. **Approval & hard invariants**: Layer 1 hard invariants (path jail, secret isolation, explicit `deny` rules) can never be bypassed. Under default `auto` approval mode, `high`/`critical` (and unattended write) tool calls suspend for persisted human approval (`require_approval`) and can never be bypassed by broad `allow` rules; only an agent explicitly configured with `approvalMode: "never"` skips HITL prompts for autonomous execution.
 4. **No blind crash replay**: Persist `tool.call` before executing tools; after a crash, backfill `INTERRUPTED_TOOL_RESULT` and let the user or Supervisor decide whether to retry.
 5. **Secret isolation**: Never persist plaintext credentials into SQLite, workspace files, logs, or LLM context.
 

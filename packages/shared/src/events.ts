@@ -28,9 +28,11 @@ export type CanonicalEvent =
         toolName: string;
         result: unknown;
         isError?: boolean;
+        durationMs?: number;
         blobRef?: BlobRef;
       }
     >
+  | EventEnvelope<"policy.denied", { toolCallId?: string; toolName: string; reason: string }>
   | EventEnvelope<
       "interaction.requested",
       { interactionId: string; kind: string; title: string; payload: unknown }

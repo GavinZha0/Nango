@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { BlobRef } from "@nango/shared";
+import { createId, type BlobRef } from "@nango/shared";
 
 const DEFAULT_THRESHOLD_BYTES = 8 * 1024;
 const PREVIEW_CHARS = 400;
@@ -56,9 +56,14 @@ export class BlobStore {
     const absPath = join(this.rootDir, relPath);
     if (!existsSync(absPath)) {
       mkdirSync(join(this.rootDir, month), { recursive: true });
-      const tmpPath = `${absPath}.${process.pid}.${Date.now()}.tmp`;
+      const tmpPath = `${absPath}.${process.pid}.${createId()}.tmp`;
       writeFileSync(tmpPath, buf);
-      renameSync(tmpPath, absPath);
+      try {
+        renameSync(tmpPath, absPath);
+      } catch (err) {
+        rmSync(tmpPath, { force: true });
+        if (!existsSync(absPath)) throw err;
+      }
     }
     return {
       blobId: `blob_${sha256.slice(0, 16)}`,

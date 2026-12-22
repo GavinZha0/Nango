@@ -1,5 +1,6 @@
 // Eight first-class extension points. See docs/01-architecture/overview.md.
 import type {
+  ApprovalMode,
   DeliveryMode,
   InboxSource,
   InteractionKind,
@@ -7,9 +8,18 @@ import type {
   RunRecord,
   TaskRecord,
   TaskStrategy,
+  ToolRiskLevel,
   WaitForCondition,
 } from "./contracts.js";
 import type { CanonicalEvent, PlanStep } from "./events.js";
+
+export interface ResumedInteraction {
+  id: string;
+  toolCallId: string | null;
+  kind: InteractionKind;
+  payload: unknown;
+  decision: unknown;
+}
 
 export interface RunContext {
   sessionId: string;
@@ -18,13 +28,7 @@ export interface RunContext {
   agentId: string;
   workingDir: string | null;
   unattended: boolean;
-  resumeInteraction?: {
-    id: string;
-    toolCallId: string | null;
-    kind: InteractionKind;
-    payload: unknown;
-    decision: unknown;
-  };
+  resumeInteractions: ResumedInteraction[];
   primitives: KernelPrimitives;
   security: SecurityCheck;
   emit: (event: CanonicalEvent) => void;
@@ -51,6 +55,8 @@ export interface SpawnSpec {
   title: string;
   goal: string;
   agentId?: string;
+  executorKind?: string;
+  input?: unknown;
   strategy?: TaskStrategy;
   joinGroupId?: string;
   deliveryMode?: DeliveryMode;
@@ -68,6 +74,7 @@ export interface AskSpec {
 
 export interface KernelPrimitives {
   spawn(spec: SpawnSpec): Promise<TaskRecord>;
+  spawnBatch(specs: SpawnSpec[]): Promise<TaskRecord[]>;
   join(groupId: string): Promise<{ completed: boolean; tasks: TaskRecord[] }>;
   send(targetTaskId: string, message: string): Promise<void>;
   handoff(
@@ -97,6 +104,7 @@ export interface CapabilityGrant {
   deniedTools?: string[];
   allowedDirs?: string[];
   allowWrites: boolean;
+  approvalMode?: ApprovalMode;
 }
 
 export interface ToolDefinition {
@@ -104,6 +112,7 @@ export interface ToolDefinition {
   description: string;
   inputSchema: Record<string, unknown>;
   isWrite?: boolean;
+  riskLevel?: ToolRiskLevel;
 }
 
 export interface ToolExecContext {
@@ -136,6 +145,7 @@ export interface SecurityCheck {
     unattended: boolean;
     workingDir: string | null;
     isWrite?: boolean;
+    riskLevel?: ToolRiskLevel;
   }): SecurityDecision;
 }
 

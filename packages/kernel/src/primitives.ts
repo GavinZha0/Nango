@@ -19,38 +19,56 @@ export interface PrimitivesContext {
   runId: string;
   stepNo: () => number;
   scheduleTask: (taskId: string) => void;
-  onEvent?: (eventType: string, payload: unknown) => void;
+  onEvent?: (eventType: string, payload: unknown, seq?: number) => void;
 }
 
 export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
   const { store, inbox } = ctx;
 
+  const createChildTask = (spec: SpawnSpec): TaskRecord => {
+    const parent = store.getTaskOrThrow(ctx.taskId);
+    const session = store.getSessionOrThrow(ctx.sessionId);
+    const targetAgentId = spec.agentId ?? session.activeAgentId;
+    const childSession =
+      spec.deliveryMode === "notify"
+        ? session
+        : store.createSession({
+            kind: "internal",
+            activeAgentId: targetAgentId,
+            workingDir: spec.workingDir ?? parent.workingDir ?? session.workingDir,
+          });
+
+    return store.createTask({
+      sessionId: childSession.id,
+      parentTaskId: parent.id,
+      agentId: targetAgentId,
+      executorKind: spec.executorKind ?? null,
+      title: spec.title,
+      goal: spec.goal,
+      input: spec.input,
+      strategy: spec.strategy ?? "react",
+      joinGroupId: spec.joinGroupId ?? null,
+      deliveryMode: spec.deliveryMode ?? "continue",
+      workingDir: spec.workingDir ?? parent.workingDir ?? session.workingDir,
+      unattended: spec.unattended ?? true,
+      status: "queued",
+    });
+  };
+
   return {
     async spawn(spec: SpawnSpec): Promise<TaskRecord> {
-      const parent = store.getTaskOrThrow(ctx.taskId);
-      const session = store.getSessionOrThrow(ctx.sessionId);
-      const childSession =
-        spec.deliveryMode === "notify"
-          ? session
-          : store.createSession({
-              activeAgentId: spec.agentId ?? session.activeAgentId,
-              workingDir: spec.workingDir ?? parent.workingDir ?? session.workingDir,
-            });
-
-      const child = store.createTask({
-        sessionId: childSession.id,
-        parentTaskId: parent.id,
-        title: spec.title,
-        goal: spec.goal,
-        strategy: spec.strategy ?? "react",
-        joinGroupId: spec.joinGroupId ?? null,
-        deliveryMode: spec.deliveryMode ?? "continue",
-        workingDir: spec.workingDir ?? parent.workingDir ?? session.workingDir,
-        unattended: spec.unattended ?? true,
-        status: "queued",
-      });
+      const child = store.db.tx(() => createChildTask(spec));
       ctx.scheduleTask(child.id);
       return child;
+    },
+
+    // CONTRACT: Create all fan-out children in one SQLite transaction before scheduling any of them
+    // so an early-finishing child can never trigger premature join_all completion.
+    async spawnBatch(specs: SpawnSpec[]): Promise<TaskRecord[]> {
+      if (specs.length === 0) return [];
+      const children = store.db.tx(() => specs.map((spec) => createChildTask(spec)));
+      for (const child of children) ctx.scheduleTask(child.id);
+      return children;
     },
 
     async join(groupId: string): Promise<{ completed: boolean; tasks: TaskRecord[] }> {
@@ -65,7 +83,7 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
         sessionId: target.sessionId,
         source: "steering",
         eventType: "task.message",
-        dedupeKey: `msg:${ctx.runId}:${targetTaskId}:${Date.now()}`,
+        dedupeKey: `msg:${ctx.runId}:${targetTaskId}:${createId()}`,
         payload: { fromTaskId: ctx.taskId, text: message },
       });
       for (const t of wokenTasks) ctx.scheduleTask(t.id);
@@ -75,23 +93,23 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
       targetAgentId: string,
       summary: string,
     ): Promise<{ fromAgentId: string; toAgentId: string }> {
-      const payload = store.db.tx(() => {
+      const { payload, seq } = store.db.tx(() => {
         const session = store.getSessionOrThrow(ctx.sessionId);
         const fromAgentId = session.activeAgentId;
         store.updateSession(session.id, { activeAgentId: targetAgentId, summary });
         const p = { fromAgentId, toAgentId: targetAgentId, summary };
-        store.appendRunEvent(ctx.runId, ctx.stepNo(), "handoff.completed", p);
-        return p;
+        const evt = store.appendRunEvent(ctx.runId, ctx.stepNo(), "handoff.completed", p);
+        return { payload: p, seq: evt.seq };
       });
-      ctx.onEvent?.("handoff.completed", payload);
+      ctx.onEvent?.("handoff.completed", payload, seq);
       return { fromAgentId: payload.fromAgentId, toAgentId: payload.toAgentId };
     },
 
     async waitFor(condition: WaitForCondition): Promise<void> {
-      const alreadyArrived = store.db.tx(() => {
+      const { alreadyArrived, seq } = store.db.tx(() => {
         const unread = store.listInbox({ sessionId: ctx.sessionId, status: "unread" });
         const matched = unread.some((item) => matchesWaitCondition(condition, item));
-        store.commitStepCheckpoint({
+        const res = store.commitStepCheckpoint({
           runId: ctx.runId,
           taskId: ctx.taskId,
           stepNo: ctx.stepNo(),
@@ -100,9 +118,9 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
           taskStatus: matched ? "queued" : "sleeping",
           waitFor: matched ? null : condition,
         });
-        return matched;
+        return { alreadyArrived: matched, seq: res.events[0]?.seq };
       });
-      ctx.onEvent?.("run.finished", { status: "sleeping" });
+      ctx.onEvent?.("run.finished", { status: "sleeping" }, seq);
       if (alreadyArrived) {
         ctx.scheduleTask(ctx.taskId);
       }
@@ -110,11 +128,11 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
 
     async updatePlan(steps: PlanStep[]): Promise<void> {
       const payload = { steps };
-      store.db.tx(() => {
+      const evt = store.db.tx(() => {
         store.updateTask(ctx.taskId, { plan: steps });
-        store.appendRunEvent(ctx.runId, ctx.stepNo(), "plan.updated", payload);
+        return store.appendRunEvent(ctx.runId, ctx.stepNo(), "plan.updated", payload);
       });
-      ctx.onEvent?.("plan.updated", payload);
+      ctx.onEvent?.("plan.updated", payload, evt.seq);
     },
 
     async ask(spec: AskSpec): Promise<{ interactionId: string }> {
@@ -125,7 +143,7 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
         title: spec.title,
         payload: spec.payload,
       };
-      store.commitStepCheckpoint({
+      const res = store.commitStepCheckpoint({
         runId: ctx.runId,
         taskId: ctx.taskId,
         stepNo: ctx.stepNo(),
@@ -152,7 +170,7 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
           },
         ],
       });
-      ctx.onEvent?.("interaction.requested", evtPayload);
+      ctx.onEvent?.("interaction.requested", evtPayload, res.events[0]?.seq);
       return { interactionId };
     },
   };

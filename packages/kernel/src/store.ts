@@ -14,6 +14,7 @@ import type {
   RunEventRecord,
   RunRecord,
   RunStatus,
+  SessionKind,
   SessionRecord,
   SessionState,
   TaskRecord,
@@ -61,6 +62,14 @@ export interface StepCheckpointInput {
     payload: unknown;
     expiresAt?: string | null;
   };
+  interactions?: Array<{
+    id?: string;
+    toolCallId?: string | null;
+    kind: InteractionKind;
+    title: string;
+    payload: unknown;
+    expiresAt?: string | null;
+  }>;
   outbox?: Array<{
     channel: string;
     payload: unknown;
@@ -86,6 +95,7 @@ export class KernelStore {
   // --- Session ---
   createSession(input: {
     id?: string;
+    kind?: SessionKind;
     activeAgentId: string;
     workingDir?: string | null;
   }): SessionRecord {
@@ -93,10 +103,10 @@ export class KernelStore {
     const now = nowIso();
     this.db.sqlite
       .prepare(
-        `INSERT INTO session (id, active_agent_id, state, working_dir, created_at, updated_at)
-         VALUES (?, ?, 'idle', ?, ?, ?)`,
+        `INSERT INTO session (id, kind, active_agent_id, state, working_dir, created_at, updated_at)
+         VALUES (?, ?, ?, 'idle', ?, ?, ?)`,
       )
-      .run(id, input.activeAgentId, input.workingDir ?? null, now, now);
+      .run(id, input.kind ?? "chat", input.activeAgentId, input.workingDir ?? null, now, now);
     return this.getSessionOrThrow(id);
   }
 
@@ -113,10 +123,16 @@ export class KernelStore {
     return s;
   }
 
-  listSessions(limit = 50): SessionRecord[] {
-    const rows = this.db.sqlite
-      .prepare(`SELECT * FROM session ORDER BY updated_at DESC LIMIT ?`)
-      .all(limit) as Array<Record<string, unknown>>;
+  listSessions(limit = 50, filter?: { kind?: SessionKind }): SessionRecord[] {
+    const rows = (
+      filter?.kind
+        ? this.db.sqlite
+            .prepare(`SELECT * FROM session WHERE kind = ? ORDER BY updated_at DESC LIMIT ?`)
+            .all(filter.kind, limit)
+        : this.db.sqlite
+            .prepare(`SELECT * FROM session ORDER BY updated_at DESC LIMIT ?`)
+            .all(limit)
+    ) as Array<Record<string, unknown>>;
     return rows.map(mapSession);
   }
 
@@ -156,8 +172,11 @@ export class KernelStore {
     id?: string;
     sessionId: string;
     parentTaskId?: string | null;
+    agentId?: string | null;
+    executorKind?: string | null;
     title: string;
     goal: string;
+    input?: unknown;
     strategy?: TaskStrategy;
     joinGroupId?: string | null;
     deliveryMode?: DeliveryMode;
@@ -169,15 +188,18 @@ export class KernelStore {
     const now = nowIso();
     this.db.sqlite
       .prepare(
-        `INSERT INTO task (id, session_id, parent_task_id, title, goal, strategy, join_group_id, delivery_mode, working_dir, unattended, status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO task (id, session_id, parent_task_id, agent_id, executor_kind, title, goal, input_json, strategy, join_group_id, delivery_mode, working_dir, unattended, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
         input.sessionId,
         input.parentTaskId ?? null,
+        input.agentId ?? null,
+        input.executorKind ?? null,
         input.title,
         input.goal,
+        input.input === undefined ? null : JSON.stringify(input.input),
         input.strategy ?? "react",
         input.joinGroupId ?? null,
         input.deliveryMode ?? "notify",
@@ -406,10 +428,25 @@ export class KernelStore {
     return rows.map((r) => ({ ...mapRunEvent(r), taskId: r.task_id as string }));
   }
 
-  // CONTRACT: single ACID transaction committing events, cursor, interaction, outbox, and inbox together.
+  // Main-thread conversation history: only top-level tasks (excluding background spawned subtasks).
+  listMainSessionEvents(sessionId: string): RunEventRecord[] {
+    const rows = this.db.sqlite
+      .prepare(
+        `SELECT re.* FROM run_event re
+         JOIN run r ON r.id = re.run_id
+         JOIN task t ON t.id = r.task_id
+         WHERE t.session_id = ? AND t.parent_task_id IS NULL
+         ORDER BY t.created_at ASC, r.attempt_no ASC, re.seq ASC`,
+      )
+      .all(sessionId) as Array<Record<string, unknown>>;
+    return rows.map(mapRunEvent);
+  }
+
+  // CONTRACT: single ACID transaction committing events, cursor, interactions, outbox, and inbox together.
   commitStepCheckpoint(input: StepCheckpointInput): {
     events: RunEventRecord[];
     interaction?: InteractionRecord;
+    interactions: InteractionRecord[];
   } {
     return this.db.tx(() => {
       const now = nowIso();
@@ -444,9 +481,13 @@ export class KernelStore {
       runArgs.push(input.runId);
       this.db.sqlite.prepare(`UPDATE run SET ${runSets.join(", ")} WHERE id = ?`).run(...runArgs);
 
-      let interaction: InteractionRecord | undefined;
-      if (input.interaction) {
-        const iid = input.interaction.id ?? createId("int");
+      const toInsert = [
+        ...(input.interaction ? [input.interaction] : []),
+        ...(input.interactions ?? []),
+      ];
+      const interactions: InteractionRecord[] = [];
+      for (const spec of toInsert) {
+        const iid = spec.id ?? createId("int");
         this.db.sqlite
           .prepare(
             `INSERT INTO interaction (id, task_id, run_id, tool_call_id, kind, title, payload_json, status, expires_at, created_at)
@@ -456,14 +497,14 @@ export class KernelStore {
             iid,
             input.taskId,
             input.runId,
-            input.interaction.toolCallId ?? null,
-            input.interaction.kind,
-            input.interaction.title,
-            JSON.stringify(input.interaction.payload),
-            input.interaction.expiresAt ?? null,
+            spec.toolCallId ?? null,
+            spec.kind,
+            spec.title,
+            JSON.stringify(spec.payload),
+            spec.expiresAt ?? null,
             now,
           );
-        interaction = this.getInteractionOrThrow(iid);
+        interactions.push(this.getInteractionOrThrow(iid));
       }
 
       if (
@@ -499,7 +540,7 @@ export class KernelStore {
         }
       }
 
-      return { events, interaction };
+      return { events, interaction: interactions[0], interactions };
     });
   }
 
@@ -558,10 +599,10 @@ export class KernelStore {
       .run(now, taskId);
   }
 
-  // Returns the latest resolved interaction for a task that has not yet been applied in run_event.
-  getUnappliedResolvedInteraction(taskId: string): InteractionRecord | null {
+  // Returns all resolved interactions for a task that have not yet been applied in run_event.
+  getUnappliedResolvedInteractions(taskId: string): InteractionRecord[] {
     const resolved = this.listInteractions({ taskId, status: "resolved" });
-    if (resolved.length === 0) return null;
+    if (resolved.length === 0) return [];
     const appliedIds = new Set<string>();
     for (const e of this.listTaskEvents(taskId)) {
       if (e.eventType === "interaction.resolved") {
@@ -569,11 +610,42 @@ export class KernelStore {
         if (iid) appliedIds.add(iid);
       }
     }
-    for (let i = resolved.length - 1; i >= 0; i--) {
-      const candidate = resolved[i]!;
-      if (!appliedIds.has(candidate.id)) return candidate;
-    }
-    return null;
+    return resolved.filter((item) => !appliedIds.has(item.id));
+  }
+
+  expirePendingInteractions(now = nowIso()): TaskRecord[] {
+    return this.db.tx(() => {
+      const rows = this.db.sqlite
+        .prepare(
+          `SELECT * FROM interaction WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at <= ?`,
+        )
+        .all(now) as Array<Record<string, unknown>>;
+      if (rows.length === 0) return [];
+
+      const affectedTaskIds = new Set<string>();
+      for (const r of rows) {
+        const item = mapInteraction(r);
+        this.db.sqlite
+          .prepare(`UPDATE interaction SET status = 'expired', resolved_at = ? WHERE id = ?`)
+          .run(now, item.id);
+        affectedTaskIds.add(item.taskId);
+      }
+
+      const expiredTasks: TaskRecord[] = [];
+      for (const taskId of affectedTaskIds) {
+        const task = this.getTask(taskId);
+        if (!task || task.status !== "waiting_interaction") continue;
+        if (this.listInteractions({ taskId, status: "pending" }).length === 0) {
+          this.updateTask(taskId, {
+            status: "failed",
+            error: "interaction_expired",
+            completedAt: now,
+          });
+          expiredTasks.push(this.getTaskOrThrow(taskId));
+        }
+      }
+      return expiredTasks;
+    });
   }
 
   // --- Inbox ---

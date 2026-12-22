@@ -239,6 +239,36 @@ describe("recovery & graceful shutdown", () => {
     await kernel.waitForIdle();
     expect(kernel.store.getTaskOrThrow(parent.id).status).toBe("completed");
 
+    // 3. Boot self-heal cancels orphan pending interactions & expires past-deadline interactions.
+    const expiredTask = kernel.store.createTask({
+      sessionId: ses.id,
+      title: "Expiring",
+      goal: "g",
+      status: "waiting_interaction",
+    });
+    const expRun = kernel.store.createRun({
+      taskId: expiredTask.id,
+      executorKind: "builtin",
+      agentId: "supervisor",
+    });
+    kernel.store.commitStepCheckpoint({
+      runId: expRun.id,
+      taskId: expiredTask.id,
+      stepNo: 1,
+      events: [],
+      runStatus: "waiting",
+      taskStatus: "waiting_interaction",
+      interaction: {
+        kind: "approval",
+        title: "Timed approval",
+        payload: {},
+        expiresAt: "2020-01-01T00:00:00.000Z",
+      },
+    });
+    kernel.tickTimeouts("2026-01-01T00:00:00.000Z");
+    expect(kernel.store.getTaskOrThrow(expiredTask.id).status).toBe("failed");
+    expect(kernel.store.getTaskOrThrow(expiredTask.id).error).toBe("interaction_expired");
+
     await kernel.shutdown();
   });
 });

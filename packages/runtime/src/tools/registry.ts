@@ -1,5 +1,5 @@
 // Unified ToolRegistry assembling ToolProviders into AI SDK ToolSets with structured error wrapping.
-import type { CapabilityGrant, ToolExecContext, ToolProvider } from "@nango/shared";
+import type { CapabilityGrant, ToolExecContext, ToolProvider, ToolRiskLevel } from "@nango/shared";
 import { jsonSchema, tool, type ToolSet } from "ai";
 
 export class ToolRegistry {
@@ -20,9 +20,14 @@ export class ToolRegistry {
   async buildToolSet(
     caps: CapabilityGrant,
     ctx: ToolExecContext,
-  ): Promise<{ tools: ToolSet; writeTools: Set<string> }> {
+  ): Promise<{
+    tools: ToolSet;
+    writeTools: Set<string>;
+    toolRisks: Map<string, ToolRiskLevel>;
+  }> {
     const tools: ToolSet = {};
     const writeTools = new Set<string>();
+    const toolRisks = new Map<string, ToolRiskLevel>();
 
     for (const provider of this.providers.values()) {
       const defs = await provider.listTools(caps);
@@ -31,6 +36,7 @@ export class ToolRegistry {
         if (caps.allowedTools && !caps.allowedTools.includes(def.name)) continue;
 
         if (def.isWrite) writeTools.add(def.name);
+        if (def.riskLevel) toolRisks.set(def.name, def.riskLevel);
 
         tools[def.name] = tool({
           description: def.description,
@@ -51,6 +57,6 @@ export class ToolRegistry {
       }
     }
 
-    return { tools, writeTools };
+    return { tools, writeTools, toolRisks };
   }
 }

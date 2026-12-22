@@ -1,6 +1,9 @@
 import type { PlanStep, TokenUsage } from "./events.js";
 
 export type SessionState = "idle" | "busy" | "sleeping";
+export type SessionKind = "chat" | "internal";
+export type ApprovalMode = "auto" | "never";
+export type ToolRiskLevel = "low" | "high" | "critical";
 
 export type TaskStatus =
   | "queued"
@@ -55,12 +58,11 @@ export interface WaitForCondition {
 
 export interface SessionRecord {
   id: string;
+  kind: SessionKind;
   activeAgentId: string;
   state: SessionState;
   workingDir: string | null;
   summary: string | null;
-  steeringCursor: number;
-  followupCursor: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -69,8 +71,11 @@ export interface TaskRecord {
   id: string;
   sessionId: string;
   parentTaskId: string | null;
+  agentId: string | null;
+  executorKind: string | null;
   title: string;
   goal: string;
+  input: unknown | null;
   strategy: TaskStrategy;
   plan: PlanStep[] | null;
   joinGroupId: string | null;

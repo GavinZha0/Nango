@@ -30,6 +30,17 @@ export const CONFIG_DEFAULTS = {
     valueType: "string",
     description: "Default LLM model identifier (e.g. gpt-4o, deepseek-chat)",
   },
+  "agent.fast_credential_id": {
+    defaultValue: "",
+    valueType: "string",
+    description:
+      "Optional fast/decision LLM credential ID for routing, compaction, titles, and evaluation",
+  },
+  "agent.fast_model": {
+    defaultValue: "",
+    valueType: "string",
+    description: "Optional fast/decision model identifier (falls back to default model when unset)",
+  },
   "host.authorized_paths": {
     defaultValue: "[]",
     valueType: "string",

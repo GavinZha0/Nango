@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Nango v2 — Layered Architecture &amp; Micro-Kernel Diagram</title>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js" integrity="sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js" integrity="sha384-en/ztfPSRkGfME4KIm05joYXynqzUgbsG5nMrj/xEFAHXkeZfO3yMK8QQ+mP7p1/" crossorigin="anonymous"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      background: #020617;
+      min-height: 100vh;
+      padding: 2rem;
+      color: #f8fafc;
+    }
+    .container { max-width: 1700px; margin: 0 auto; }
+    .header { margin-bottom: 1.5rem; }
+    .header-row {
+      display: flex;
+      align-items: center;
+      gap: 0.875rem;
+      margin-bottom: 0.5rem;
+    }
+    .pulse-dot {
+      width: 12px; height: 12px;
+      background: #34d399;
+      border-radius: 50%;
+      box-shadow: 0 0 12px rgba(52, 211, 153, 0.7);
+      animation: pulse 2s infinite;
+      flex-shrink: 0;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.45; }
+    }
+    h1 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.025em; }
+    .badge {
+      font-size: 0.7rem;
+      padding: 0.2rem 0.55rem;
+      border-radius: 9999px;
+      background: rgba(52, 211, 153, 0.12);
+      border: 1px solid rgba(52, 211, 153, 0.4);
+      color: #34d399;
+      font-weight: 600;
+    }
+    .subtitle { color: #94a3b8; font-size: 0.82rem; margin-left: 1.65rem; line-height: 1.5; }
+    .diagram-container {
+      background: rgba(15, 23, 42, 0.55);
+      border-radius: 1rem;
+      border: 1px solid #1e293b;
+      padding: 1.25rem;
+      overflow-x: auto;
+    }
+    svg { width: 100%; min-width: 1480px; display: block; }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+      gap: 1rem;
+      margin-top: 1.5rem;
+    }
+    .card {
+      background: rgba(15, 23, 42, 0.55);
+      border-radius: 0.75rem;
+      border: 1px solid #1e293b;
+      padding: 1.15rem 1.25rem;
+    }
+    .card-header {
+      display: flex;
+      align-items: center;
+      gap: 0.55rem;
+      margin-bottom: 0.7rem;
+    }
+    .card-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+    .card-dot.emerald { background: #34d399; }
+    .card-dot.cyan { background: #22d3ee; }
+    .card-dot.rose { background: #fb7185; }
+    .card-dot.violet { background: #a78bfa; }
+    .card h3 { font-size: 0.85rem; font-weight: 600; color: #f1f5f9; }
+    .card ul { list-style: none; color: #94a3b8; font-size: 0.74rem; line-height: 1.55; }
+    .card li { margin-bottom: 0.35rem; }
+    .card code {
+      color: #e2e8f0;
+      background: rgba(30, 41, 59, 0.8);
+      padding: 0.08rem 0.3rem;
+      border-radius: 0.25rem;
+      font-size: 0.7rem;
+    }
+    .footer { text-align: center; margin-top: 1.5rem; color: #475569; font-size: 0.74rem; }
+    .toolbar {
+      display: flex; gap: 0.5rem;
+      margin-left: auto; flex-shrink: 0;
+      align-items: center;
+    }
+    .toolbar-toggle {
+      background: transparent; border: none;
+      color: #64748b; cursor: pointer;
+      font-size: 1.25rem; line-height: 1;
+      padding: 0.25rem 0.5rem;
+      border-radius: 0.375rem;
+      transition: color 0.2s, background 0.2s;
+    }
+    .toolbar-toggle:hover { color: #cbd5e1; background: rgba(30, 41, 59, 0.6); }
+    .toolbar-actions { display: none; gap: 0.5rem; }
+    .toolbar.expanded .toolbar-actions { display: flex; }
+    .toolbar-actions button {
+      background: rgba(30, 41, 59, 0.85);
+      border: 1px solid #334155;
+      color: #cbd5e1;
+      padding: 0.35rem 0.7rem;
+      border-radius: 0.375rem;
+      font-family: inherit; font-size: 0.74rem;
+      cursor: pointer; transition: all 0.2s;
+      white-space: nowrap;
+    }
+    .toolbar-actions button:hover {
+      background: rgba(51, 65, 85, 0.9);
+      color: #ffffff; border-color: #475569;
+    }
+    @media print {
+      body { background: #020617; padding: 1rem; }
+      .toolbar { display: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container" id="report-container">
+    <div class="header">
+      <div class="header-row">
+        <div class="pulse-dot"></div>
+        <h1>Nango v2 — Layered Architecture &amp; Micro-Kernel</h1>
+        <span class="badge">Local-First Desktop Workbench</span>
+        <div class="toolbar">
+          <div class="toolbar-actions">
+            <button onclick="copyAsImage(this)">Copy</button>
+            <button onclick="downloadPNG(this)">PNG</button>
+            <button onclick="downloadPDF(this)">PDF</button>
+          </div>
+          <button class="toolbar-toggle" onclick="this.parentElement.classList.toggle('expanded')" title="Export options" aria-label="Export options">⋯</button>
+        </div>
+      </div>
+      <p class="subtitle">
+        L5 Desktop &amp; UI · L4 Runtime Gateway &amp; Agent Loop · L3 Pure-TS Micro-Kernel (Zero 3rd-Party Deps) · L2 Executors &amp; Domains · L1 External Plane
+        &nbsp;|&nbsp; Sidebars: Security &amp; Auth · @nango/shared · SQLite/Blob/DuckDB · ~/NangoSpace
+      </p>
+    </div>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1680 1045" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="arr-slate" markerWidth="9" markerHeight="6" refX="8" refY="3" orient="auto">
+            <polygon points="0 0, 9 3, 0 6" fill="#64748b" />
+          </marker>
+          <marker id="arr-cyan" markerWidth="9" markerHeight="6" refX="8" refY="3" orient="auto">
+            <polygon points="0 0, 9 3, 0 6" fill="#22d3ee" />
+          </marker>
+          <marker id="arr-teal" markerWidth="9" markerHeight="6" refX="8" refY="3" orient="auto">
+            <polygon points="0 0, 9 3, 0 6" fill="#2dd4bf" />
+          </marker>
+          <marker id="arr-emerald" markerWidth="9" markerHeight="6" refX="8" refY="3" orient="auto">
+            <polygon points="0 0, 9 3, 0 6" fill="#34d399" />
+          </marker>
+          <marker id="arr-amber" markerWidth="9" markerHeight="6" refX="8" refY="3" orient="auto">
+            <polygon points="0 0, 9 3, 0 6" fill="#fbbf24" />
+          </marker>
+          <marker id="arr-violet" markerWidth="9" markerHeight="6" refX="8" refY="3" orient="auto">
+            <polygon points="0 0, 9 3, 0 6" fill="#a78bfa" />
+          </marker>
+          <marker id="arr-indigo" markerWidth="9" markerHeight="6" refX="8" refY="3" orient="auto">
+            <polygon points="0 0, 9 3, 0 6" fill="#818cf8" />
+          </marker>
+          <marker id="arr-rose" markerWidth="9" markerHeight="6" refX="8" refY="3" orient="auto">
+            <polygon points="0 0, 9 3, 0 6" fill="#fb7185" />
+          </marker>
+          <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+            <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.5"/>
+          </pattern>
+        </defs>
+
+        <!-- Background Grid -->
+        <rect width="100%" height="100%" fill="url(#grid)" />
+
+        <!-- =====================================================================
+             CONNECTOR ARROWS (drawn behind boxes)
+             ===================================================================== -->
+        <!-- L5 UI / Desktop -> L4 RuntimeGateway (WS + HTTP) -->
+        <line x1="357" y1="120" x2="357" y2="162" stroke="#22d3ee" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arr-cyan)"/>
+        <line x1="720" y1="120" x2="720" y2="162" stroke="#22d3ee" stroke-width="1.5" marker-end="url(#arr-cyan)"/>
+        <line x1="955" y1="162" x2="955" y2="120" stroke="#22d3ee" stroke-width="1.5" stroke-dasharray="3,3" marker-end="url(#arr-cyan)"/>
+        <text x="838" y="146" fill="#22d3ee" font-size="9" text-anchor="middle">HTTP REST + WebSocket (CanonicalEvent / client_tool RPC)</text>
+
+        <!-- L4 Runtime -> L3 Kernel -->
+        <line x1="420" y1="308" x2="420" y2="346" stroke="#2dd4bf" stroke-width="1.5" marker-end="url(#arr-teal)"/>
+        <line x1="730" y1="308" x2="730" y2="346" stroke="#2dd4bf" stroke-width="1.5" marker-end="url(#arr-teal)"/>
+        <line x1="1010" y1="346" x2="1010" y2="308" stroke="#34d399" stroke-width="1.5" stroke-dasharray="3,3" marker-end="url(#arr-emerald)"/>
+        <text x="1140" y="331" fill="#34d399" font-size="9" text-anchor="middle">Kernel Events &amp; Executor Dispatch</text>
+
+        <!-- L3 Kernel -> L2 Executors & Domains -->
+        <line x1="395" y1="518" x2="395" y2="562" stroke="#34d399" stroke-width="1.5" marker-end="url(#arr-emerald)"/>
+        <line x1="690" y1="518" x2="690" y2="562" stroke="#34d399" stroke-width="1.5" marker-end="url(#arr-emerald)"/>
+        <line x1="985" y1="518" x2="985" y2="562" stroke="#34d399" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arr-emerald)"/>
+        <line x1="1280" y1="518" x2="1280" y2="562" stroke="#34d399" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arr-emerald)"/>
+
+        <!-- L4 LLM Resolver -> L1 LLM Providers (direct dashed bypass) -->
+        <path d="M 1418 264 L 1438 264 L 1438 752 L 350 752 L 350 782" fill="none" stroke="#22d3ee" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arr-cyan)"/>
+
+        <!-- L2 Domains -> L1 External Plane -->
+        <line x1="545" y1="730" x2="545" y2="782" stroke="#fbbf24" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#arr-amber)"/>
+        <line x1="740" y1="730" x2="740" y2="782" stroke="#fbbf24" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#arr-amber)"/>
+        <line x1="935" y1="730" x2="935" y2="782" stroke="#fbbf24" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#arr-amber)"/>
+        <line x1="1130" y1="730" x2="1130" y2="782" stroke="#fbbf24" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#arr-amber)"/>
+        <line x1="1325" y1="730" x2="1325" y2="782" stroke="#fbbf24" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#arr-amber)"/>
+
+        <!-- Left Sidebar: Security -> Gateway, Kernel, Domains -->
+        <line x1="122" y1="188" x2="253" y2="188" stroke="#fb7185" stroke-width="1.2" stroke-dasharray="3,3" marker-end="url(#arr-rose)"/>
+        <line x1="122" y1="476" x2="253" y2="476" stroke="#fb7185" stroke-width="1.2" stroke-dasharray="3,3" marker-end="url(#arr-rose)"/>
+        <line x1="122" y1="646" x2="253" y2="646" stroke="#fb7185" stroke-width="1.2" stroke-dasharray="3,3" marker-end="url(#arr-rose)"/>
+
+        <!-- Right Sidebar: Persistence -> Kernel & Domains -->
+        <line x1="1450" y1="432" x2="1432" y2="432" stroke="#a78bfa" stroke-width="1.5" marker-end="url(#arr-violet)"/>
+        <line x1="1450" y1="646" x2="1432" y2="646" stroke="#a78bfa" stroke-width="1.2" stroke-dasharray="3,3" marker-end="url(#arr-violet)"/>
+
+        <!-- Right Sidebar: NangoSpace -> Runtime WorkspaceManager -->
+        <path d="M 1568 188 L 1558 188 L 1558 150 L 1360 150 L 1360 162" fill="none" stroke="#818cf8" stroke-width="1.2" stroke-dasharray="3,3" marker-end="url(#arr-indigo)"/>
+
+        <!-- =====================================================================
+             LEFT SIDEBAR 1 — Security & Auth (rose)
+             ===================================================================== -->
+        <rect x="10" y="34" width="112" height="696" rx="8" fill="#0f172a"/>
+        <rect x="10" y="34" width="112" height="696" rx="8" fill="rgba(136, 19, 55, 0.25)" stroke="#fb7185" stroke-width="1.5"/>
+        <text x="66" y="60" fill="#ffffff" font-size="11" font-weight="700" text-anchor="middle">Security</text>
+        <text x="66" y="76" fill="#fb7185" font-size="8.5" text-anchor="middle">Local Capability</text>
+
+        <line x1="22" y1="92" x2="110" y2="92" stroke="#fb7185" stroke-width="0.5" stroke-dasharray="2,2" opacity="0.5"/>
+        <text x="66" y="114" fill="#f1f5f9" font-size="9.5" font-weight="600" text-anchor="middle">1. Auth Gate</text>
+        <text x="66" y="130" fill="#94a3b8" font-size="8.5" text-anchor="middle">LocalAuthManager</text>
+        <text x="66" y="144" fill="#94a3b8" font-size="8.5" text-anchor="middle">single-user pwd</text>
+        <text x="66" y="158" fill="#94a3b8" font-size="8.5" text-anchor="middle">cookie / Bearer</text>
+        <text x="66" y="172" fill="#94a3b8" font-size="8.5" text-anchor="middle">/api/* &amp; /ws</text>
+
+        <line x1="22" y1="192" x2="110" y2="192" stroke="#fb7185" stroke-width="0.5" stroke-dasharray="2,2" opacity="0.5"/>
+        <text x="66" y="214" fill="#f1f5f9" font-size="9.5" font-weight="600" text-anchor="middle">2. Credentials</text>
+        <text x="66" y="230" fill="#94a3b8" font-size="8.5" text-anchor="middle">CredentialVault</text>
+        <text x="66" y="244" fill="#94a3b8" font-size="8.5" text-anchor="middle">AES-256-GCM</text>
+        <text x="66" y="258" fill="#94a3b8" font-size="8.5" text-anchor="middle">OS Keychain</text>
+        <text x="66" y="272" fill="#fb7185" font-size="8" text-anchor="middle">zero plaintext</text>
+        <text x="66" y="285" fill="#fb7185" font-size="8" text-anchor="middle">in DB / LLM</text>
+
+        <line x1="22" y1="306" x2="110" y2="306" stroke="#fb7185" stroke-width="0.5" stroke-dasharray="2,2" opacity="0.5"/>
+        <text x="66" y="328" fill="#f1f5f9" font-size="9.5" font-weight="600" text-anchor="middle">3. Capability</text>
+        <text x="66" y="344" fill="#94a3b8" font-size="8.5" text-anchor="middle">per-Agent grant</text>
+        <text x="66" y="358" fill="#94a3b8" font-size="8.5" text-anchor="middle">allowedTools</text>
+        <text x="66" y="372" fill="#94a3b8" font-size="8.5" text-anchor="middle">deniedTools</text>
+        <text x="66" y="386" fill="#94a3b8" font-size="8.5" text-anchor="middle">allowWrites</text>
+
+        <line x1="22" y1="408" x2="110" y2="408" stroke="#fb7185" stroke-width="0.5" stroke-dasharray="2,2" opacity="0.5"/>
+        <text x="66" y="430" fill="#f1f5f9" font-size="9.5" font-weight="600" text-anchor="middle">4. Policy</text>
+        <text x="66" y="446" fill="#94a3b8" font-size="8.5" text-anchor="middle">Path Jail</text>
+        <text x="66" y="460" fill="#94a3b8" font-size="8.5" text-anchor="middle">no symlink esc</text>
+        <text x="66" y="474" fill="#94a3b8" font-size="8.5" text-anchor="middle">SQL / SSH / SSRF</text>
+        <text x="66" y="488" fill="#94a3b8" font-size="8.5" text-anchor="middle">MCP Apps CSP</text>
+
+        <line x1="22" y1="510" x2="110" y2="510" stroke="#fb7185" stroke-width="0.5" stroke-dasharray="2,2" opacity="0.5"/>
+        <text x="66" y="532" fill="#f1f5f9" font-size="9.5" font-weight="600" text-anchor="middle">5. Approval</text>
+        <text x="66" y="548" fill="#94a3b8" font-size="8.5" text-anchor="middle">unattended write</text>
+        <text x="66" y="562" fill="#fb7185" font-size="8" text-anchor="middle">ALWAYS suspend</text>
+        <text x="66" y="576" fill="#94a3b8" font-size="8.5" text-anchor="middle">persisted HITL</text>
+
+        <line x1="22" y1="600" x2="110" y2="600" stroke="#fb7185" stroke-width="0.5" stroke-dasharray="2,2" opacity="0.5"/>
+        <text x="66" y="622" fill="#f1f5f9" font-size="9.5" font-weight="600" text-anchor="middle">6. Inbox Fence</text>
+        <text x="66" y="638" fill="#94a3b8" font-size="8.5" text-anchor="middle">formatInboxAsData</text>
+        <text x="66" y="652" fill="#fb7185" font-size="8" text-anchor="middle">untrusted data</text>
+        <text x="66" y="666" fill="#94a3b8" font-size="8.5" text-anchor="middle">never prompt</text>
+        <text x="66" y="708" fill="#fb7185" font-size="8" text-anchor="middle">hard boundaries</text>
+
+        <!-- =====================================================================
+             LEFT SIDEBAR 2 — @nango/shared (sky)
+             ===================================================================== -->
+        <rect x="134" y="162" width="106" height="568" rx="8" fill="#0f172a"/>
+        <rect x="134" y="162" width="106" height="568" rx="8" fill="rgba(14, 165, 233, 0.14)" stroke="#38bdf8" stroke-width="1.5"/>
+        <text x="187" y="188" fill="#ffffff" font-size="10.5" font-weight="700" text-anchor="middle">@nango/shared</text>
+        <text x="187" y="204" fill="#38bdf8" font-size="8.5" text-anchor="middle">Browser + Node</text>
+        <text x="187" y="218" fill="#64748b" font-size="8" text-anchor="middle">zero Node built-ins</text>
+
+        <line x1="146" y1="234" x2="228" y2="234" stroke="#38bdf8" stroke-width="0.5" stroke-dasharray="2,2" opacity="0.5"/>
+        <text x="187" y="260" fill="#e2e8f0" font-size="9" font-weight="600" text-anchor="middle">contracts.ts</text>
+        <text x="187" y="276" fill="#94a3b8" font-size="8" text-anchor="middle">7 record types</text>
+        <text x="187" y="290" fill="#94a3b8" font-size="8" text-anchor="middle">status enums</text>
+
+        <line x1="146" y1="308" x2="228" y2="308" stroke="#38bdf8" stroke-width="0.5" stroke-dasharray="2,2" opacity="0.5"/>
+        <text x="187" y="334" fill="#e2e8f0" font-size="9" font-weight="600" text-anchor="middle">events.ts</text>
+        <text x="187" y="350" fill="#94a3b8" font-size="8" text-anchor="middle">CanonicalEvent</text>
+        <text x="187" y="364" fill="#94a3b8" font-size="8" text-anchor="middle">BlobRef · Usage</text>
+
+        <line x1="146" y1="382" x2="228" y2="382" stroke="#38bdf8" stroke-width="0.5" stroke-dasharray="2,2" opacity="0.5"/>
+        <text x="187" y="408" fill="#e2e8f0" font-size="9" font-weight="600" text-anchor="middle">extensions.ts</text>
+        <text x="187" y="424" fill="#94a3b8" font-size="8" text-anchor="middle">8 Extension</text>
+        <text x="187" y="438" fill="#94a3b8" font-size="8" text-anchor="middle">Interfaces</text>
+
+        <line x1="146" y1="456" x2="228" y2="456" stroke="#38bdf8" stroke-width="0.5" stroke-dasharray="2,2" opacity="0.5"/>
+        <text x="187" y="482" fill="#e2e8f0" font-size="9" font-weight="600" text-anchor="middle">protocol.ts</text>
+        <text x="187" y="498" fill="#94a3b8" font-size="8" text-anchor="middle">WS RPC Zod v4</text>
+        <text x="187" y="512" fill="#94a3b8" font-size="8" text-anchor="middle">Shared State</text>
+
+        <line x1="146" y1="530" x2="228" y2="530" stroke="#38bdf8" stroke-width="0.5" stroke-dasharray="2,2" opacity="0.5"/>
+        <text x="187" y="556" fill="#e2e8f0" font-size="9" font-weight="600" text-anchor="middle">config.ts</text>
+        <text x="187" y="572" fill="#e2e8f0" font-size="9" font-weight="600" text-anchor="middle">workspace.ts</text>
+        <text x="187" y="588" fill="#e2e8f0" font-size="9" font-weight="600" text-anchor="middle">credentials.ts</text>
+        <text x="187" y="604" fill="#e2e8f0" font-size="9" font-weight="600" text-anchor="middle">ids · errors</text>
+
+        <text x="187" y="708" fill="#38bdf8" font-size="8" text-anchor="middle">contract spine</text>
+
+        <!-- =====================================================================
+             L5 — DESKTOP SHELL & UI (cyan)
+             ===================================================================== -->
+        <text x="255" y="24" fill="#22d3ee" font-size="10.5" font-weight="700">L5 — DESKTOP SHELL &amp; PRESENTATION LAYER</text>
+
+        <!-- Electron Shell (P1.4 planned) -->
+        <rect x="255" y="34" width="205" height="86" rx="7" fill="#0f172a"/>
+        <rect x="255" y="34" width="205" height="86" rx="7" fill="rgba(8, 51, 68, 0.35)" stroke="#22d3ee" stroke-width="1.5" stroke-dasharray="5,3"/>
+        <text x="357" y="56" fill="#ffffff" font-size="11" font-weight="700" text-anchor="middle">apps/desktop (Electron)</text>
+        <text x="357" y="74" fill="#94a3b8" font-size="9" text-anchor="middle">Tray · OS Notify · AutoUpdate</text>
+        <text x="357" y="90" fill="#94a3b8" font-size="9" text-anchor="middle">Keychain · Daemon Lifecycle</text>
+        <text x="357" y="108" fill="#22d3ee" font-size="8" font-style="italic" text-anchor="middle">thin shell (&lt;600 LOC) · P1.4</text>
+
+        <!-- packages/ui container -->
+        <rect x="475" y="34" width="955" height="86" rx="7" fill="#0f172a"/>
+        <rect x="475" y="34" width="955" height="86" rx="7" fill="rgba(8, 51, 68, 0.25)" stroke="#22d3ee" stroke-width="1.5"/>
+        <text x="490" y="51" fill="#22d3ee" font-size="9" font-weight="600">packages/ui · React 19 + Vite + Tailwind 4 + Zustand (Zero Next.js / Zero CopilotKit)</text>
+
+        <!-- UI sub-boxes -->
+        <rect x="488" y="59" width="176" height="52" rx="5" fill="rgba(15, 23, 42, 0.9)" stroke="#22d3ee" stroke-width="1"/>
+        <text x="576" y="79" fill="#ffffff" font-size="10" font-weight="600" text-anchor="middle">Chat &amp; useNangoChat</text>
+        <text x="576" y="96" fill="#94a3b8" font-size="8.5" text-anchor="middle">WS stream · Steering · HITL</text>
+
+        <rect x="676" y="59" width="176" height="52" rx="5" fill="rgba(15, 23, 42, 0.9)" stroke="#22d3ee" stroke-width="1"/>
+        <text x="764" y="79" fill="#ffffff" font-size="10" font-weight="600" text-anchor="middle">Shared State Co-Edit</text>
+        <text x="764" y="96" fill="#94a3b8" font-size="8.5" text-anchor="middle">Editor Stack · Diff · Save</text>
+
+        <rect x="864" y="59" width="176" height="52" rx="5" fill="rgba(15, 23, 42, 0.9)" stroke="#22d3ee" stroke-width="1"/>
+        <text x="952" y="79" fill="#ffffff" font-size="10" font-weight="600" text-anchor="middle">Assets &amp; Settings</text>
+        <text x="952" y="96" fill="#94a3b8" font-size="8.5" text-anchor="middle">Agents · Skills · MCP · Vault</text>
+
+        <rect x="1052" y="59" width="176" height="52" rx="5" fill="rgba(15, 23, 42, 0.7)" stroke="#22d3ee" stroke-width="1" stroke-dasharray="4,3"/>
+        <text x="1140" y="79" fill="#e2e8f0" font-size="10" font-weight="600" text-anchor="middle">Task Board &amp; Inbox</text>
+        <text x="1140" y="96" fill="#94a3b8" font-size="8.5" text-anchor="middle">Plan · Approvals · P1.4/P2</text>
+
+        <rect x="1240" y="59" width="178" height="52" rx="5" fill="rgba(15, 23, 42, 0.7)" stroke="#22d3ee" stroke-width="1" stroke-dasharray="4,3"/>
+        <text x="1329" y="79" fill="#e2e8f0" font-size="10" font-weight="600" text-anchor="middle">Outcomes &amp; QA UI</text>
+        <text x="1329" y="96" fill="#94a3b8" font-size="8.5" text-anchor="middle">A2UI · ECharts · MCP Apps · P3</text>
+
+        <!-- =====================================================================
+             L4 — RUNTIME DAEMON & AGENT LOOP (packages/runtime, teal)
+             ===================================================================== -->
+        <text x="255" y="154" fill="#2dd4bf" font-size="10.5" font-weight="700">L4 — RUNTIME DAEMON &amp; AGENT LOOP (packages/runtime · Node 26 LTS · 127.0.0.1:9310)</text>
+
+        <!-- RuntimeGateway bar -->
+        <rect x="255" y="164" width="1175" height="46" rx="7" fill="#0f172a"/>
+        <rect x="255" y="164" width="1175" height="46" rx="7" fill="rgba(19, 78, 74, 0.42)" stroke="#2dd4bf" stroke-width="1.5"/>
+        <text x="842" y="184" fill="#ffffff" font-size="11.5" font-weight="700" text-anchor="middle">RuntimeGateway (Hono HTTP + @hono/node-ws)</text>
+        <text x="842" y="200" fill="#94a3b8" font-size="9" text-anchor="middle">Auth Gate · REST (/api/workspace, /api/board, /api/config, /api/credentials) · WS RPC · client_tool Bridge · Event Broadcast</text>
+
+        <!-- Row 2: 4 runtime modules -->
+        <rect x="255" y="220" width="320" height="86" rx="7" fill="#0f172a"/>
+        <rect x="255" y="220" width="320" height="86" rx="7" fill="rgba(19, 78, 74, 0.3)" stroke="#2dd4bf" stroke-width="1.5"/>
+        <text x="415" y="242" fill="#ffffff" font-size="11" font-weight="700" text-anchor="middle">Self-Controlled Agent Loop</text>
+        <text x="415" y="260" fill="#2dd4bf" font-size="8.5" text-anchor="middle">agent-loop.ts · Vercel AI SDK v7</text>
+        <text x="415" y="276" fill="#94a3b8" font-size="8.5" text-anchor="middle">streamText · prepareStep · onStepEnd</text>
+        <text x="415" y="292" fill="#94a3b8" font-size="8.5" text-anchor="middle">toolApproval HITL · tool.call pre-persist</text>
+
+        <rect x="590" y="220" width="275" height="86" rx="7" fill="#0f172a"/>
+        <rect x="590" y="220" width="275" height="86" rx="7" fill="rgba(19, 78, 74, 0.3)" stroke="#2dd4bf" stroke-width="1.5"/>
+        <text x="727" y="242" fill="#ffffff" font-size="11" font-weight="700" text-anchor="middle">Orchestration Strategies</text>
+        <text x="727" y="260" fill="#2dd4bf" font-size="8.5" text-anchor="middle">strategies.ts · BuiltinExecutor</text>
+        <text x="727" y="276" fill="#94a3b8" font-size="8.5" text-anchor="middle">ReAct · Plan-Execute · Supervisor</text>
+        <text x="727" y="292" fill="#94a3b8" font-size="8.5" text-anchor="middle">Router/Handoff · Custom strategies</text>
+
+        <rect x="880" y="220" width="265" height="86" rx="7" fill="#0f172a"/>
+        <rect x="880" y="220" width="265" height="86" rx="7" fill="rgba(19, 78, 74, 0.3)" stroke="#2dd4bf" stroke-width="1.5"/>
+        <text x="1012" y="242" fill="#ffffff" font-size="11" font-weight="700" text-anchor="middle">Steering &amp; Compaction</text>
+        <text x="1012" y="260" fill="#2dd4bf" font-size="8.5" text-anchor="middle">steering.ts · compaction.ts</text>
+        <text x="1012" y="276" fill="#94a3b8" font-size="8.5" text-anchor="middle">TurnQueue (Steering / Follow-up)</text>
+        <text x="1012" y="292" fill="#94a3b8" font-size="8.5" text-anchor="middle">2-tier trim + rolling summary</text>
+
+        <rect x="1160" y="220" width="270" height="86" rx="7" fill="#0f172a"/>
+        <rect x="1160" y="220" width="270" height="86" rx="7" fill="rgba(19, 78, 74, 0.3)" stroke="#2dd4bf" stroke-width="1.5"/>
+        <text x="1295" y="242" fill="#ffffff" font-size="11" font-weight="700" text-anchor="middle">Registry, Config &amp; LLM</text>
+        <text x="1295" y="260" fill="#2dd4bf" font-size="8.5" text-anchor="middle">ToolRegistry · llm/provider.ts</text>
+        <text x="1295" y="276" fill="#94a3b8" font-size="8.5" text-anchor="middle">ConfigStore · WorkspaceManager</text>
+        <text x="1295" y="292" fill="#94a3b8" font-size="8.5" text-anchor="middle">OpenAI / Anthropic / Compatible</text>
+
+        <!-- =====================================================================
+             L3 — PURE-TS MICRO-KERNEL (packages/kernel, emerald — HEART OF SYSTEM)
+             ===================================================================== -->
+        <rect x="255" y="348" width="1175" height="170" rx="10" fill="#0f172a"/>
+        <rect x="255" y="348" width="1175" height="170" rx="10" fill="rgba(6, 78, 59, 0.32)" stroke="#34d399" stroke-width="2"/>
+        <text x="272" y="368" fill="#34d399" font-size="10.5" font-weight="700">L3 — PURE-TS MICRO-KERNEL (packages/kernel · ~2,200 LOC · Zero 3rd-Party Deps: node:* + @nango/shared ONLY)</text>
+
+        <!-- Row 1 inside Kernel -->
+        <rect x="270" y="380" width="372" height="58" rx="6" fill="rgba(2, 6, 23, 0.85)" stroke="#34d399" stroke-width="1.2"/>
+        <text x="456" y="401" fill="#ffffff" font-size="10.5" font-weight="700" text-anchor="middle">LaneScheduler (scheduler.ts)</text>
+        <text x="456" y="418" fill="#94a3b8" font-size="8.5" text-anchor="middle">Per-session FIFO lane · Global concurrency slots (4) · drain()</text>
+
+        <rect x="656" y="380" width="372" height="58" rx="6" fill="rgba(2, 6, 23, 0.85)" stroke="#34d399" stroke-width="1.2"/>
+        <text x="842" y="401" fill="#ffffff" font-size="10.5" font-weight="700" text-anchor="middle">NangoKernel &amp; KernelStore (kernel.ts · store.ts)</text>
+        <text x="842" y="418" fill="#94a3b8" font-size="8.5" text-anchor="middle">Task/Run/Session/Interaction SM · Single-tx Step Checkpoint</text>
+
+        <rect x="1042" y="380" width="372" height="58" rx="6" fill="rgba(2, 6, 23, 0.85)" stroke="#34d399" stroke-width="1.2"/>
+        <text x="1228" y="401" fill="#ffffff" font-size="10.5" font-weight="700" text-anchor="middle">Crash Recovery (recovery.ts)</text>
+        <text x="1228" y="418" fill="#94a3b8" font-size="8.5" text-anchor="middle">Boot scan · Backfill INTERRUPTED_TOOL_RESULT · Graceful requeue</text>
+
+        <!-- Row 2 inside Kernel -->
+        <rect x="270" y="448" width="372" height="58" rx="6" fill="rgba(2, 6, 23, 0.85)" stroke="#34d399" stroke-width="1.2"/>
+        <text x="456" y="469" fill="#ffffff" font-size="10.5" font-weight="700" text-anchor="middle">7 Orchestration Primitives (primitives.ts)</text>
+        <text x="456" y="486" fill="#94a3b8" font-size="8.5" text-anchor="middle">spawn · join · send · handoff · waitFor · updatePlan · ask</text>
+
+        <rect x="656" y="448" width="372" height="58" rx="6" fill="rgba(2, 6, 23, 0.85)" stroke="#34d399" stroke-width="1.2"/>
+        <text x="842" y="469" fill="#ffffff" font-size="10.5" font-weight="700" text-anchor="middle">Event Inbox &amp; Outbox (inbox-outbox.ts)</text>
+        <text x="842" y="486" fill="#94a3b8" font-size="8.5" text-anchor="middle">dedupe_key · formatInboxAsData · join_all single-wake · Outbox retry</text>
+
+        <rect x="1042" y="448" width="372" height="58" rx="6" fill="rgba(2, 6, 23, 0.85)" stroke="#fb7185" stroke-width="1.2"/>
+        <text x="1228" y="469" fill="#ffffff" font-size="10.5" font-weight="700" text-anchor="middle">SecurityGateway (security.ts)</text>
+        <text x="1228" y="486" fill="#94a3b8" font-size="8.5" text-anchor="middle">Capability grants · Path Jail · Policy rules · Unattended write HITL</text>
+
+        <!-- =====================================================================
+             L2 — EXECUTORS & DOMAIN PACKAGES (packages/domains/*)
+             ===================================================================== -->
+        <text x="255" y="552" fill="#34d399" font-size="10.5" font-weight="700">L2 — EXECUTORS, DOMAIN PACKAGES &amp; EXTENSION PLUGINS (packages/domains/*)</text>
+
+        <!-- Col 1: Executors -->
+        <rect x="255" y="564" width="282" height="166" rx="7" fill="#0f172a"/>
+        <rect x="255" y="564" width="282" height="166" rx="7" fill="rgba(6, 78, 59, 0.25)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="396" y="587" fill="#ffffff" font-size="11" font-weight="700" text-anchor="middle">Executors (Ext #1)</text>
+        <text x="396" y="603" fill="#34d399" font-size="8.5" text-anchor="middle">Normalized to CanonicalEvent (+raw)</text>
+        <line x1="270" y1="615" x2="522" y2="615" stroke="#34d399" stroke-width="0.5" stroke-dasharray="2,2" opacity="0.4"/>
+        <text x="275" y="636" fill="#e2e8f0" font-size="9">● BuiltinExecutor (AI SDK v7)</text>
+        <text x="275" y="656" fill="#94a3b8" font-size="9">○ A2A v1.0+ (SSE / Task / Push) [P2]</text>
+        <text x="275" y="676" fill="#94a3b8" font-size="9">○ AG-UI · REST · CLI Adapters [P2]</text>
+        <text x="275" y="696" fill="#94a3b8" font-size="9">○ Workflow DAG Executor [P3]</text>
+        <text x="275" y="716" fill="#94a3b8" font-size="9">○ ACP Coding Agents (worktree) [P4]</text>
+
+        <!-- Col 2: Built ToolProviders -->
+        <rect x="552" y="564" width="282" height="166" rx="7" fill="#0f172a"/>
+        <rect x="552" y="564" width="282" height="166" rx="7" fill="rgba(6, 78, 59, 0.25)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="693" y="587" fill="#ffffff" font-size="11" font-weight="700" text-anchor="middle">Core ToolProviders (Ext #3)</text>
+        <text x="693" y="603" fill="#34d399" font-size="8.5" text-anchor="middle">Implemented in P1.3</text>
+        <line x1="567" y1="615" x2="819" y2="615" stroke="#34d399" stroke-width="0.5" stroke-dasharray="2,2" opacity="0.4"/>
+        <text x="572" y="636" fill="#e2e8f0" font-size="9">● domains/local-fs</text>
+        <text x="584" y="652" fill="#94a3b8" font-size="8.5">read/write/list + run_cmd (jailed)</text>
+        <text x="572" y="676" fill="#e2e8f0" font-size="9">● domains/mcp-hub</text>
+        <text x="584" y="692" fill="#94a3b8" font-size="8.5">stdio · SSE · Streamable HTTP</text>
+        <text x="584" y="708" fill="#94a3b8" font-size="8.5">OAuth 2.1 · Tasks · Apps · Skills [P2]</text>
+
+        <!-- Col 3: Data, Sandbox & Testing Domains -->
+        <rect x="849" y="564" width="282" height="166" rx="7" fill="#0f172a"/>
+        <rect x="849" y="564" width="282" height="166" rx="7" fill="rgba(30, 41, 59, 0.45)" stroke="#34d399" stroke-width="1.5" stroke-dasharray="5,3"/>
+        <text x="990" y="587" fill="#e2e8f0" font-size="11" font-weight="700" text-anchor="middle">Data, Sandbox &amp; QA [P3]</text>
+        <text x="990" y="603" fill="#94a3b8" font-size="8.5" text-anchor="middle">Ext #3 &amp; #7 (UIAutomationDriver)</text>
+        <line x1="864" y1="615" x2="1116" y2="615" stroke="#34d399" stroke-width="0.5" stroke-dasharray="2,2" opacity="0.4"/>
+        <text x="869" y="636" fill="#94a3b8" font-size="9">○ domains/datasource (SQL + DuckDB)</text>
+        <text x="869" y="656" fill="#94a3b8" font-size="9">○ domains/workflow-dag (sql/code/chart)</text>
+        <text x="869" y="676" fill="#94a3b8" font-size="9">○ domains/sandbox (Pyodide WASM)</text>
+        <text x="869" y="696" fill="#94a3b8" font-size="9">○ domains/ssh · skills · kb</text>
+        <text x="869" y="716" fill="#94a3b8" font-size="9">○ domains/testing (QuickJS · Judge)</text>
+
+        <!-- Col 4: Always-On & Artifacts -->
+        <rect x="1146" y="564" width="284" height="166" rx="7" fill="#0f172a"/>
+        <rect x="1146" y="564" width="284" height="166" rx="7" fill="rgba(30, 41, 59, 0.45)" stroke="#34d399" stroke-width="1.5" stroke-dasharray="5,3"/>
+        <text x="1288" y="587" fill="#e2e8f0" font-size="11" font-weight="700" text-anchor="middle">Always-On &amp; Outcomes [P2–P4]</text>
+        <text x="1288" y="603" fill="#94a3b8" font-size="8.5" text-anchor="middle">Ext #4 · #5 · #6 · #8</text>
+        <line x1="1161" y1="615" x2="1415" y2="615" stroke="#34d399" stroke-width="0.5" stroke-dasharray="2,2" opacity="0.4"/>
+        <text x="1166" y="636" fill="#94a3b8" font-size="9">○ Triggers: Cron · Heartbeat · Webhook</text>
+        <text x="1166" y="656" fill="#94a3b8" font-size="9">○ Delivery: Desktop → Slack/Teams/Mail</text>
+        <text x="1166" y="676" fill="#94a3b8" font-size="9">○ OutcomeRenderer: A2UI · MCP Apps</text>
+        <text x="1166" y="696" fill="#94a3b8" font-size="9">○ ArtifactStorage: local-fs → S3/MinIO</text>
+        <text x="1166" y="716" fill="#94a3b8" font-size="9">○ SharePublisher: lan-http / s3-link</text>
+
+        <!-- =====================================================================
+             L1 — EXTERNAL PLANE (amber)
+             ===================================================================== -->
+        <rect x="255" y="762" width="1175" height="142" rx="10" fill="rgba(251, 191, 36, 0.04)" stroke="#fbbf24" stroke-width="1.2" stroke-dasharray="8,4"/>
+        <text x="272" y="780" fill="#fbbf24" font-size="10.5" font-weight="700">L1 — EXTERNAL PLANE · Out-of-Process / Network / Host OS</text>
+
+        <rect x="268" y="790" width="182" height="100" rx="6" fill="#0f172a"/>
+        <rect x="268" y="790" width="182" height="100" rx="6" fill="rgba(120, 53, 15, 0.28)" stroke="#fbbf24" stroke-width="1.4"/>
+        <text x="359" y="814" fill="#ffffff" font-size="11" font-weight="600" text-anchor="middle">LLM Providers</text>
+        <text x="359" y="834" fill="#94a3b8" font-size="9" text-anchor="middle">OpenAI · Anthropic</text>
+        <text x="359" y="850" fill="#94a3b8" font-size="9" text-anchor="middle">DeepSeek · Ollama</text>
+        <text x="359" y="876" fill="#fbbf24" font-size="8.5" text-anchor="middle">AI SDK v7 providers</text>
+
+        <rect x="462" y="790" width="182" height="100" rx="6" fill="#0f172a"/>
+        <rect x="462" y="790" width="182" height="100" rx="6" fill="rgba(120, 53, 15, 0.28)" stroke="#fbbf24" stroke-width="1.4"/>
+        <text x="553" y="814" fill="#ffffff" font-size="11" font-weight="600" text-anchor="middle">MCP Servers</text>
+        <text x="553" y="834" fill="#94a3b8" font-size="9" text-anchor="middle">stdio · SSE</text>
+        <text x="553" y="850" fill="#94a3b8" font-size="9" text-anchor="middle">Streamable HTTP</text>
+        <text x="553" y="876" fill="#fbbf24" font-size="8.5" text-anchor="middle">MCP 2026-07-28</text>
+
+        <rect x="656" y="790" width="182" height="100" rx="6" fill="#0f172a"/>
+        <rect x="656" y="790" width="182" height="100" rx="6" fill="rgba(120, 53, 15, 0.28)" stroke="#fbbf24" stroke-width="1.4"/>
+        <text x="747" y="814" fill="#ffffff" font-size="11" font-weight="600" text-anchor="middle">External Agents</text>
+        <text x="747" y="834" fill="#94a3b8" font-size="9" text-anchor="middle">A2A · AG-UI · REST</text>
+        <text x="747" y="850" fill="#94a3b8" font-size="9" text-anchor="middle">ACP · CLI Agents</text>
+        <text x="747" y="876" fill="#fbbf24" font-size="8.5" text-anchor="middle">unified Executor</text>
+
+        <rect x="850" y="790" width="182" height="100" rx="6" fill="#0f172a"/>
+        <rect x="850" y="790" width="182" height="100" rx="6" fill="rgba(120, 53, 15, 0.28)" stroke="#fbbf24" stroke-width="1.4"/>
+        <text x="941" y="814" fill="#ffffff" font-size="11" font-weight="600" text-anchor="middle">External DBs</text>
+        <text x="941" y="834" fill="#94a3b8" font-size="9" text-anchor="middle">Postgres · MySQL</text>
+        <text x="941" y="850" fill="#94a3b8" font-size="9" text-anchor="middle">MariaDB · Vertica</text>
+        <text x="941" y="876" fill="#fbbf24" font-size="8.5" text-anchor="middle">read-only · Parquet</text>
+
+        <rect x="1044" y="790" width="182" height="100" rx="6" fill="#0f172a"/>
+        <rect x="1044" y="790" width="182" height="100" rx="6" fill="rgba(120, 53, 15, 0.28)" stroke="#fbbf24" stroke-width="1.4"/>
+        <text x="1135" y="814" fill="#ffffff" font-size="11" font-weight="600" text-anchor="middle">Host &amp; Remote</text>
+        <text x="1135" y="834" fill="#94a3b8" font-size="9" text-anchor="middle">WorkingDir / Git</text>
+        <text x="1135" y="850" fill="#94a3b8" font-size="9" text-anchor="middle">SSH · Pyodide WASM</text>
+        <text x="1135" y="876" fill="#fbbf24" font-size="8.5" text-anchor="middle">offline sandbox</text>
+
+        <rect x="1238" y="790" width="180" height="100" rx="6" fill="#0f172a"/>
+        <rect x="1238" y="790" width="180" height="100" rx="6" fill="rgba(120, 53, 15, 0.28)" stroke="#fbbf24" stroke-width="1.4"/>
+        <text x="1328" y="814" fill="#ffffff" font-size="11" font-weight="600" text-anchor="middle">Notify &amp; Storage</text>
+        <text x="1328" y="834" fill="#94a3b8" font-size="9" text-anchor="middle">OS Notify · IM / Mail</text>
+        <text x="1328" y="850" fill="#94a3b8" font-size="9" text-anchor="middle">S3 / MinIO / R2</text>
+        <text x="1328" y="876" fill="#fbbf24" font-size="8.5" text-anchor="middle">read-only web share</text>
+
+        <!-- =====================================================================
+             RIGHT SIDEBAR 1 — Runtime Persistence (~/.nango, violet)
+             ===================================================================== -->
+        <rect x="1450" y="162" width="106" height="568" rx="8" fill="#0f172a"/>
+        <rect x="1450" y="162" width="106" height="568" rx="8" fill="rgba(76, 29, 149, 0.32)" stroke="#a78bfa" stroke-width="1.5"/>
+        <text x="1503" y="188" fill="#ffffff" font-size="10.5" font-weight="700" text-anchor="middle">~/.nango/</text>
+        <text x="1503" y="204" fill="#a78bfa" font-size="8.5" text-anchor="middle">Runtime State</text>
+
+        <line x1="1462" y1="220" x2="1544" y2="220" stroke="#a78bfa" stroke-width="0.5" stroke-dasharray="2,2" opacity="0.5"/>
+        <text x="1503" y="242" fill="#f1f5f9" font-size="9.5" font-weight="600" text-anchor="middle">SQLite WAL</text>
+        <text x="1503" y="256" fill="#a78bfa" font-size="8" text-anchor="middle">node:sqlite OLTP</text>
+        <text x="1503" y="278" fill="#94a3b8" font-size="8.5" text-anchor="middle">1. session</text>
+        <text x="1503" y="295" fill="#94a3b8" font-size="8.5" text-anchor="middle">2. task</text>
+        <text x="1503" y="312" fill="#94a3b8" font-size="8.5" text-anchor="middle">3. run</text>
+        <text x="1503" y="329" fill="#94a3b8" font-size="8.5" text-anchor="middle">4. run_event</text>
+        <text x="1503" y="346" fill="#94a3b8" font-size="8.5" text-anchor="middle">5. interaction</text>
+        <text x="1503" y="363" fill="#94a3b8" font-size="8.5" text-anchor="middle">6. inbox</text>
+        <text x="1503" y="380" fill="#94a3b8" font-size="8.5" text-anchor="middle">7. outbox</text>
+        <text x="1503" y="399" fill="#64748b" font-size="7.5" text-anchor="middle">+ sqlite-vec ready</text>
+
+        <line x1="1462" y1="418" x2="1544" y2="418" stroke="#a78bfa" stroke-width="0.5" stroke-dasharray="2,2" opacity="0.5"/>
+        <text x="1503" y="440" fill="#f1f5f9" font-size="9.5" font-weight="600" text-anchor="middle">BlobStore</text>
+        <text x="1503" y="456" fill="#94a3b8" font-size="8" text-anchor="middle">blobs/&lt;sha256&gt;</text>
+        <text x="1503" y="470" fill="#94a3b8" font-size="8" text-anchor="middle">&gt;8KB externalized</text>
+
+        <line x1="1462" y1="490" x2="1544" y2="490" stroke="#a78bfa" stroke-width="0.5" stroke-dasharray="2,2" opacity="0.5"/>
+        <text x="1503" y="512" fill="#f1f5f9" font-size="9.5" font-weight="600" text-anchor="middle">Vault &amp; Auth</text>
+        <text x="1503" y="528" fill="#94a3b8" font-size="8" text-anchor="middle">auth.json</text>
+        <text x="1503" y="542" fill="#94a3b8" font-size="8" text-anchor="middle">credentials.enc</text>
+
+        <line x1="1462" y1="564" x2="1544" y2="564" stroke="#a78bfa" stroke-width="0.5" stroke-dasharray="2,2" opacity="0.5"/>
+        <text x="1503" y="586" fill="#e2e8f0" font-size="9.5" font-weight="600" text-anchor="middle">DuckDB [P3]</text>
+        <text x="1503" y="602" fill="#94a3b8" font-size="8" text-anchor="middle">OLAP engine</text>
+        <text x="1503" y="616" fill="#94a3b8" font-size="8" text-anchor="middle">Parquet cache</text>
+        <text x="1503" y="630" fill="#94a3b8" font-size="8" text-anchor="middle">auto GC</text>
+
+        <text x="1503" y="708" fill="#a78bfa" font-size="8" text-anchor="middle">ACID + OLAP</text>
+
+        <!-- =====================================================================
+             RIGHT SIDEBAR 2 — Workspace Assets (~/NangoSpace, indigo)
+             ===================================================================== -->
+        <rect x="1568" y="162" width="102" height="568" rx="8" fill="#0f172a"/>
+        <rect x="1568" y="162" width="102" height="568" rx="8" fill="rgba(49, 46, 129, 0.32)" stroke="#818cf8" stroke-width="1.5"/>
+        <text x="1619" y="188" fill="#ffffff" font-size="10" font-weight="700" text-anchor="middle">~/NangoSpace/</text>
+        <text x="1619" y="204" fill="#818cf8" font-size="8.5" text-anchor="middle">File-First Assets</text>
+        <text x="1619" y="218" fill="#64748b" font-size="7.5" text-anchor="middle">Git &amp; IDE friendly</text>
+
+        <line x1="1580" y1="234" x2="1658" y2="234" stroke="#818cf8" stroke-width="0.5" stroke-dasharray="2,2" opacity="0.5"/>
+        <text x="1619" y="256" fill="#e2e8f0" font-size="8.5" font-weight="600" text-anchor="middle">config/</text>
+        <text x="1619" y="272" fill="#94a3b8" font-size="8" text-anchor="middle">settings.yaml</text>
+        <text x="1619" y="286" fill="#94a3b8" font-size="8" text-anchor="middle">mcp.json</text>
+        <text x="1619" y="300" fill="#94a3b8" font-size="8" text-anchor="middle">policies.yaml</text>
+
+        <line x1="1580" y1="318" x2="1658" y2="318" stroke="#818cf8" stroke-width="0.5" stroke-dasharray="2,2" opacity="0.5"/>
+        <text x="1619" y="340" fill="#e2e8f0" font-size="8.5" font-weight="600" text-anchor="middle">Built [P1]</text>
+        <text x="1619" y="358" fill="#94a3b8" font-size="8.5" text-anchor="middle">agents/*.md</text>
+        <text x="1619" y="375" fill="#94a3b8" font-size="8.5" text-anchor="middle">teams/*.yaml</text>
+        <text x="1619" y="392" fill="#94a3b8" font-size="8.5" text-anchor="middle">skills/SKILL.md</text>
+
+        <line x1="1580" y1="412" x2="1658" y2="412" stroke="#818cf8" stroke-width="0.5" stroke-dasharray="2,2" opacity="0.5"/>
+        <text x="1619" y="434" fill="#cbd5e1" font-size="8.5" font-weight="600" text-anchor="middle">Planned [P3]</text>
+        <text x="1619" y="452" fill="#94a3b8" font-size="8.5" text-anchor="middle">kb/ (*.md)</text>
+        <text x="1619" y="469" fill="#94a3b8" font-size="8.5" text-anchor="middle">workflows/</text>
+        <text x="1619" y="486" fill="#94a3b8" font-size="8.5" text-anchor="middle">dashboards/</text>
+        <text x="1619" y="503" fill="#94a3b8" font-size="8.5" text-anchor="middle">tests/</text>
+        <text x="1619" y="520" fill="#94a3b8" font-size="8.5" text-anchor="middle">artifacts/</text>
+
+        <line x1="1580" y1="544" x2="1658" y2="544" stroke="#818cf8" stroke-width="0.5" stroke-dasharray="2,2" opacity="0.5"/>
+        <text x="1619" y="566" fill="#e2e8f0" font-size="8.5" font-weight="600" text-anchor="middle">File Watcher</text>
+        <text x="1619" y="582" fill="#94a3b8" font-size="8" text-anchor="middle">debounced</text>
+        <text x="1619" y="596" fill="#94a3b8" font-size="8" text-anchor="middle">atomic reload</text>
+        <text x="1619" y="610" fill="#94a3b8" font-size="8" text-anchor="middle">zero dirty cache</text>
+
+        <text x="1619" y="708" fill="#818cf8" font-size="8" text-anchor="middle">single truth</text>
+
+        <!-- =====================================================================
+             BOTTOM STRIP — Strict One-Way Dependency Graph & Legend
+             ===================================================================== -->
+        <rect x="10" y="924" width="1660" height="104" rx="8" fill="rgba(15, 23, 42, 0.75)" stroke="#1e293b" stroke-width="1"/>
+
+        <text x="28" y="948" fill="#94a3b8" font-size="9.5" font-weight="700">STRICT ONE-WAY MONOREPO DEPENDENCIES</text>
+
+        <!-- Dependency boxes -->
+        <rect x="28" y="960" width="150" height="34" rx="5" fill="rgba(14, 165, 233, 0.15)" stroke="#38bdf8" stroke-width="1.2"/>
+        <text x="103" y="981" fill="#e2e8f0" font-size="10" font-weight="600" text-anchor="middle">packages/shared</text>
+
+        <line x1="216" y1="977" x2="184" y2="977" stroke="#38bdf8" stroke-width="1.5" marker-end="url(#arr-cyan)"/>
+
+        <rect x="220" y="960" width="155" height="34" rx="5" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.2"/>
+        <text x="297" y="981" fill="#e2e8f0" font-size="10" font-weight="600" text-anchor="middle">packages/kernel</text>
+
+        <line x1="416" y1="977" x2="381" y2="977" stroke="#34d399" stroke-width="1.5" marker-end="url(#arr-emerald)"/>
+
+        <rect x="420" y="960" width="245" height="34" rx="5" fill="rgba(19, 78, 74, 0.4)" stroke="#2dd4bf" stroke-width="1.2"/>
+        <text x="542" y="981" fill="#e2e8f0" font-size="10" font-weight="600" text-anchor="middle">packages/runtime · domains/*</text>
+
+        <line x1="706" y1="977" x2="671" y2="977" stroke="#2dd4bf" stroke-width="1.5" marker-end="url(#arr-teal)"/>
+
+        <rect x="710" y="960" width="225" height="34" rx="5" fill="rgba(8, 51, 68, 0.45)" stroke="#22d3ee" stroke-width="1.2"/>
+        <text x="822" y="981" fill="#e2e8f0" font-size="10" font-weight="600" text-anchor="middle">packages/ui · apps/desktop</text>
+
+        <!-- Legend on right side of bottom strip -->
+        <text x="980" y="948" fill="#94a3b8" font-size="9.5" font-weight="700">STATUS &amp; FLOW LEGEND</text>
+
+        <rect x="980" y="962" width="18" height="12" rx="2" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="1006" y="972" fill="#cbd5e1" font-size="9">● Implemented (P0 – P1.3B)</text>
+
+        <rect x="1190" y="962" width="18" height="12" rx="2" fill="rgba(30, 41, 59, 0.5)" stroke="#34d399" stroke-width="1.5" stroke-dasharray="4,2"/>
+        <text x="1216" y="972" fill="#94a3b8" font-size="9">○ Planned (P1.4 – P4)</text>
+
+        <line x1="980" y1="992" x2="1008" y2="992" stroke="#22d3ee" stroke-width="1.5"/>
+        <text x="1016" y="996" fill="#94a3b8" font-size="8.5">WS / HTTP &amp; LLM</text>
+
+        <line x1="1140" y1="992" x2="1168" y2="992" stroke="#34d399" stroke-width="1.5"/>
+        <text x="1176" y="996" fill="#94a3b8" font-size="8.5">Kernel Dispatch</text>
+
+        <line x1="1290" y1="992" x2="1318" y2="992" stroke="#fb7185" stroke-width="1.5" stroke-dasharray="3,2"/>
+        <text x="1326" y="996" fill="#94a3b8" font-size="8.5">Security Gate</text>
+
+        <line x1="1430" y1="992" x2="1458" y2="992" stroke="#a78bfa" stroke-width="1.5"/>
+        <text x="1466" y="996" fill="#94a3b8" font-size="8.5">SQLite / Files</text>
+
+        <line x1="1560" y1="992" x2="1588" y2="992" stroke="#fbbf24" stroke-width="1.5" stroke-dasharray="4,2"/>
+        <text x="1596" y="996" fill="#94a3b8" font-size="8.5">External I/O</text>
+      </svg>
+    </div>
+
+    <!-- Summary Cards -->
+    <div class="cards">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot emerald"></div>
+          <h3>Single Execution Backbone</h3>
+        </div>
+        <ul>
+          <li><code>Inbox → LaneScheduler → Task/Run → Strategy/Executor → SecurityGateway → Step Checkpoint → Outbox</code></li>
+          <li>Sync chat, async delegation, long-running HITL, Cron, and external triggers all share one pipeline.</li>
+          <li>Every LLM step commits atomically in one SQLite WAL tx; <code>tool.call</code> is persisted before execution so <code>SIGKILL</code> never blindly replays side effects.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot cyan"></div>
+          <h3>8 First-Class Extension Points</h3>
+        </div>
+        <ul>
+          <li><code>1. Executor</code> (builtin, a2a, agui, rest, cli, acp, workflow) · <code>2. OrchestrationStrategy</code></li>
+          <li><code>3. ToolProvider</code> (local-fs, mcp-hub, datasource, ssh, sandbox) · <code>4. Trigger</code> · <code>5. DeliveryChannel</code></li>
+          <li><code>6. OutcomeRenderer</code> (A2UI, MCP Apps, Bento) · <code>7. UIAutomationDriver</code> · <code>8. ArtifactStorage &amp; SharePublisher</code></li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot rose"></div>
+          <h3>Hard Security Boundaries</h3>
+        </div>
+        <ul>
+          <li><strong>Auth Gate</strong>: Every <code>/api/*</code> (except health/auth) and <code>/ws</code> enforces <code>LocalAuthManager</code>.</li>
+          <li><strong>Inbox Fence</strong>: External/wake payloads wrapped via <code>formatInboxAsData()</code> as untrusted tool data.</li>
+          <li><strong>Unattended Write Approval</strong>: Background writes always suspend to persisted <code>interaction</code>.</li>
+          <li><strong>Secret Isolation</strong>: Credentials stay in encrypted Vault / OS Keychain — never SQLite, logs, or LLM context.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot violet"></div>
+          <h3>V1 → V2 Key Architectural Shifts</h3>
+        </div>
+        <ul>
+          <li><strong>Runtime</strong>: Next.js + CopilotKit black-box → Hono + WS <code>useNangoChat</code> + 400-LOC AI SDK v7 loop.</li>
+          <li><strong>Storage</strong>: 42 PG18 tables + 6 LRU caches → 7 SQLite WAL tables + File-First <code>~/NangoSpace</code> + DuckDB OLAP.</li>
+          <li><strong>Security</strong>: Multi-tenant RBAC + Docker → Single-user Local Capability Security + Zero-Docker Pyodide WASM.</li>
+        </ul>
+      </div>
+    </div>
+
+    <p class="footer">
+      Nango v2 · Node 26 LTS · TypeScript 7.1 · node:sqlite (WAL) · Vercel AI SDK 7 · Hono + WS · React 19 + Vite · Tailwind 4 · Vitest 5
+    </p>
+  </div>
+
+  <script>
+    async function captureCanvas() {
+      const el = document.getElementById('report-container');
+      const r = el.getBoundingClientRect();
+      const pad = 32;
+      return html2canvas(document.body, {
+        backgroundColor: '#020617',
+        scale: 2,
+        useCORS: true,
+        ignoreElements: (e) => e.classList && e.classList.contains('toolbar'),
+        x: r.left + window.scrollX - pad,
+        y: r.top + window.scrollY - pad,
+        width: r.width + pad * 2,
+        height: r.height + pad * 2,
+      });
+    }
+
+    async function copyAsImage(btn) {
+      const orig = btn.textContent;
+      try {
+        const canvas = await captureCanvas();
+        const blob = await new Promise((res) => canvas.toBlob(res, 'image/png'));
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        btn.textContent = '✓ Copied';
+      } catch {
+        btn.textContent = '✗ Failed';
+      }
+      setTimeout(() => { btn.textContent = orig; }, 2000);
+    }
+
+    async function downloadPNG(btn) {
+      const orig = btn.textContent;
+      btn.textContent = '⏳ ...';
+      try {
+        const canvas = await captureCanvas();
+        const link = document.createElement('a');
+        link.download = 'nango-v2-architecture.png';
+        link.href = canvas.toDataURL('image/png');
+        link.click();
+        btn.textContent = '✓ Done';
+      } catch {
+        btn.textContent = '✗ Failed';
+      }
+      setTimeout(() => { btn.textContent = orig; }, 2000);
+    }
+
+    async function downloadPDF(btn) {
+      const orig = btn.textContent;
+      btn.textContent = '⏳ ...';
+      try {
+        const canvas = await captureCanvas();
+        const imgData = canvas.toDataURL('image/png');
+        const { jsPDF } = window.jspdf;
+        const orientation = canvas.width > canvas.height ? 'landscape' : 'portrait';
+        const pdf = new jsPDF({
+          orientation,
+          unit: 'px',
+          format: [canvas.width, canvas.height],
+          hotfixes: ['px_scaling'],
+        });
+        pdf.addImage(imgData, 'PNG', 0, 0, canvas.width, canvas.height);
+        pdf.save('nango-v2-architecture.pdf');
+        btn.textContent = '✓ Done';
+      } catch {
+        btn.textContent = '✗ Failed';
+      }
+      setTimeout(() => { btn.textContent = orig; }, 2000);
+    }
+  </script>
+</body>
+</html>

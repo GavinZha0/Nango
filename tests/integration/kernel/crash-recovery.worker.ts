@@ -159,7 +159,7 @@ const deps: StrategyDeps = {
         // Child B: hits high-risk write tool -> suspends in waiting_interaction
         if (ctx.task.title === "Analyze B") {
           childBRunCount++;
-          if (ctx.resumeInteraction) {
+          if (ctx.resumeInteractions.length > 0) {
             return { stream: textStream("Dataset B approved and published") };
           }
           if (childBRunCount === 1) {

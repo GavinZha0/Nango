@@ -106,3 +106,32 @@ export function resolveLanguageModel(opts: {
   });
   return client(modelId);
 }
+
+// Fast / decision model resolver (routing, compaction, titles, evaluation, background secretary).
+// Falls back cleanly to the default model when agent.fast_* is unset.
+export function resolveFastModel(opts: {
+  config: ConfigStore;
+  vault: CredentialVault;
+}): LanguageModel {
+  const fastCredRef =
+    opts.config.get("agent.fast_credential_id") || opts.config.get("agent.default_credential_id");
+  const fastModelId = opts.config.get("agent.fast_model") || opts.config.get("agent.default_model");
+  if (!fastCredRef) return createLocalEchoModel();
+  return resolveLanguageModel({
+    agent: {
+      id: "_fast",
+      name: "Fast Decision Model",
+      credentialId: fastCredRef,
+      model: fastModelId || undefined,
+      strategy: "react",
+      allowWrites: false,
+      approvalMode: "auto",
+      mcpServers: [],
+      skills: [],
+      systemPrompt: "",
+      sourcePath: "",
+    },
+    config: opts.config,
+    vault: opts.vault,
+  });
+}

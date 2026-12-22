@@ -38,7 +38,7 @@ const config = new ConfigStore(spaceDir);
 const vault = new CredentialVault(dataDir);
 const auth = new LocalAuthManager(dataDir);
 
-workspace.syncSecurity(kernel.security);
+workspace.syncSecurity(kernel.security, config.getAuthorizedPaths());
 workspace.startWatching();
 
 // Unified ToolRegistry mounting local-fs and mcp-hub providers.
@@ -102,6 +102,7 @@ const deps = {
         allowedTools: agent?.allowedTools,
         deniedTools: agent?.deniedTools,
         allowWrites: agent?.allowWrites ?? false,
+        approvalMode: agent?.approvalMode ?? "auto",
       },
       {
         sessionId: ctx.sessionId,
@@ -152,7 +153,11 @@ const deps = {
       }),
     };
 
-    return { tools: { ...built.tools, ...coeditTools }, writeTools: built.writeTools };
+    return {
+      tools: { ...built.tools, ...coeditTools },
+      writeTools: built.writeTools,
+      toolRisks: built.toolRisks,
+    };
   },
   resolveSystem: (agentId: string, ctx: { sessionId: string }) => {
     const parts: string[] = [];

@@ -1,7 +1,13 @@
 // Composable orchestration strategies over the 7 kernel primitives.
 // See docs/02-kernel/orchestration.md.
 import type { KernelStore, InboxManager } from "@nango/kernel";
-import type { OrchestrationStrategy, PlanStep, RunContext, StrategyResult } from "@nango/shared";
+import type {
+  OrchestrationStrategy,
+  PlanStep,
+  RunContext,
+  StrategyResult,
+  ToolRiskLevel,
+} from "@nango/shared";
 import { createId } from "@nango/shared";
 import type { LanguageModel, ToolSet } from "ai";
 import { tool } from "ai";
@@ -19,8 +25,8 @@ export interface StrategyDeps {
     ctx: RunContext,
     signal: AbortSignal,
   ) =>
-    | { tools: ToolSet; writeTools?: Set<string> }
-    | Promise<{ tools: ToolSet; writeTools?: Set<string> }>;
+    | { tools: ToolSet; writeTools?: Set<string>; toolRisks?: Map<string, ToolRiskLevel> }
+    | Promise<{ tools: ToolSet; writeTools?: Set<string>; toolRisks?: Map<string, ToolRiskLevel> }>;
   resolveSystem?: (agentId: string, ctx: RunContext) => string | undefined;
 }
 
@@ -39,6 +45,7 @@ export function createReactStrategy(deps: StrategyDeps): OrchestrationStrategy {
           system: deps.resolveSystem?.(ctx.agentId, ctx),
           tools: resolved?.tools,
           writeTools: resolved?.writeTools,
+          toolRisks: resolved?.toolRisks,
         },
         signal,
       );
@@ -120,6 +127,7 @@ export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrat
           system: deps.resolveSystem?.(ctx.agentId, ctx),
           tools: orchTools,
           writeTools: resolved?.writeTools,
+          toolRisks: resolved?.toolRisks,
         },
         signal,
       );
@@ -155,16 +163,18 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
         return { status: out.status === "interrupted" ? "waiting" : out.status, summary: out.text };
       }
 
-      // Phase 2: Resumed after user confirmed plan -> fan out child tasks & wait for join_all.
-      if (ctx.resumeInteraction?.kind === "plan_confirm") {
-        const decision = ctx.resumeInteraction.decision as { approved?: boolean } | null;
+      // Phase 2: Resumed after user confirmed plan -> atomic fan-out child tasks & wait for join_all.
+      const planConfirm = ctx.resumeInteractions.find((r) => r.kind === "plan_confirm");
+      if (planConfirm) {
+        const decision = planConfirm.decision as { approved?: boolean } | null;
+        const approved = decision?.approved === true;
         deps.store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "interaction.resolved", {
-          interactionId: ctx.resumeInteraction.id,
-          approved: Boolean(decision?.approved),
-          decision: ctx.resumeInteraction.decision,
+          interactionId: planConfirm.id,
+          approved,
+          decision: planConfirm.decision,
         });
-        if (!decision?.approved) {
-          deps.store.commitStepCheckpoint({
+        if (!approved) {
+          const committed = deps.store.commitStepCheckpoint({
             runId: ctx.run.id,
             taskId: task.id,
             stepNo: ctx.run.stepCursor,
@@ -173,32 +183,36 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
             taskStatus: "cancelled",
             error: "plan_rejected",
           });
+          const failEvt = committed.events[0];
           ctx.emit({
             type: "run.failed",
             runId: ctx.run.id,
             taskId: task.id,
             sessionId: ctx.sessionId,
             stepNo: ctx.run.stepCursor,
-            seq: deps.store.nextEventSeq(ctx.run.id),
-            timestamp: new Date().toISOString(),
+            seq: failEvt?.seq ?? deps.store.nextEventSeq(ctx.run.id),
+            timestamp: failEvt?.createdAt ?? new Date().toISOString(),
             payload: { error: "plan_rejected" },
           });
           return { status: "failed", error: "plan_rejected" };
         }
         const plan = task.plan ?? [];
         const groupId = createId("grp");
-        const updated: PlanStep[] = [];
-        for (const step of plan) {
-          const child = await ctx.primitives.spawn({
+        const children = await ctx.primitives.spawnBatch(
+          plan.map((step) => ({
             title: step.title,
             goal: `Execute plan step: ${step.title}`,
             agentId: step.agentId,
-            strategy: "react",
+            strategy: "react" as const,
             joinGroupId: groupId,
-            deliveryMode: "join_all",
-          });
-          updated.push({ ...step, status: "running", taskId: child.id });
-        }
+            deliveryMode: "join_all" as const,
+          })),
+        );
+        const updated: PlanStep[] = plan.map((step, idx) => ({
+          ...step,
+          status: "running",
+          taskId: children[idx]?.id,
+        }));
         await ctx.primitives.updatePlan(updated);
         await ctx.primitives.waitFor({ eventTypes: ["join_group.completed"], meta: { groupId } });
         return { status: "sleeping" };

@@ -15,6 +15,7 @@ export const AgentDefinitionSchema = z.object({
   allowedTools: z.array(z.string()).optional(),
   deniedTools: z.array(z.string()).optional(),
   allowWrites: z.boolean().default(false),
+  approvalMode: z.enum(["auto", "never"]).default("auto"),
   mcpServers: z.array(z.string()).default([]),
   skills: z.array(z.string()).default([]),
   systemPrompt: z.string().default(""),

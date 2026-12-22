@@ -135,6 +135,19 @@ export class InboxManager {
     return unread;
   }
 
+  drainSteeringForSession(sessionId: string): InboxRecord[] {
+    const unread = this.store
+      .listInbox({ sessionId, status: "unread" })
+      .filter((i) => i.source === "steering");
+    if (unread.length > 0) {
+      this.store.markInboxStatus(
+        unread.map((i) => i.id),
+        "injected",
+      );
+    }
+    return unread;
+  }
+
   checkTimeouts(nowIso = new Date().toISOString()): TaskRecord[] {
     const sleeping = this.store.listTasks({ status: "sleeping" });
     const woken: TaskRecord[] = [];
