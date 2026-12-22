@@ -2,6 +2,7 @@
 // SECURITY: Sensitive fields are redacted before leaving the browser as workspaceContext.
 import type { WorkspaceContext } from "@nango/shared";
 import { create } from "zustand";
+import { useWorkbenchStore } from "./workbench";
 
 export type EditableResourceType = "agent" | "skill" | "mcp";
 
@@ -59,8 +60,15 @@ export const useCoeditingStore = create<CoeditingState>((set, get) => ({
   setWorkspaceContext: (workspaceContext) => set({ workspaceContext }),
 
   handleClientTool: async (name, args) => {
-    const active = get().activeEditor;
     const a = (args ?? {}) as Record<string, unknown>;
+
+    if (name === "navigate_to") {
+      const target = typeof a.path === "string" ? a.path.trim() : "";
+      if (!target) throw new Error("path is required");
+      return useWorkbenchStore.getState().navigate(target);
+    }
+
+    const active = get().activeEditor;
     if (!active) {
       throw new Error("No active editor is open on the left panel");
     }

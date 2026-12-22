@@ -45,7 +45,20 @@ function formatCountdown(sec: number): string {
 
 export function CredentialsView() {
   const [items, setItems] = useState<PublicCredentialRecord[]>([]);
-  const [activeService, setActiveService] = useState<CredentialServiceType>("llm");
+  const [activeService, setActiveService] = useState<CredentialServiceType>(() => {
+    if (typeof window === "undefined") return "llm";
+    const tab = new URLSearchParams(window.location.search).get("tab");
+    const valid = SERVICE_CATEGORIES.find((c) => c.service === tab);
+    return valid ? valid.service : "llm";
+  });
+
+  function selectServiceTab(service: CredentialServiceType) {
+    setActiveService(service);
+    if (typeof window !== "undefined") {
+      const next = service === "llm" ? "/credentials" : `/credentials?tab=${service}`;
+      window.history.replaceState(null, "", next);
+    }
+  }
 
   // Unlock session (all secrets decrypted in memory for ttlSec, auto-cleared on expiry)
   const [unlockedSecrets, setUnlockedSecrets] = useState<Record<string, Record<string, string>>>(
@@ -399,7 +412,7 @@ export function CredentialsView() {
               <button
                 key={service}
                 type="button"
-                onClick={() => setActiveService(service)}
+                onClick={() => selectServiceTab(service)}
                 className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition ${
                   active
                     ? "border-indigo-500 bg-indigo-600 text-white"

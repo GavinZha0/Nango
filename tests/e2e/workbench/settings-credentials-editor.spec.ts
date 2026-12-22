@@ -46,9 +46,10 @@ test.describe("credentials, settings, and co-editing", () => {
     await page.getByRole("button", { name: "Save" }).click();
     await expect(page.getByText("Pending Changes")).toHaveCount(0);
 
-    // Reload page -> agent still listed in ~/NangoSpace/
+    // Reload page -> URL preserves /agents/qa-bot and agent is still listed in ~/NangoSpace/
+    await expect(page).toHaveURL(/\/agents\/qa-bot$/);
     await page.reload();
-    await page.getByTitle("Agents").click();
+    await expect(page).toHaveURL(/\/agents\/qa-bot$/);
     await expect(page.getByRole("button", { name: /qa-bot/ })).toBeVisible();
   });
 });

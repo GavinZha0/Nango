@@ -90,6 +90,12 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    const onPopState = () => useWorkbenchStore.getState().syncFromLocation();
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  useEffect(() => {
     if (!authState.authenticated) return;
     void refreshWorkspace();
     void refreshBoard();
@@ -97,7 +103,14 @@ export function App() {
 
   const chat = useNangoChat({
     enabled: authState.authenticated,
-    getWorkspaceContext: () => useCoeditingStore.getState().workspaceContext,
+    getWorkspaceContext: () => {
+      const editorCtx = useCoeditingStore.getState().workspaceContext;
+      const wb = useWorkbenchStore.getState();
+      const path = window.location.pathname + window.location.search;
+      return editorCtx
+        ? { ...editorCtx, path }
+        : { view: wb.activeSection, path, resourceId: wb.selectedId };
+    },
     onBoardChange: () => void refreshBoard(),
     onWorkspaceUpdated: () => void refreshWorkspace(),
     onClientTool: (name, args) => useCoeditingStore.getState().handleClientTool(name, args),

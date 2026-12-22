@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { api, type TaskBoardItem, type WorkspaceDto } from "../lib/api";
+import { formatRoute, parseRoute, pushRoute } from "../lib/router";
 
 export type NavSection =
   | "tasks"
@@ -21,6 +22,8 @@ interface WorkbenchState {
 
   setSection: (section: NavSection) => void;
   selectItem: (id: string | null) => void;
+  navigate: (path: string) => { path: string; section: NavSection; selectedId: string | null };
+  syncFromLocation: () => void;
   toggleLeft: () => void;
   toggleRight: () => void;
   toggleTheme: () => void;
@@ -28,23 +31,63 @@ interface WorkbenchState {
   refreshBoard: () => Promise<void>;
 }
 
+const initialRoute =
+  typeof window !== "undefined"
+    ? parseRoute(window.location.pathname)
+    : { section: "tasks" as NavSection, selectedId: null };
+
 export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
-  activeSection: "tasks",
-  selectedId: null,
+  activeSection: initialRoute.section,
+  selectedId: initialRoute.selectedId,
   leftOpen: true,
   rightOpen: true,
   theme: "dark",
   workspace: null,
   board: [],
 
-  setSection: (section) =>
-    set((s) => ({
+  setSection: (section) => {
+    const prev = get();
+    const same = prev.activeSection === section;
+    const nextSelected = same ? prev.selectedId : null;
+    set({
       activeSection: section,
-      leftOpen: s.activeSection === section ? !s.leftOpen : true,
-      selectedId: s.activeSection === section ? s.selectedId : null,
-    })),
+      leftOpen: same ? !prev.leftOpen : true,
+      selectedId: nextSelected,
+    });
+    if (!same) {
+      pushRoute(formatRoute(section, nextSelected));
+    }
+  },
 
-  selectItem: (id) => set({ selectedId: id }),
+  selectItem: (id) => {
+    set({ selectedId: id });
+    pushRoute(formatRoute(get().activeSection, id));
+  },
+
+  navigate: (path) => {
+    const normalized = path.startsWith("/") ? path : `/${path}`;
+    const parsed = parseRoute(normalized);
+    set({
+      activeSection: parsed.section,
+      selectedId: parsed.selectedId,
+      leftOpen: true,
+    });
+    const canonical = normalized.includes("?")
+      ? normalized
+      : formatRoute(parsed.section, parsed.selectedId);
+    pushRoute(canonical);
+    return { path: canonical, ...parsed };
+  },
+
+  syncFromLocation: () => {
+    if (typeof window === "undefined") return;
+    const parsed = parseRoute(window.location.pathname);
+    set({
+      activeSection: parsed.section,
+      selectedId: parsed.selectedId,
+    });
+  },
+
   toggleLeft: () => set((s) => ({ leftOpen: !s.leftOpen })),
   toggleRight: () => set((s) => ({ rightOpen: !s.rightOpen })),
 

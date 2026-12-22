@@ -6,6 +6,7 @@ import type { CanonicalEvent } from "./events.js";
 // --- Shared State (UI -> Runtime read-only snapshot) ---
 export const WorkspaceContextSchema = z.object({
   view: z.string().min(1),
+  path: z.string().optional(),
   resourceType: z.string().optional(),
   resourceId: z.string().nullable().optional(),
   isReadOnly: z.boolean().optional(),
