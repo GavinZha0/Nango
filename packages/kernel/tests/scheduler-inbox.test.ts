@@ -47,6 +47,26 @@ describe("LaneScheduler, InboxManager & OutboxDispatcher", () => {
 
     expect(maxActive).toBeLessThanOrEqual(2);
     expect(order.indexOf("end:s1-1")).toBeLessThan(order.indexOf("start:s1-2"));
+
+    // Duplicate taskId enqueue is ignored while already queued.
+    let releaseFirst!: () => void;
+    const gate = new Promise<void>((res) => {
+      releaseFirst = res;
+    });
+    let dupRuns = 0;
+    scheduler.enqueue("s_dup", "t_hold", async () => {
+      await gate;
+    });
+    scheduler.enqueue("s_dup", "t_dup", async () => {
+      dupRuns++;
+    });
+    scheduler.enqueue("s_dup", "t_dup", async () => {
+      dupRuns++;
+    });
+    expect(scheduler.getQueuedCount()).toBe(1);
+    releaseFirst();
+    await scheduler.waitForIdle();
+    expect(dupRuns).toBe(1);
   });
 
   it("deduplicates inbox events, frames as untrusted data, wakes wait_for, and fires join_all once", async () => {

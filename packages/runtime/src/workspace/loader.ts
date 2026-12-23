@@ -75,7 +75,7 @@ export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
   const skills = new Map<string, SkillDefinition>();
   const mcpServers = new Map<string, McpServerConfig>();
   const errors: WorkspaceLoadError[] = [];
-  let policies: PolicyConfig = { defaultAllowWrites: false, rules: [] };
+  let policies: PolicyConfig = { defaultAllowWrites: false, blockedPaths: [], rules: [] };
 
   // 1. agents/*.md
   const agentsDir = join(rootDir, "agents");

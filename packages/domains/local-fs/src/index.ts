@@ -11,6 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { homedir } from "node:os";
 import {
   NangoError,
   type AuthorizedPath,
@@ -27,6 +28,53 @@ export interface LocalFsOptions {
 }
 
 const MAX_OUTPUT_CHARS = 16_000;
+
+const BLOCKED_SENSITIVE_ROOTS = [
+  join(homedir(), ".nango"),
+  join(homedir(), ".ssh"),
+  join(homedir(), ".aws"),
+  join(homedir(), ".gnupg"),
+];
+
+const SAFE_ENV_KEYS = new Set(
+  [
+    "PATH",
+    "HOME",
+    "USERPROFILE",
+    "SystemRoot",
+    "COMSPEC",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TERM",
+    "USER",
+    "USERNAME",
+    "SHELL",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "NODE_ENV",
+    "PATHEXT",
+    "WINDIR",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "SYSTEMDRIVE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+  ].map((k) => k.toUpperCase()),
+);
+
+function buildSafeChildEnv(): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (v !== undefined && SAFE_ENV_KEYS.has(k.toUpperCase())) {
+      env[k] = v;
+    }
+  }
+  return env;
+}
 
 function resolveRealPath(p: string): string {
   const abs = resolve(p);
@@ -200,13 +248,16 @@ export class LocalFsToolProvider implements ToolProvider {
     );
   }
 
-  // SECURITY: Enforce path jail against primaryRoot (rw) and configured extraRoots (ro | rw).
+  // SECURITY: Enforce path jail against primaryRoot (rw), extraRoots (ro | rw), and blocked sensitive roots.
   private resolveAuthorizedPath(
     inputPath: string,
     primaryRoot: string,
     requiredAccess: "ro" | "rw",
   ): string {
     const candidate = isAbsolute(inputPath) ? resolve(inputPath) : resolve(primaryRoot, inputPath);
+    if (BLOCKED_SENSITIVE_ROOTS.some((root) => isWithin(root, candidate))) {
+      throw new NangoError("POLICY_DENIED", `Path '${inputPath}' is inside a blocked directory`);
+    }
     if (isWithin(primaryRoot, candidate)) {
       return resolveRealPath(candidate);
     }
@@ -233,7 +284,13 @@ export class LocalFsToolProvider implements ToolProvider {
       execFile(
         bin,
         args,
-        { cwd, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, signal },
+        {
+          cwd,
+          env: buildSafeChildEnv(),
+          timeout: timeoutMs,
+          maxBuffer: 4 * 1024 * 1024,
+          signal,
+        },
         (err, stdout, stderr) => {
           const code =
             err && typeof (err as { code?: unknown }).code === "number"

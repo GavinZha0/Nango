@@ -1,9 +1,12 @@
 // Atomic-snapshot workspace manager with debounced fs.watch (zero manual cache invalidation).
 import { EventEmitter } from "node:events";
 import { watch, type FSWatcher } from "node:fs";
+import { join } from "node:path";
 import type { SecurityGateway } from "@nango/kernel";
 import type { AuthorizedPath, WorkspaceSnapshot } from "@nango/shared";
 import { ensureWorkspaceScaffold, loadWorkspaceSnapshot } from "./loader.js";
+
+const IGNORED_WATCH_DIRS = new Set([".git", "artifacts", "exports", "node_modules"]);
 
 export class WorkspaceManager extends EventEmitter {
   readonly rootDir: string;
@@ -32,7 +35,11 @@ export class WorkspaceManager extends EventEmitter {
 
   startWatching(debounceMs = 150): void {
     if (this.watcher) return;
-    this.watcher = watch(this.rootDir, { recursive: true }, () => {
+    this.watcher = watch(this.rootDir, { recursive: true }, (_event, filename) => {
+      if (filename) {
+        const top = String(filename).replace(/\\/g, "/").split("/")[0];
+        if (top && IGNORED_WATCH_DIRS.has(top)) return;
+      }
       if (this.timer) clearTimeout(this.timer);
       this.timer = setTimeout(() => {
         this.timer = null;
@@ -52,15 +59,19 @@ export class WorkspaceManager extends EventEmitter {
 
   // Sync loaded agent capabilities, policy rules, and global authorized directories into SecurityGateway.
   syncSecurity(security: SecurityGateway, authorizedPaths?: readonly AuthorizedPath[]): void {
-    for (const agent of this.snapshot.agents.values()) {
-      security.setGrant({
+    security.replaceGrants(
+      [...this.snapshot.agents.values()].map((agent) => ({
         agentId: agent.id,
         allowedTools: agent.allowedTools,
         deniedTools: agent.deniedTools,
         allowWrites: agent.allowWrites,
         approvalMode: agent.approvalMode,
-      });
-    }
+      })),
+    );
+    security.setDefaultAllowWrites(this.snapshot.policies.defaultAllowWrites);
+    security.setDefaultRoot(this.rootDir);
+    security.setBlockedPaths(this.snapshot.policies.blockedPaths ?? []);
+    security.setWriteProtectedPaths([join(this.rootDir, "config"), join(this.rootDir, "agents")]);
     security.setRules(
       this.snapshot.policies.rules.map((rule) => ({
         toolPattern: new RegExp(rule.toolPattern),

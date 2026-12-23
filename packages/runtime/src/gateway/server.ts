@@ -34,6 +34,7 @@ import { saveAgentFile, saveMcpServerConfig, saveSkillFile } from "../workspace/
 import type { LocalAuthManager } from "./auth.js";
 
 const SESSION_COOKIE = "nango_session";
+const MAX_SESSION_CONTEXTS = 200;
 
 export interface RuntimeGatewayOptions {
   kernel: NangoKernel;
@@ -59,6 +60,8 @@ export class RuntimeGateway {
   private readonly config?: ConfigStore;
   private readonly vault?: CredentialVault;
   private readonly sockets = new Set<WSContext>();
+  private readonly socketSessions = new Map<WSContext, Set<string>>();
+  private readonly sessionOwners = new Map<string, WSContext>();
   private readonly pendingClientTools = new Map<string, PendingClientTool>();
   private readonly sessionContexts = new Map<string, WorkspaceContext>();
   private readonly injectWebSocket: ReturnType<typeof createNodeWebSocket>["injectWebSocket"];
@@ -87,7 +90,7 @@ export class RuntimeGateway {
     return this.sessionContexts.get(sessionId);
   }
 
-  // Bidirectional RPC: backend invokes a frontend tool (e.g. propose_page_edit) over WebSocket.
+  // Bidirectional RPC: backend invokes a frontend tool on the socket owning this session.
   invokeClientTool(req: {
     sessionId: string;
     taskId: string;
@@ -95,9 +98,19 @@ export class RuntimeGateway {
     args: unknown;
     timeoutMs?: number;
   }): Promise<unknown> {
-    if (this.sockets.size === 0) {
+    let target = this.sessionOwners.get(req.sessionId);
+    if (!target || !this.sockets.has(target)) {
+      target = undefined;
+      for (const ws of this.sockets) {
+        if (this.socketSessions.get(ws)?.has(req.sessionId)) {
+          target = ws;
+          break;
+        }
+      }
+    }
+    if (!target) {
       return Promise.reject(
-        new NangoError("INVALID_STATE", "No connected UI client to handle client_tool"),
+        new NangoError("INVALID_STATE", `No connected UI client for session '${req.sessionId}'`),
       );
     }
     const callId = createId("ctool");
@@ -110,7 +123,7 @@ export class RuntimeGateway {
         );
       }, timeoutMs);
       this.pendingClientTools.set(callId, { resolve, reject, timer });
-      this.broadcast({
+      this.send(target, {
         type: "client_tool.request",
         callId,
         sessionId: req.sessionId,
@@ -157,6 +170,8 @@ export class RuntimeGateway {
       ws.close(1001, "Gateway shutting down");
     }
     this.sockets.clear();
+    this.socketSessions.clear();
+    this.sessionOwners.clear();
     if (this.server) {
       const srv = this.server;
       this.server = null;
@@ -521,20 +536,62 @@ export class RuntimeGateway {
       upgradeWebSocket(() => ({
         onOpen: (_evt, ws) => {
           this.sockets.add(ws);
+          this.socketSessions.set(ws, new Set());
         },
         onMessage: (evt, ws) => {
           this.handleWsMessage(ws, typeof evt.data === "string" ? evt.data : String(evt.data));
         },
         onClose: (_evt, ws) => {
           this.sockets.delete(ws);
+          this.socketSessions.delete(ws);
+          for (const [sid, owner] of this.sessionOwners) {
+            if (owner === ws) this.sessionOwners.delete(sid);
+          }
         },
       })),
     );
   }
 
+  private bindSessionToSocket(ws: WSContext, sessionId: string, exclusive = false): void {
+    if (exclusive) {
+      this.socketSessions.set(ws, new Set([sessionId]));
+    } else {
+      let set = this.socketSessions.get(ws);
+      if (!set) {
+        set = new Set();
+        this.socketSessions.set(ws, set);
+      }
+      set.add(sessionId);
+    }
+    this.sessionOwners.set(sessionId, ws);
+  }
+
+  private setSessionContext(sessionId: string, ctx: WorkspaceContext): void {
+    this.sessionContexts.delete(sessionId);
+    if (this.sessionContexts.size >= MAX_SESSION_CONTEXTS) {
+      const oldest = this.sessionContexts.keys().next().value;
+      if (oldest) this.sessionContexts.delete(oldest);
+    }
+    this.sessionContexts.set(sessionId, ctx);
+  }
+
   private bindEventBroadcasts(): void {
     this.onKernelEvent = (event: CanonicalEvent) => {
-      this.broadcast({ type: "event", event });
+      const raw = JSON.stringify({ type: "event", event } satisfies WsServerMessage);
+      let matched = false;
+      for (const ws of this.sockets) {
+        if (this.socketSessions.get(ws)?.has(event.sessionId)) {
+          ws.send(raw);
+          matched = true;
+        }
+      }
+      if (!matched) {
+        for (const ws of this.sockets) {
+          if ((this.socketSessions.get(ws)?.size ?? 0) === 0) {
+            ws.send(raw);
+          }
+        }
+      }
     };
     this.kernel.on("event", this.onKernelEvent);
 
@@ -626,10 +683,15 @@ export class RuntimeGateway {
           activeAgentId: msg.activeAgentId,
           workingDir: msg.workingDir,
         });
+        this.bindSessionToSocket(ws, session.id);
         ackOk({ session });
+      } else if (msg.type === "session.subscribe") {
+        this.bindSessionToSocket(ws, msg.sessionId, true);
+        ackOk({ sessionId: msg.sessionId });
       } else if (msg.type === "run.start") {
+        this.bindSessionToSocket(ws, msg.sessionId);
         if (msg.workspaceContext) {
-          this.sessionContexts.set(msg.sessionId, msg.workspaceContext);
+          this.setSessionContext(msg.sessionId, msg.workspaceContext);
         }
         const task = this.kernel.submitTask({
           sessionId: msg.sessionId,
@@ -640,10 +702,12 @@ export class RuntimeGateway {
         });
         ackOk({ task });
       } else if (msg.type === "steering.send") {
+        this.bindSessionToSocket(ws, msg.sessionId);
         const item = { id: createId("str"), text: msg.text, createdAt: new Date().toISOString() };
         this.turns.enqueueSteering(msg.sessionId, item);
         ackOk({ item });
       } else if (msg.type === "followup.send") {
+        this.bindSessionToSocket(ws, msg.sessionId);
         const item = { id: createId("flw"), text: msg.text, createdAt: new Date().toISOString() };
         this.turns.enqueueFollowUp(msg.sessionId, item);
         ackOk({ item });

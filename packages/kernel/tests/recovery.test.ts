@@ -271,4 +271,72 @@ describe("recovery & graceful shutdown", () => {
 
     await kernel.shutdown();
   });
+
+  it("requeues active task when executor returns cleanly on graceful shutdown abort", async () => {
+    const dir = makeTemp();
+    const kernel = new NangoKernel({ dataDir: dir });
+    let resolveStarted: (() => void) | null = null;
+    const started = new Promise<void>((res) => {
+      resolveStarted = res;
+    });
+    const notifications: unknown[] = [];
+    kernel.registerDeliveryChannel({
+      id: "desktop",
+      async send(item) {
+        notifications.push(item.payload);
+      },
+    });
+    kernel.registerExecutor({
+      kind: "builtin",
+      start(_ctx, signal) {
+        return {
+          [Symbol.asyncIterator]: () => {
+            let done = false;
+            return {
+              next: async () => {
+                if (!done) {
+                  done = true;
+                  resolveStarted?.();
+                  await new Promise<void>((res) => {
+                    if (signal.aborted) return res();
+                    signal.addEventListener("abort", () => res(), { once: true });
+                  });
+                }
+                return { value: undefined as never, done: true };
+              },
+            };
+          },
+        };
+      },
+      async cancel() {},
+    });
+    kernel.boot();
+    const ses = kernel.createSession();
+    const task = kernel.submitTask({ sessionId: ses.id, title: "Long", goal: "keep going" });
+    await started;
+
+    await kernel.shutdown();
+    expect(notifications).toHaveLength(0);
+
+    const k2 = new NangoKernel({ dataDir: dir });
+    const resumed: string[] = [];
+    k2.registerExecutor({
+      kind: "builtin",
+      start(ctx) {
+        resumed.push(ctx.task.id);
+        return {
+          [Symbol.asyncIterator]: () => ({
+            next: async () => ({ value: undefined as never, done: true }),
+          }),
+        };
+      },
+      async cancel() {},
+    });
+    k2.boot();
+    expect(resumed.length).toBeLessThanOrEqual(1);
+    await k2.waitForIdle();
+    expect(resumed).toEqual([task.id]);
+    expect(k2.store.getTaskOrThrow(task.id).status).toBe("completed");
+    await k2.shutdown();
+  });
 });

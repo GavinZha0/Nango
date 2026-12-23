@@ -11,7 +11,9 @@ import {
   ConfigStore,
   CredentialVault,
   TurnQueue,
+  createPlanExecuteStrategy,
   createReactStrategy,
+  createSupervisorStrategy,
   resolveFastModel,
 } from "../src/index.js";
 
@@ -230,5 +232,145 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
     });
     const fast = resolveFastModel({ config, vault });
     expect(typeof fast === "object" && "modelId" in fast ? fast.modelId : "").toBe("qwen2.5:7b");
+  });
+
+  it("stops supervisor streamText immediately after ask() and skips sibling tools", async () => {
+    const dir = makeTemp();
+    const kernel = new NangoKernel({ dataDir: dir });
+    const turns = new TurnQueue();
+    let llmCalls = 0;
+    let siblingExecuted = false;
+
+    const model = new MockLanguageModelV4({
+      doStream: async () => {
+        llmCalls++;
+        return streamChunks([
+          {
+            type: "tool-call",
+            toolCallId: "tc_ask",
+            toolName: "ask",
+            input: JSON.stringify({ kind: "question", title: "Need input", payload: {} }),
+          },
+          {
+            type: "tool-call",
+            toolCallId: "tc_after",
+            toolName: "sibling_read",
+            input: JSON.stringify({}),
+          },
+          {
+            type: "finish",
+            finishReason: { unified: "tool-calls", raw: "tool_calls" },
+            usage: FINISH_STOP.usage,
+          },
+        ]);
+      },
+    });
+
+    const exec = new BuiltinExecutor();
+    exec.registerStrategy(
+      createSupervisorStrategy({
+        store: kernel.store,
+        inbox: kernel.inbox,
+        turns,
+        resolveModel: () => model,
+        resolveTools: () => ({
+          tools: {
+            sibling_read: tool({
+              description: "Should not run after ask()",
+              inputSchema: z.object({}),
+              execute: async () => {
+                siblingExecuted = true;
+                return { ok: true };
+              },
+            }),
+          },
+        }),
+      }),
+    );
+    kernel.registerExecutor(exec);
+    kernel.boot();
+
+    const ses = kernel.createSession();
+    const task = kernel.submitTask({
+      sessionId: ses.id,
+      title: "Supervisor ask",
+      goal: "Ask user",
+      strategy: "supervisor",
+    });
+    await kernel.waitForIdle();
+
+    expect(llmCalls).toBe(1);
+    expect(siblingExecuted).toBe(false);
+    expect(kernel.store.getTaskOrThrow(task.id).status).toBe("waiting_interaction");
+    await kernel.shutdown();
+  });
+
+  it("resumes Plan-Execute in synthesis phase after crash even when join inbox item is no longer unread", async () => {
+    const dir = makeTemp();
+    const kernel = new NangoKernel({ dataDir: dir });
+    const turns = new TurnQueue();
+    const seenSystems: string[] = [];
+
+    const model = new MockLanguageModelV4({
+      doStream: async ({ prompt }) => {
+        const sys = prompt.find((m) => m.role === "system");
+        seenSystems.push(typeof sys?.content === "string" ? sys.content : "");
+        return streamChunks([
+          { type: "text-start", id: "t1" },
+          { type: "text-delta", id: "t1", delta: "SYNTHESIS_RETRY_OK" },
+          { type: "text-end", id: "t1" },
+          FINISH_STOP,
+        ]);
+      },
+    });
+
+    const exec = new BuiltinExecutor();
+    exec.registerStrategy(
+      createPlanExecuteStrategy({
+        store: kernel.store,
+        inbox: kernel.inbox,
+        turns,
+        resolveModel: () => model,
+      }),
+    );
+    kernel.registerExecutor(exec);
+    kernel.boot();
+
+    const ses = kernel.createSession();
+    const parent = kernel.store.createTask({
+      sessionId: ses.id,
+      title: "Plan Parent",
+      goal: "Analyze",
+      strategy: "plan_execute",
+      status: "failed",
+      error: "process_crashed",
+    });
+    kernel.store.updateTask(parent.id, {
+      plan: [{ id: "s1", title: "Step 1", status: "running" }],
+    });
+    kernel.store.createTask({
+      sessionId: ses.id,
+      parentTaskId: parent.id,
+      title: "Child 1",
+      goal: "Do step 1",
+      status: "completed",
+    });
+    // Simulate join_group.completed already drained to 'injected' before crash.
+    const { record } = kernel.store.enqueueInbox({
+      sessionId: ses.id,
+      source: "task_result",
+      eventType: "join_group.completed",
+      dedupeKey: "grp_retry_done",
+      payload: { joinGroupId: "grp_retry" },
+    });
+    kernel.store.markInboxStatus([record.id], "injected");
+
+    kernel.retryTask(parent.id);
+    await kernel.waitForIdle();
+
+    expect(seenSystems[0]).toContain("Synthesize");
+    expect(kernel.store.getTaskOrThrow(parent.id).status).toBe("completed");
+    expect(kernel.store.getTaskOrThrow(parent.id).outcomeSummary).toBe("SYNTHESIS_RETRY_OK");
+    await kernel.shutdown();
   });
 });

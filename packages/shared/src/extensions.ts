@@ -87,7 +87,7 @@ export interface KernelPrimitives {
 }
 
 export interface StrategyResult {
-  status: "completed" | "waiting" | "sleeping" | "failed";
+  status: "completed" | "waiting" | "sleeping" | "interrupted" | "failed";
   summary?: string;
   error?: string;
 }

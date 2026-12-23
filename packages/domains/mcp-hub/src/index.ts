@@ -24,6 +24,46 @@ export interface McpHubOptions {
   getTimeouts?: () => { discoverySec: number; executionSec: number };
 }
 
+const SAFE_ENV_KEYS = new Set(
+  [
+    "PATH",
+    "HOME",
+    "USERPROFILE",
+    "SystemRoot",
+    "COMSPEC",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TERM",
+    "USER",
+    "USERNAME",
+    "SHELL",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "NODE_ENV",
+    "PATHEXT",
+    "WINDIR",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "SYSTEMDRIVE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+  ].map((k) => k.toUpperCase()),
+);
+
+function buildSafeChildEnv(): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (v !== undefined && SAFE_ENV_KEYS.has(k.toUpperCase())) {
+      env[k] = v;
+    }
+  }
+  return env;
+}
+
 interface PooledClient {
   client: Client;
   signature: string;
@@ -138,10 +178,7 @@ export class McpHubToolProvider implements ToolProvider {
       if (!server.command) {
         throw new NangoError("INVALID_STATE", `MCP stdio server '${server.id}' missing command`);
       }
-      const env: Record<string, string> = {};
-      for (const [k, v] of Object.entries(process.env)) {
-        if (v !== undefined) env[k] = v;
-      }
+      const env = buildSafeChildEnv();
       if (cred) {
         env[cred.envName ?? "MCP_API_KEY"] = cred.secret;
       }

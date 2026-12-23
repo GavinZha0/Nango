@@ -69,6 +69,7 @@ export type PolicyRuleConfig = z.infer<typeof PolicyRuleConfigSchema>;
 
 export const PolicyConfigSchema = z.object({
   defaultAllowWrites: z.boolean().default(false),
+  blockedPaths: z.array(z.string()).default([]),
   rules: z.array(PolicyRuleConfigSchema).default([]),
 });
 export type PolicyConfig = z.infer<typeof PolicyConfigSchema>;

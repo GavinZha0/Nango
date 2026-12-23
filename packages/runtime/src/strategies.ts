@@ -8,7 +8,7 @@ import type {
   StrategyResult,
   ToolRiskLevel,
 } from "@nango/shared";
-import { createId } from "@nango/shared";
+import { createId, isTerminalTaskStatus } from "@nango/shared";
 import type { LanguageModel, ToolSet } from "ai";
 import { tool } from "ai";
 import { z } from "zod";
@@ -49,7 +49,7 @@ export function createReactStrategy(deps: StrategyDeps): OrchestrationStrategy {
         },
         signal,
       );
-      return { status: out.status === "interrupted" ? "waiting" : out.status, summary: out.text };
+      return { status: out.status, summary: out.text };
     },
   };
 }
@@ -131,7 +131,7 @@ export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrat
         },
         signal,
       );
-      return { status: out.status === "interrupted" ? "waiting" : out.status, summary: out.text };
+      return { status: out.status, summary: out.text };
     },
   };
 }
@@ -143,10 +143,14 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
     async execute(ctx, signal): Promise<StrategyResult> {
       const task = deps.store.getTaskOrThrow(ctx.task.id);
 
-      // Phase 3: Resumed after join_group completed -> synthesize final report.
+      // Phase 3: Resumed after join_group completed (or retry after synthesis crash) -> synthesize final report.
       const unread = deps.store.listInbox({ sessionId: ctx.sessionId, status: "unread" });
       const joinEvent = unread.find((i) => i.eventType === "join_group.completed");
-      if (joinEvent) {
+      const existingChildren = deps.store.listTasks({ parentTaskId: task.id });
+      const allChildrenDone =
+        existingChildren.length > 0 &&
+        existingChildren.every((c) => isTerminalTaskStatus(c.status));
+      if (joinEvent || allChildrenDone) {
         const currentPlan = task.plan?.map((s) => ({ ...s, status: "done" as const })) ?? null;
         if (currentPlan) await ctx.primitives.updatePlan(currentPlan);
         const out = await runAgentLoop(
@@ -160,7 +164,7 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
           },
           signal,
         );
-        return { status: out.status === "interrupted" ? "waiting" : out.status, summary: out.text };
+        return { status: out.status, summary: out.text };
       }
 
       // Phase 2: Resumed after user confirmed plan -> atomic fan-out child tasks & wait for join_all.
@@ -234,7 +238,7 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
         signal,
       );
       if (planOut.status !== "completed") {
-        return { status: planOut.status === "interrupted" ? "waiting" : planOut.status };
+        return { status: planOut.status };
       }
 
       const steps = parsePlanSteps(planOut.text);

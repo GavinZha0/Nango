@@ -5,11 +5,17 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, join } from "node:path";
 import { NangoError } from "@nango/shared";
 
+interface RevokedTokenEntry {
+  sid: string;
+  exp: number;
+}
+
 interface StoredAuthRecord {
   displayName: string;
   salt: string;
   hash: string;
   hmacSecret: string;
+  revokedSids?: RevokedTokenEntry[];
   createdAt: string;
 }
 
@@ -19,7 +25,6 @@ export class LocalAuthManager {
   readonly filePath: string;
   private readonly tokenTtlMs: number;
   private readonly daemonToken?: string;
-  private readonly revokedSids = new Set<string>();
   private cached: StoredAuthRecord | null = null;
 
   constructor(dataDir: string, opts?: { tokenTtlMs?: number; daemonToken?: string }) {
@@ -55,13 +60,10 @@ export class LocalAuthManager {
       salt,
       hash,
       hmacSecret,
+      revokedSids: [],
       createdAt: new Date().toISOString(),
     };
-    mkdirSync(dirname(this.filePath), { recursive: true });
-    const tmp = `${this.filePath}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(record, null, 2), { mode: 0o600 });
-    renameSync(tmp, this.filePath);
-    this.cached = record;
+    this.persist(record);
     return this.issueToken(record.hmacSecret);
   }
 
@@ -87,42 +89,60 @@ export class LocalAuthManager {
     }
     const rec = this.load();
     if (!rec) return false;
+    const payload = this.parseVerifiedPayload(token, rec.hmacSecret);
+    if (!payload) return false;
+    const now = Date.now();
+    if (now > payload.exp) return false;
+    if (rec.revokedSids?.some((r) => r.sid === payload.sid && r.exp > now)) return false;
+    return true;
+  }
+
+  logout(token: string | undefined | null): void {
+    if (!token) return;
+    const rec = this.load();
+    if (!rec) return;
+    // SECURITY: Verify signature before persisting revocation so forged tokens cannot bloat auth.json.
+    const payload = this.parseVerifiedPayload(token, rec.hmacSecret);
+    const now = Date.now();
+    if (!payload || payload.exp <= now) return;
+    const active = (rec.revokedSids ?? []).filter((r) => r.exp > now);
+    if (active.some((r) => r.sid === payload.sid)) return;
+    active.push({ sid: payload.sid, exp: payload.exp });
+    this.persist({ ...rec, revokedSids: active });
+  }
+
+  private parseVerifiedPayload(
+    token: string,
+    hmacSecret: string,
+  ): { sid: string; exp: number } | null {
     const dot = token.indexOf(".");
-    if (dot <= 0) return false;
+    if (dot <= 0) return null;
     const payloadB64 = token.slice(0, dot);
     const sigHex = token.slice(dot + 1);
-    const expectedHex = createHmac("sha256", rec.hmacSecret).update(payloadB64).digest("hex");
+    const expectedHex = createHmac("sha256", hmacSecret).update(payloadB64).digest("hex");
     const sigBuf = Buffer.from(sigHex, "hex");
     const expBuf = Buffer.from(expectedHex, "hex");
     if (sigBuf.length !== expBuf.length || !timingSafeEqual(sigBuf, expBuf)) {
-      return false;
+      return null;
     }
     try {
       const payload = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8")) as {
         sid?: string;
         exp?: number;
       };
-      if (!payload.sid || typeof payload.exp !== "number") return false;
-      if (Date.now() > payload.exp) return false;
-      if (this.revokedSids.has(payload.sid)) return false;
-      return true;
+      if (!payload.sid || typeof payload.exp !== "number") return null;
+      return { sid: payload.sid, exp: payload.exp };
     } catch {
-      return false;
+      return null;
     }
   }
 
-  logout(token: string | undefined | null): void {
-    if (!token) return;
-    const dot = token.indexOf(".");
-    if (dot <= 0) return;
-    try {
-      const payload = JSON.parse(
-        Buffer.from(token.slice(0, dot), "base64url").toString("utf8"),
-      ) as { sid?: string };
-      if (payload.sid) this.revokedSids.add(payload.sid);
-    } catch {
-      // Ignore malformed token on logout.
-    }
+  private persist(record: StoredAuthRecord): void {
+    mkdirSync(dirname(this.filePath), { recursive: true });
+    const tmp = `${this.filePath}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(record, null, 2), { mode: 0o600 });
+    renameSync(tmp, this.filePath);
+    this.cached = record;
   }
 
   private issueToken(hmacSecret: string): string {

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { SecurityGateway } from "@nango/kernel";
 import { afterEach, describe, expect, it } from "vitest";
-import { WorkspaceManager, resolveDefaultWorkspaceDir } from "../src/index.js";
+import { WorkspaceManager, resolveDefaultWorkspaceDir, saveAgentFile } from "../src/index.js";
 
 const dirs: string[] = [];
 const makeTemp = () => {
@@ -70,6 +70,58 @@ describe("NangoSpace WorkspaceManager", () => {
       }).action,
     ).toBe("deny");
 
+    wm.stop();
+  });
+
+  it("preserves approvalMode on save, clears deleted grants, and protects config/agents from writes", () => {
+    const root = makeTemp();
+    const wm = new WorkspaceManager(root);
+    saveAgentFile(root, "auto-agent", {
+      name: "Auto Agent",
+      strategy: "react",
+      allowWrites: true,
+      approvalMode: "never",
+      systemPrompt: "Run autonomously.",
+    });
+    wm.reload();
+    expect(wm.getSnapshot().agents.get("auto-agent")?.approvalMode).toBe("never");
+
+    const sec = new SecurityGateway();
+    wm.syncSecurity(sec);
+    expect(
+      sec.evaluateToolCall({
+        toolName: "write_file",
+        args: { path: join(root, "config", "policies.yaml") },
+        agentId: "auto-agent",
+        unattended: false,
+        workingDir: null,
+        isWrite: true,
+      }).action,
+    ).toBe("deny");
+    expect(
+      sec.evaluateToolCall({
+        toolName: "write_file",
+        args: { path: join(root, "agents", "auto-agent.md") },
+        agentId: "auto-agent",
+        unattended: false,
+        workingDir: null,
+        isWrite: true,
+      }).action,
+    ).toBe("deny");
+
+    rmSync(join(root, "agents", "auto-agent.md"));
+    wm.reload();
+    wm.syncSecurity(sec);
+    expect(
+      sec.evaluateToolCall({
+        toolName: "write_file",
+        args: { path: join(root, "notes.md") },
+        agentId: "auto-agent",
+        unattended: false,
+        workingDir: null,
+        isWrite: true,
+      }).action,
+    ).toBe("require_approval");
     wm.stop();
   });
 

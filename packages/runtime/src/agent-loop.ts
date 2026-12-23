@@ -242,15 +242,19 @@ export async function runAgentLoop(
   }
 
   // Zero always-on prompt tax: inject unread inbox items only when present, framed as untrusted data.
-  const unread = inbox.drainUnreadForSession(ctx.sessionId);
-  if (unread.length > 0) {
-    const framed = formatInboxAsData(unread);
-    const callId = createId("inbcall");
+  const initialInbox = store.db.tx(() => {
+    const items = inbox.drainUnreadForSession(ctx.sessionId);
+    if (items.length === 0) return null;
+    const data = formatInboxAsData(items);
     store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "inbox.injected", {
-      inboxIds: unread.map((i) => i.id),
-      count: unread.length,
-      data: framed,
+      inboxIds: items.map((i) => i.id),
+      count: items.length,
+      data,
     });
+    return data;
+  });
+  if (initialInbox) {
+    const callId = createId("inbcall");
     messages.push({
       role: "assistant",
       content: [{ type: "tool-call", toolCallId: callId, toolName: "read_inbox", input: {} }],
@@ -262,11 +266,22 @@ export async function runAgentLoop(
           type: "tool-result",
           toolCallId: callId,
           toolName: "read_inbox",
-          output: { type: "json", value: framed as never },
+          output: { type: "json", value: initialInbox as never },
         },
       ],
     });
   }
+
+  let suspendedStatus: "waiting" | "sleeping" | null = null;
+  const checkRunSuspended = (): "waiting" | "sleeping" | null => {
+    if (suspendedStatus) return suspendedStatus;
+    const status = store.getRun(ctx.run.id)?.status;
+    if (status === "waiting" || status === "sleeping") {
+      suspendedStatus = status;
+      return status;
+    }
+    return null;
+  };
 
   // CONTRACT: Persist tool.call BEFORE tool.execute runs so a mid-tool SIGKILL always leaves
   // an unmatched tool.call in SQLite for recoverOnBoot() to backfill INTERRUPTED_TOOL_RESULT.
@@ -281,6 +296,9 @@ export async function runAgentLoop(
       tools[name] = {
         ...def,
         execute: async (input: unknown, opts: { toolCallId: string }) => {
+          if (checkRunSuspended()) {
+            return { isError: true, status: "skipped", message: "Task already suspended" };
+          }
           if (opts?.toolCallId) {
             toolStartTimes.set(opts.toolCallId, Date.now());
             if (!persistedToolCallIds.has(opts.toolCallId)) {
@@ -292,7 +310,9 @@ export async function runAgentLoop(
               persistedToolCallIds.add(opts.toolCallId);
             }
           }
-          return origExecute(input, opts);
+          const out = await origExecute(input, opts);
+          checkRunSuspended();
+          return out;
         },
       } as ToolSet[string];
     } else {
@@ -301,6 +321,9 @@ export async function runAgentLoop(
   }
 
   const toolApproval: ToolApprovalConfiguration<ToolSet, unknown> = ({ toolCall }) => {
+    if (checkRunSuspended()) {
+      return { type: "denied", reason: "Task already suspended" };
+    }
     const isWrite = cfg.writeTools?.has(toolCall.toolName) ?? false;
     const riskLevel = cfg.toolRisks?.get(toolCall.toolName);
     const verdict = ctx.security.evaluateToolCall({
@@ -357,10 +380,20 @@ export async function runAgentLoop(
     tools,
     toolApproval,
     abortSignal: signal,
-    stopWhen: isStepCount(cfg.maxSteps ?? 12),
+    stopWhen: [isStepCount(cfg.maxSteps ?? 12), () => checkRunSuspended() !== null],
     prepareStep: ({ messages: stepMsgs }) => {
       const steered = turns.drainSteering(ctx.sessionId);
-      const inboxSteered = inbox.drainSteeringForSession(ctx.sessionId);
+      const steeredInbox = store.db.tx(() => {
+        const items = inbox.drainSteeringForSession(ctx.sessionId);
+        if (items.length === 0) return null;
+        const data = formatInboxAsData(items);
+        store.appendRunEvent(ctx.run.id, stepCounter, "inbox.injected", {
+          inboxIds: items.map((i) => i.id),
+          count: items.length,
+          data,
+        });
+        return data;
+      });
       const next: ModelMessage[] = [...stepMsgs];
       for (const s of steered) {
         next.push({ role: "user", content: s.text });
@@ -369,14 +402,8 @@ export async function runAgentLoop(
           text: s.text,
         });
       }
-      if (inboxSteered.length > 0) {
-        const framed = formatInboxAsData(inboxSteered);
+      if (steeredInbox) {
         const callId = createId("inbstr");
-        store.appendRunEvent(ctx.run.id, stepCounter, "inbox.injected", {
-          inboxIds: inboxSteered.map((i) => i.id),
-          count: inboxSteered.length,
-          data: framed,
-        });
         next.push({
           role: "assistant",
           content: [{ type: "tool-call", toolCallId: callId, toolName: "read_inbox", input: {} }],
@@ -388,7 +415,7 @@ export async function runAgentLoop(
               type: "tool-result",
               toolCallId: callId,
               toolName: "read_inbox",
-              output: { type: "json", value: framed as never },
+              output: { type: "json", value: steeredInbox as never },
             },
           ],
         });
@@ -480,6 +507,11 @@ export async function runAgentLoop(
 
   if (signal.aborted) {
     return { status: "interrupted", text: finalText, usage: totalUsage };
+  }
+
+  const suspended = checkRunSuspended();
+  if (suspended !== null) {
+    return { status: suspended, text: finalText, usage: totalUsage };
   }
 
   // Suspend durably in SQLite and release all runtime memory on approval request(s).

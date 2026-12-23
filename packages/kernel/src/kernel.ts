@@ -334,17 +334,19 @@ export class NangoKernel extends EventEmitter {
       for await (const event of executor.start(ctx, controller.signal)) {
         ctx.emit(event);
       }
-      const latestTask = this.store.getTaskOrThrow(task.id);
-      if (latestTask.status === "running") {
-        this.store.updateTask(task.id, {
-          status: "completed",
-          completedAt: new Date().toISOString(),
-        });
-        this.store.db.sqlite
-          .prepare(
-            `UPDATE run SET status = 'completed', finished_at = ? WHERE id = ? AND status = 'running'`,
-          )
-          .run(new Date().toISOString(), run.id);
+      if (!controller.signal.aborted) {
+        const latestTask = this.store.getTaskOrThrow(task.id);
+        if (latestTask.status === "running") {
+          this.store.updateTask(task.id, {
+            status: "completed",
+            completedAt: new Date().toISOString(),
+          });
+          this.store.db.sqlite
+            .prepare(
+              `UPDATE run SET status = 'completed', finished_at = ? WHERE id = ? AND status = 'running'`,
+            )
+            .run(new Date().toISOString(), run.id);
+        }
       }
     } catch (err) {
       if (!controller.signal.aborted) {
@@ -379,18 +381,20 @@ export class NangoKernel extends EventEmitter {
       }
     } finally {
       this.activeRuns.delete(run.id);
-      const finalTask = this.store.getTaskOrThrow(task.id);
-      const hasSleeping =
-        this.store.listTasks({ sessionId: session.id, status: "sleeping" }).length > 0;
-      const finalSessionState = hasSleeping ? "sleeping" : "idle";
-      this.store.updateSession(session.id, { state: finalSessionState });
+      if (!(controller.signal.aborted && this.store.getTask(task.id)?.status === "running")) {
+        const finalTask = this.store.getTaskOrThrow(task.id);
+        const hasSleeping =
+          this.store.listTasks({ sessionId: session.id, status: "sleeping" }).length > 0;
+        const finalSessionState = hasSleeping ? "sleeping" : "idle";
+        this.store.updateSession(session.id, { state: finalSessionState });
 
-      if (isTerminalTaskStatus(finalTask.status)) {
-        this.handleTaskTerminal(finalTask);
-      }
-      await this.outbox.flush();
-      if (finalSessionState === "idle" && isTerminalTaskStatus(finalTask.status)) {
-        this.emit("session.idle", session.id);
+        if (isTerminalTaskStatus(finalTask.status)) {
+          this.handleTaskTerminal(finalTask);
+        }
+        await this.outbox.flush();
+        if (finalSessionState === "idle" && isTerminalTaskStatus(finalTask.status)) {
+          this.emit("session.idle", session.id);
+        }
       }
     }
   }

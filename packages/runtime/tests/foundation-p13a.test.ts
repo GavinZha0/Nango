@@ -233,6 +233,23 @@ describe("P1.3A foundation: config, credentials, session history, ToolRegistry, 
     const escape = (await readExec({ path: "../../etc/passwd" })) as { isError?: boolean };
     expect(escape.isError).toBe(true);
 
+    // SECURITY: run_cmd must not inherit arbitrary secret env vars from process.env.
+    const prevSecret = process.env.NANGO_TEST_SECRET_LEAK;
+    process.env.NANGO_TEST_SECRET_LEAK = "should-not-leak";
+    try {
+      const cmdExec = (tools.run_cmd as { execute: (args: unknown) => Promise<unknown> }).execute;
+      const echoCmd =
+        process.platform === "win32"
+          ? 'Write-Output "VAL=$env:NANGO_TEST_SECRET_LEAK"'
+          : "printf 'VAL=%s' \"$NANGO_TEST_SECRET_LEAK\"";
+      const out = (await cmdExec({ command: echoCmd })) as { exitCode: number; stdout: string };
+      expect(out.exitCode).toBe(0);
+      expect(out.stdout).not.toContain("should-not-leak");
+    } finally {
+      if (prevSecret === undefined) delete process.env.NANGO_TEST_SECRET_LEAK;
+      else process.env.NANGO_TEST_SECRET_LEAK = prevSecret;
+    }
+
     // MCP namespace & risk classification helpers
     expect(namespaceMcpTool("github-prod", "create_issue")).toBe("github_prod_create_issue");
     expect(classifyMcpToolWrite({ readOnlyHint: true })).toBe(false);

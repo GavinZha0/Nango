@@ -10,6 +10,7 @@ export class LaneScheduler {
   readonly maxConcurrentRuns: number;
   private activeCount = 0;
   private readonly activeSessions = new Set<string>();
+  private readonly queuedTaskIds = new Set<string>();
   private readonly queues = new Map<string, QueuedJob[]>();
   private readonly laneOrder: string[] = [];
   private shuttingDown = false;
@@ -21,12 +22,14 @@ export class LaneScheduler {
 
   enqueue(sessionId: string, taskId: string, work: () => Promise<void>): void {
     if (this.shuttingDown) return;
+    if (this.queuedTaskIds.has(taskId)) return;
     let q = this.queues.get(sessionId);
     if (!q) {
       q = [];
       this.queues.set(sessionId, q);
       this.laneOrder.push(sessionId);
     }
+    this.queuedTaskIds.add(taskId);
     q.push({ sessionId, taskId, work });
     this.pump();
   }
@@ -44,6 +47,7 @@ export class LaneScheduler {
   async drain(): Promise<void> {
     this.shuttingDown = true;
     this.queues.clear();
+    this.queuedTaskIds.clear();
     this.laneOrder.length = 0;
     if (this.activeCount === 0) return;
     await new Promise<void>((resolve) => this.idleResolvers.push(resolve));
@@ -65,6 +69,7 @@ export class LaneScheduler {
       const q = this.queues.get(sessionId);
       const job = q?.shift();
       if (!job) continue;
+      this.queuedTaskIds.delete(job.taskId);
       if (q && q.length > 0) this.laneOrder.push(sessionId);
       else this.queues.delete(sessionId);
 

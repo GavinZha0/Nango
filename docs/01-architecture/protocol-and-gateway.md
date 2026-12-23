@@ -12,7 +12,7 @@ Typed `NangoError(code, message, details?)` with codes: `INVALID_STATE`, `NOT_FO
 ## Local & Lightweight Small-Team Auth (`LocalAuthManager`)
 - Zero-dependency auth stored in `<AppData>/nango/auth.json` (`scrypt` + random salt + `timingSafeEqual` + HMAC-SHA256 tokens—no `better-auth` or extra auth tables).
 - Default single-user mode (`user_id = 'local'`); optional **equal-rights small-team mode** (P4, on a shared Linux server) extends `auth.json` to `users[]` (first user manages accounts; all users share identical equal capabilities with zero RBAC/visibility; isolation is limited strictly to `session.user_id`, `users/<username>/USER.md`, and per-user WS event routing; host `run_cmd` defaults off under `deploymentMode: "team"`).
-- Public endpoints: `GET /api/health`, `GET /api/auth/status`, `POST /api/auth/setup`, `POST /api/auth/login`, `POST /api/auth/logout`.
+- Public endpoints: `GET /api/health`, `GET /api/auth/status`, `POST /api/auth/setup`, `POST /api/auth/login`, `POST /api/auth/logout` (logout persists revoked token `sid` + expiry in `auth.json` after verifying HMAC signature, pruning expired entries).
 - All other `/api/*` endpoints and `/ws` require a valid HMAC-SHA256 session token (`Authorization: Bearer <token>`, `HttpOnly; SameSite=Strict` cookie `nango_session`, or `?token=` query param for browser WebSockets).
 - Core authenticated REST endpoints:
   - Workspace & board: `GET /api/workspace`, `POST /api/workspace/reload`, `GET /api/board`
@@ -20,8 +20,8 @@ Typed `NangoError(code, message, details?)` with codes: `INVALID_STATE`, `NOT_FO
   - Configuration & credentials: `GET/PATCH /api/config` (`~/NangoSpace/config/settings.yaml`), `GET/POST/PATCH/DELETE /api/credentials` (AES-256-GCM at rest, `keyPreview` only over REST)
 
 ## WebSocket RPC Protocol (`RuntimeGateway` over Hono + `@hono/node-ws`)
-- **Client → Server (`WsClientMessageSchema`)**: `ping`, `session.create`, `run.start` (carries optional read-only `workspaceContext`), `steering.send`, `followup.send`, `interaction.resolve`, `task.cancel`, `task.retry`, `board.get`, `client_tool.result`.
-- **Server → Client (`WsServerMessage`)**: `pong`, `rpc.ack`, `event` (`CanonicalEvent`), `workspace.updated`, `client_tool.request` (bidirectional RPC for frontend co-editing tools like `propose_page_edit`), `error`.
+- **Client → Server (`WsClientMessageSchema`)**: `ping`, `session.create`, `session.subscribe`, `run.start` (carries optional read-only `workspaceContext`, LRU-bounded), `steering.send`, `followup.send`, `interaction.resolve`, `task.cancel`, `task.retry`, `board.get`, `client_tool.result`.
+- **Server → Client (`WsServerMessage`)**: `pong`, `rpc.ack`, `event` (`CanonicalEvent`, scoped to sockets subscribed to `event.sessionId`), `workspace.updated`, `client_tool.request` (targeted strictly to the owning session's socket for frontend co-editing tools like `propose_page_edit`), `error`.
 
 ## Four-Layer Local Capability Security (`SecurityGateway`)
 1. **Credential**: Secrets live in OS Keychain / env; tools only receive opaque references.

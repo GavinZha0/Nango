@@ -50,6 +50,7 @@ export interface UseNangoChatOptions {
 
 function eventsToChatItems(events: Array<RunEventRecord & { taskId: string }>): ChatItem[] {
   const out: ChatItem[] = [];
+  const seenToolCalls = new Set<string>();
   for (const ev of events) {
     const p = (ev.payload ?? {}) as Record<string, unknown>;
     if (ev.eventType === "text.message") {
@@ -58,10 +59,13 @@ function eventsToChatItems(events: Array<RunEventRecord & { taskId: string }>): 
         out.push({ id: `hist_${ev.id}`, kind: "message", role, text: String(p.text ?? "") });
       }
     } else if (ev.eventType === "tool.call") {
+      const callId = String(p.toolCallId);
+      if (seenToolCalls.has(callId)) continue;
+      seenToolCalls.add(callId);
       out.push({
         id: `hist_tc_${ev.id}`,
         kind: "tool",
-        toolCallId: String(p.toolCallId),
+        toolCallId: callId,
         toolName: String(p.toolName),
         args: p.args,
       });
@@ -95,10 +99,14 @@ export function useNangoChat(opts: UseNangoChatOptions) {
   const wsRef = useRef<WebSocket | null>(null);
   const reqSeq = useRef(0);
   const pendingAcks = useRef(new Map<string, (data: unknown) => void>());
+  const sessionIdRef = useRef<string | null>(sessionId);
   const optsRef = useRef(opts);
   useEffect(() => {
     optsRef.current = opts;
   }, [opts]);
+  useEffect(() => {
+    sessionIdRef.current = sessionId;
+  }, [sessionId]);
 
   const sendRaw = useCallback((msg: WsClientMessage) => {
     const ws = wsRef.current;
@@ -119,6 +127,16 @@ export function useNangoChat(opts: UseNangoChatOptions) {
   );
 
   const handleCanonicalEvent = useCallback((ev: CanonicalEvent) => {
+    if (sessionIdRef.current && ev.sessionId !== sessionIdRef.current) {
+      if (
+        ev.type === "interaction.requested" ||
+        ev.type === "run.finished" ||
+        ev.type === "run.failed"
+      ) {
+        optsRef.current.onBoardChange?.();
+      }
+      return;
+    }
     if (ev.type === "text.delta") {
       setItems((prev) => {
         const last = prev[prev.length - 1];
@@ -155,16 +173,20 @@ export function useNangoChat(opts: UseNangoChatOptions) {
         });
       }
     } else if (ev.type === "tool.call") {
-      setItems((prev) => [
-        ...prev,
-        {
-          id: `tc_${ev.payload.toolCallId}`,
-          kind: "tool",
-          toolCallId: ev.payload.toolCallId,
-          toolName: ev.payload.toolName,
-          args: ev.payload.args,
-        },
-      ]);
+      setItems((prev) =>
+        prev.some((it) => it.kind === "tool" && it.toolCallId === ev.payload.toolCallId)
+          ? prev
+          : [
+              ...prev,
+              {
+                id: `tc_${ev.payload.toolCallId}`,
+                kind: "tool",
+                toolCallId: ev.payload.toolCallId,
+                toolName: ev.payload.toolName,
+                args: ev.payload.args,
+              },
+            ],
+      );
     } else if (ev.type === "tool.result") {
       setItems((prev) =>
         prev.map((it) =>
@@ -228,8 +250,10 @@ export function useNangoChat(opts: UseNangoChatOptions) {
           setSessions(listed.items);
           const latest = listed.items[0];
           if (latest) {
+            sessionIdRef.current = latest.id;
             setSessionId(latest.id);
             setActiveAgentId(latest.activeAgentId);
+            sendRaw({ type: "session.subscribe", sessionId: latest.id });
             const hist = await api.getSessionEvents(latest.id);
             setItems(eventsToChatItems(hist.events));
             return;
@@ -239,6 +263,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
         }
         const res = await rpc<{ session: SessionRecord }>({ type: "session.create" });
         if (res?.session) {
+          sessionIdRef.current = res.session.id;
           setSessionId(res.session.id);
           setActiveAgentId(res.session.activeAgentId);
           setSessions([res.session]);
@@ -358,13 +383,18 @@ export function useNangoChat(opts: UseNangoChatOptions) {
     [rpc],
   );
 
-  const selectSession = useCallback(async (id: string) => {
-    const hist = await api.getSessionEvents(id);
-    setSessionId(hist.session.id);
-    setActiveAgentId(hist.session.activeAgentId);
-    setItems(eventsToChatItems(hist.events));
-    setRunning(false);
-  }, []);
+  const selectSession = useCallback(
+    async (id: string) => {
+      sessionIdRef.current = id;
+      sendRaw({ type: "session.subscribe", sessionId: id });
+      const hist = await api.getSessionEvents(id);
+      setSessionId(hist.session.id);
+      setActiveAgentId(hist.session.activeAgentId);
+      setItems(eventsToChatItems(hist.events));
+      setRunning(false);
+    },
+    [sendRaw],
+  );
 
   const newSession = useCallback(
     async (agentId?: string) => {
@@ -373,6 +403,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
         activeAgentId: agentId,
       });
       if (res?.session) {
+        sessionIdRef.current = res.session.id;
         setSessionId(res.session.id);
         setActiveAgentId(res.session.activeAgentId);
         setSessions((prev) => [res.session, ...prev]);

@@ -205,7 +205,7 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
 
       ws.close();
 
-      // 5. Logout revokes token
+      // 5. Logout revokes token persistently across fresh LocalAuthManager instance
       const logoutRes = await fetch(`${url}/api/auth/logout`, {
         method: "POST",
         headers: { authorization: `Bearer ${token}` },
@@ -215,6 +215,82 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
         (await fetch(`${url}/api/workspace`, { headers: { authorization: `Bearer ${token}` } }))
           .status,
       ).toBe(401);
+      const restartedAuth = new LocalAuthManager(dataDir);
+      expect(restartedAuth.verifyToken(token)).toBe(false);
+
+      // 6. Multi-socket session scoping: events and client_tool.request route strictly to owning socket
+      const token2 = restartedAuth.login("my-secret-pass");
+      const openWs = async () => {
+        const s = new WebSocket(`${wsUrl}?token=${encodeURIComponent(token2)}`);
+        const msgs: Array<Record<string, unknown>> = [];
+        s.on("message", (d) => msgs.push(JSON.parse(d.toString()) as Record<string, unknown>));
+        await new Promise<void>((res, rej) => {
+          s.once("open", () => res());
+          s.once("error", rej);
+        });
+        return { s, msgs };
+      };
+      const waitOn = (
+        s: WebSocket,
+        msgs: Array<Record<string, unknown>>,
+        pred: (m: Record<string, unknown>) => boolean,
+      ) =>
+        new Promise<Record<string, unknown>>((resolve, reject) => {
+          const hit = msgs.find(pred);
+          if (hit) return resolve(hit);
+          const timer = setTimeout(() => reject(new Error("WS wait timeout")), 5000);
+          const check = () => {
+            const h = msgs.find(pred);
+            if (h) {
+              clearTimeout(timer);
+              s.off("message", check);
+              resolve(h);
+            }
+          };
+          s.on("message", check);
+        });
+
+      const a = await openWs();
+      const b = await openWs();
+      a.s.on("message", (d) => {
+        const m = JSON.parse(d.toString()) as Record<string, unknown>;
+        if (m.type === "client_tool.request") {
+          a.s.send(
+            JSON.stringify({
+              type: "client_tool.result",
+              callId: m.callId,
+              ok: true,
+              result: { owner: "A" },
+            }),
+          );
+        }
+      });
+
+      a.s.send(JSON.stringify({ type: "session.create", requestId: "sa" }));
+      const saAck = await waitOn(a.s, a.msgs, (m) => m.type === "rpc.ack" && m.requestId === "sa");
+      const sesA = (saAck.data as { session: { id: string } }).session.id;
+
+      b.s.send(JSON.stringify({ type: "session.create", requestId: "sb" }));
+      const sbAck = await waitOn(b.s, b.msgs, (m) => m.type === "rpc.ack" && m.requestId === "sb");
+      const sesB = (sbAck.data as { session: { id: string } }).session.id;
+
+      a.s.send(JSON.stringify({ type: "run.start", requestId: "ra", sessionId: sesA, goal: "Hi" }));
+      await waitOn(a.s, a.msgs, (m) => m.type === "event");
+      await kernel.waitForIdle();
+
+      const ct = await gw.invokeClientTool({
+        sessionId: sesA,
+        taskId: "tsk_a",
+        name: "propose_page_edit",
+        args: {},
+      });
+      expect(ct).toEqual({ owner: "A" });
+      expect(b.msgs.some((m) => m.type === "event")).toBe(false);
+      expect(b.msgs.some((m) => m.type === "client_tool.request")).toBe(false);
+      expect(sesA).not.toBe(sesB);
+
+      a.s.close();
+      b.s.close();
     } finally {
       await gw.close();
       await kernel.shutdown();

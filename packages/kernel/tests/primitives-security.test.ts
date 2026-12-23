@@ -240,5 +240,65 @@ describe("7 primitives & SecurityGateway", () => {
         isWrite: true,
       }).action,
     ).toBe("deny");
+
+    // SECURITY: Unregistered agent fails closed for writes under defaultAllowWrites: false.
+    const defaultSec = new SecurityGateway();
+    expect(
+      defaultSec.evaluateToolCall({
+        toolName: "write_file",
+        args: { path: "note.md" },
+        agentId: "unregistered-supervisor",
+        unattended: false,
+        workingDir: null,
+        isWrite: true,
+      }).action,
+    ).toBe("require_approval");
+
+    // SECURITY: replaceGrants drops deleted agent grants.
+    defaultSec.setGrant({ agentId: "temp", allowWrites: true, approvalMode: "never" });
+    defaultSec.replaceGrants([]);
+    expect(
+      defaultSec.evaluateToolCall({
+        toolName: "write_file",
+        args: { path: "note.md" },
+        agentId: "temp",
+        unattended: false,
+        workingDir: null,
+        isWrite: true,
+      }).action,
+    ).toBe("require_approval");
+
+    // SECURITY: blockedPaths, writeProtectedPaths, and run_cmd sensitive paths stay denied even under 'never' and workingDir: null.
+    defaultSec.setGrant({ agentId: "auto", allowWrites: true, approvalMode: "never" });
+    defaultSec.setWriteProtectedPaths(["D:\\NangoSpace\\config", "D:\\NangoSpace\\agents"]);
+    expect(
+      defaultSec.evaluateToolCall({
+        toolName: "read_file",
+        args: { path: "~/.nango/.master.key" },
+        agentId: "auto",
+        unattended: false,
+        workingDir: null,
+      }).action,
+    ).toBe("deny");
+    expect(
+      defaultSec.evaluateToolCall({
+        toolName: "write_file",
+        args: { path: "D:\\NangoSpace\\config\\policies.yaml" },
+        agentId: "auto",
+        unattended: false,
+        workingDir: null,
+        isWrite: true,
+      }).action,
+    ).toBe("deny");
+    expect(
+      defaultSec.evaluateToolCall({
+        toolName: "run_cmd",
+        args: { command: "cat ~/.ssh/id_rsa" },
+        agentId: "auto",
+        unattended: false,
+        workingDir: null,
+        isWrite: true,
+      }).action,
+    ).toBe("deny");
   });
 });

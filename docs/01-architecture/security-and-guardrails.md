@@ -139,12 +139,13 @@ guardrails:
 ## 6. Implementation Status & Roadmap
 
 ### Already Implemented (P0 – P1.3 + Kernel Hardening)
-- `SecurityGateway` with Layer 1 capability allow/deny, symlink-safe path jail (`workingDir` + `allowedDirs` + `authorizedPaths ro/rw`), strict **`deny > require_approval > allow`** precedence, 3-tier `riskLevel`, and 2-tier `approvalMode` (`auto` | `never`) ([packages/kernel/src/security.ts](../../packages/kernel/src/security.ts)).
+- `SecurityGateway` with Layer 1 capability allow/deny, symlink-safe path jail (`workingDir` + `allowedDirs` + `authorizedPaths ro/rw` + `defaultRoot`), default `blockedPaths` (`~/.nango`, `~/.ssh`, `~/.aws`, `~/.gnupg`) + `policies.yaml` `blockedPaths`, write-protected workspace control directories (`config/`, `agents/`), `run_cmd` sensitive-path guard, full grant replacement on hot-reload (`replaceGrants`), strict **`deny > require_approval > allow`** precedence, fail-closed `defaultAllowWrites: false` for unregistered agents, 3-tier `riskLevel`, and 2-tier `approvalMode` (`auto` | `never`) ([packages/kernel/src/security.ts](../../packages/kernel/src/security.ts)).
+- Child-process environment stripping (safe baseline allowlist only) in `LocalFsToolProvider` (`run_cmd`) and `McpHubToolProvider` (`stdio` transport, injecting only the server's own credential env var).
 - Mandatory `formatInboxAsData()` untrusted framing ([packages/kernel/src/inbox-outbox.ts](../../packages/kernel/src/inbox-outbox.ts)).
-- Parallel multi-tool persisted HITL approvals with fail-closed decision checks and `policy.denied` Trace events ([packages/runtime/src/agent-loop.ts](../../packages/runtime/src/agent-loop.ts)).
+- Parallel multi-tool persisted HITL approvals with fail-closed decision checks, immediate `streamText` halt on `ask`/`waitFor` suspension, and `policy.denied` Trace events ([packages/runtime/src/agent-loop.ts](../../packages/runtime/src/agent-loop.ts)).
 - `resolveFastModel()` ready for optional Decision Model moderation ([packages/runtime/src/llm/provider.ts](../../packages/runtime/src/llm/provider.ts)).
 
 ### Follow-Up Work (P1.4 – P3)
-1. **P1.4**: Add default `blockedPaths` (`~/.nango`, `~/.ssh`, `~/.aws`) to `SecurityGateway`, add pluggable `PreCheckHook` registration, and wire global `SecretRedactor` into logs + `agent-loop.ts`.
+1. **P1.4**: Add pluggable `PreCheckHook` registration and wire global `SecretRedactor` into logs + `agent-loop.ts`.
 2. **P2**: Add external tool output tag sanitizer (Checkpoint 4), dynamic read-only downgrade / destructive escalation for `run_cmd`, and SSRF precheck hook for MCP HTTP / OpenAPI.
 3. **P3**: Register domain `PreCheck` hooks for SQL AST, SSH policy, and Sandbox static scan; wire optional `inputModeration` / `outputModeration` toggles to `resolveFastModel()`.
