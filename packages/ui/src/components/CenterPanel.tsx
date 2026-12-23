@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { useWorkbenchStore } from "../store/workbench";
+import { AgentEditor } from "./AgentEditor";
 import { AssetEditor } from "./AssetEditor";
 import { CredentialsView } from "./CredentialsView";
 import { SettingsView } from "./SettingsView";
@@ -173,15 +174,19 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
       const existing = workspace?.agents.find((a) => a.id === selectedId);
       const baseline = existing
         ? { ...existing }
-        : { name: selectedId, strategy: "react", allowWrites: false, systemPrompt: "" };
-      return (
-        <AssetEditor
-          key={`agent:${selectedId}`}
-          resourceType="agent"
-          resourceId={selectedId}
-          baseline={baseline}
-        />
-      );
+        : {
+            name: selectedId,
+            role: "specialist",
+            strategy: "react",
+            temperature: 0.3,
+            maxSteps: 30,
+            approvalMode: "auto",
+            allowWrites: false,
+            mcpServers: [],
+            skills: [],
+            systemPrompt: "",
+          };
+      return <AgentEditor key={`agent:${selectedId}`} agentId={selectedId} baseline={baseline} />;
     }
     if (activeSection === "skills") {
       const existing = workspace?.skills.find((s) => s.id === selectedId);

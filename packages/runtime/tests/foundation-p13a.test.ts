@@ -65,7 +65,7 @@ describe("P1.3A foundation: config, credentials, session history, ToolRegistry, 
       const patchCfg = await fetch(`${url}/api/config`, {
         method: "PATCH",
         headers,
-        body: JSON.stringify({ "host.shell.timeout_sec": 45, "agent.default_model": "gpt-4o" }),
+        body: JSON.stringify({ "host.shell.timeout_sec": 45 }),
       });
       expect(patchCfg.status).toBe(200);
       expect(config.reload()["host.shell.timeout_sec"]).toBe(45);
@@ -81,7 +81,6 @@ describe("P1.3A foundation: config, credentials, session history, ToolRegistry, 
           authType: "api_key",
           provider: "openai",
           payload: { key: rawSecret },
-          metadata: { defaultModel: "gpt-4o" },
         }),
       });
       expect(createCred.status).toBe(201);
@@ -117,21 +116,55 @@ describe("P1.3A foundation: config, credentials, session history, ToolRegistry, 
       expect(unlocked.secrets[item.id]?.key).toBe(rawSecret);
       expect(unlocked.ttlSec).toBe(300);
 
-      // Model resolver switches from local echo to real provider (OpenAI-compatible & Anthropic)
-      config.patch({ "agent.default_credential_id": item.id });
-      const resolvedModel = resolveLanguageModel({ config, vault }) as { provider?: string };
+      // Model resolver requires explicit agent credential + model (OpenAI-compatible & Anthropic)
+      const resolvedModel = resolveLanguageModel({
+        agent: {
+          id: "coder",
+          name: "Coder",
+          role: "specialist",
+          credentialId: "OpenAI Main",
+          model: "gpt-4o",
+          strategy: "react",
+          temperature: 0.3,
+          maxSteps: 30,
+          allowWrites: false,
+          approvalMode: "auto",
+          mcpServers: [],
+          skills: [],
+          systemPrompt: "",
+          sourcePath: "",
+        },
+        vault,
+      }) as { provider?: string };
       expect(resolvedModel.provider).toBe("openai.chat");
 
-      const claudeCred = vault.create({
+      vault.create({
         name: "Claude Main",
         serviceType: "llm",
         authType: "api_key",
         provider: "anthropic",
         payload: { key: "sk-ant-test-1234" },
-        metadata: { apiProtocol: "anthropic", defaultModel: "claude-sonnet-4-5" },
+        metadata: { apiProtocol: "anthropic" },
       });
-      config.patch({ "agent.default_credential_id": claudeCred.id });
-      const resolvedAnthropic = resolveLanguageModel({ config, vault }) as { provider?: string };
+      const resolvedAnthropic = resolveLanguageModel({
+        agent: {
+          id: "analyst",
+          name: "Analyst",
+          role: "specialist",
+          credentialId: "Claude Main",
+          model: "claude-sonnet-4-5",
+          strategy: "react",
+          temperature: 0.3,
+          maxSteps: 30,
+          allowWrites: false,
+          approvalMode: "auto",
+          mcpServers: [],
+          skills: [],
+          systemPrompt: "",
+          sourcePath: "",
+        },
+        vault,
+      }) as { provider?: string };
       expect(resolvedAnthropic.provider).toBe("anthropic.messages");
 
       // 3. Session history persistence query

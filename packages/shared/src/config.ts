@@ -20,27 +20,6 @@ export const AuthorizedPathSchema = z.object({
 export type AuthorizedPath = z.infer<typeof AuthorizedPathSchema>;
 
 export const CONFIG_DEFAULTS = {
-  "agent.default_credential_id": {
-    defaultValue: "",
-    valueType: "string",
-    description: "Default LLM credential ID used when an agent does not specify its own",
-  },
-  "agent.default_model": {
-    defaultValue: "",
-    valueType: "string",
-    description: "Default LLM model identifier (e.g. gpt-4o, deepseek-chat)",
-  },
-  "agent.fast_credential_id": {
-    defaultValue: "",
-    valueType: "string",
-    description:
-      "Optional fast/decision LLM credential ID for routing, compaction, titles, and evaluation",
-  },
-  "agent.fast_model": {
-    defaultValue: "",
-    valueType: "string",
-    description: "Optional fast/decision model identifier (falls back to default model when unset)",
-  },
   "host.authorized_paths": {
     defaultValue: "[]",
     valueType: "string",

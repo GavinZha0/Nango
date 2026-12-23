@@ -102,14 +102,27 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
       });
       expect(badLogin.status).toBe(401);
 
-      // Correct password succeeds & returns Bearer token
+      // Correct password succeeds & returns Bearer token + 7-day persistent HttpOnly cookie
       const loginRes = await fetch(`${url}/api/auth/login`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ password: "my-secret-pass" }),
       });
       expect(loginRes.status).toBe(200);
+      expect(loginRes.headers.get("set-cookie") ?? "").toContain("Max-Age=604800");
       const { token } = (await loginRes.json()) as { token: string };
+
+      // Unauthenticated /api/auth/status shows local displayName, but hides it in team mode
+      const localStatus = (await (await fetch(`${url}/api/auth/status`)).json()) as {
+        displayName?: string;
+      };
+      expect(localStatus.displayName).toBe("Gavin");
+      kernel.security.setDeploymentMode("team");
+      const teamStatus = (await (await fetch(`${url}/api/auth/status`)).json()) as {
+        displayName?: string;
+      };
+      expect(teamStatus.displayName).toBeUndefined();
+      kernel.security.setDeploymentMode("local");
 
       // Authenticated REST succeeds
       const wsInfo = await fetch(`${url}/api/workspace`, {
@@ -290,6 +303,7 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
       expect(sesA).not.toBe(sesB);
 
       // 7. Cross-user isolation: resources owned by 'bob' are hidden/denied from 'local' caller
+      const unsub = await openWs();
       const bobSes = kernel.createSession({ userId: "bob" });
       const bobTask = kernel.submitTask({
         sessionId: bobSes.id,
@@ -298,6 +312,19 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
         goal: "Private",
       });
       await kernel.waitForIdle();
+      // Even an event emitted without userId must fail closed and never leak to another user's unsubscribed socket.
+      kernel.emit("event", {
+        type: "text.delta",
+        runId: "run_leak",
+        taskId: bobTask.id,
+        sessionId: bobSes.id,
+        stepNo: 1,
+        seq: 99,
+        timestamp: new Date().toISOString(),
+        payload: { text: "secret" },
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(unsub.msgs.some((m) => m.type === "event")).toBe(false);
 
       const localSessionsRes = await fetch(`${url}/api/sessions`, {
         headers: { authorization: `Bearer ${token2}` },
@@ -329,6 +356,7 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
       expect(subAck.ok).toBe(false);
       expect(subAck.code).toBe("POLICY_DENIED");
 
+      unsub.s.close();
       a.s.close();
       b.s.close();
     } finally {

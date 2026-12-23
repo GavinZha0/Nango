@@ -29,6 +29,7 @@ import type { WSContext } from "hono/ws";
 import type { AddressInfo } from "node:net";
 import type { ConfigStore } from "../config/store.js";
 import type { CredentialVault } from "../credentials/vault.js";
+import { DEFAULT_PROVIDER_BASE_URLS } from "../llm/provider.js";
 import type { TurnQueue } from "../steering.js";
 import type { WorkspaceManager } from "../workspace/watcher.js";
 import { saveAgentFile, saveMcpServerConfig, saveSkillFile } from "../workspace/writer.js";
@@ -199,6 +200,7 @@ export class RuntimeGateway {
       httpOnly: true,
       sameSite: "Strict",
       path: "/",
+      maxAge: this.auth.getTokenTtlSec(),
     });
   }
 
@@ -210,11 +212,13 @@ export class RuntimeGateway {
 
     this.app.get("/api/auth/status", (c) => {
       const token = this.extractToken(c);
+      const initialized = this.auth.isInitialized();
       const authenticated = this.auth.verifyToken(token);
+      const exposeLocalName = initialized && this.kernel.security.getDeploymentMode() === "local";
       return c.json({
-        initialized: this.auth.isInitialized(),
+        initialized,
         authenticated,
-        ...(authenticated ? { displayName: this.auth.getDisplayName() } : {}),
+        ...(authenticated || exposeLocalName ? { displayName: this.auth.getDisplayName() } : {}),
       });
     });
 
@@ -514,43 +518,30 @@ export class RuntimeGateway {
         );
       }
       const { baseUrl, secret, provider, apiProtocol } = parsed.data;
-      const endpoint = `${baseUrl.replace(/\/+$/, "")}/models`;
-      const isAnthropic =
-        apiProtocol === "anthropic" || (!apiProtocol && provider?.toLowerCase() === "anthropic");
-      try {
-        const res = await fetch(endpoint, {
-          headers: {
-            ...(secret
-              ? isAnthropic
-                ? { "x-api-key": secret, "anthropic-version": "2023-06-01" }
-                : { authorization: `Bearer ${secret}` }
-              : isAnthropic
-                ? { "anthropic-version": "2023-06-01" }
-                : {}),
-            accept: "application/json",
-          },
-          signal: AbortSignal.timeout(8_000),
-        });
-        if (!res.ok) {
-          return c.json({ ok: false, models: [], error: `HTTP ${res.status} from ${endpoint}` });
-        }
-        const json = (await res.json().catch(() => null)) as {
-          data?: Array<{ id?: string }>;
-          models?: Array<{ name?: string; id?: string }>;
-        } | null;
-        const rawIds = [
-          ...(json?.data?.map((m) => m.id) ?? []),
-          ...(json?.models?.map((m) => m.id ?? m.name) ?? []),
-        ].filter((id): id is string => typeof id === "string" && id.length > 0);
-        const models = [...new Set(rawIds)].sort();
-        return c.json({ ok: true, models });
-      } catch (err) {
-        return c.json({
-          ok: false,
-          models: [],
-          error: err instanceof Error ? err.message : "Connection failed",
-        });
+      return c.json(await this.probeLlmModels({ baseUrl, secret, provider, apiProtocol }));
+    });
+
+    // Fetch live /models for a stored LLM credential (decrypted strictly server-side).
+    this.app.get("/api/credentials/:id/models", async (c) => {
+      if (!this.vault) return c.json({ ok: false, models: [], error: "Vault not mounted" }, 503);
+      const resolved = this.vault.resolveSecret(c.req.param("id"));
+      if (!resolved || resolved.record.serviceType !== "llm") {
+        return c.json({ ok: false, models: [], error: "LLM credential not found" }, 404);
       }
+      const { record, secret } = resolved;
+      const baseUrl =
+        record.metadata.baseUrl || DEFAULT_PROVIDER_BASE_URLS[record.provider.toLowerCase()];
+      if (!baseUrl) {
+        return c.json({ ok: false, models: [], error: "No Base URL configured on credential" });
+      }
+      return c.json(
+        await this.probeLlmModels({
+          baseUrl,
+          secret: secret || undefined,
+          provider: record.provider,
+          apiProtocol: record.metadata.apiProtocol,
+        }),
+      );
     });
 
     this.app.use("/ws", async (c, next) => {
@@ -586,6 +577,51 @@ export class RuntimeGateway {
     );
   }
 
+  private async probeLlmModels(opts: {
+    baseUrl: string;
+    secret?: string;
+    provider?: string;
+    apiProtocol?: string;
+  }): Promise<{ ok: boolean; models: string[]; error?: string }> {
+    const endpoint = `${opts.baseUrl.replace(/\/+$/, "")}/models`;
+    const isAnthropic =
+      opts.apiProtocol === "anthropic" ||
+      (!opts.apiProtocol && opts.provider?.toLowerCase() === "anthropic");
+    try {
+      const res = await fetch(endpoint, {
+        headers: {
+          ...(opts.secret
+            ? isAnthropic
+              ? { "x-api-key": opts.secret, "anthropic-version": "2023-06-01" }
+              : { authorization: `Bearer ${opts.secret}` }
+            : isAnthropic
+              ? { "anthropic-version": "2023-06-01" }
+              : {}),
+          accept: "application/json",
+        },
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (!res.ok) {
+        return { ok: false, models: [], error: `HTTP ${res.status} from ${endpoint}` };
+      }
+      const json = (await res.json().catch(() => null)) as {
+        data?: Array<{ id?: string }>;
+        models?: Array<{ name?: string; id?: string }>;
+      } | null;
+      const rawIds = [
+        ...(json?.data?.map((m) => m.id) ?? []),
+        ...(json?.models?.map((m) => m.id ?? m.name) ?? []),
+      ].filter((id): id is string => typeof id === "string" && id.length > 0);
+      return { ok: true, models: [...new Set(rawIds)].sort() };
+    } catch (err) {
+      return {
+        ok: false,
+        models: [],
+        error: err instanceof Error ? err.message : "Connection failed",
+      };
+    }
+  }
+
   private bindSessionToSocket(ws: WSContext, sessionId: string, exclusive = false): void {
     if (exclusive) {
       this.socketSessions.set(ws, new Set([sessionId]));
@@ -611,10 +647,13 @@ export class RuntimeGateway {
 
   private bindEventBroadcasts(): void {
     this.onKernelEvent = (event: CanonicalEvent) => {
+      // SECURITY: Fail closed — never broadcast an event whose owning userId cannot be resolved.
+      const ownerUserId = event.userId ?? this.kernel.store.getSession(event.sessionId)?.userId;
+      if (!ownerUserId) return;
       const raw = JSON.stringify({ type: "event", event } satisfies WsServerMessage);
       let matched = false;
       for (const ws of this.sockets) {
-        if (event.userId && this.socketUsers.get(ws) !== event.userId) continue;
+        if (this.socketUsers.get(ws) !== ownerUserId) continue;
         if (this.socketSessions.get(ws)?.has(event.sessionId)) {
           ws.send(raw);
           matched = true;
@@ -622,7 +661,7 @@ export class RuntimeGateway {
       }
       if (!matched) {
         for (const ws of this.sockets) {
-          if (event.userId && this.socketUsers.get(ws) !== event.userId) continue;
+          if (this.socketUsers.get(ws) !== ownerUserId) continue;
           if ((this.socketSessions.get(ws)?.size ?? 0) === 0) {
             ws.send(raw);
           }

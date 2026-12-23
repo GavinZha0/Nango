@@ -27,7 +27,6 @@ export type LlmApiProtocol = z.infer<typeof LlmApiProtocolSchema>;
 export const CredentialMetadataSchema = z.object({
   apiProtocol: LlmApiProtocolSchema.optional(),
   baseUrl: z.string().optional(),
-  defaultModel: z.string().optional(),
   headerName: z.string().optional(),
   envName: z.string().optional(),
   username: z.string().optional(),

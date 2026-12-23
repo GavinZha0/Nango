@@ -42,7 +42,10 @@ export function saveAgentFile(
   });
   const frontmatter: Record<string, unknown> = {
     name: parsed.name,
+    role: parsed.role,
     strategy: parsed.strategy,
+    temperature: parsed.temperature,
+    maxSteps: parsed.maxSteps,
     allowWrites: parsed.allowWrites,
     approvalMode: parsed.approvalMode,
   };

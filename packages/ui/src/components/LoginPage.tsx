@@ -1,14 +1,17 @@
 import { useState, type FormEvent } from "react";
 import { Lock, ShieldCheck } from "lucide-react";
-import { api } from "../lib/api";
+import { api, getLastUsername, setLastUsername } from "../lib/api";
 
 interface LoginPageProps {
   initialized: boolean;
+  initialDisplayName?: string;
   onAuthenticated: (displayName?: string) => void;
 }
 
-export function LoginPage({ initialized, onAuthenticated }: LoginPageProps) {
-  const [displayName, setDisplayName] = useState("");
+export function LoginPage({ initialized, initialDisplayName, onAuthenticated }: LoginPageProps) {
+  const [displayName, setDisplayName] = useState(
+    () => initialDisplayName?.trim() || getLastUsername() || "",
+  );
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -25,10 +28,14 @@ export function LoginPage({ initialized, onAuthenticated }: LoginPageProps) {
     try {
       if (initialized) {
         const res = await api.authLogin(password);
-        onAuthenticated(res.displayName);
+        const resolvedName = res.displayName ?? (displayName.trim() || undefined);
+        setLastUsername(resolvedName);
+        onAuthenticated(resolvedName);
       } else {
         const res = await api.authSetup(displayName.trim(), password);
-        onAuthenticated(res.displayName ?? displayName.trim());
+        const resolvedName = res.displayName ?? displayName.trim();
+        setLastUsername(resolvedName);
+        onAuthenticated(resolvedName);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Authentication failed");
@@ -96,27 +103,26 @@ export function LoginPage({ initialized, onAuthenticated }: LoginPageProps) {
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            {!initialized && (
-              <div>
-                <label
-                  className="mb-1.5 block text-xs font-medium text-white/75"
-                  htmlFor="displayName"
-                >
-                  Name
-                </label>
-                <input
-                  id="displayName"
-                  type="text"
-                  autoFocus
-                  required
-                  maxLength={60}
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="How should Nango call you?"
-                  className="w-full rounded-lg border border-white/15 bg-white/5 px-3.5 py-2.5 text-sm text-white placeholder-white/35 outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-400/25"
-                />
-              </div>
-            )}
+            <div>
+              <label
+                className="mb-1.5 block text-xs font-medium text-white/75"
+                htmlFor="displayName"
+              >
+                {initialized ? "Username" : "Name"}
+              </label>
+              <input
+                id="displayName"
+                type="text"
+                autoComplete="username"
+                autoFocus={!initialized || !displayName}
+                required={!initialized}
+                maxLength={60}
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                placeholder={initialized ? "Enter username" : "How should Nango call you?"}
+                className="w-full rounded-lg border border-white/15 bg-white/5 px-3.5 py-2.5 text-sm text-white placeholder-white/35 outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-400/25"
+              />
+            </div>
 
             <div>
               <label className="mb-1.5 block text-xs font-medium text-white/75" htmlFor="password">
@@ -125,7 +131,8 @@ export function LoginPage({ initialized, onAuthenticated }: LoginPageProps) {
               <input
                 id="password"
                 type="password"
-                autoFocus={initialized}
+                autoComplete={initialized ? "current-password" : "new-password"}
+                autoFocus={initialized && Boolean(displayName)}
                 required
                 minLength={6}
                 value={password}

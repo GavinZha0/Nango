@@ -4,14 +4,26 @@ import { z } from "zod";
 
 export const DEFAULT_WORKSPACE_DIR_NAME = "NangoSpace";
 
+export const AgentRoleSchema = z.enum([
+  "specialist",
+  "supervisor",
+  "secretary",
+  "evaluator",
+  "tester",
+]);
+export type AgentRole = z.infer<typeof AgentRoleSchema>;
+
 export const AgentDefinitionSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
+  role: AgentRoleSchema.default("specialist"),
   description: z.string().optional(),
   model: z.string().min(1).optional(),
   provider: z.string().min(1).optional(),
   credentialId: z.string().min(1).optional(),
   strategy: z.enum(["react", "plan_execute", "router", "supervisor"]).default("react"),
+  temperature: z.number().min(0).max(2).default(0.3),
+  maxSteps: z.number().int().positive().max(200).default(30),
   allowedTools: z.array(z.string()).optional(),
   deniedTools: z.array(z.string()).optional(),
   allowWrites: z.boolean().default(false),

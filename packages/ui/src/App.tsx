@@ -6,7 +6,7 @@ import { LeftPanel } from "./components/LeftPanel";
 import { LeftRail } from "./components/LeftRail";
 import { LoginPage } from "./components/LoginPage";
 import { useNangoChat } from "./hooks/useNangoChat";
-import { api } from "./lib/api";
+import { api, setLastUsername } from "./lib/api";
 import { useCoeditingStore } from "./store/coediting";
 import { useWorkbenchStore } from "./store/workbench";
 
@@ -32,7 +32,7 @@ export function App() {
   const [leftWidth, setLeftWidth] = useState(LEFT_DEFAULT_PX);
   const [rightWidth, setRightWidth] = useState(RIGHT_DEFAULT_PX);
 
-  const { activeSection, leftOpen, rightOpen, board, refreshWorkspace, refreshBoard } =
+  const { activeSection, leftOpen, rightOpen, workspace, board, refreshWorkspace, refreshBoard } =
     useWorkbenchStore();
 
   const showLeftPanel = leftOpen && activeSection !== "credentials" && activeSection !== "settings";
@@ -73,6 +73,7 @@ export function App() {
       .authStatus()
       .then((status) => {
         if (!active) return;
+        setLastUsername(status.displayName);
         setAuthState({
           loading: false,
           initialized: status.initialized,
@@ -133,6 +134,7 @@ export function App() {
     return (
       <LoginPage
         initialized={authState.initialized}
+        initialDisplayName={authState.displayName}
         onAuthenticated={(displayName) =>
           setAuthState({ loading: false, initialized: true, authenticated: true, displayName })
         }
@@ -179,6 +181,7 @@ export function App() {
             <ChatPanel
               width={rightWidth}
               connected={chat.connected}
+              agents={workspace?.agents ?? []}
               sessions={chat.sessions}
               sessionId={chat.sessionId}
               activeAgentId={chat.activeAgentId}
@@ -186,8 +189,9 @@ export function App() {
               items={chat.items}
               onSend={(text, strategy) => void chat.sendMessage(text, strategy)}
               onResolveInteraction={(id, approved) => void chat.resolveInteraction(id, approved)}
+              onSelectAgent={(agentId) => void chat.newSession(agentId)}
               onSelectSession={(id) => void chat.selectSession(id)}
-              onNewSession={() => void chat.newSession()}
+              onNewSession={() => void chat.newSession(chat.activeAgentId)}
             />
           </>
         )}

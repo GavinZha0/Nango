@@ -31,7 +31,7 @@ Because `packages/ui` communicates strictly over HTTP REST + WebSocket (`Canonic
 - **Default**: Local daemon (`http://127.0.0.1:9310`).
 - **Team server**: Internal HTTPS endpoint (e.g. `https://nango.team.internal`).
 
-Key client/server rules when switching servers (P4):
+Key client/server rules when switching servers (P2.5):
 
 1. **Per-server Bearer tokens (no cross-site cookie reliance)**: `SameSite=Strict` cookies do not work across origins when a local Desktop/Vite UI connects to a remote HTTPS host. Store `{ id, name, baseUrl, token }` per server and send `Authorization: Bearer <token>` with controlled server CORS.
 2. **Safe WebSocket authentication**: Avoid putting long-lived tokens in `?token=` query strings behind HTTPS reverse proxies (where they leak into access logs). Use first-frame WS `auth` messages or short-lived single-use tickets (30s TTL).
@@ -51,7 +51,7 @@ To prevent cross-user transcript leakage, task board flooding, approval hijackin
 | **Ownership Enforcement** | `KernelStore` exposes `assertSessionOwner`, `assertTaskOwner`, `assertInteractionOwner`; `listSessions` and `listTasks` filter by `userId` (`JOIN session`). | Cross-user REST returns `403`; cross-user WS RPC returns `POLICY_DENIED`. |
 | **Events & Outbox** | `RunContext.userId`, `EventEnvelope.userId`, and `outbox` payloads carry `userId`. | `RuntimeGateway` filters every WS event strictly by `(userId, sessionId)` and routes `client_tool.request` to the owning socket. |
 | **Scheduler Fairness** | `LaneScheduler` supports `maxConcurrentRunsPerUser` (e.g., global `16–32`, per-user `4` in `team` mode; equals global cap in `local` mode). | One user's `plan_execute` fan-out cannot starve the rest of the team. |
-| **Personal Memory (P4)** | `~/NangoSpace/users/<username>/USER.md` (gitignored) | Isolates personal preferences/memory while keeping `agents/`, `skills/`, `kb/` shared. |
+| **Personal Memory (P2/P2.5)** | `~/NangoSpace/users/<userId>/USER.md` (gitignored) | Isolates personal preferences/memory while keeping `agents/`, `skills/`, `kb/` shared. |
 
 ---
 
@@ -62,7 +62,7 @@ Instead of building a custom publish/sync protocol, leverage Nango's file-first 
 ### 4.1 What Goes in Git vs. Stays Local
 
 - **Tracked in team Git repo**: `agents/`, `teams/`, `skills/`, `kb/`, `workflows/`, `dashboards/`, `tests/`, `config/mcp.json`, `config/datasources.yaml`, `config/ssh.yaml`, `config/policies.yaml`.
-- **Excluded via `.gitignore`**: `config/settings.yaml` (local shell/path tuning), `users/<username>/USER.md`, `artifacts/`, `exports/`.
+- **Excluded via `.gitignore`**: `config/settings.yaml` (local shell/path tuning), `users/<userId>/USER.md`, `artifacts/`, `exports/`.
 - **Watcher noise guard**: `WorkspaceManager` already ignores `.git/`, `artifacts/`, `exports/`, and `node_modules/` to prevent reload storms during `git pull`.
 
 ### 4.2 Single Write Source of Truth (Avoid Dirty-Tree Conflicts)
@@ -84,15 +84,15 @@ Disabling `run_cmd` alone does **not** secure a shared Linux host—`stdio` MCP 
 
 1. **Hard-deny host `run_cmd` in Layer 1 (`SecurityGateway`)**: Unbypassable even under `approvalMode: "never"`.
 2. **Restrict `local-fs` writes**: Block host paths and shared workspace control directories (`config/`, `agents/`); allow read-only shared assets or per-user scratch space only.
-3. **Disable dynamic UI `stdio` MCP registration (P4)**: On a shared server, UI users may register `streamable-http` MCP servers only; `stdio` servers must be pre-installed/allowlisted by the host operator.
-4. **SSRF guard on outbound probes & HTTP tools (P4)**: Block cloud metadata endpoints (`169.254.169.254`) and non-allowlisted internal admin ports on `/api/credentials/probe`, HTTP MCP, and OpenAPI.
+3. **Disable dynamic UI `stdio` MCP registration (P2.5)**: On a shared server, UI users may register `streamable-http` MCP servers only; `stdio` servers must be pre-installed/allowlisted by the host operator.
+4. **SSRF guard on outbound probes & HTTP tools (P2.5)**: Block cloud metadata endpoints (`169.254.169.254`) and non-allowlisted internal admin ports on `/api/credentials/probe`, HTTP MCP, and OpenAPI.
 
 ### Two-Tier Credential Vault (Still Zero RBAC)
 
 - **Shared service credentials (`ownerUserId` unset)**: Shared LLM keys, DB read-only accounts, SSH hosts, and team MCP tokens. All team members can reference them via `credentialRef` (or overwrite/rotate), while **plaintext `POST /api/credentials/unlock` reveal is disabled for non-admin accounts** in `team` mode.
-- **Personal credentials (`ownerUserId` set, P4)**: Personal OAuth 2.1 PKCE authorizations (GitHub, Jira, Slack) and personal API keys. Bound strictly to the owning user so Member B's agent can never act under Member A's identity.
+- **Personal credentials (`ownerUserId` set, P2/P2.5)**: Personal OAuth 2.1 PKCE authorizations (GitHub, Jira, Slack) and personal API keys. Bound strictly to the owning user so Member B's agent can never act under Member A's identity.
 
-### Multi-User Auth (`auth.json`, P4)
+### Multi-User Auth (`auth.json`, P2.5)
 
 - Extend `auth.json` from single-user record to `users[]` (first account manages add/disable; business features remain equal-rights).
 - Persist revoked token `sid` + expiry (already implemented) and add login rate limiting on `/api/auth/login`.

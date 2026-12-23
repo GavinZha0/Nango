@@ -2,7 +2,7 @@
 
 ## Two-Tier Workspace
 - **Default Global Workspace (`~/NangoSpace/`)**: Single source of truth for shared assets (`config/`, `agents/`, `teams/`, `skills/`, `kb/`, `workflows/`, `tests/`, `artifacts/`, `exports/`, `memory/`). Loaded into an immutable `WorkspaceSnapshot` and atomically swapped via debounced `fs.watch` (`WorkspaceManager`).
-- **Optional Per-User Space (`~/NangoSpace/users/<username>/`)**: Reserved for small-team shared Linux server mode (P4) to isolate per-user personal memory (`USER.md`) and preferences while keeping all team assets (`agents/`, `skills/`, `kb/`, `workflows/`, `tests/`, `config/`) **equal-rights and shared** (zero RBAC or `visibility` columns). Distributed local workbenches share assets with teammates and the team server directly via **Git** (`Pull / Push`), with zero custom publish protocol.
+- **Per-User Space (`~/NangoSpace/users/<userId>/`)**: Isolates per-user personal memory (`USER.md`, gitignored, P2/P2.5) and preferences while keeping all team assets (`agents/`, `skills/`, `kb/`, `workflows/`, `tests/`, `config/`) **equal-rights and shared** (zero RBAC or `visibility` columns). Distributed local workbenches share assets with teammates and the team server directly via **Git** (`Pull / Push`), with zero custom publish protocol.
 - **Optional Task `workingDir` / `gitWorktree`**: Attached to `session` or `task` only when running local CLI or future ACP coding agents. Shared resources (MCP, Skills, KB, SSH, DataSource) always resolve from `~/NangoSpace/`.
 
 ## Runtime Storage (`<AppData>/nango/`)

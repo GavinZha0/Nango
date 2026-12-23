@@ -79,7 +79,6 @@ export function CredentialsView() {
   const [apiProtocol, setApiProtocol] = useState<LlmApiProtocol>("openai-compatible");
   const [payloadFields, setPayloadFields] = useState<Record<string, string>>({});
   const [baseUrl, setBaseUrl] = useState("");
-  const [defaultModel, setDefaultModel] = useState("");
   const [envName, setEnvName] = useState("");
   const [agentIdsText, setAgentIdsText] = useState("");
   const [description, setDescription] = useState("");
@@ -132,7 +131,6 @@ export function CredentialsView() {
     setApiProtocol(preset.apiProtocol);
     setAuthType(preset.requiresKey ? "api_key" : "none");
     setBaseUrl(preset.defaultBaseUrl);
-    setDefaultModel(preset.suggestedModels[0] ?? "");
     setFetchedModels([]);
     setProbeStatus(null);
   }
@@ -158,14 +156,12 @@ export function CredentialsView() {
       applyLlmPreset(LLM_PROVIDER_PRESETS[0]!);
     } else if (activeService === "agent") {
       setBaseUrl("");
-      setDefaultModel("");
       applyAgentPreset(AGENT_PROVIDER_PRESETS[0]!);
     } else {
       setProvider(activeService);
       setName("");
       setAuthType(defaultAuthTypeForService(activeService));
       setBaseUrl("");
-      setDefaultModel("");
     }
     setShowFormModal(true);
   }
@@ -183,7 +179,6 @@ export function CredentialsView() {
         (item.provider.toLowerCase() === "anthropic" ? "anthropic" : "openai-compatible"),
     );
     setBaseUrl(item.metadata.baseUrl ?? "");
-    setDefaultModel(item.metadata.defaultModel ?? "");
     setEnvName(item.metadata.envName ?? "");
     setAgentIdsText(item.metadata.agentIds?.join(", ") ?? "");
     setDescription(item.metadata.description ?? "");
@@ -220,9 +215,6 @@ export function CredentialsView() {
       });
       if (res.ok) {
         setFetchedModels(res.models);
-        if (res.models.length > 0 && !defaultModel) {
-          setDefaultModel(res.models[0]!);
-        }
         setProbeStatus({
           ok: true,
           text: `Connected — ${res.models.length} model${res.models.length === 1 ? "" : "s"} found`,
@@ -266,7 +258,6 @@ export function CredentialsView() {
     const metadata = {
       ...(modalSvc === "llm" ? { apiProtocol } : {}),
       ...(baseUrl.trim() ? { baseUrl: baseUrl.trim() } : {}),
-      ...(defaultModel.trim() ? { defaultModel: defaultModel.trim() } : {}),
       ...(envName.trim() ? { envName: envName.trim() } : {}),
       ...(modalSvc === "agent" && parsedAgentIds.length > 0 ? { agentIds: parsedAgentIds } : {}),
       ...(modalSvc === "agent" && description.trim() ? { description: description.trim() } : {}),
@@ -345,10 +336,7 @@ export function CredentialsView() {
     SERVICE_CATEGORIES.find((c) => c.service === modalService)?.label ?? modalService;
   const allowedAuthTypes = ALLOWED_AUTH_TYPES_BY_SERVICE[modalService];
   const authFields = AUTH_PAYLOAD_FIELDS[authType];
-  const activePreset = modalService === "llm" ? findProviderPreset(provider) : undefined;
   const activeAgentPreset = modalService === "agent" ? findAgentPreset(provider) : undefined;
-  const modelSuggestions =
-    fetchedModels.length > 0 ? fetchedModels : (activePreset?.suggestedModels ?? []);
   const editingLocked = Boolean(editingItem && !unlockedSecrets[editingItem.id]);
 
   return (
@@ -498,7 +486,7 @@ export function CredentialsView() {
                         </div>
                       </td>
                       <td className="max-w-52 truncate px-3.5 py-2.5 font-mono text-[11px] text-muted-foreground">
-                        {c.metadata.defaultModel ?? c.metadata.baseUrl ?? "—"}
+                        {c.metadata.baseUrl ?? "—"}
                       </td>
                       <td className="px-3.5 py-2.5 text-right">
                         <button
@@ -712,7 +700,10 @@ export function CredentialsView() {
                       <input
                         placeholder="https://api.openai.com/v1"
                         value={baseUrl}
-                        onChange={(e) => setBaseUrl(e.target.value)}
+                        onChange={(e) => {
+                          setBaseUrl(e.target.value);
+                          setProbeStatus(null);
+                        }}
                         className="flex-1 rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs outline-none"
                       />
                       <button
@@ -721,35 +712,39 @@ export function CredentialsView() {
                         onClick={() => void handleProbe()}
                         className="flex items-center gap-1 rounded-md border border-border px-2.5 py-1.5 text-xs hover:bg-accent disabled:opacity-50"
                       >
-                        <RefreshCw className={`h-3 w-3 ${probing ? "animate-spin" : ""}`} />
+                        {probing ? (
+                          <RefreshCw className="h-3 w-3 animate-spin" />
+                        ) : probeStatus?.ok ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        ) : probeStatus && !probeStatus.ok ? (
+                          <X className="h-3.5 w-3.5 text-destructive" />
+                        ) : (
+                          <RefreshCw className="h-3 w-3" />
+                        )}
                         <span>Test & Fetch Models</span>
                       </button>
                     </div>
-                    {probeStatus && (
-                      <p
-                        className={`text-[11px] ${
-                          probeStatus.ok ? "text-emerald-400" : "text-destructive"
-                        }`}
-                      >
-                        {probeStatus.text}
-                      </p>
+                    {probeStatus && !probeStatus.ok && (
+                      <p className="text-[11px] text-destructive">{probeStatus.text}</p>
                     )}
-                  </div>
-
-                  <div className="space-y-1">
-                    <span className="text-muted-foreground">Default Model</span>
-                    <input
-                      list="nango-model-suggestions"
-                      placeholder="gpt-4o / deepseek-chat / ..."
-                      value={defaultModel}
-                      onChange={(e) => setDefaultModel(e.target.value)}
-                      className="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs outline-none"
-                    />
-                    <datalist id="nango-model-suggestions">
-                      {modelSuggestions.map((m) => (
-                        <option key={m} value={m} />
-                      ))}
-                    </datalist>
+                    {fetchedModels.length > 0 && (
+                      <div className="mt-2 space-y-1">
+                        <span className="text-muted-foreground">
+                          Available Models ({fetchedModels.length})
+                        </span>
+                        <select
+                          aria-label="Available models preview"
+                          defaultValue={fetchedModels[0]}
+                          className="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs outline-none"
+                        >
+                          {fetchedModels.map((m) => (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
                   </div>
                 </>
               )}

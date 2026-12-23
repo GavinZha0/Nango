@@ -1,16 +1,10 @@
 // Grouped collapsible Settings page (V1 table layout with previous values, full width).
 import { useEffect, useState, type FormEvent } from "react";
-import type {
-  ConfigEntrySpec,
-  ConfigKey,
-  ConfigValues,
-  PublicCredentialRecord,
-} from "@nango/shared";
+import type { ConfigEntrySpec, ConfigKey, ConfigValues } from "@nango/shared";
 import { ChevronDown, ChevronRight, RefreshCw, Save, Settings } from "lucide-react";
 import { api } from "../lib/api";
 
 const GROUP_LABELS: Record<string, string> = {
-  agent: "Agent",
   host: "Host",
   mcp: "MCP",
 };
@@ -19,16 +13,8 @@ function formatGroupLabel(group: string): string {
   return GROUP_LABELS[group] ?? group.charAt(0).toUpperCase() + group.slice(1);
 }
 
-function formatDisplayValue(
-  key: ConfigKey,
-  val: string | number | boolean | undefined,
-  llmCreds: PublicCredentialRecord[],
-): string {
+function formatDisplayValue(val: string | number | boolean | undefined): string {
   if (val === undefined || val === "") return "—";
-  if (key === "agent.default_credential_id") {
-    const match = llmCreds.find((c) => c.id === val);
-    return match ? `${match.name} (${match.provider})` : String(val);
-  }
   return String(val);
 }
 
@@ -39,32 +25,27 @@ export function SettingsView() {
   const [defaults, setDefaults] = useState<Record<ConfigKey, Omit<ConfigEntrySpec, "key">> | null>(
     null,
   );
-  const [llmCreds, setLlmCreds] = useState<PublicCredentialRecord[]>([]);
-  const [openGroups, setOpenGroups] = useState<Set<string>>(
-    () => new Set(["agent", "host", "mcp"]),
-  );
+  const [openGroups, setOpenGroups] = useState<Set<string>>(() => new Set(["host", "mcp"]));
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function refresh() {
     setError(null);
-    const [cfg, creds] = await Promise.all([api.getConfig(), api.listCredentials()]);
+    const cfg = await api.getConfig();
     setValues(cfg.values);
     setSavedValues(cfg.values);
     setPreviousValues(cfg.previousValues ?? {});
     setDefaults(cfg.defaults);
-    setLlmCreds(creds.items.filter((c) => c.serviceType === "llm"));
   }
 
   useEffect(() => {
     let active = true;
-    Promise.all([api.getConfig(), api.listCredentials()]).then(([cfg, creds]) => {
+    api.getConfig().then((cfg) => {
       if (!active) return;
       setValues(cfg.values);
       setSavedValues(cfg.values);
       setPreviousValues(cfg.previousValues ?? {});
       setDefaults(cfg.defaults);
-      setLlmCreds(creds.items.filter((c) => c.serviceType === "llm"));
     });
     return () => {
       active = false;
@@ -207,21 +188,7 @@ export function SettingsView() {
                               </span>
                             </td>
                             <td className="px-3 py-2.5 align-top">
-                              {key === "agent.default_credential_id" ? (
-                                <select
-                                  id={`cfg_${key}`}
-                                  value={String(val)}
-                                  onChange={(e) => setValues({ ...values, [key]: e.target.value })}
-                                  className="w-full rounded-md border border-input bg-background px-2.5 py-1 text-xs outline-none"
-                                >
-                                  <option value="">(None — Local Echo Mode)</option>
-                                  {llmCreds.map((c) => (
-                                    <option key={c.id} value={c.id}>
-                                      {c.name} ({c.provider})
-                                    </option>
-                                  ))}
-                                </select>
-                              ) : spec.valueType === "boolean" ? (
+                              {spec.valueType === "boolean" ? (
                                 <label className="inline-flex cursor-pointer items-center gap-2 text-xs">
                                   <input
                                     id={`cfg_${key}`}
@@ -268,7 +235,7 @@ export function SettingsView() {
                               )}
                             </td>
                             <td className="break-all px-3 py-2.5 align-top font-mono text-[11px] text-muted-foreground">
-                              {showPrev ? formatDisplayValue(key, prevVal, llmCreds) : "—"}
+                              {showPrev ? formatDisplayValue(prevVal) : "—"}
                             </td>
                             <td className="break-words px-3 py-2.5 align-top text-[11px] text-muted-foreground">
                               {spec.description}

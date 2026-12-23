@@ -36,6 +36,7 @@ export interface TaskBoardItem {
 }
 
 const TOKEN_KEY = "nango_ws_token";
+const LAST_USER_KEY = "nango_last_user";
 
 export function getStoredToken(): string | null {
   return sessionStorage.getItem(TOKEN_KEY);
@@ -44,6 +45,24 @@ export function getStoredToken(): string | null {
 export function setStoredToken(token: string | null): void {
   if (token) sessionStorage.setItem(TOKEN_KEY, token);
   else sessionStorage.removeItem(TOKEN_KEY);
+}
+
+export function getLastUsername(): string | null {
+  try {
+    return localStorage.getItem(LAST_USER_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setLastUsername(name: string | undefined): void {
+  const clean = name?.trim();
+  if (!clean) return;
+  try {
+    localStorage.setItem(LAST_USER_KEY, clean);
+  } catch {
+    // Ignore storage quota / private-mode restrictions.
+  }
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -73,6 +92,7 @@ export const api = {
       },
     );
     setStoredToken(res.token);
+    setLastUsername(res.displayName ?? displayName);
     return res;
   },
   authLogin: async (password: string) => {
@@ -84,6 +104,7 @@ export const api = {
       },
     );
     setStoredToken(res.token);
+    setLastUsername(res.displayName);
     return res;
   },
   authLogout: async () => {
@@ -142,6 +163,10 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(payload),
     }),
+  fetchCredentialModels: (idOrName: string) =>
+    request<{ ok: boolean; models: string[]; error?: string }>(
+      `/api/credentials/${encodeURIComponent(idOrName)}/models`,
+    ),
   deleteCredential: (id: string) =>
     request<{ ok: boolean }>(`/api/credentials/${encodeURIComponent(id)}`, { method: "DELETE" }),
   unlockCredentials: (password: string) =>

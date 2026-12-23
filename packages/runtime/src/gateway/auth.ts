@@ -46,6 +46,10 @@ export class LocalAuthManager {
     return this.load()?.displayName;
   }
 
+  getTokenTtlSec(): number {
+    return Math.floor(this.tokenTtlMs / 1000);
+  }
+
   setup(password: string, displayName = "User"): string {
     if (this.isInitialized()) {
       throw new NangoError("INVALID_STATE", "Local auth is already initialized");

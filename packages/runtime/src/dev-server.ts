@@ -81,7 +81,6 @@ const deps = {
   resolveModel: (agentId: string) =>
     resolveLanguageModel({
       agent: workspace.getSnapshot().agents.get(agentId),
-      config,
       vault,
     }),
   resolveTools: async (

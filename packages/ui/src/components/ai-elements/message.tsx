@@ -11,11 +11,7 @@ export function Message({ from, className, children, ...props }: MessageProps) {
   return (
     <div
       data-role={from}
-      className={cn(
-        "group flex w-full flex-col gap-1",
-        from === "user" ? "items-end" : "items-start",
-        className,
-      )}
+      className={cn("group flex w-full flex-col items-start gap-1", className)}
       {...props}
     >
       {children}
@@ -32,10 +28,10 @@ export function MessageContent({
   return (
     <div
       className={cn(
-        "max-w-[90%] rounded-xl px-3.5 py-2.5 text-sm leading-relaxed",
+        "text-sm",
         from === "user"
-          ? "whitespace-pre-wrap bg-indigo-600 text-white"
-          : "border border-border bg-card text-card-foreground",
+          ? "max-w-[90%] whitespace-pre-wrap rounded-md bg-indigo-600 px-2.5 py-1 leading-snug text-white"
+          : "w-full px-0.5 py-1 leading-relaxed text-foreground",
         className,
       )}
       {...props}

@@ -8,13 +8,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
   BuiltinExecutor,
-  ConfigStore,
   CredentialVault,
   TurnQueue,
   createPlanExecuteStrategy,
   createReactStrategy,
   createSupervisorStrategy,
-  resolveFastModel,
+  resolveLanguageModel,
 } from "../src/index.js";
 
 const dirs: string[] = [];
@@ -209,29 +208,59 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
     await kernel.shutdown();
   });
 
-  it("resolves fast/decision model with fallback to default model", () => {
+  it("requires explicit agent credential + model and falls back to echo when unset", () => {
     const dir = makeTemp();
-    const config = new ConfigStore(join(dir, "space"));
     const vault = new CredentialVault(join(dir, "data"));
 
-    // Falls back to local echo when no credentials exist.
-    const echo = resolveFastModel({ config, vault });
+    const cred = vault.create({
+      name: "Ollama Local",
+      serviceType: "llm",
+      authType: "none",
+      provider: "ollama",
+      payload: {},
+    });
+
+    // Missing model falls back to echo even if credential exists.
+    const echo = resolveLanguageModel({
+      agent: {
+        id: "a1",
+        name: "A1",
+        role: "specialist",
+        credentialId: cred.name,
+        strategy: "react",
+        temperature: 0.3,
+        maxSteps: 30,
+        allowWrites: false,
+        approvalMode: "auto",
+        mcpServers: [],
+        skills: [],
+        systemPrompt: "",
+        sourcePath: "",
+      },
+      vault,
+    });
     expect(echo).toBeDefined();
 
-    const cred = vault.create({
-      name: "Fast Local",
-      serviceType: "llm",
-      authType: "api_key",
-      provider: "ollama",
-      payload: { key: "none" },
-      metadata: { defaultModel: "qwen2.5:7b" },
+    const real = resolveLanguageModel({
+      agent: {
+        id: "a1",
+        name: "A1",
+        role: "specialist",
+        credentialId: cred.name,
+        model: "qwen2.5:7b",
+        strategy: "react",
+        temperature: 0.3,
+        maxSteps: 30,
+        allowWrites: false,
+        approvalMode: "auto",
+        mcpServers: [],
+        skills: [],
+        systemPrompt: "",
+        sourcePath: "",
+      },
+      vault,
     });
-    config.patch({
-      "agent.fast_credential_id": cred.id,
-      "agent.fast_model": "qwen2.5:7b",
-    });
-    const fast = resolveFastModel({ config, vault });
-    expect(typeof fast === "object" && "modelId" in fast ? fast.modelId : "").toBe("qwen2.5:7b");
+    expect(typeof real === "object" && "modelId" in real ? real.modelId : "").toBe("qwen2.5:7b");
   });
 
   it("stops supervisor streamText immediately after ask() and skips sibling tools", async () => {

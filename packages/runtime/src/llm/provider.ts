@@ -1,13 +1,12 @@
-// Real LLM resolver backed by CredentialVault + ConfigStore (zero env vars).
+// Real LLM resolver backed by CredentialVault (every agent explicitly specifies credential + model).
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { AgentDefinition } from "@nango/shared";
 import { simulateReadableStream, type LanguageModel } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
-import type { ConfigStore } from "../config/store.js";
 import type { CredentialVault } from "../credentials/vault.js";
 
-const DEFAULT_PROVIDER_BASE_URLS: Record<string, string> = {
+export const DEFAULT_PROVIDER_BASE_URLS: Record<string, string> = {
   openai: "https://api.openai.com/v1",
   anthropic: "https://api.anthropic.com/v1",
   gemini: "https://generativelanguage.googleapis.com/v1beta/openai",
@@ -43,7 +42,7 @@ export function createLocalEchoModel(): LanguageModel {
                 )
                 .join("")
             : JSON.stringify(content ?? "");
-      const reply = `[Local Echo Mode — add an LLM credential & default model to use a real LLM]\n\nReceived: ${text}`;
+      const reply = `[Local Echo Mode — configure an LLM credential & model on this agent]\n\nReceived: ${text}`;
       return {
         stream: simulateReadableStream({
           chunks: [
@@ -67,24 +66,23 @@ export function createLocalEchoModel(): LanguageModel {
 
 export function resolveLanguageModel(opts: {
   agent?: AgentDefinition;
-  config: ConfigStore;
   vault: CredentialVault;
 }): LanguageModel {
-  const credRef = opts.agent?.credentialId || opts.config.get("agent.default_credential_id");
-  const resolved = credRef ? opts.vault.resolveSecret(credRef) : null;
+  const credRef = opts.agent?.credentialId;
+  const modelId = opts.agent?.model;
+  if (!credRef || !modelId) {
+    return createLocalEchoModel();
+  }
+  const resolved = opts.vault.resolveSecret(credRef);
   if (!resolved) {
     return createLocalEchoModel();
   }
 
   const providerName = opts.agent?.provider || resolved.record.provider;
-  const modelId =
-    opts.agent?.model ||
-    resolved.record.metadata.defaultModel ||
-    opts.config.get("agent.default_model");
   const baseURL =
     resolved.record.metadata.baseUrl || DEFAULT_PROVIDER_BASE_URLS[providerName.toLowerCase()];
 
-  if (!modelId || !baseURL) {
+  if (!baseURL) {
     return createLocalEchoModel();
   }
 
@@ -105,33 +103,4 @@ export function resolveLanguageModel(opts: {
     baseURL,
   });
   return client(modelId);
-}
-
-// Fast / decision model resolver (routing, compaction, titles, evaluation, background secretary).
-// Falls back cleanly to the default model when agent.fast_* is unset.
-export function resolveFastModel(opts: {
-  config: ConfigStore;
-  vault: CredentialVault;
-}): LanguageModel {
-  const fastCredRef =
-    opts.config.get("agent.fast_credential_id") || opts.config.get("agent.default_credential_id");
-  const fastModelId = opts.config.get("agent.fast_model") || opts.config.get("agent.default_model");
-  if (!fastCredRef) return createLocalEchoModel();
-  return resolveLanguageModel({
-    agent: {
-      id: "_fast",
-      name: "Fast Decision Model",
-      credentialId: fastCredRef,
-      model: fastModelId || undefined,
-      strategy: "react",
-      allowWrites: false,
-      approvalMode: "auto",
-      mcpServers: [],
-      skills: [],
-      systemPrompt: "",
-      sourcePath: "",
-    },
-    config: opts.config,
-    vault: opts.vault,
-  });
 }
