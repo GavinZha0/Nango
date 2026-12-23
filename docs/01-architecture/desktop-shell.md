@@ -55,8 +55,8 @@ flowchart TD
   - On subsequent launches, decrypts the master key in memory and passes it securely to the daemon over an anonymous pipe at startup so `CredentialVault` never stores plaintext master keys on disk.
 
 ### 2.4 Native OS Capabilities
-- **Desktop Notifications**: Subscribes to `DesktopDeliveryChannel` events and shows native OS notifications (`new Notification({ title, body })`); clicking a notification restores/focuses `BrowserWindow` and navigates straight to the target Task or pending `interaction`.
-- **Native Directory Picker**: Minimal `preload.ts` bridge exposing `selectDirectory()` (`dialog.showOpenDialog({ properties: ['openDirectory'] })`) for adding `host.authorized_paths` or selecting a task `workingDir`.
+- **Desktop Notifications**: Subscribes to `DesktopDeliveryChannel` events filtered by authenticated `userId` and shows native OS notifications (`new Notification({ title, body })`); clicking a notification restores/focuses `BrowserWindow` and navigates straight to the target Task or pending `interaction`.
+- **Native Directory Picker**: Minimal `preload.ts` bridge exposing `selectDirectory()` (`dialog.showOpenDialog({ properties: ['openDirectory'] })`) for adding `host.authorized_paths` or selecting a task `workingDir` (automatically hidden in UI when the Server Switcher points to a remote Team Server).
 - **System Browser Launch**: Opens OAuth 2.1 PKCE authorization URLs and external links in the user's default OS browser (`shell.openExternal`)—never inside an embedded Electron webview.
 
 ### 2.5 Packaging & Auto-Update (macOS, Windows & Linux)

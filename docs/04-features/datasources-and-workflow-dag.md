@@ -41,7 +41,7 @@ sources:
     host: "10.0.8.20"
     port: 5432
     database: analytics
-    credentialRef: "crd_019..."            # serviceType="datasource" (basic_auth | mtls)
+    credentialRef: "prod-pg-ro"             # Logical name, serviceType="datasource" (basic_auth | mtls)
     readOnly: true
     tableAllowlist: ["orders", "customers", "tickets"]
     tableDenylist: ["users_pii"]
@@ -58,10 +58,10 @@ In V2:
 - **Vertica Bound**: `vertica-nodejs` enforces an explicit server-side `maxRows` / byte cap before converting to Parquet so V8 heap usage stays bounded.
 
 ### 2.3 Two-Tier Parquet Cache Layout & GC (Resolves V1 RV-4)
-- **Chat Exploration Slots (`~/.nango/cache/datasource/slots/<datasetName>/`)**:
-  - Variable/slot semantics: re-extracting under the same `datasetName` with a new `queryHash` atomically swaps via `tmp → rename` (`replaced_prior: true`); identical `queryHash` within TTL is an instant cache hit.
+- **Chat Exploration Slots (`~/.nango/cache/datasource/slots/<userId>/<datasetName>/`)**:
+  - Per-user variable/slot semantics: prevents two teammates on a shared Linux server from overwriting each other's identically named exploration tables (e.g. `orders`). Re-extracting under the same `(userId, datasetName)` with a new `queryHash` atomically swaps via `tmp → rename` (`replaced_prior: true`); identical `queryHash` within TTL is an instant cache hit.
 - **Immutable Workflow Generations (`~/.nango/cache/datasource/gen/<runId>/<stepId>/`)**:
-  - Every workflow run writes to an immutable generation directory so concurrent refreshes or in-flight sandbox readers can never observe overwritten files.
+  - Every workflow run writes to an immutable generation directory so concurrent refreshes or in-flight sandbox readers can never observe overwritten files. Saved Workflows and `ArtifactSnapshot`s are equal-rights shared team assets.
 - **Bounded Disk Lifecycle**: Boot-time sweep removes orphaned `.tmp-*` and stale generations; lazy TTL GC keeps disk usage bounded without a heavy background daemon.
 
 ### 2.4 DataSource Agent Tools

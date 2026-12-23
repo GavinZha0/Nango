@@ -1,6 +1,6 @@
 # Cross-Session Memory & Two-Tier Context Compaction
 
-> **Scope**: File-first cross-session Memory (`~/NangoSpace/memory/USER.md` and `MEMORY.md`, frozen session snapshots, character-budgeted `memory` tool, injection/secret defense) and Two-Tier Context Compaction (`BlobStore` externalization + watermark-based rolling semantic summaries decoupled from Handoff summaries).  
+> **Scope**: File-first cross-session Memory (`~/NangoSpace/users/<userId>/USER.md` for per-user preferences + shared `~/NangoSpace/memory/MEMORY.md`, frozen session snapshots, character-budgeted `memory` tool, injection/secret defense) and Two-Tier Context Compaction (`BlobStore` externalization + watermark-based rolling semantic summaries decoupled from Handoff summaries).  
 > **Related Specs**: [Agent Loop & Context](../02-kernel/agent-loop-and-context.md) · [Agents, Prompts & Orchestration](./agents-orchestration-teams.md) · [Safety Guardrails](../01-architecture/security-and-guardrails.md)
 
 ---
@@ -9,7 +9,7 @@
 
 | Mechanism | Purpose | Lifespan | Storage |
 |---|---|---|---|
-| **Memory** | User preferences/profile (`USER.md`) and agent self-improvement notes (`MEMORY.md`) | Across all sessions | Plain Markdown in `~/NangoSpace/memory/` |
+| **Memory** | Per-user preferences/profile (`users/<userId>/USER.md`, gitignored) and shared agent self-improvement notes (`memory/MEMORY.md`) | Across all sessions | Plain Markdown under `~/NangoSpace/` |
 | **KB (LLM Wiki)** | Structured domain documentation, architecture notes, runbooks | Long-lived workspace asset | Folder tree in `~/NangoSpace/kb/` |
 | **Context Compaction** | Keeps a long-running session within the model's context window | Within one session | `BlobStore` + `session.compaction_summary` + watermark |
 
@@ -17,19 +17,22 @@
 
 ## 2. File-First Cross-Session Memory
 
-### 2.1 Filesystem Layout (`~/NangoSpace/memory/`)
+### 2.1 Filesystem Layout (`~/NangoSpace/users/` & `~/NangoSpace/memory/`)
 Replaces V1's proposed `user_memory_entry` / `user_memory_quota` DB tables with transparent, Git-friendly, human-editable Markdown files:
 
 ```text
-~/NangoSpace/memory/
-├── USER.md                    # User profile, preferences, coding/workflow habits (global, slow-changing)
-├── MEMORY.md                  # Shared agent self-improvement notes, recurring gotchas & verified patterns
-└── agents/
-    └── <agentId>.md           # Optional per-agent isolated memory (when agent sets memoryScope: "per_agent")
+~/NangoSpace/
+├── users/
+│   └── <userId>/
+│       └── USER.md            # Per-user profile, preferences, workflow habits (gitignored, isolated by ctx.userId)
+└── memory/
+    ├── MEMORY.md              # Shared agent self-improvement notes, recurring gotchas & verified patterns (Git-friendly)
+    └── agents/
+        └── <agentId>.md       # Optional per-agent isolated memory (when agent sets memoryScope: "per_agent")
 ```
 
 ### 2.2 Frozen Session Snapshot (Preserving Prompt Cache)
-- **Session Start**: `PromptComposer` reads `USER.md` + `MEMORY.md` (or `agents/<id>.md`) once and injects a frozen snapshot into the stable system prompt prefix.
+- **Session Start**: `PromptComposer` reads `users/<ctx.userId>/USER.md` + shared `memory/MEMORY.md` (or `memory/agents/<id>.md`) once and injects a frozen snapshot into the stable system prompt prefix.
 - **Mid-Session Writes**: Calling the `memory` tool writes atomically to disk immediately, **without mutating the active session's system prompt**—keeping LLM Prompt Cache warm. The agent can call `memory(action: "read")` if it needs live state mid-session.
 - **Next Session**: Fresh snapshot loaded from disk.
 
@@ -62,7 +65,7 @@ Long-running tasks (dozens of tool steps or multi-hour sessions) stay within mod
 ### Tier 2 — Watermark-Based Rolling Semantic Compaction
 Fixes two structural gaps from the P0 prototype (overwriting `session.summary` used by Handoff, and reloading/re-compacting full `run_event` history from scratch on every new run):
 
-1. **Dedicated Session Columns (`MIGRATIONS` v2)**:
+1. **Dedicated Session Columns (`MIGRATIONS` v3 — v2 is `session.user_id`)**:
    - Split `session.summary` cleanly into:
      - `handoff_summary`: structured handoff note written by `primitives.handoff()`.
      - `compaction_summary`: rolling summary of compacted earlier turns.
@@ -78,7 +81,7 @@ Fixes two structural gaps from the P0 prototype (overwriting `session.summary` u
 ## 4. Implementation & Verification Checklist (P2)
 
 1. **Memory (`packages/domains/memory/` + `PromptComposer`)**:
-   - Add `~/NangoSpace/memory/{USER.md,MEMORY.md}` initialization in `WorkspaceManager`.
+   - Add `~/NangoSpace/users/<userId>/USER.md` (gitignored) and `~/NangoSpace/memory/MEMORY.md` initialization in `WorkspaceManager`.
    - Implement `MemoryToolProvider` (`memory` tool with substring matching, hard char budgets, secret/injection rejection, atomic file writes).
    - Wire frozen snapshot loading into `PromptComposer` at session start.
 2. **Compaction (`packages/kernel` + `packages/runtime`)**:

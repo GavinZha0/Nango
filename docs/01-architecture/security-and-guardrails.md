@@ -9,10 +9,15 @@
 
 There is no such thing as 100% absolute security for a local AI engineering workbench. Security is a partnership between **clean deterministic guardrails**, **user awareness**, and **task scope**.
 
-For a **single-user personal desktop workbench** (not a public multi-tenant B2C chatbot), the real threat model is:
+For a **local-first desktop and equal-rights small-team workbench** (5–20 trusted internal members, not a public multi-tenant B2C chatbot), the real threat model is:
 1. **Indirect Prompt Injection (Primary Threat)**: Untrusted external content (web pages, MCP tool responses, GitHub issues, external webhook/inbox payloads) trying to hijack an agent into reading secrets, deleting files, or exfiltrating data.
 2. **Accidental Destructive Actions & Secret Leakage**: Model mistakes (`rm -rf`, `DROP TABLE`, writing outside the project directory) or echoing credentials into logs, traces, or shared artifacts.
-3. **Content Moderation (Optional / Low Priority)**: Filtering violence, NSFW, or compliance topics on the user's own local prompts is **off by default** and available as an opt-in hook backed by the fast/decision model (`resolveFastModel()`), avoiding false positives and heavy ML runtime bloat.
+3. **Shared Linux Host Escape & Cross-User Leakage (`deploymentMode: "team"`)**: On a shared internal server, disabling `run_cmd` alone is not enough—`team` mode enforces four coupled host locks plus two-tier vault gating (see [team-and-distributed-workbench.md](./team-and-distributed-workbench.md)):
+   - Hard-deny host `run_cmd` in Layer 1 (`SecurityGateway`, unbypassable even under `approvalMode: "never"`).
+   - Restrict `local-fs` writes away from host paths and shared control directories (`config/`, `agents/`).
+   - Disable dynamic UI registration of `stdio` MCP servers (allow `streamable-http` / `openapi` or operator-allowlisted `stdio` only).
+   - Enforce SSRF protection on `/api/credentials/probe`, HTTP MCP, and OpenAPI calls, and disable plaintext `/api/credentials/unlock` for non-admin accounts.
+4. **Content Moderation (Optional / Low Priority)**: Filtering violence, NSFW, or compliance topics on prompts is **off by default** and available as an opt-in hook backed by the fast/decision model (`resolveFastModel()`), avoiding false positives and heavy ML runtime bloat.
 
 ### What V2 Simplifies Compared to V1
 V1 accumulated 12 pipeline nodes and 6+ scattered lists (`safety_policy` DB table + manual cache, `BUILTIN_TOOL_RISK_MAP`, `APPROVAL_EXEMPT_TOOLS`, and separate per-subsystem guards). V2 consolidates this into:
@@ -139,7 +144,7 @@ guardrails:
 ## 6. Implementation Status & Roadmap
 
 ### Already Implemented (P0 – P1.3 + Kernel Hardening)
-- `SecurityGateway` with Layer 1 capability allow/deny, symlink-safe path jail (`workingDir` + `allowedDirs` + `authorizedPaths ro/rw` + `defaultRoot`), default `blockedPaths` (`~/.nango`, `~/.ssh`, `~/.aws`, `~/.gnupg`) + `policies.yaml` `blockedPaths`, write-protected workspace control directories (`config/`, `agents/`), `run_cmd` sensitive-path guard, full grant replacement on hot-reload (`replaceGrants`), strict **`deny > require_approval > allow`** precedence, fail-closed `defaultAllowWrites: false` for unregistered agents, 3-tier `riskLevel`, and 2-tier `approvalMode` (`auto` | `never`) ([packages/kernel/src/security.ts](../../packages/kernel/src/security.ts)).
+- `SecurityGateway` with Layer 1 capability allow/deny, symlink-safe path jail (`workingDir` + `allowedDirs` + `authorizedPaths ro/rw` + `defaultRoot`), default `blockedPaths` (`~/.nango`, `~/.ssh`, `~/.aws`, `~/.gnupg`) + `policies.yaml` `blockedPaths`, write-protected workspace control directories (`config/`, `agents/`), `run_cmd` sensitive-path guard, `deploymentMode: "team"` Layer 1 `run_cmd` hard-deny, full grant replacement on hot-reload (`replaceGrants`), strict **`deny > require_approval > allow`** precedence, fail-closed `defaultAllowWrites: false` for unregistered agents, and 2-tier `approvalMode` (`auto` | `never`) ([packages/kernel/src/security.ts](../../packages/kernel/src/security.ts)).
 - Child-process environment stripping (safe baseline allowlist only) in `LocalFsToolProvider` (`run_cmd`) and `McpHubToolProvider` (`stdio` transport, injecting only the server's own credential env var).
 - Mandatory `formatInboxAsData()` untrusted framing ([packages/kernel/src/inbox-outbox.ts](../../packages/kernel/src/inbox-outbox.ts)).
 - Parallel multi-tool persisted HITL approvals with fail-closed decision checks, immediate `streamText` halt on `ask`/`waitFor` suspension, and `policy.denied` Trace events ([packages/runtime/src/agent-loop.ts](../../packages/runtime/src/agent-loop.ts)).

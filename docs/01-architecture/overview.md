@@ -1,14 +1,14 @@
 # Architecture Overview
 
-Single-user, local-first desktop workbench built around a small pure-TS micro-kernel with strict one-way dependencies.
+Local-first desktop and equal-rights small-team distributed workbench (5–20 trusted members, zero RBAC/visibility, `session.user_id` isolation, Git-synced `~/NangoSpace/` assets) built around a small pure-TS micro-kernel with strict one-way dependencies.
 
 ```text
 apps/desktop (P1)       Electron shell: tray, OS notifications, Keychain, daemon lifecycle
-packages/ui (P1)        React 19 + Vite + Zustand + WS client (no Next.js, no CopilotKit)
-packages/domains/* (P2) mcp-hub, executors, workflow-dag, datasource, sandbox, ssh, testing, outcomes
-packages/runtime (P0)   AI SDK v7 loop, steering, compaction, orchestration strategies
-packages/kernel (P0)    Zero-dep micro-kernel: 7 tables, recovery, lanes, inbox/outbox, 7 primitives
-packages/shared (P0)    CanonicalEvent, record contracts, 8 extension interfaces
+packages/ui (P1)        React 19 + Vite + Zustand + WS client + Server Switcher (Local <-> Team)
+packages/domains/* (P2) mcp-hub, executors, workflow, datasource, sandbox, ssh, skills-kb, testing, artifacts
+packages/runtime (P0)   AI SDK v7 loop, steering, compaction, orchestration strategies, user-scoped gateway
+packages/kernel (P0)    Zero-dep micro-kernel: 7 tables (session.user_id), recovery, lanes, inbox/outbox, 7 primitives
+packages/shared (P0)    CanonicalEvent, record contracts, DeploymentMode, 8 extension interfaces
 ```
 
 ## Eight First-Class Extension Points (`@nango/shared`)

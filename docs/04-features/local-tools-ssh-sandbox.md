@@ -14,6 +14,11 @@
 | **SSH Hosts** | `packages/domains/ssh` | `~/NangoSpace/config/ssh.yaml` | `serviceType: "ssh"` (`basic_auth` / `private_key`) | `list_ssh_hosts`, `ssh_pull_file`: `false`; `run_ssh_command`, `ssh_push_file`, `run_skill_script_on_ssh`: `true` |
 | **Code Sandbox** | `packages/domains/sandbox` | `settings.yaml` (`sandbox.*`) | None for WASM; optional `serviceType: "sandbox"` for container service | `false` (ephemeral, offline, read-only data mounts) |
 
+### Team Mode Execution Baseline (`deploymentMode: "team"`)
+- **`run_cmd`**: Hard-denied in Layer 1 `SecurityGateway` (unbypassable even under `approvalMode: "never"`).
+- **`local-fs`**: Writes are restricted away from host paths and shared workspace control directories (`config/`, `agents/`); allow read-only shared assets or per-user scratch directories only.
+- **Code Sandbox**: On a shared Linux team server, **`container` mode is recommended** over `wasm` so each concurrent run gets isolated cgroup CPU/memory limits (preventing one large analysis from OOM-killing the shared Node daemon).
+
 ---
 
 ## 2. Local Files & Local CLI (`packages/domains/local-fs`)
@@ -59,7 +64,7 @@ hosts:
     description: "Production API node (read-only diagnostics)"
     host: "10.0.12.45"
     port: 22
-    credentialRef: "crd_019..."           # serviceType="ssh" (basic_auth | private_key)
+    credentialRef: "ssh-prod-app-01"      # Logical name, serviceType="ssh" (basic_auth | private_key)
     knownHostFingerprint: "SHA256:..."    # Pinned via editor "Verify Connection"
     loginShell: true                      # Wraps in bash -lc '...' with POSIX single-quote escaping
     sftpEnabled: false

@@ -11,13 +11,13 @@
 
 Seven non-negotiable invariants govern the entire system:
 
-1. **Zero Visibility to Agents & LLMs**: Plaintext secrets never enter system prompts, conversation messages, `WorkspaceContext`, `tool.call` arguments, `run_event`, or `BlobStore`. Agents only ever see opaque `credentialRef` IDs (e.g. `crd_019...`) or public metadata.
+1. **Zero Visibility to Agents & LLMs**: Plaintext secrets never enter system prompts, conversation messages, `WorkspaceContext`, `tool.call` arguments, `run_event`, or `BlobStore`. Agents only ever see opaque `credentialRef` logical names (e.g. `team-openai`, `prod-pg-ro`) or public metadata.
 2. **Server-Side Late Binding Only**: Decryption happens strictly inside the local Node daemon at the final transport boundary (HTTP request header, DB driver connect, SSH handshake, S3 signer, or `stdio` child env)—never passed through generic tool parameters.
-3. **Password-Gated Human Reveal**: By default, all APIs and UI views return `PublicCredentialRecord` with masked `keyPreview` (e.g. `…a4f9`, `PEM Key`). Viewing plaintext requires explicit local password re-verification with a short auto-lock TTL (default `300s`) and zero browser storage (`localStorage` / `sessionStorage` forbidden).
+3. **Password-Gated Human Reveal (Disabled for Non-Admins in Team Mode)**: By default, all APIs and UI views return `PublicCredentialRecord` with masked `keyPreview` (e.g. `…a4f9`, `PEM Key`). Viewing plaintext requires explicit password re-verification with a short auto-lock TTL (default `300s`) and zero browser storage (`localStorage` / `sessionStorage` forbidden). Under `deploymentMode: "team"`, `POST /api/credentials/unlock` is disabled for non-admin accounts so members cannot dump shared team credentials.
 4. **Zero Leakage into Logs & Errors**: Structured logs, HTTP error envelopes, and upstream error messages run through a `SecretRedactor` that scrubs sensitive keys (`authorization`, `x-api-key`, `password`, `token`, `privateKey`) and active decrypted secret values (longest-first).
 5. **Strict Sandbox & Local Shell Isolation**: Code execution sandboxes (Pyodide WASM / local / Docker) and `run_cmd` shell sessions **never** inherit vault secrets or master keys, and path-jail rules block access to `~/.nango/.master.key` and `~/.nango/credentials.enc`.
-6. **Service-Type Scoped Isolation**: Each consumer can only resolve credentials matching its allowed `serviceType` (e.g., automated test suites may only reference dedicated `testing` credentials—never production `llm`, `ssh`, `datasource`, or `s3` secrets).
-7. **OS-Backed Encryption at Rest**: Secrets are encrypted with **AES-256-GCM** in `~/.nango/credentials.enc` (`0600`), with the master key managed by OS Keychain (macOS Keychain / Windows DPAPI via Electron `safeStorage`, with a `0600` file fallback only for headless dev/CI).
+6. **Service-Type & Owner-Scoped Isolation**: Each consumer can only resolve credentials matching its allowed `serviceType` (e.g., automated test suites may only reference dedicated `testing` credentials—never production `llm`, `ssh`, `datasource`, or `s3` secrets). In `team` mode, optional `ownerUserId` marks personal credentials (e.g., personal OAuth 2.1 tokens / API keys) so another member's agent can never act under someone else's identity; unset `ownerUserId` designates shared team service credentials.
+7. **OS-Backed Encryption at Rest**: Secrets are encrypted with **AES-256-GCM** in `~/.nango/credentials.enc` (`0600`), with the master key managed by OS Keychain (macOS Keychain / Windows DPAPI via Electron `safeStorage`, or `0600` file / systemd `LoadCredential` on headless Linux team servers).
 
 ---
 
@@ -76,8 +76,8 @@ Every credential carries an immutable `serviceType` so consumers can enforce str
 
 ### 4.2 Master Key Abstraction (`MasterKeyProvider`)
 - **Desktop Production (Electron)**: `OsKeychainMasterKeyProvider` wraps a 32-byte random master key using OS-native encryption (`safeStorage` → macOS Keychain / Windows DPAPI).
-- **Headless Dev / Automated Tests**: `FileMasterKeyProvider` generates and stores `~/.nango/.master.key` with file permissions `0600` using atomic write-and-rename.
-- **Zero Repo/Workspace Secrets**: `~/NangoSpace/` files (`mcp.json`, `agents/*.md`, `datasources.yaml`, `ssh.yaml`) only store `credentialRef: "crd_..."` or credential names—safe to commit to Git.
+- **Headless Linux Team Server / Dev / Tests**: `FileMasterKeyProvider` generates and stores `~/.nango/.master.key` with file permissions `0600` using atomic write-and-rename (operators may also mount the key via systemd `LoadCredential` / external KMS on Linux servers).
+- **Zero Repo/Workspace Secrets & Logical-Name References**: `~/NangoSpace/` files (`mcp.json`, `agents/*.md`, `datasources.yaml`, `ssh.yaml`) are safe to commit to Git and MUST reference credentials by **stable logical name** (e.g., `credentialRef: "team-openai"`, `prod-pg-ro`) rather than machine-local random `crd_...` IDs, ensuring seamless portability across developer desktops and the shared team server.
 
 ---
 
@@ -100,7 +100,10 @@ To avoid duplicating OAuth refresh logic or header formatting across MCP Hub, Op
 1. **OAuth 2.1 PKCE (`oauth2_pkce`) — Interactive User Authorization**
    - Supports enterprise priority order: **Pre-registered Client** → **CIMD** → **DCR**.
    - Opens system browser to `authorizeUrl` with mandatory `code_challenge_method=S256`.
-   - Listens on an ephemeral local loopback callback (`http://127.0.0.1:<port>/oauth/callback`), exchanges the code for `accessToken` + `refreshToken` + `expiresAt`, and persists them encrypted into `CredentialVault`.
+   - Callback handling supports both modes:
+     - **Local desktop**: ephemeral loopback listener (`http://127.0.0.1:<port>/oauth/callback`).
+     - **Shared team Linux server (`deploymentMode: "team"`)**: HTTPS server callback (`https://<team-host>/api/oauth/callback`) with cryptographic `state` bound to the authenticating `userId`, storing the resulting token under `ownerUserId` to prevent cross-user impersonation.
+   - Exchanges the code for `accessToken` + `refreshToken` + `expiresAt`, and persists them encrypted into `CredentialVault`.
    - **Pre-expiry Auto-Refresh**: Before every outbound request, `AuthResolver` checks `expiresAt - 60s`. If expiring, it refreshes under a **per-credential single-flight lock** (`Map<credentialId, Promise>`) so concurrent tool calls never trigger duplicate refresh storms.
 2. **OAuth 2.1 Client Credentials (`oauth2_client_credentials`)**
    - Exchanges `clientId` + `clientSecret` at `tokenUrl` in the background, caches `accessToken` in memory + encrypted vault until expiry, and auto-refreshes under the same single-flight lock.

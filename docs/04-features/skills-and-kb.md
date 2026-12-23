@@ -144,13 +144,13 @@ Unlike V1's read-only KB, V2 treats KB as a **living personal wiki** that grows 
 - **Path 2 — Autonomous / Chat Distillation (`write_kb_page`)**:
   - Allows an agent to create or update a Markdown page under a bound `~/NangoSpace/kb/<collection>/` directory (e.g., *"Save today's debugging root cause and fix into `kb/project-arch/runbooks/`"*).
   - Marked `isWrite: true, riskLevel: "high"` in `ToolRegistry` → under default `auto` mode, suspends for user approval showing target path & diff summary; under `never` mode (e.g. a dedicated "Knowledge Secretary" agent), writes directly within the `~/NangoSpace/kb/` path jail.
-  - **Hard Guard**: Rejects `..` traversal, symlinks escaping `kb/`, NUL bytes, and overwriting `_collection.yaml` without explicit intent. Deleting KB pages remains a human-only UI/IDE action.
+  - **Hard Guard**: Rejects `..` traversal, symlinks escaping `kb/`, NUL bytes, and overwriting `_collection.yaml` without explicit intent. Deleting KB pages remains a human-only UI/IDE action. Under `deploymentMode: "team"` GitOps read-only mode, direct server writes to `kb/` are disabled unless the server enables auto-commit-and-push.
 
 ---
 
 ## 5. Security Boundaries for File-First Skills & KB
 
-1. **Preventing Skill Poisoning**: Because `scripts-on-ssh` scripts bypass raw SSH command allowlists on the assumption that they were human-reviewed, `SecurityGateway` treats any write targeting `~/NangoSpace/skills/` as **`critical`** (always requires explicit human confirmation in `auto` mode, and `skills/` is excluded from autonomous agent write scopes by default).
+1. **Preventing Skill Poisoning**: Because `scripts-on-ssh` and `scripts-on-db` scripts bypass raw command allowlists on the assumption that they were human-reviewed, `SecurityGateway` treats any write targeting `~/NangoSpace/skills/` as **`critical`** (always requires explicit human confirmation in `auto` mode, and `skills/` is excluded from autonomous agent write scopes by default). On shared team servers, skills declaring `scripts-on-ssh` or `scripts-on-db` must enter through Git PR human review.
 2. **Symlink & Path Isolation**: All `get_skill_file`, `run_skill_*`, and `read/write_kb_page` calls validate canonical real paths against their owning skill/collection root.
 3. **Auditability**: Every script execution records `{ skill, script, scriptSha256, target, durationMs }` in `run_event` for Trace inspection.
 

@@ -113,7 +113,7 @@ export interface Executor {
 
 ### 3.2 File-First Configuration (`~/NangoSpace/config/external-agents.yaml`)
 
-External endpoints are declared declaratively in `~/NangoSpace/config/external-agents.yaml` (reloaded atomically by `WorkspaceManager`). Secrets are **never** stored here—only opaque `credentialRef` IDs resolved by `AuthResolver` (`serviceType: "agent"`).
+External endpoints are declared declaratively in `~/NangoSpace/config/external-agents.yaml` (reloaded atomically by `WorkspaceManager`). Secrets are **never** stored here—only stable logical `credentialRef` names (e.g., `team-a2a-token`) resolved by `AuthResolver` (`serviceType: "agent"`).
 
 ```yaml
 endpoints:
@@ -124,7 +124,7 @@ endpoints:
     agentIds:
       - researcher
       - data_analyst
-    credentialRef: "crd_019..."        # Optional; omit or use authType="none" for anonymous endpoints
+    credentialRef: "team-a2a-token"    # Optional logical name; omit or use authType="none" for anonymous endpoints
     syncTimeoutSec: 300
     asyncTimeoutSec: 1800
     allowPrivateNetwork: true          # Opt-in for LAN / corporate intranet endpoints
@@ -135,7 +135,7 @@ endpoints:
     urlTemplate: "http://127.0.0.1:4111/agents/{agentId}/agui"
     agentIds:
       - sql_copilot
-    credentialRef: "crd_019..."
+    credentialRef: "team-agui-token"
     sendFullHistory: true
 
   - id: dify-legacy
@@ -145,7 +145,7 @@ endpoints:
     urlTemplate: "https://dify.internal/v1/chat-messages"
     agentIds:
       - support_bot
-    credentialRef: "crd_019..."
+    credentialRef: "team-dify-token"
 
   - id: local-claude-cli
     kind: cli
@@ -278,12 +278,14 @@ sequenceDiagram
 - **Generic Async Job Preset (`async_job`)**:
   - `POST <submitUrl>` → extracts `jobId` → persists `run.external_ref_json` → `primitives.waitFor({ eventTypes: ["rest.job.completed"], meta: { jobId } })` → `AsyncJobPoller` polls `GET <statusUrl>` → wakes task on terminal state → `DELETE <cancelUrl>` on cancel.
 
-### 5.3 `CliExecutor` (Local Subprocess Agent / Tool)
+### 5.3 `CliExecutor` (Local Subprocess Agent / Tool — Disabled in Team Mode)
+- Disabled by default when `deploymentMode === "team"` (local desktop workbench only).
 - Executes configured local CLI commands inside `ctx.workingDir` (validated against `SecurityGateway` path jail).
 - Runs with a **stripped allowlisted environment** (never inherits daemon secrets or `CredentialVault` master key).
 - Streams `stdout`/`stderr` chunks as `text.delta` / `custom` (`terminal.chunk`), commits full output via `BlobStore` if > 8 KB, and terminates the entire process tree on abort/timeout (`taskkill /T /F` on Windows, process-group `SIGTERM` → `SIGKILL` on macOS).
 
-### 5.4 `AcpExecutor` *(P4 — Standard Coding Agent Slot)*
+### 5.4 `AcpExecutor` *(P4 — Local Workbench Coding Agent Slot)*
+- Disabled by default when `deploymentMode === "team"` (local desktop workbench only).
 - Integrates OpenCode, Goose, Pi, etc. via official `@agentclientprotocol/sdk` over `stdio`.
 - Binds strictly to `task.workingDir` (or optional `gitWorktree` isolation directory).
 - Maps ACP permission requests directly to `primitives.ask({ kind: "approval", ... })`; maps file diffs and terminal output to `custom` (`artifact.diff`, `terminal.chunk`) with `raw` preserved.
@@ -311,7 +313,7 @@ sequenceDiagram
 
 ### Phase 2A — Kernel & Shared Contract Updates
 1. Remove unused `Executor.respond()` and add `ExternalRunRef` / `discover?()` to [packages/shared/src/extensions.ts](../../packages/shared/src/extensions.ts).
-2. Add `external_ref_json` column to `run` table (`MIGRATIONS` v2 in [packages/kernel/src/db/schema.ts](../../packages/kernel/src/db/schema.ts)) and `store.setRunExternalRef(runId, ref)`.
+2. Add `external_ref_json` column to `run` table (`MIGRATIONS` v3 in [packages/kernel/src/db/schema.ts](../../packages/kernel/src/db/schema.ts); v2 is `session.user_id`) and `store.setRunExternalRef(runId, ref)`.
 3. Wire `executor.resume(run)` into [packages/kernel/src/recovery.ts](../../packages/kernel/src/recovery.ts) / `NangoKernel.boot()` and pass `ref` to `executor.cancel(runId, ref)`.
 4. Add `ExternalAgentsConfigSchema` (enforcing `{agentId}` + non-empty `agentIds` for `a2a`/`agui`) to `WorkspaceManager` loader.
 

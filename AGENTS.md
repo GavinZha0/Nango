@@ -2,9 +2,9 @@
 
 ## Positioning & Boundaries
 
-- **Single-user, local-first desktop workbench** (macOS / Windows): one long-running local Node 26 daemon (`127.0.0.1:9310`), a Vite + React 19 UI (`localhost:9320` in dev), and a thin Electron shell.
-- **Default paths**: user assets live in `~/NangoSpace/`; runtime state (`nango.db`, `blobs/`, `auth.json`) lives in `~/.nango/` (OS AppData in Electron).
-- **Explicit non-goals**: no Docker server mode, no multi-tenant ownership columns, no RBAC, no Next.js, no CopilotKit.
+- **Local-first desktop + equal-rights small-team workbench**: one long-running single-process Node 26 daemon serving both personal desktop usage (`127.0.0.1:9310`, macOS/Windows/Linux via a thin Electron shell) and shared internal Linux servers (5–20 trusted members, `deploymentMode: "team"`, zero RBAC/visibility, `session.user_id` as the sole ownership anchor), accessed by the same Vite + React 19 UI (`localhost:9320` in dev) via a Server Switcher.
+- **Default paths**: user assets live in `~/NangoSpace/` (Git-synced for shared team assets; `config/settings.yaml`, `users/<userId>/USER.md`, `artifacts/`, `exports/` stay gitignored); runtime state (`nango.db`, `blobs/`, `auth.json`) lives in `~/.nango/` (OS AppData in Electron).
+- **Explicit non-goals**: no Docker-mandatory server mode, no PostgreSQL, no multi-tenant SaaS ownership columns on shared assets, no hierarchical RBAC, no Next.js, no CopilotKit.
 - **Strict one-way dependencies**: `shared` ← `kernel` ← `runtime` / `domains` ← `ui` / `desktop`.
   - `packages/shared`: browser + Node compatible (never import Node-only built-ins).
   - `packages/kernel`: **zero third-party runtime dependencies** (`node:*` + `@nango/shared` only). Never import `ai`, `react`, `electron`, `hono`, or protocol SDKs into `kernel`.
@@ -32,11 +32,12 @@
 
 ## Hard Security Rules
 
-1. **Auth gate**: Every `/api/*` route (except `/api/health` and `/api/auth/*`) and `/ws` connection must enforce local single-user authentication (`LocalAuthManager`).
+1. **Auth gate**: Every `/api/*` route (except `/api/health` and `/api/auth/*`) and `/ws` connection must enforce local or equal-rights team authentication (`LocalAuthManager`) and scope sessions/tasks/interactions/WS events by verified `userId`.
 2. **Inbox injection fence**: Never inject raw `inbox` payloads as system or user instructions — always wrap via `formatInboxAsData()` as untrusted tool data.
 3. **Approval & hard invariants**: Layer 1 hard invariants (path jail, secret isolation, explicit `deny` rules) can never be bypassed. Under default `auto` approval mode, `high`/`critical` (and unattended write) tool calls suspend for persisted human approval (`require_approval`) and can never be bypassed by broad `allow` rules; only an agent explicitly configured with `approvalMode: "never"` skips HITL prompts for autonomous execution.
 4. **No blind crash replay**: Persist `tool.call` before executing tools; after a crash, backfill `INTERRUPTED_TOOL_RESULT` and let the user or Supervisor decide whether to retry.
-5. **Secret isolation**: Never persist plaintext credentials into SQLite, workspace files, logs, or LLM context.
+5. **Secret isolation**: Never persist plaintext credentials into SQLite, workspace files, logs, or LLM context. Shared workspace files reference credentials by logical name, not machine-local random IDs.
+6. **Team host lock (`deploymentMode: "team"`)**: Hard-deny host `run_cmd` in Layer 1, restrict `local-fs` writes away from host and shared control directories, disallow dynamic UI registration of `stdio` MCP servers, enforce SSRF guards on outbound probes/HTTP tools, and disable plaintext `/api/credentials/unlock` for non-admin accounts.
 
 ## Code Style, Comments & Documentation
 

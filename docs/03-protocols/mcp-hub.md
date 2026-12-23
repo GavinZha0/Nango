@@ -39,7 +39,7 @@ flowchart TD
 ```
 
 ### Supported Upstream Types (No Legacy SSE)
-1. **`stdio` MCP**: Local subprocesses (`node`, `npx`, `uvx`, local binaries) with connection pooling, automatic config-signature reconnect, clean process-tree teardown, and minimal env injection.
+1. **`stdio` MCP**: Local subprocesses (`node`, `npx`, `uvx`, local binaries) with connection pooling, automatic config-signature reconnect, clean process-tree teardown, and minimal env allowlist injection (only the server's own credential env var is injected). **Team Mode Lock (`deploymentMode: "team"`)**: Dynamic UI registration/modification of `stdio` MCP servers is disabled on shared Linux servers—users may add `streamable-http` or `openapi` servers only; `stdio` servers must be pre-installed/allowlisted by the host operator.
 2. **`streamable-http` MCP**: Modern MCP 2026-07-28 remote transport supporting:
    - **MCP Tasks** (`io.modelcontextprotocol/tasks`): Call-Now / Sleep-Now / Fetch-Later async handles integrated with [long-running-tasks.md](../02-kernel/long-running-tasks.md).
    - **MCP Apps** (`ui://`): sandboxed iframe UI rendering with declared CSP and `postMessage` JSON-RPC calls routed back through `SecurityGateway`.
@@ -58,8 +58,8 @@ Inspired by `samanhappy/mcphub`, MCP Hub supports **Virtual Tool Groups** in `~/
 ```json
 {
   "servers": {
-    "github": { "transport": "streamable-http", "url": "https://...", "credentialRef": "cred_gh" },
-    "jira_api": { "transport": "openapi", "specUrl": "https://.../openapi.json", "credentialRef": "cred_jira" }
+    "github": { "transport": "streamable-http", "url": "https://...", "credentialRef": "team-github" },
+    "jira_api": { "transport": "openapi", "specUrl": "https://.../openapi.json", "credentialRef": "team-jira" }
   },
   "groups": {
     "release-ops": {
@@ -88,7 +88,7 @@ Authentication is cleanly split into two layers shared by **MCP Hub**, **OpenAPI
    - Persists both static secrets and dynamic OAuth/mTLS fields (`accessToken`, `refreshToken`, `expiresAt`, `scopes`, `clientCertPem`, `clientKeyPem`).
 2. **`AuthResolver` (Runtime Resolution & Refresh)**
    - **Static**: API Key (Header, Query param, or `stdio` env var), Bearer Token, Basic Auth, Custom Headers.
-   - **OAuth 2.1 PKCE**: Opens system browser → local ephemeral loopback callback (`http://127.0.0.1:<port>/oauth/callback`, mandatory S256 PKCE) → stores tokens in `CredentialVault` → automatic pre-expiry refresh guarded by a per-credential **single-flight lock**.
+   - **OAuth 2.1 PKCE**: Opens system browser → local loopback callback (`http://127.0.0.1:<port>/oauth/callback`, mandatory S256 PKCE) on desktop, OR HTTPS callback (`https://<team-host>/api/oauth/callback` with `state` bound to `userId` and stored with `ownerUserId`) on shared team servers → stores tokens in `CredentialVault` → automatic pre-expiry refresh guarded by a per-credential **single-flight lock**.
    - **OAuth 2.1 Client Credentials**: Machine-to-machine token exchange + TTL caching.
    - **Token Server (Dynamic Ticket Exchange)**: Calls a configured internal token endpoint (supporting enterprise legacy APIs) and caches short-lived tokens by TTL.
    - **Enterprise Optional**: Pre-registered Client ID → CIMD → DCR; custom CA / mTLS; user-configured allowlisted `Exec Auth Command` (never modifiable by agents).

@@ -42,6 +42,7 @@ Live docs describe the **current effective contract**. Design trade-offs and ope
 - [0002-sqlite-duckdb-blob-storage.md](./adr/0002-sqlite-duckdb-blob-storage.md)
 - [0003-replace-copilotkit-with-ws.md](./adr/0003-replace-copilotkit-with-ws.md)
 - [0004-unified-testing-quickjs-judge.md](./adr/0004-unified-testing-quickjs-judge.md)
+- [0005-equal-rights-team-and-git-sync.md](./adr/0005-equal-rights-team-and-git-sync.md)
 
 ## Planned Guides (`05-guides/`, P1–P4)
 - `05-guides/` (`extension-development.md`, `testing-and-verification.md`, `coding-conventions.md`)

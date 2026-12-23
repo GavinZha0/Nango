@@ -54,8 +54,8 @@ execution:
   judgeTimeoutSec: 30
 variables:
   baseUrl: { kind: "static", value: "https://staging.internal" }
-  testUser: { kind: "credential", credentialRef: "crd_test_01", field: "username" }
-  testPass: { kind: "credential", credentialRef: "crd_test_01", field: "password" }
+  testUser: { kind: "credential", credentialRef: "qa-staging-bot", field: "username" }
+  testPass: { kind: "credential", credentialRef: "qa-staging-bot", field: "password" }
 cases:
   - id: "010_create_order"
     name: "010_create_order"
@@ -141,9 +141,9 @@ export type ExecResult =
   4. **Scheduled Regression**: Wired directly to `ScheduleTrigger` (`targetType: "test_suite"`).
 - **True Cancellation & Browser Isolation**:
   - `AbortSignal` propagates end-to-end to MCP calls, target Agent runs, `UIAutomationDriver`, and `generateObject` Judge calls.
-  - `web-auto` suites bind a dedicated isolated `UIAutomationDriver` (default: dedicated isolated Playwright MCP server not mounted on chat agents) and hold an **in-process exclusive driver lock** for the entire suite/playground run with mandatory session teardown.
+  - `web-auto` suites bind a dedicated isolated `UIAutomationDriver` (default: dedicated isolated Playwright MCP server not mounted on chat agents) and hold an **in-process exclusive driver lock** for the entire suite/playground run with mandatory session teardown. In shared team mode, concurrent `web-auto` runs queue cleanly with a visible position notice (expandable to a small pooled driver count on demand).
 - **Persistence & Notifications**:
-  - Lightweight SQLite tables `test_run` and `test_case_result` store immutable plan hashes, verdicts, pass rates, scores, and durations; large outputs/screenshots/DOM snapshots > 8 KB spill to `BlobStore`.
+  - Lightweight SQLite tables `test_run` (recording `triggered_by` for attribution; regression history is shared across the equal-rights team) and `test_case_result` store immutable plan hashes, verdicts, pass rates, scores, and durations; large outputs/screenshots/DOM snapshots > 8 KB spill to `BlobStore`.
   - Terminal suite/group runs commit a transactional `outbox` notification (Desktop notification + Notification Bell) linking straight to the run report.
 
 ---

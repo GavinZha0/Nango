@@ -8,7 +8,7 @@
 
 ## 1. Architecture & Module Boundaries
 
-Nango is built around a **minimal pure-TypeScript micro-kernel**, a **self-controlled Vercel AI SDK v7 runtime**, and **8 first-class extension points** for a single-user, local-first desktop AI engineering workbench.
+Nango is built around a **minimal pure-TypeScript micro-kernel**, a **self-controlled Vercel AI SDK v7 runtime**, and **8 first-class extension points** supporting both a local-first desktop workbench and an equal-rights small-team shared Linux server (`session.user_id` isolation, zero RBAC).
 
 ### 1.1 Strict One-Way Dependencies
 
@@ -30,10 +30,10 @@ flowchart TD
 | `packages/kernel/src/db/` | `client.ts` (`node:sqlite` WAL + `PRAGMA user_version` migrations), `schema.ts` (7-table DDL & mappers), `blobs.ts` (atomic content-addressed externalization for >8 KB payloads) | **Zero third-party runtime dependencies** (`node:*` + `@nango/shared` only) |
 | `packages/kernel/src/store.ts` | Atomic CRUD across all 7 tables and single-transaction `commitStepCheckpoint()` | SQLite is the single source of truth for all runtime state |
 | `packages/kernel/src/kernel.ts` | `NangoKernel` facade: `boot`/`shutdown`, task submission, interaction resolution, cancel/retry, task board queries | Zero LLM provider, UI, Electron, or external protocol logic |
-| `packages/kernel/src/scheduler.ts` | `LaneScheduler`: strict per-session FIFO lanes + round-robin fairness + global concurrency cap | Pure in-process scheduling, no I/O |
+| `packages/kernel/src/scheduler.ts` | `LaneScheduler`: strict per-session FIFO lanes + round-robin fairness + global & per-user (`maxConcurrentRunsPerUser`) concurrency caps | Pure in-process scheduling, no I/O |
 | `packages/kernel/src/inbox-outbox.ts` | `InboxManager` (dedupe, `wait_for` wake, `join_all` single-wake, `formatInboxAsData`) & `OutboxDispatcher` (exponential backoff) | All inbox payloads are framed as untrusted data |
-| `packages/kernel/src/primitives.ts` | 7 orthogonal primitives (`spawn`, `join`, `send`, `handoff`, `waitFor`, `updatePlan`, `ask`) | Multi-agent paradigms compose primitives without modifying the kernel |
-| `packages/kernel/src/security.ts` | `SecurityGateway`: 4-layer Local Capability Security (grants, symlink-safe path jail, policy rules, unattended write approval) | Unattended writes can never be bypassed by `allow` rules |
+| `packages/kernel/src/primitives.ts` | 7 orthogonal primitives (`spawn`, `join`, `send`, `handoff`, `waitFor`, `updatePlan`, `ask`) | Multi-agent paradigms compose primitives without modifying the kernel; spawned child sessions inherit parent `userId` |
+| `packages/kernel/src/security.ts` | `SecurityGateway`: 4-layer Local Capability Security (grants, symlink-safe path jail, blocked/write-protected paths, `deploymentMode: "team"` `run_cmd` lock, policy rules, unattended write approval) | Unattended writes can never be bypassed by `allow` rules |
 | `packages/kernel/src/recovery.ts` | `recoverOnBoot()` and `markGracefulShutdown()` | Never blindly replay side-effectful tool calls after a crash |
 | `packages/runtime/src/` | `agent-loop.ts` (AI SDK v7 loop), `strategies.ts` (4 orchestration strategies), `compaction.ts` (2-tier compaction), `steering.ts` (dual queue), `builtin-executor.ts` | Depends on `kernel`, `ai`, and `zod`; owns LLM interaction |
 
@@ -100,7 +100,7 @@ stateDiagram-v2
 1. `SecurityGateway` returns `require_approval` → AI SDK v7 `toolApproval` halts execution and emits `tool-approval-request`.
 2. `runAgentLoop` atomically commits `interaction(status='pending', toolCallId, payload={toolName, args})`, `outbox(channel='desktop')`, `run(status='waiting')`, and `task(status='waiting_interaction')`, then releases all runtime memory.
 3. User calls `kernel.resolveInteraction(id, { approved })` → atomically updates `interaction` to `resolved`, enqueues a deduplicated `interaction.resolved` inbox event, sets the task back to `queued`, and schedules a new `run`.
-4. The resumed `run` loads the unapplied resolved interaction directly from SQLite (`store.getUnappliedResolvedInteraction(task.id)`):
+4. The resumed `run` loads all unapplied resolved interactions directly from SQLite (`store.getUnappliedResolvedInteractions(task.id)`):
    - If approved: executes the target tool directly with its **frozen original `args`** and persists `tool.result`;
    - If denied: persists a `{ status: "denied" }` `tool.result`;
    - Continues `streamText` with balanced `tool-call` / `tool-result` message history compatible with all real LLM APIs.

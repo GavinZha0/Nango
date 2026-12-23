@@ -15,7 +15,7 @@ id: data-analyst
 name: Data Analyst
 role: specialist                         # supervisor | specialist | tester | evaluator
 description: "Queries SQL data sources, runs Python analysis in sandbox, and builds refreshable charts."
-credentialRef: "crd_llm_main"
+credentialRef: "team-openai"             # Logical name for Git portability across local/team hosts
 model: "gpt-4.1"
 defaultStrategy: react                   # react | supervisor | plan_execute | router
 approvalMode: auto                       # auto | never
@@ -58,6 +58,7 @@ flowchart TD
 
 **Key Invariants**:
 - **Zero Always-On Inbox Tax**: Normal turns carry zero inbox instructions; only when unread `inbox` rows trigger a wake does `agent-loop.ts` synthesize a `read_inbox` tool call/result wrapped by `formatInboxAsData()`.
+- **Frozen Session Memory Snapshot**: `PromptComposer` loads per-user `~/NangoSpace/users/<ctx.userId>/USER.md` alongside shared `~/NangoSpace/memory/MEMORY.md` once at session start.
 - **Unified Agent Catalog (`## Available Agents`)**: Automatically merges local `agents/*.md` and discovered external agents (`DiscoveredExternalAgent` with A2A skills and descriptions) so Supervisor routes seamlessly across built-in and remote agents.
 
 ---

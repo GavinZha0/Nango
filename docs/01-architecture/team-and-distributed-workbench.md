@@ -111,9 +111,15 @@ Disabling `run_cmd` alone does **not** secure a shared Linux host—`stdio` MCP 
 - `LocalAuthManager.verifyTokenIdentity()` and `RuntimeGateway` per-user REST/WS ownership enforcement & event isolation ([packages/runtime/src/gateway/auth.ts](../../packages/runtime/src/gateway/auth.ts), [packages/runtime/src/gateway/server.ts](../../packages/runtime/src/gateway/server.ts)).
 - `WorkspaceManager` ignores `.git/`, `artifacts/`, `exports/`, and `node_modules/` during `fs.watch`.
 
-### Follow-Up Work (P4 Team Rollout)
-1. Multi-user `auth.json` `users[]` (add/disable by first account) + `/api/auth/login` rate limiting + WS first-frame auth / short-lived tickets.
-2. Per-user memory directory (`~/NangoSpace/users/<username>/USER.md`) + default `.gitignore` template in workspace scaffold.
-3. Desktop/Web UI **Server Switcher** (per-server Bearer token, store reset, `Local` / `Team` badge, hide local `workingDir`).
-4. Git sync helpers (`git pull --ff-only` / status / push) and logical-name `credentialRef` default in UI editors.
-5. Team-mode vault `ownerUserId` scoping, non-admin `/api/credentials/unlock` gate, dynamic `stdio` MCP lock, and SSRF protection.
+### Follow-Up Work (P2.5 Small-Team MVP → P3 Team-Safe Features → P4 Enhancements)
+1. **P2.5 (Small-Team MVP — immediately after P2)**:
+   - Multi-user `auth.json` `users[]` (add/disable by first account) + `/api/auth/login` rate limiting + WS first-frame auth / short-lived tickets + controlled CORS.
+   - Remote HTTPS OAuth 2.1 PKCE callback (`https://<team-host>/api/oauth/callback` with `state` bound to `userId`).
+   - Per-user memory directory (`~/NangoSpace/users/<userId>/USER.md`) + default `.gitignore` template in workspace scaffold.
+   - Desktop/Web UI **Server Switcher** (per-server Bearer token, full store reset on switch, `Local` / `Team` badge, hide local `workingDir`).
+   - Git sync helpers (`git pull --ff-only` / status / push), optimistic locking (`etag`/`mtime`) for shared-asset saves, and logical-name `credentialRef` default in UI editors.
+   - Team-mode vault `ownerUserId` scoping, non-admin `/api/credentials/unlock` gate, dynamic `stdio` MCP lock, SSRF guard, and lightweight Webhook notification channel.
+2. **P3 (Built Natively Multi-User-Safe)**:
+   - DataSource `slots/<userId>/<datasetName>/` cache isolation, Linux `container` Sandbox option, Canvas private vs shared `Artifact` (`created_by`) + reliable intranet `/s/<token>`, Testing driver-lock queue + `triggered_by`, and team IM channels (Slack / Teams / Email).
+3. **P4 (On-Demand Enhancements)**:
+   - ACP coding agents (local workbench), `S3CompatibleArtifactStore` + `s3-link` external share, `sqlite-vec` + `FTS5` hybrid search, Agent Teams (`research_review` / `debate`), and optional Tauri v2 shell swap.

@@ -44,6 +44,7 @@ schedules:
     intervalUnit: day                     # minute | hour | day | week | month
     timezone: "Asia/Shanghai"             # Immutable creation snapshot
     deliveryMode: notify                  # notify | continue
+    ownerUserId: "alice"                  # Optional in local mode; routes approvals & notifications in team mode
 ```
 
 ### 2.2 Timezone, Drift & DST Guarantees (Inherited from V1)
@@ -61,7 +62,7 @@ schedules:
 
 ## 3. Results-Oriented Task Board
 
-Powered directly by `GET /api/board` (`kernel.getTaskBoard()`) plus live WebSocket `CanonicalEvent` updates—zero separate state table.
+Powered directly by `GET /api/board` (`kernel.getTaskBoard({ userId })`) plus live WebSocket `CanonicalEvent` updates—zero separate state table. Default view scopes strictly to the authenticated user's tasks; in `team` mode, shared scheduled workflow and regression test runs expose an optional read-only team tab.
 
 - **Unified Across All Work**: Built-in agents, external A2A/AG-UI/REST/CLI agents, Workflow refreshes, scheduled jobs, and test suite runs appear in one consistent board.
 - **Card Anatomy**:
@@ -77,9 +78,9 @@ Powered directly by `GET /api/board` (`kernel.getTaskBoard()`) plus live WebSock
 
 Notifications are written atomically inside the same SQLite transaction as task completion, failure, or `interaction` creation (`outbox` table), and delivered by `OutboxDispatcher` with exponential retry backoff.
 
-- **Desktop Notifications (`DesktopDeliveryChannel`, P1.4/P2)**: Uses Electron's native `Notification` API; clicking a notification focuses the app window and navigates directly to the relevant Task or pending `interaction`.
-- **In-App Notification Bell (Zero Extra Table)**: The header bell drawer queries `outbox` directly (adding a nullable `read_at` column on `outbox`)—supporting mark-read, mark-all-read, and filter by pending approvals vs. completed results.
-- **External Channels (P4)**: Slack, Teams, Email, and Webhook register as `DeliveryChannel` plugins backed by `AuthResolver` (`serviceType: "notification"`).
+- **Desktop Notifications (`DesktopDeliveryChannel`, P1.4/P2)**: Uses Electron's native `Notification` API (filtered by `userId`); clicking a notification focuses the app window and navigates directly to the relevant Task or pending `interaction`.
+- **In-App Notification Bell (Zero Extra Table)**: The header bell drawer queries `outbox` scoped by `payload.userId` (adding a nullable `read_at` column on `outbox`)—supporting mark-read, mark-all-read, and filter by pending approvals vs. completed results.
+- **Webhook & Team IM Channels (P2.5 / P3)**: Because headless Linux team servers have no desktop popup, a lightweight `WebhookDeliveryChannel` ships in **P2.5** and Slack / Teams / Email `DeliveryChannel` plugins ship in **P3**, backed by `AuthResolver` (`serviceType: "notification"`).
 
 ---
 
@@ -99,12 +100,14 @@ Because `run_event` records every step checkpoint (`text.message`, `tool.call`, 
 ## 6. Implementation & Verification Checklist (P2 / P4)
 
 1. **P2 (Schedules, Heartbeat, Board & Trace)**:
-   - Add `schedule_state` table + `outbox.read_at` migration in [packages/kernel/src/db/schema.ts](../../packages/kernel/src/db/schema.ts).
+   - Add `schedule_state` table + `outbox.read_at` migration (`MIGRATIONS` v3+ in [packages/kernel/src/db/schema.ts](../../packages/kernel/src/db/schema.ts); v2 is `session.user_id`).
    - Implement `ScheduleTrigger` (UTC + anchor stepping + month-end clamping + DST probing) and `HeartbeatTrigger` in `packages/runtime/src/triggers/`.
-   - Add `GET /api/notifications`, `POST /api/notifications/:id/read`, `GET /api/traces/:taskId`, and server-side `get_trace_details` tool in `RuntimeGateway`.
+   - Add `userId`-scoped `GET /api/notifications`, `POST /api/notifications/:id/read`, `GET /api/traces/:taskId` (enforcing `assertTaskOwner`), and server-side `get_trace_details` tool in `RuntimeGateway`.
    - Upgrade Task Board UI with inline HITL resolve cards, plan progress, subtask tree, and `/trace/:taskId` waterfall view.
-2. **P4 (Extended Triggers & Channels)**:
-   - Add `FileWatchTrigger`, `WebhookTrigger`, Slack/Teams/Email `DeliveryChannel`s, and optional OTel/Langfuse exporter.
+2. **P2.5 / P3 (Team Notifications)**:
+   - Ship lightweight `WebhookDeliveryChannel` in **P2.5** and Slack / Teams / Email `DeliveryChannel`s in **P3**.
+3. **P4 (Extended Triggers & External Tracing)**:
+   - Add `FileWatchTrigger`, `WebhookTrigger`, and optional OTel/Langfuse exporter.
 
 ### Verification Gate
 - **Calendar & DST tests**: `Jan 31 + 1 month → Feb 28` (Feb 29 on leap year); DST spring-forward/fall-back preserves wall-clock hour; restart never double-fires the same `dedupeKey`.

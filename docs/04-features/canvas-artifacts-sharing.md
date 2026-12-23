@@ -66,7 +66,8 @@ When an MCP tool declares `_meta.ui.resourceUri` (`ui://...`) and optional `_met
 ## 4. Artifact Persistence & `ArtifactStorage` Extension Point
 
 ### 4.1 Server-Side Provenance & Incremental Re-Save
-- Clicking **Save** on a Canvas item calls `POST /api/artifacts/save` with the `sessionId` and `surfaceId` (never trusting raw client-posted JSON).
+- Clicking **Save** on a Canvas item calls `POST /api/artifacts/save` with the `sessionId` and `surfaceId` (never trusting raw client-posted JSON; enforces `assertSessionOwner`).
+- **Private Canvas vs. Shared Artifacts**: Thread-scoped **Canvas** views follow `session.user_id` (private to the active user). Saved **Artifacts** are equal-rights shared team assets (zero RBAC/visibility filters); `artifact_index` records `created_by` for attribution only.
 - The daemon reconstructs the authoritative surface from persisted `run_event` rows (folding A2UI deltas / `applySlideEdit` / workflow `RunResult`), persists it to `ArtifactStorage`, and records `sourceRevision` + optional `workflowSlug` in a lightweight SQLite `artifact_index` table.
 - If subsequent turns update the same `surfaceId` in place, Canvas detects `currentRevision !== savedRevision` and switches the button to **Re-save**, updating the existing Artifact in place.
 - For workflow-backed Artifacts, **Refresh** updates live preview only; **Save Snapshot** explicitly commits the previewed `RunResult` + `inputs` (see [datasources-and-workflow-dag.md](./datasources-and-workflow-dag.md)).
@@ -82,8 +83,8 @@ When an MCP tool declares `_meta.ui.resourceUri` (`ui://...`) and optional `_met
 All sharing produces **self-contained static read-only snapshots**—external viewers can **never** reach `/api/*`, trigger LLMs, or query source databases.
 
 1. **Offline Single-File HTML Export (P3)**: Bundles the frozen A2UI `snapshot` JSON (including ECharts data or Bento slides) with a minimal standalone viewer into `~/NangoSpace/exports/<slug>.html` for offline double-click viewing.
-2. **LAN Read-Only Share (`lan-http`, P3)**:
-   - Publishes an unguessable token route `GET http://<lan-ip>:<port>/s/<token>` on `RuntimeGateway` (exempt from control-plane auth, strictly serving only the static HTML/JSON snapshot bundle, with optional expiration, passphrase check, and instant revoke).
+2. **LAN / Intranet Read-Only Share (`lan-http`, P3)**:
+   - Publishes an unguessable token route `GET http://<lan-ip>:<port>/s/<token>` on `RuntimeGateway` (exempt from control-plane auth, strictly serving only the static HTML/JSON snapshot bundle, with optional expiration, passphrase check, and instant revoke). On an always-on Linux team server, `lan-http` provides durable internal team links with zero laptop-sleep downtime.
 3. **One-Click Web Share (`s3-link`, P4)**:
    - Uploads the self-contained static snapshot bundle to S3/MinIO/R2/OSS and returns a shareable URL (public or presigned, with expiration, optional passphrase, and one-click revoke). Accessible even when the user's laptop is asleep or offline.
 

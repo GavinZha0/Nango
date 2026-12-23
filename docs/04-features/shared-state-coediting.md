@@ -124,9 +124,10 @@ useClientTool({
 - **Dynamic Server Binding**: `RuntimeGateway` reads `workspaceContext.clientTools` for the session and dynamically wraps them into `ToolRegistry` for the active turn—adding a new page-specific action (e.g., `focus_workflow_node`) requires **zero backend code changes**.
 - **Future WebMCP Interop**: Because the registration shape mirrors `document.modelContext.registerTool`, bridging native browser/Electron WebMCP when stabilized requires only a thin adapter.
 
-### 4.2 Targeted Single-Socket Routing (Multi-Tab Safety)
-- `RuntimeGateway` tracks `sessionSockets: Map<sessionId, WSContext>` updated on every `run.start` and `context.update`.
-- `invokeClientTool()` sends `client_tool.request` **only to the originating socket** (falling back to the latest active socket if reconnected)—eliminating race conditions when multiple browser tabs or windows are open.
+### 4.2 Targeted Single-Socket Routing & Team Concurrency
+- `RuntimeGateway` tracks `(userId, sessionId, owningSocket)` updated on `session.create`, `session.subscribe`, `run.start`, `steering.send`, and `followup.send`.
+- `invokeClientTool()` sends `client_tool.request` **only to the owning socket**—eliminating race conditions across multiple tabs or users.
+- **Shared-Asset Save Concurrency (P2.5)**: Save endpoints (`PUT /api/workspace/*`) carry optimistic locking (`etag` / `mtime` check) so concurrent edits by two teammates never silently overwrite each other. Under GitOps read-only Team Server mode, shared-asset editors automatically render `isReadOnly: true`, guiding changes to local workbenches + Git push.
 
 ### 4.3 Six Guards & Zod `.strict()` Single Source of Truth
 All 10 editable resource draft schemas (`agent`, `skill`, `kb`, `mcp`, `datasource`, `ssh`, `schedule`, `workflow`, `test_suite`, `test_case`) live in `packages/shared/src/draft-schemas.ts` as `.strict()` Zod schemas (driving frontend validation, JSON Schema export, and compact prompt contracts).
@@ -183,15 +184,16 @@ sequenceDiagram
 
 ### Already Implemented (P1.2 / P1.3)
 - `useCoeditingStore` with Editor Registration Stack, `sanitizeDraft`, and basic `propose_page_edit` / `discard_page_edit` / `navigate_to` dispatch ([packages/ui/src/store/coediting.ts](../../packages/ui/src/store/coediting.ts)).
-- `useNangoChat` WebSocket client handling `CanonicalEvent`, `client_tool.request` / `client_tool.result`, and `workspace.updated` ([packages/ui/src/hooks/useNangoChat.ts](../../packages/ui/src/hooks/useNangoChat.ts)).
-- AI Elements `Confirmation` card and `RuntimeGateway.invokeClientTool()` RPC ([packages/runtime/src/gateway/server.ts](../../packages/runtime/src/gateway/server.ts)).
+- `useNangoChat` WebSocket client handling `CanonicalEvent`, `session.subscribe`, per-session event filtering, `client_tool.request` / `client_tool.result`, and `workspace.updated` ([packages/ui/src/hooks/useNangoChat.ts](../../packages/ui/src/hooks/useNangoChat.ts)).
+- AI Elements `Confirmation` card and `(userId, sessionId, owningSocket)`-targeted `RuntimeGateway.invokeClientTool()` RPC ([packages/runtime/src/gateway/server.ts](../../packages/runtime/src/gateway/server.ts)).
 
 ### Follow-Up Work (P1.4 – P3)
 1. **P1.4 (Transport & Registry Upgrade)**:
-   - Add `ws: context.update` message schema in [packages/shared/src/protocol.ts](../../packages/shared/src/protocol.ts) and targeted `sessionSockets` routing in `RuntimeGateway` (fix multi-tab broadcast race).
+   - Add `ws: context.update` message schema in [packages/shared/src/protocol.ts](../../packages/shared/src/protocol.ts).
    - Upgrade `coediting.ts` to the WebMCP-aligned `ClientToolRegistry` + `useClientTool()` hook, and bind dynamic `workspaceContext.clientTools` in `dev-server.ts` / `ToolRegistry`.
-2. **P2 (Schemas, Progressive Snapshots & Suggestions)**:
+2. **P2 / P2.5 (Schemas, Progressive Snapshots, Optimistic Locking & Suggestions)**:
    - Add `packages/shared/src/draft-schemas.ts` (Zod `.strict()` schemas for all 10 resource types) + 6-guard `executeProposePageEdit` + `useCoeditingDraft` (150ms debounce + 3-layer snapshots) + zero-token view starter suggestions.
+   - Add optimistic locking (`etag`/`mtime`) on shared-asset saves and GitOps `isReadOnly` mode for Team Server.
    - Add server-side `get_trace_details` tool for Trace L2 drill-down.
 3. **P3 (A2UI Interactive Prompts & Mode B Integration)**:
    - Wire A2UI v1.0 `<A2UISurface mode="live" | "snapshot" />` into `ChatPanel` for `question` / `form` interactions, mapping `userAction` → `interaction.resolve`.

@@ -35,6 +35,7 @@ flowchart LR
 - **Settings (`~/NangoSpace/config/settings.yaml`)**: `voice.vad.enabled`, `voice.asr.credentialRef`, `voice.asr.model`, `voice.asr.language`, `voice.tts.credentialRef`, `voice.tts.model`, `voice.tts.voice`.
 - **Credentials**: Stored in `CredentialVault` under `serviceType: "voice"`.
 - **No Audio Bloat in Kernel**: Raw audio buffers are processed ephemerally in `RuntimeGateway` and **never persisted** into SQLite `run_event` or `BlobStore`.
+- **Team Server Note**: When accessing a remote Team Server from a browser, Client-VAD microphone capture requires **HTTPS** (browser secure context). A single internal `sensevoice-asr-server` on the LAN can be shared by the whole team.
 
 ---
 
