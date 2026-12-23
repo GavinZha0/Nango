@@ -7,7 +7,8 @@ Live docs describe the **current effective contract**. Design trade-offs and ope
 - [workspace-and-storage.md](./01-architecture/workspace-and-storage.md) — Default workspace, `workingDir`, SQLite / Blob / DuckDB / S3 split
 - [protocol-and-gateway.md](./01-architecture/protocol-and-gateway.md) — `CanonicalEvent`, error contract, security gateway
 - [credentials-and-auth.md](./01-architecture/credentials-and-auth.md) — Unified `CredentialVault`, OS Keychain encryption, `AuthResolver` (static / OAuth 2.1 / Token Server / SigV4 / mTLS), and 7-surface leakage defense
-- [security-and-guardrails.md](./01-architecture/security-and-guardrails.md) — 5-checkpoint safety pipeline, consolidated `policies.yaml`, Layer 1 hard invariants, 2-tier approval (`auto` / `never`), and optional Decision Model moderation
+- [security-and-guardrails.md](./01-architecture/security-and-guardrails.md) — 5-checkpoint safety pipeline, consolidated `policies.yaml`, Layer 1 hard invariants, binary approval (`requiresApproval`) + `auto`/`never` modes, and optional Decision Model moderation
+- [desktop-shell.md](./01-architecture/desktop-shell.md) — Thin Electron wrapper (< 500 LOC): Node 26 sidecar supervision, tray residency with window-close RAM reclamation, OS Keychain (`safeStorage`) bridge, native notifications, and packaging
 
 ## 02 — Micro-Kernel
 - [README.md](./02-kernel/README.md) — **Micro-Kernel Developer Guide**: architecture, core principles, flows, capabilities, and 8 extension point examples
@@ -19,10 +20,20 @@ Live docs describe the **current effective contract**. Design trade-offs and ope
 - [long-running-tasks.md](./02-kernel/long-running-tasks.md) — Async long-running tasks across built-in async tools (MCP Tasks / Sandbox) and external agents (A2A / AG-UI / REST)
 
 ## 03 — Protocols
+- [executors-and-a2a.md](./03-protocols/executors-and-a2a.md) — Unified external `Executor` contract (`a2a` v1.0+, `agui`, `rest`, `cli`, `acp`), uniform `{agentId}` template addressing, two-stage A2A discovery, sleep-and-wake polling, HITL resume, and crash recovery
 - [mcp-hub.md](./03-protocols/mcp-hub.md) — Internal MCP Hub (`stdio` / `streamable-http`), OpenAPI ingestion, virtual groups, OAuth 2.1 / Token Server, smart tool search (`search_tools` / `call_tool`), and 3-stage guardrails
 
 ## 04 — Features
+- [agents-orchestration-teams.md](./04-features/agents-orchestration-teams.md) — File-first Agents & roles (`supervisor`/`specialist`/`tester`/`evaluator`), cache-friendly modular Prompt Assembly, Supervisor multi-paradigm orchestration, and pluggable leader-led Teams (P4)
+- [memory-and-context.md](./04-features/memory-and-context.md) — File-first cross-session Memory (`USER.md` / `MEMORY.md`, frozen snapshots, hard budgets) and watermark-based two-tier Context Compaction
 - [skills-and-kb.md](./04-features/skills-and-kb.md) — File-first Agent Skills (multi-target Sandbox / SSH / DB SQL script dispatch + Skills over MCP) and Personal KB (LLM Wiki with progressive navigation & agent-assisted accumulation)
+- [shared-state-coediting.md](./04-features/shared-state-coediting.md) — Ambient `WorkspaceContext`, dual editing modes (Draft Co-Editing vs. Autonomous Batch Save), WebMCP-aligned `ClientToolRegistry`, targeted WS RPC, and A2UI-powered persisted chat interactions
+- [local-tools-ssh-sandbox.md](./04-features/local-tools-ssh-sandbox.md) — Lean 5-tool local FS + optional CLI (`run_cmd`), file-first SSH host management (strict host-key pinning, pooling, SFTP), and offline dual-mode code sandbox (Pyodide WASM default + optional offline container)
+- [datasources-and-workflow-dag.md](./04-features/datasources-and-workflow-dag.md) — Native-pushdown multi-source DB adapters, DuckDB 2.0 + immutable Parquet generations, and QuickJS Code-Mode deterministic workflows (`nango.sql/python/mcp/chart`) with auto DAG lineage & explicit snapshots
+- [canvas-artifacts-sharing.md](./04-features/canvas-artifacts-sharing.md) — Thread-scoped **Canvas** panel, unified self-owned A2UI v1.0 catalog (`EChartWidget`, `BentoDeck`, AI-composed dashboards via `ArtifactRef`), MCP Apps iframe host, `ArtifactStorage` (`local-fs` / `s3`), and read-only sharing (`lan-http` / `s3-link`)
+- [triggers-board-observability.md](./04-features/triggers-board-observability.md) — Cron-free DST-safe `ScheduleTrigger`, `HeartbeatTrigger`, unified Task Board with inline HITL, `outbox`-backed Notification Center, and local-first `run_event` Trace forensics
+- [testing-platform.md](./04-features/testing-platform.md) — Unified 3-tier testing engine (`verification` / `evaluation` / `web-auto` via `UIAutomationDriver`), immutable plans, QuickJS WASM assertions, tool-less LLM & local/online Decision Model Judges, and full-lifecycle QA Copilot
+- [voice-and-web-search.md](./04-features/voice-and-web-search.md) — Three-stage decoupled Voice (Client-VAD + local SenseVoice / AI SDK ASR-TTS) and MCP-first Web Search (SearXNG / Jina / Exa / Tavily / Brave via MCP Hub & OpenAPI)
 
 ## Architecture Decision Records (ADRs)
 - [0000-template.md](./adr/0000-template.md)
@@ -31,7 +42,5 @@ Live docs describe the **current effective contract**. Design trade-offs and ope
 - [0003-replace-copilotkit-with-ws.md](./adr/0003-replace-copilotkit-with-ws.md)
 - [0004-unified-testing-quickjs-judge.md](./adr/0004-unified-testing-quickjs-judge.md)
 
-## Planned Layers (P1–P4)
-- `03-protocols/` (`executors.md`, `mcp-hub.md`, `a2a-client.md`)
-- `04-features/` (`agents-and-teams.md`, `skills-and-kb.md`, `local-tools-and-sandbox.md`, `datasources-and-duckdb.md`, `workflow-dag.md`, `outcomes-and-sharing.md`, `shared-state-coediting.md`, `testing-platform.md`)
+## Planned Guides (`05-guides/`, P1–P4)
 - `05-guides/` (`extension-development.md`, `testing-and-verification.md`, `coding-conventions.md`)

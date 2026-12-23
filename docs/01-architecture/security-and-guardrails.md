@@ -18,8 +18,8 @@ For a **single-user personal desktop workbench** (not a public multi-tenant B2C 
 V1 accumulated 12 pipeline nodes and 6+ scattered lists (`safety_policy` DB table + manual cache, `BUILTIN_TOOL_RISK_MAP`, `APPROVAL_EXEMPT_TOOLS`, and separate per-subsystem guards). V2 consolidates this into:
 - **5 clear checkpoints** along one linear request/tool lifecycle.
 - **1 file-first policy source** (`~/NangoSpace/config/policies.yaml`, hot-reloaded atomically—no DB table or manual cache invalidation).
-- **Declarative risk on `ToolDefinition`** instead of a separate central risk lookup map that drifts out of sync.
-- **2 approval tiers** (`auto` | `never`) instead of 3, paired with non-bypassable Layer 1 hard invariants.
+- **Declarative binary approval (`requiresApproval: boolean`)** instead of a multi-tier risk matrix (`low` / `high` / `critical`) that drifts out of sync.
+- **2 approval modes** (`auto` | `never`) paired with non-bypassable Layer 1 hard invariants.
 
 ---
 
@@ -66,21 +66,21 @@ Even under `approvalMode: "never"`, Layer 1 cannot be skipped:
    - **OpenAPI / MCP HTTP**: SSRF check (block private/link-local IPs & validate every redirect hop).
    - **Sandbox**: Lightweight static scan before running untrusted code.
 
-#### Stage B: 3-Tier Risk Classification (`low` | `high` | `critical`)
-Risk is declared directly where tools are defined—no separate global map to maintain:
-- **Built-in Tools**: Declare `riskLevel` on `ToolDefinition`. Dynamic adjustment applies at call time:
-  - `run_cmd` downgrades simple, non-chained read-only commands (`git status/diff/log`, `ls/dir/pwd`, `rg/grep`, `--version`) to `low`; escalates destructive patterns (`rm -rf`, `shutdown`, `git reset --hard`, `Format-Volume`) to `critical`.
-  - `datasource` escalates AST-detected write SQL to `high`.
-- **MCP Tools**: Derived from MCP annotations (`destructiveHint: true` → `critical`; `readOnlyHint: false` → `high`; default `low`).
-- **OpenAPI Tools**: Derived from HTTP method (`GET`/`HEAD`/`OPTIONS` → `low`; `POST`/`PUT`/`PATCH` → `high`; `DELETE` → `critical`).
+#### Stage B: Binary Approval Classification (`requiresApproval: boolean`)
+Instead of a multi-tier `low`/`high`/`critical` matrix, every tool call resolves cleanly to a single boolean—**needs approval (`true`) or auto-allowed (`false`)**—declared on `ToolDefinition` with optional parameter-level dynamic evaluation:
+- **Built-in Tools**: Read-only tools (`read_file`, `find_files`, `grep_files`, `list_ssh_hosts`, `ssh_pull_file`, offline `sandbox`) default to `false`; state-mutating tools (`write_file`, `edit_file`, `run_ssh_command`, `ssh_push_file`, `write_kb_page`) default to `true`.
+  - `run_cmd` dynamically sets `false` for simple, non-chained read-only commands (`git status/diff/log`, `ls/dir/pwd`, `rg`, `--version`), and `true` for all other commands.
+  - `datasource` sets `true` if AST detects write SQL (or `deny` under read-only policy).
+- **MCP Tools**: Derived from MCP annotations (`destructiveHint: true` or `readOnlyHint: false` → `true`; otherwise `false`).
+- **OpenAPI Tools**: Derived from HTTP method (`GET`/`HEAD`/`OPTIONS` → `false`; `POST`/`PUT`/`PATCH`/`DELETE` → `true`).
 
 #### Stage C: 2-Tier Approval Mode (`auto` | `never`)
 - **`auto` (Default)**:
-  - `low`: runs automatically without interruption.
-  - `high` (when unattended or `allowWrites: false`) & `critical`: suspends durably to SQLite `interaction` (zero memory held) and notifies the user via `outbox`.
+  - `requiresApproval: false`: runs automatically without interruption.
+  - `requiresApproval: true` (or any unattended write / matching `require_approval` policy rule): suspends durably to SQLite `interaction` (zero memory held) and notifies the user via `outbox`.
 - **`never` (Autonomous Long-Running Agents)**:
   - Skips HITL approval prompts so background/scheduled agents can run end-to-end without blocking on a human.
-  - Layer 1 hard invariants (capability scope, path jail, sensitive path denylist, explicit `deny` rules, SQL/SSH/SSRF prechecks) remain 100% active.
+  - Layer 1 hard invariants (capability scope, path jail, sensitive path denylist, explicit `deny` rules, SQL/SSH/SSRF/Sandbox prechecks) remain 100% active.
 - **Deny-and-Continue (OpenCode Pattern)**: When a tool call is denied by policy or user decision, `agent-loop.ts` records `policy.denied` (for Trace) and returns a structured error `{ isError: true, reason }` to the LLM rather than aborting the entire run, letting the agent self-correct cleanly.
 
 ### Checkpoint 3 — Execution Isolation

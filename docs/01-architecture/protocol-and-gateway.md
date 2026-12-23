@@ -9,8 +9,9 @@ Every executor normalizes upstream events into `CanonicalEvent` while preserving
 ## Error Contract
 Typed `NangoError(code, message, details?)` with codes: `INVALID_STATE`, `NOT_FOUND`, `POLICY_DENIED`, `APPROVAL_REQUIRED`, `CONCURRENCY_LIMIT`, `ABORTED`, `INTERNAL`.
 
-## Local Single-User Auth (`LocalAuthManager`)
-- Single-user password lock stored in `<AppData>/nango/auth.json` (`scrypt` + random salt + `timingSafeEqual`, zero external auth library).
+## Local & Lightweight Small-Team Auth (`LocalAuthManager`)
+- Zero-dependency auth stored in `<AppData>/nango/auth.json` (`scrypt` + random salt + `timingSafeEqual` + HMAC-SHA256 tokens—no `better-auth` or extra auth tables).
+- Default single-user mode (`user_id = 'local'`); optional **equal-rights small-team mode** (P4, on a shared Linux server) extends `auth.json` to `users[]` (first user manages accounts; all users share identical equal capabilities with zero RBAC/visibility; isolation is limited strictly to `session.user_id`, `users/<username>/USER.md`, and per-user WS event routing; host `run_cmd` defaults off under `deploymentMode: "team"`).
 - Public endpoints: `GET /api/health`, `GET /api/auth/status`, `POST /api/auth/setup`, `POST /api/auth/login`, `POST /api/auth/logout`.
 - All other `/api/*` endpoints and `/ws` require a valid HMAC-SHA256 session token (`Authorization: Bearer <token>`, `HttpOnly; SameSite=Strict` cookie `nango_session`, or `?token=` query param for browser WebSockets).
 - Core authenticated REST endpoints:
