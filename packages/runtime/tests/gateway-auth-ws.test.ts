@@ -289,6 +289,46 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
       expect(b.msgs.some((m) => m.type === "client_tool.request")).toBe(false);
       expect(sesA).not.toBe(sesB);
 
+      // 7. Cross-user isolation: resources owned by 'bob' are hidden/denied from 'local' caller
+      const bobSes = kernel.createSession({ userId: "bob" });
+      const bobTask = kernel.submitTask({
+        sessionId: bobSes.id,
+        userId: "bob",
+        title: "Bob private",
+        goal: "Private",
+      });
+      await kernel.waitForIdle();
+
+      const localSessionsRes = await fetch(`${url}/api/sessions`, {
+        headers: { authorization: `Bearer ${token2}` },
+      });
+      const localSessions = (await localSessionsRes.json()) as { items: Array<{ id: string }> };
+      expect(localSessions.items.some((s) => s.id === bobSes.id)).toBe(false);
+
+      const localBoardRes = await fetch(`${url}/api/board`, {
+        headers: { authorization: `Bearer ${token2}` },
+      });
+      const localBoard = (await localBoardRes.json()) as {
+        items: Array<{ task: { id: string } }>;
+      };
+      expect(localBoard.items.some((bItem) => bItem.task.id === bobTask.id)).toBe(false);
+
+      const forbiddenEvents = await fetch(`${url}/api/sessions/${bobSes.id}/events`, {
+        headers: { authorization: `Bearer ${token2}` },
+      });
+      expect(forbiddenEvents.status).toBe(403);
+
+      a.s.send(
+        JSON.stringify({ type: "session.subscribe", requestId: "sub_bob", sessionId: bobSes.id }),
+      );
+      const subAck = await waitOn(
+        a.s,
+        a.msgs,
+        (m) => m.type === "rpc.ack" && m.requestId === "sub_bob",
+      );
+      expect(subAck.ok).toBe(false);
+      expect(subAck.code).toBe("POLICY_DENIED");
+
       a.s.close();
       b.s.close();
     } finally {

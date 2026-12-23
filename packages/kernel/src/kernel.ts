@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type {
   CanonicalEvent,
   DeliveryChannel,
+  DeploymentMode,
   Executor,
   InteractionRecord,
   NewInboxEvent,
@@ -13,7 +14,7 @@ import type {
   TaskRecord,
   TaskStrategy,
 } from "@nango/shared";
-import { NangoError, isTerminalTaskStatus } from "@nango/shared";
+import { DEFAULT_USER_ID, NangoError, isTerminalTaskStatus } from "@nango/shared";
 import { BlobStore } from "./db/blobs.js";
 import { openKernelDb, type KernelDb } from "./db/client.js";
 import { InboxManager, OutboxDispatcher } from "./inbox-outbox.js";
@@ -27,6 +28,8 @@ export interface KernelOptions {
   dataDir: string;
   dbPath?: string;
   maxConcurrentRuns?: number;
+  maxConcurrentRunsPerUser?: number;
+  deploymentMode?: DeploymentMode;
   defaultAgentId?: string;
   blobThresholdBytes?: number;
 }
@@ -57,10 +60,13 @@ export class NangoKernel extends EventEmitter {
     this.db = openKernelDb(opts.dbPath ?? join(opts.dataDir, "nango.db"));
     this.blobs = new BlobStore(join(opts.dataDir, "blobs"), opts.blobThresholdBytes);
     this.store = new KernelStore(this.db, this.blobs);
-    this.scheduler = new LaneScheduler(opts.maxConcurrentRuns ?? 4);
+    this.scheduler = new LaneScheduler(opts.maxConcurrentRuns ?? 4, opts.maxConcurrentRunsPerUser);
     this.inbox = new InboxManager(this.store);
     this.outbox = new OutboxDispatcher(this.store);
     this.security = new SecurityGateway();
+    if (opts.deploymentMode) {
+      this.security.setDeploymentMode(opts.deploymentMode);
+    }
     this.defaultAgentId = opts.defaultAgentId ?? "supervisor";
   }
 
@@ -111,12 +117,14 @@ export class NangoKernel extends EventEmitter {
 
   createSession(input?: {
     id?: string;
+    userId?: string;
     kind?: SessionKind;
     activeAgentId?: string;
     workingDir?: string | null;
   }): SessionRecord {
     return this.store.createSession({
       id: input?.id,
+      userId: input?.userId ?? DEFAULT_USER_ID,
       kind: input?.kind ?? "chat",
       activeAgentId: input?.activeAgentId ?? this.defaultAgentId,
       workingDir: input?.workingDir ?? null,
@@ -125,6 +133,7 @@ export class NangoKernel extends EventEmitter {
 
   submitTask(input: {
     sessionId: string;
+    userId?: string;
     title: string;
     goal: string;
     agentId?: string | null;
@@ -137,7 +146,11 @@ export class NangoKernel extends EventEmitter {
     deliveryMode?: "notify" | "continue" | "join_all";
     unattended?: boolean;
   }): TaskRecord {
-    this.store.getSessionOrThrow(input.sessionId);
+    if (input.userId !== undefined) {
+      this.store.assertSessionOwner(input.sessionId, input.userId);
+    } else {
+      this.store.getSessionOrThrow(input.sessionId);
+    }
     const task = this.store.createTask({
       sessionId: input.sessionId,
       parentTaskId: input.parentTaskId ?? null,
@@ -163,8 +176,11 @@ export class NangoKernel extends EventEmitter {
     return { inserted: res.inserted, wokenTasks: res.wokenTasks };
   }
 
-  resolveInteraction(interactionId: string, decision: unknown): InteractionRecord {
+  resolveInteraction(interactionId: string, decision: unknown, userId?: string): InteractionRecord {
     const result = this.db.tx(() => {
+      if (userId !== undefined) {
+        this.store.assertInteractionOwner(interactionId, userId);
+      }
       const resolved = this.store.resolveInteraction(interactionId, decision);
       const task = this.store.getTaskOrThrow(resolved.taskId);
       this.store.enqueueInbox({
@@ -188,8 +204,11 @@ export class NangoKernel extends EventEmitter {
     return result.resolved;
   }
 
-  cancelTask(taskId: string): void {
-    const task = this.store.getTaskOrThrow(taskId);
+  cancelTask(taskId: string, userId?: string): void {
+    const task =
+      userId !== undefined
+        ? this.store.assertTaskOwner(taskId, userId)
+        : this.store.getTaskOrThrow(taskId);
     if (isTerminalTaskStatus(task.status)) return;
     const now = new Date().toISOString();
     this.db.tx(() => {
@@ -221,8 +240,11 @@ export class NangoKernel extends EventEmitter {
     for (const c of children) this.cancelTask(c.id);
   }
 
-  retryTask(taskId: string): TaskRecord {
-    const task = this.store.getTaskOrThrow(taskId);
+  retryTask(taskId: string, userId?: string): TaskRecord {
+    const task =
+      userId !== undefined
+        ? this.store.assertTaskOwner(taskId, userId)
+        : this.store.getTaskOrThrow(taskId);
     if (task.status !== "failed" && task.status !== "cancelled") {
       throw new NangoError("INVALID_STATE", `Cannot retry task in status '${task.status}'`);
     }
@@ -231,8 +253,9 @@ export class NangoKernel extends EventEmitter {
     return this.store.getTaskOrThrow(taskId);
   }
 
-  getTaskBoard(sessionId?: string) {
-    const tasks = this.store.listTasks(sessionId ? { sessionId } : undefined);
+  getTaskBoard(filter?: string | { sessionId?: string; userId?: string }) {
+    const normalized = typeof filter === "string" ? { sessionId: filter } : filter;
+    const tasks = this.store.listTasks(normalized);
     return tasks.map((task) => ({
       task,
       runs: this.store.listRuns({ taskId: task.id }),
@@ -244,7 +267,13 @@ export class NangoKernel extends EventEmitter {
     if (!this.booted) return;
     const task = this.store.getTask(taskId);
     if (!task || task.status !== "queued") return;
-    this.scheduler.enqueue(task.sessionId, task.id, () => this.executeTask(task.id));
+    const session = this.store.getSession(task.sessionId);
+    this.scheduler.enqueue(
+      task.sessionId,
+      task.id,
+      () => this.executeTask(task.id),
+      session?.userId ?? DEFAULT_USER_ID,
+    );
   }
 
   async waitForIdle(): Promise<void> {
@@ -293,7 +322,7 @@ export class NangoKernel extends EventEmitter {
 
     const emitCanonical = (event: CanonicalEvent) => {
       if (event.stepNo > currentStep) currentStep = event.stepNo;
-      this.emit("event", event);
+      this.emit("event", event.userId ? event : { ...event, userId: session.userId });
     };
 
     const primitives = createPrimitives({
@@ -310,6 +339,7 @@ export class NangoKernel extends EventEmitter {
           runId: run.id,
           taskId: task.id,
           sessionId: session.id,
+          userId: session.userId,
           stepNo: currentStep,
           seq: seq ?? this.store.nextEventSeq(run.id),
           timestamp: new Date().toISOString(),
@@ -319,6 +349,7 @@ export class NangoKernel extends EventEmitter {
 
     const ctx: RunContext = {
       sessionId: session.id,
+      userId: session.userId,
       task: this.store.getTaskOrThrow(task.id),
       run,
       agentId: effectiveAgentId,
@@ -363,6 +394,7 @@ export class NangoKernel extends EventEmitter {
           const evt = this.store.appendRunEvent(run.id, currentStep, "run.failed", { error: msg });
           this.store.enqueueOutbox(task.id, "desktop", {
             type: "task.failed",
+            userId: session.userId,
             taskId: task.id,
             error: msg,
           });
@@ -373,6 +405,7 @@ export class NangoKernel extends EventEmitter {
           runId: run.id,
           taskId: task.id,
           sessionId: session.id,
+          userId: session.userId,
           stepNo: currentStep,
           seq: failEvt.seq,
           timestamp: failEvt.createdAt,
@@ -401,8 +434,10 @@ export class NangoKernel extends EventEmitter {
 
   private handleTaskTerminal(task: TaskRecord): void {
     if (task.deliveryMode === "notify") {
+      const userId = this.store.getSession(task.sessionId)?.userId ?? DEFAULT_USER_ID;
       this.store.enqueueOutbox(task.id, "desktop", {
         type: `task.${task.status}`,
+        userId,
         taskId: task.id,
         title: task.title,
         summary: task.outcomeSummary,

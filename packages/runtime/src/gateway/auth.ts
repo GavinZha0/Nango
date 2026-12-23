@@ -3,7 +3,12 @@
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { NangoError } from "@nango/shared";
+import { DEFAULT_USER_ID, NangoError } from "@nango/shared";
+
+export interface AuthIdentity {
+  userId: string;
+  displayName: string;
+}
 
 interface RevokedTokenEntry {
   sid: string;
@@ -80,21 +85,25 @@ export class LocalAuthManager {
     return this.issueToken(rec.hmacSecret);
   }
 
-  verifyToken(token: string | undefined | null): boolean {
-    if (!token) return false;
+  verifyTokenIdentity(token: string | undefined | null): AuthIdentity | null {
+    if (!token) return null;
+    const rec = this.load();
     if (this.daemonToken && token.length === this.daemonToken.length) {
       if (timingSafeEqual(Buffer.from(token), Buffer.from(this.daemonToken))) {
-        return true;
+        return { userId: DEFAULT_USER_ID, displayName: rec?.displayName ?? "Daemon" };
       }
     }
-    const rec = this.load();
-    if (!rec) return false;
+    if (!rec) return null;
     const payload = this.parseVerifiedPayload(token, rec.hmacSecret);
-    if (!payload) return false;
+    if (!payload) return null;
     const now = Date.now();
-    if (now > payload.exp) return false;
-    if (rec.revokedSids?.some((r) => r.sid === payload.sid && r.exp > now)) return false;
-    return true;
+    if (now > payload.exp) return null;
+    if (rec.revokedSids?.some((r) => r.sid === payload.sid && r.exp > now)) return null;
+    return { userId: DEFAULT_USER_ID, displayName: rec.displayName };
+  }
+
+  verifyToken(token: string | undefined | null): boolean {
+    return this.verifyTokenIdentity(token) !== null;
   }
 
   logout(token: string | undefined | null): void {

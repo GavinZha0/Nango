@@ -5,6 +5,7 @@ export interface EventEnvelope<T extends string = string, P = unknown> {
   runId: string;
   taskId: string;
   sessionId: string;
+  userId?: string;
   stepNo: number;
   seq: number;
   timestamp: string;

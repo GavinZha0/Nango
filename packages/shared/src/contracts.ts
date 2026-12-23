@@ -1,5 +1,8 @@
 import type { PlanStep, TokenUsage } from "./events.js";
 
+export const DEFAULT_USER_ID = "local";
+export type DeploymentMode = "local" | "team";
+
 export type SessionState = "idle" | "busy" | "sleeping";
 export type SessionKind = "chat" | "internal";
 export type ApprovalMode = "auto" | "never";
@@ -58,6 +61,7 @@ export interface WaitForCondition {
 
 export interface SessionRecord {
   id: string;
+  userId: string;
   kind: SessionKind;
   activeAgentId: string;
   state: SessionState;

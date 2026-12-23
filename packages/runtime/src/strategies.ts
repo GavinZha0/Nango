@@ -193,6 +193,7 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
             runId: ctx.run.id,
             taskId: task.id,
             sessionId: ctx.sessionId,
+            userId: ctx.userId,
             stepNo: ctx.run.stepCursor,
             seq: failEvt?.seq ?? deps.store.nextEventSeq(ctx.run.id),
             timestamp: failEvt?.createdAt ?? new Date().toISOString(),

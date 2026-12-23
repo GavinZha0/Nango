@@ -339,4 +339,72 @@ describe("recovery & graceful shutdown", () => {
     expect(k2.store.getTaskOrThrow(task.id).status).toBe("completed");
     await k2.shutdown();
   });
+
+  it("isolates sessions, tasks, events, outbox, and mutations across users", async () => {
+    const dir = makeTemp();
+    const kernel = new NangoKernel({ dataDir: dir });
+    const seenEventUsers: Array<string | undefined> = [];
+    kernel.on("event", (ev: { userId?: string }) => seenEventUsers.push(ev.userId));
+
+    kernel.registerExecutor({
+      kind: "builtin",
+      start(ctx) {
+        return {
+          [Symbol.asyncIterator]: () => {
+            let done = false;
+            return {
+              next: async () => {
+                if (!done) {
+                  done = true;
+                  expect(ctx.userId).toBe(kernel.store.getSessionOrThrow(ctx.sessionId).userId);
+                  if (ctx.task.title === "Alice ask") {
+                    await ctx.primitives.ask({ kind: "question", title: "Confirm?", payload: {} });
+                  }
+                }
+                return { value: undefined as never, done: true };
+              },
+            };
+          },
+        };
+      },
+      async cancel() {},
+    });
+    kernel.boot();
+
+    const sesAlice = kernel.createSession({ userId: "alice" });
+    const sesBob = kernel.createSession({ userId: "bob" });
+    const taskAlice = kernel.submitTask({
+      sessionId: sesAlice.id,
+      userId: "alice",
+      title: "Alice ask",
+      goal: "gA",
+    });
+    const taskBob = kernel.submitTask({
+      sessionId: sesBob.id,
+      userId: "bob",
+      title: "Bob task",
+      goal: "gB",
+    });
+    await kernel.waitForIdle();
+
+    expect(kernel.getTaskBoard({ userId: "alice" }).map((b) => b.task.id)).toEqual([taskAlice.id]);
+    expect(kernel.getTaskBoard({ userId: "bob" }).map((b) => b.task.id)).toEqual([taskBob.id]);
+    expect(seenEventUsers.every((u) => u === "alice" || u === "bob")).toBe(true);
+    expect((kernel.store.listOutbox(taskAlice.id)[0]?.payload as { userId?: string })?.userId).toBe(
+      "alice",
+    );
+
+    // Cross-user mutations are rejected with POLICY_DENIED.
+    expect(() =>
+      kernel.submitTask({ sessionId: sesAlice.id, userId: "bob", title: "x", goal: "y" }),
+    ).toThrow(/another user/i);
+    expect(() => kernel.cancelTask(taskAlice.id, "bob")).toThrow(/another user/i);
+    expect(() => kernel.retryTask(taskBob.id, "alice")).toThrow(/another user/i);
+
+    const aliceInt = kernel.store.listInteractions({ taskId: taskAlice.id, status: "pending" })[0]!;
+    expect(() => kernel.resolveInteraction(aliceInt.id, { approved: true }, "bob")).toThrow(
+      /another user/i,
+    );
+    await kernel.shutdown();
+  });
 });

@@ -23,6 +23,7 @@ export interface ResumedInteraction {
 
 export interface RunContext {
   sessionId: string;
+  userId: string;
   task: TaskRecord;
   run: RunRecord;
   agentId: string;
@@ -117,6 +118,7 @@ export interface ToolDefinition {
 
 export interface ToolExecContext {
   sessionId: string;
+  userId?: string;
   taskId: string;
   runId: string;
   agentId: string;

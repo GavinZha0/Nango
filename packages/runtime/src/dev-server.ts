@@ -88,6 +88,7 @@ const deps = {
     agentId: string,
     ctx: {
       sessionId: string;
+      userId: string;
       task: { id: string };
       run: { id: string };
       workingDir: string | null;
@@ -106,6 +107,7 @@ const deps = {
       },
       {
         sessionId: ctx.sessionId,
+        userId: ctx.userId,
         taskId: ctx.task.id,
         runId: ctx.run.id,
         agentId,

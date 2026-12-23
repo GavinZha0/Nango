@@ -29,7 +29,7 @@ describe("7 primitives & SecurityGateway", () => {
     const store = new KernelStore(db, new BlobStore(join(dir, "blobs")));
     const inbox = new InboxManager(store);
 
-    const ses = store.createSession({ activeAgentId: "router" });
+    const ses = store.createSession({ userId: "alice", activeAgentId: "router" });
     const task = store.createTask({
       sessionId: ses.id,
       title: "Main",
@@ -80,6 +80,7 @@ describe("7 primitives & SecurityGateway", () => {
     expect(batch[0]!.agentId).toBe("analyst");
     expect(batch[0]!.executorKind).toBe("workflow");
     expect(batch[0]!.input).toEqual({ quarter: "Q4" });
+    expect(store.getSessionOrThrow(batch[0]!.sessionId).userId).toBe("alice");
     expect(store.listSessions(50, { kind: "chat" }).map((s) => s.id)).toEqual([ses.id]);
 
     // spawn + join
@@ -294,6 +295,19 @@ describe("7 primitives & SecurityGateway", () => {
       defaultSec.evaluateToolCall({
         toolName: "run_cmd",
         args: { command: "cat ~/.ssh/id_rsa" },
+        agentId: "auto",
+        unattended: false,
+        workingDir: null,
+        isWrite: true,
+      }).action,
+    ).toBe("deny");
+
+    // SECURITY: deploymentMode: 'team' hard-denies host run_cmd even under approvalMode: 'never'.
+    defaultSec.setDeploymentMode("team");
+    expect(
+      defaultSec.evaluateToolCall({
+        toolName: "run_cmd",
+        args: { command: "echo hello" },
         agentId: "auto",
         unattended: false,
         workingDir: null,

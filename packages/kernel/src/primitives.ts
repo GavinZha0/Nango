@@ -33,6 +33,7 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
       spec.deliveryMode === "notify"
         ? session
         : store.createSession({
+            userId: session.userId,
             kind: "internal",
             activeAgentId: targetAgentId,
             workingDir: spec.workingDir ?? parent.workingDir ?? session.workingDir,
@@ -163,6 +164,7 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
             channel: "desktop",
             payload: {
               type: "interaction.requested",
+              userId: store.getSessionOrThrow(ctx.sessionId).userId,
               taskId: ctx.taskId,
               kind: spec.kind,
               title: spec.title,

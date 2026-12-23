@@ -137,6 +137,7 @@ export async function runAgentLoop(
       runId: ctx.run.id,
       taskId: ctx.task.id,
       sessionId: ctx.sessionId,
+      userId: ctx.userId,
       stepNo,
       seq,
       timestamp,

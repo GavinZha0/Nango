@@ -69,6 +69,51 @@ describe("LaneScheduler, InboxManager & OutboxDispatcher", () => {
     expect(dupRuns).toBe(1);
   });
 
+  it("enforces per-user concurrency fairness so one user cannot starve another", async () => {
+    const scheduler = new LaneScheduler(2, 1);
+    let releaseA1!: () => void;
+    const gateA1 = new Promise<void>((res) => {
+      releaseA1 = res;
+    });
+    const started: string[] = [];
+
+    scheduler.enqueue(
+      "sa1",
+      "ta1",
+      async () => {
+        started.push("alice-1");
+        await gateA1;
+      },
+      "alice",
+    );
+    scheduler.enqueue(
+      "sa2",
+      "ta2",
+      async () => {
+        started.push("alice-2");
+      },
+      "alice",
+    );
+    scheduler.enqueue(
+      "sb1",
+      "tb1",
+      async () => {
+        started.push("bob-1");
+      },
+      "bob",
+    );
+
+    // Wait one microtask tick: bob-1 runs on slot 2 while alice-2 waits behind alice-1's per-user cap.
+    await new Promise((r) => setTimeout(r, 20));
+    expect(started).toContain("alice-1");
+    expect(started).toContain("bob-1");
+    expect(started).not.toContain("alice-2");
+
+    releaseA1();
+    await scheduler.waitForIdle();
+    expect(started).toContain("alice-2");
+  });
+
   it("deduplicates inbox events, frames as untrusted data, wakes wait_for, and fires join_all once", async () => {
     const dir = makeTemp();
     const db = openKernelDb(join(dir, "nango.db"));

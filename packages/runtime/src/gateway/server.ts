@@ -10,6 +10,7 @@ import {
   CONFIG_DEFAULTS,
   CreateCredentialRequestSchema,
   CredentialServiceTypeSchema,
+  DEFAULT_USER_ID,
   NangoError,
   ProbeCredentialRequestSchema,
   UnlockCredentialsRequestSchema,
@@ -60,6 +61,7 @@ export class RuntimeGateway {
   private readonly config?: ConfigStore;
   private readonly vault?: CredentialVault;
   private readonly sockets = new Set<WSContext>();
+  private readonly socketUsers = new Map<WSContext, string>();
   private readonly socketSessions = new Map<WSContext, Set<string>>();
   private readonly sessionOwners = new Map<string, WSContext>();
   private readonly pendingClientTools = new Map<string, PendingClientTool>();
@@ -170,6 +172,7 @@ export class RuntimeGateway {
       ws.close(1001, "Gateway shutting down");
     }
     this.sockets.clear();
+    this.socketUsers.clear();
     this.socketSessions.clear();
     this.sessionOwners.clear();
     if (this.server) {
@@ -185,6 +188,10 @@ export class RuntimeGateway {
       return authHeader.slice(7).trim();
     }
     return getCookie(c, SESSION_COOKIE) ?? c.req.query("token");
+  }
+
+  private getRequestUserId(c: Context): string {
+    return this.auth.verifyTokenIdentity(this.extractToken(c))?.userId ?? DEFAULT_USER_ID;
   }
 
   private setAuthCookie(c: Context, token: string): void {
@@ -344,37 +351,59 @@ export class RuntimeGateway {
 
     this.app.get("/api/board", (c) => {
       const sessionId = c.req.query("sessionId") ?? undefined;
-      return c.json({ items: this.kernel.getTaskBoard(sessionId) });
+      return c.json({
+        items: this.kernel.getTaskBoard({ sessionId, userId: this.getRequestUserId(c) }),
+      });
     });
 
     this.app.get("/api/sessions", (c) => {
       const limit = Number(c.req.query("limit") ?? 50);
       const includeInternal = c.req.query("includeInternal") === "true";
+      const userId = this.getRequestUserId(c);
       return c.json({
-        items: this.kernel.store.listSessions(
-          Number.isFinite(limit) ? limit : 50,
-          includeInternal ? undefined : { kind: "chat" },
-        ),
+        items: this.kernel.store.listSessions(Number.isFinite(limit) ? limit : 50, {
+          ...(includeInternal ? {} : { kind: "chat" }),
+          userId,
+        }),
       });
     });
 
     this.app.get("/api/sessions/:id/events", (c) => {
       try {
-        const session = this.kernel.store.getSessionOrThrow(c.req.param("id"));
+        const session = this.kernel.store.assertSessionOwner(
+          c.req.param("id"),
+          this.getRequestUserId(c),
+        );
         const events = this.kernel.store.listSessionEvents(session.id);
         return c.json({ session, events });
       } catch (err) {
-        const status = isNangoError(err) && err.code === "NOT_FOUND" ? 404 : 500;
+        const status = isNangoError(err)
+          ? err.code === "NOT_FOUND"
+            ? 404
+            : err.code === "POLICY_DENIED"
+              ? 403
+              : 500
+          : 500;
         return c.json({ error: err instanceof Error ? err.message : String(err) }, status);
       }
     });
 
     this.app.get("/api/sessions/:id/export", (c) => {
       try {
-        const md = this.kernel.store.exportSessionMarkdown(c.req.param("id"));
+        const session = this.kernel.store.assertSessionOwner(
+          c.req.param("id"),
+          this.getRequestUserId(c),
+        );
+        const md = this.kernel.store.exportSessionMarkdown(session.id);
         return c.text(md, 200, { "content-type": "text/markdown; charset=utf-8" });
       } catch (err) {
-        const status = isNangoError(err) && err.code === "NOT_FOUND" ? 404 : 500;
+        const status = isNangoError(err)
+          ? err.code === "NOT_FOUND"
+            ? 404
+            : err.code === "POLICY_DENIED"
+              ? 403
+              : 500
+          : 500;
         return c.json({ error: err instanceof Error ? err.message : String(err) }, status);
       }
     });
@@ -533,22 +562,27 @@ export class RuntimeGateway {
 
     this.app.get(
       "/ws",
-      upgradeWebSocket(() => ({
-        onOpen: (_evt, ws) => {
-          this.sockets.add(ws);
-          this.socketSessions.set(ws, new Set());
-        },
-        onMessage: (evt, ws) => {
-          this.handleWsMessage(ws, typeof evt.data === "string" ? evt.data : String(evt.data));
-        },
-        onClose: (_evt, ws) => {
-          this.sockets.delete(ws);
-          this.socketSessions.delete(ws);
-          for (const [sid, owner] of this.sessionOwners) {
-            if (owner === ws) this.sessionOwners.delete(sid);
-          }
-        },
-      })),
+      upgradeWebSocket((c) => {
+        const userId = this.getRequestUserId(c);
+        return {
+          onOpen: (_evt, ws) => {
+            this.sockets.add(ws);
+            this.socketUsers.set(ws, userId);
+            this.socketSessions.set(ws, new Set());
+          },
+          onMessage: (evt, ws) => {
+            this.handleWsMessage(ws, typeof evt.data === "string" ? evt.data : String(evt.data));
+          },
+          onClose: (_evt, ws) => {
+            this.sockets.delete(ws);
+            this.socketUsers.delete(ws);
+            this.socketSessions.delete(ws);
+            for (const [sid, owner] of this.sessionOwners) {
+              if (owner === ws) this.sessionOwners.delete(sid);
+            }
+          },
+        };
+      }),
     );
   }
 
@@ -580,6 +614,7 @@ export class RuntimeGateway {
       const raw = JSON.stringify({ type: "event", event } satisfies WsServerMessage);
       let matched = false;
       for (const ws of this.sockets) {
+        if (event.userId && this.socketUsers.get(ws) !== event.userId) continue;
         if (this.socketSessions.get(ws)?.has(event.sessionId)) {
           ws.send(raw);
           matched = true;
@@ -587,6 +622,7 @@ export class RuntimeGateway {
       }
       if (!matched) {
         for (const ws of this.sockets) {
+          if (event.userId && this.socketUsers.get(ws) !== event.userId) continue;
           if ((this.socketSessions.get(ws)?.size ?? 0) === 0) {
             ws.send(raw);
           }
@@ -677,24 +713,29 @@ export class RuntimeGateway {
         this.send(ws, { type: "rpc.ack", requestId: msg.requestId, ok: true, data });
     };
 
+    const userId = this.socketUsers.get(ws) ?? DEFAULT_USER_ID;
     try {
       if (msg.type === "session.create") {
         const session = this.kernel.createSession({
+          userId,
           activeAgentId: msg.activeAgentId,
           workingDir: msg.workingDir,
         });
         this.bindSessionToSocket(ws, session.id);
         ackOk({ session });
       } else if (msg.type === "session.subscribe") {
+        this.kernel.store.assertSessionOwner(msg.sessionId, userId);
         this.bindSessionToSocket(ws, msg.sessionId, true);
         ackOk({ sessionId: msg.sessionId });
       } else if (msg.type === "run.start") {
+        this.kernel.store.assertSessionOwner(msg.sessionId, userId);
         this.bindSessionToSocket(ws, msg.sessionId);
         if (msg.workspaceContext) {
           this.setSessionContext(msg.sessionId, msg.workspaceContext);
         }
         const task = this.kernel.submitTask({
           sessionId: msg.sessionId,
+          userId,
           title: msg.title ?? msg.goal.slice(0, 60),
           goal: msg.goal,
           strategy: msg.strategy ?? "react",
@@ -702,26 +743,28 @@ export class RuntimeGateway {
         });
         ackOk({ task });
       } else if (msg.type === "steering.send") {
+        this.kernel.store.assertSessionOwner(msg.sessionId, userId);
         this.bindSessionToSocket(ws, msg.sessionId);
         const item = { id: createId("str"), text: msg.text, createdAt: new Date().toISOString() };
         this.turns.enqueueSteering(msg.sessionId, item);
         ackOk({ item });
       } else if (msg.type === "followup.send") {
+        this.kernel.store.assertSessionOwner(msg.sessionId, userId);
         this.bindSessionToSocket(ws, msg.sessionId);
         const item = { id: createId("flw"), text: msg.text, createdAt: new Date().toISOString() };
         this.turns.enqueueFollowUp(msg.sessionId, item);
         ackOk({ item });
       } else if (msg.type === "interaction.resolve") {
-        const interaction = this.kernel.resolveInteraction(msg.interactionId, msg.decision);
+        const interaction = this.kernel.resolveInteraction(msg.interactionId, msg.decision, userId);
         ackOk({ interaction });
       } else if (msg.type === "task.cancel") {
-        this.kernel.cancelTask(msg.taskId);
+        this.kernel.cancelTask(msg.taskId, userId);
         ackOk({ taskId: msg.taskId });
       } else if (msg.type === "task.retry") {
-        const task = this.kernel.retryTask(msg.taskId);
+        const task = this.kernel.retryTask(msg.taskId, userId);
         ackOk({ task });
       } else if (msg.type === "board.get") {
-        ackOk({ items: this.kernel.getTaskBoard(msg.sessionId) });
+        ackOk({ items: this.kernel.getTaskBoard({ sessionId: msg.sessionId, userId }) });
       }
     } catch (err) {
       const code = isNangoError(err) ? err.code : "INTERNAL";

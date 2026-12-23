@@ -8,6 +8,7 @@ Live docs describe the **current effective contract**. Design trade-offs and ope
 - [protocol-and-gateway.md](./01-architecture/protocol-and-gateway.md) — `CanonicalEvent`, error contract, security gateway
 - [credentials-and-auth.md](./01-architecture/credentials-and-auth.md) — Unified `CredentialVault`, OS Keychain encryption, `AuthResolver` (static / OAuth 2.1 / Token Server / SigV4 / mTLS), and 7-surface leakage defense
 - [security-and-guardrails.md](./01-architecture/security-and-guardrails.md) — 5-checkpoint safety pipeline, consolidated `policies.yaml`, Layer 1 hard invariants, binary approval (`requiresApproval`) + `auto`/`never` modes, and optional Decision Model moderation
+- [team-and-distributed-workbench.md](./01-architecture/team-and-distributed-workbench.md) — Equal-rights small-team Linux server mode (`session.user_id`, zero RBAC), Server Switcher topology, Git-based asset distribution, and `deploymentMode: "team"` host/vault locks
 - [desktop-shell.md](./01-architecture/desktop-shell.md) — Thin Electron wrapper (< 500 LOC): Node 26 sidecar supervision, tray residency with window-close RAM reclamation, OS Keychain (`safeStorage`) bridge, native notifications, and packaging
 
 ## 02 — Micro-Kernel

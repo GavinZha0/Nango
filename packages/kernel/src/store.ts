@@ -23,7 +23,7 @@ import type {
   TokenUsage,
   WaitForCondition,
 } from "@nango/shared";
-import { NangoError, createId } from "@nango/shared";
+import { DEFAULT_USER_ID, NangoError, createId } from "@nango/shared";
 import type { BlobStore } from "./db/blobs.js";
 import type { KernelDb } from "./db/client.js";
 import {
@@ -95,6 +95,7 @@ export class KernelStore {
   // --- Session ---
   createSession(input: {
     id?: string;
+    userId?: string;
     kind?: SessionKind;
     activeAgentId: string;
     workingDir?: string | null;
@@ -103,10 +104,18 @@ export class KernelStore {
     const now = nowIso();
     this.db.sqlite
       .prepare(
-        `INSERT INTO session (id, kind, active_agent_id, state, working_dir, created_at, updated_at)
-         VALUES (?, ?, ?, 'idle', ?, ?, ?)`,
+        `INSERT INTO session (id, user_id, kind, active_agent_id, state, working_dir, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'idle', ?, ?, ?)`,
       )
-      .run(id, input.kind ?? "chat", input.activeAgentId, input.workingDir ?? null, now, now);
+      .run(
+        id,
+        input.userId ?? DEFAULT_USER_ID,
+        input.kind ?? "chat",
+        input.activeAgentId,
+        input.workingDir ?? null,
+        now,
+        now,
+      );
     return this.getSessionOrThrow(id);
   }
 
@@ -123,16 +132,61 @@ export class KernelStore {
     return s;
   }
 
-  listSessions(limit = 50, filter?: { kind?: SessionKind }): SessionRecord[] {
-    const rows = (
-      filter?.kind
-        ? this.db.sqlite
-            .prepare(`SELECT * FROM session WHERE kind = ? ORDER BY updated_at DESC LIMIT ?`)
-            .all(filter.kind, limit)
-        : this.db.sqlite
-            .prepare(`SELECT * FROM session ORDER BY updated_at DESC LIMIT ?`)
-            .all(limit)
-    ) as Array<Record<string, unknown>>;
+  assertSessionOwner(sessionId: string, userId: string): SessionRecord {
+    const s = this.getSessionOrThrow(sessionId);
+    if (s.userId !== userId) {
+      throw new NangoError("POLICY_DENIED", `Session '${sessionId}' belongs to another user`);
+    }
+    return s;
+  }
+
+  getTaskUserId(taskId: string): string | null {
+    const row = this.db.sqlite
+      .prepare(`SELECT s.user_id FROM task t JOIN session s ON s.id = t.session_id WHERE t.id = ?`)
+      .get(taskId) as { user_id?: string } | undefined;
+    return row?.user_id ?? null;
+  }
+
+  assertTaskOwner(taskId: string, userId: string): TaskRecord {
+    const t = this.getTaskOrThrow(taskId);
+    this.assertSessionOwner(t.sessionId, userId);
+    return t;
+  }
+
+  getInteractionUserId(interactionId: string): string | null {
+    const row = this.db.sqlite
+      .prepare(
+        `SELECT s.user_id FROM interaction i
+         JOIN task t ON t.id = i.task_id
+         JOIN session s ON s.id = t.session_id
+         WHERE i.id = ?`,
+      )
+      .get(interactionId) as { user_id?: string } | undefined;
+    return row?.user_id ?? null;
+  }
+
+  assertInteractionOwner(interactionId: string, userId: string): InteractionRecord {
+    const item = this.getInteractionOrThrow(interactionId);
+    this.assertTaskOwner(item.taskId, userId);
+    return item;
+  }
+
+  listSessions(limit = 50, filter?: { kind?: SessionKind; userId?: string }): SessionRecord[] {
+    const conds: string[] = [];
+    const args: Array<string | number> = [];
+    if (filter?.kind) {
+      conds.push("kind = ?");
+      args.push(filter.kind);
+    }
+    if (filter?.userId) {
+      conds.push("user_id = ?");
+      args.push(filter.userId);
+    }
+    const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
+    args.push(limit);
+    const rows = this.db.sqlite
+      .prepare(`SELECT * FROM session ${where} ORDER BY updated_at DESC LIMIT ?`)
+      .all(...args) as Array<Record<string, unknown>>;
     return rows.map(mapSession);
   }
 
@@ -227,31 +281,40 @@ export class KernelStore {
 
   listTasks(filter?: {
     sessionId?: string;
+    userId?: string;
     status?: TaskStatus;
     joinGroupId?: string;
     parentTaskId?: string;
   }): TaskRecord[] {
     const conds: string[] = [];
     const args: string[] = [];
+    const joinSession = Boolean(filter?.userId);
+    const p = joinSession ? "t." : "";
     if (filter?.sessionId) {
-      conds.push("session_id = ?");
+      conds.push(`${p}session_id = ?`);
       args.push(filter.sessionId);
     }
+    if (filter?.userId) {
+      conds.push("s.user_id = ?");
+      args.push(filter.userId);
+    }
     if (filter?.status) {
-      conds.push("status = ?");
+      conds.push(`${p}status = ?`);
       args.push(filter.status);
     }
     if (filter?.joinGroupId) {
-      conds.push("join_group_id = ?");
+      conds.push(`${p}join_group_id = ?`);
       args.push(filter.joinGroupId);
     }
     if (filter?.parentTaskId) {
-      conds.push("parent_task_id = ?");
+      conds.push(`${p}parent_task_id = ?`);
       args.push(filter.parentTaskId);
     }
     const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
+    const from = joinSession ? `FROM task t JOIN session s ON s.id = t.session_id` : `FROM task`;
+    const selectCols = joinSession ? "t.*" : "*";
     const rows = this.db.sqlite
-      .prepare(`SELECT * FROM task ${where} ORDER BY created_at ASC`)
+      .prepare(`SELECT ${selectCols} ${from} ${where} ORDER BY ${p}created_at ASC`)
       .all(...args) as Array<Record<string, unknown>>;
     return rows.map(mapTask);
   }

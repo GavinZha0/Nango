@@ -1,24 +1,25 @@
 // 7-table SQLite schema & row mappers. See docs/02-kernel/state-machine-and-recovery.md.
-import type {
-  DeliveryMode,
-  InboxRecord,
-  InboxSource,
-  InboxStatus,
-  InteractionKind,
-  InteractionRecord,
-  InteractionStatus,
-  OutboxRecord,
-  OutboxStatus,
-  RunEventRecord,
-  RunRecord,
-  RunStatus,
-  SessionKind,
-  SessionRecord,
-  SessionState,
-  TaskRecord,
-  TaskStatus,
-  TaskStrategy,
-  WaitForCondition,
+import {
+  DEFAULT_USER_ID,
+  type DeliveryMode,
+  type InboxRecord,
+  type InboxSource,
+  type InboxStatus,
+  type InteractionKind,
+  type InteractionRecord,
+  type InteractionStatus,
+  type OutboxRecord,
+  type OutboxStatus,
+  type RunEventRecord,
+  type RunRecord,
+  type RunStatus,
+  type SessionKind,
+  type SessionRecord,
+  type SessionState,
+  type TaskRecord,
+  type TaskStatus,
+  type TaskStrategy,
+  type WaitForCondition,
 } from "@nango/shared";
 import type { PlanStep, TokenUsage } from "@nango/shared";
 
@@ -139,7 +140,16 @@ export interface SchemaMigration {
 }
 
 // Forward-only SQLite migrations tracked via PRAGMA user_version (zero external ORM deps).
-export const MIGRATIONS: readonly SchemaMigration[] = [{ version: 1, sql: SCHEMA_SQL }];
+export const MIGRATIONS: readonly SchemaMigration[] = [
+  { version: 1, sql: SCHEMA_SQL },
+  {
+    version: 2,
+    sql: `
+ALTER TABLE session ADD COLUMN user_id TEXT NOT NULL DEFAULT 'local';
+CREATE INDEX IF NOT EXISTS idx_session_user_updated ON session(user_id, updated_at DESC);
+`,
+  },
+];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;
 
@@ -151,6 +161,7 @@ const parseJson = <T>(val: unknown): T | null =>
 export function mapSession(r: Row): SessionRecord {
   return {
     id: r.id as string,
+    userId: (r.user_id as string | undefined) ?? DEFAULT_USER_ID,
     kind: (r.kind as SessionKind) ?? "chat",
     activeAgentId: r.active_agent_id as string,
     state: r.state as SessionState,

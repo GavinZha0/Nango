@@ -1,9 +1,16 @@
+import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { BlobRef } from "@nango/shared";
-import { BlobStore, CURRENT_SCHEMA_VERSION, KernelStore, openKernelDb } from "../src/index.js";
+import {
+  BlobStore,
+  CURRENT_SCHEMA_VERSION,
+  KernelStore,
+  SCHEMA_SQL,
+  openKernelDb,
+} from "../src/index.js";
 
 const dirs: string[] = [];
 const makeTemp = () => {
@@ -48,6 +55,31 @@ describe("node:sqlite kernel db & BlobStore", () => {
       expect(String(err)).not.toMatch(/disabled at database creation/i);
     }
 
+    db.close();
+  });
+
+  it("upgrades a v1 database cleanly to v2 with session.user_id defaulting to 'local'", () => {
+    const dir = makeTemp();
+    const dbPath = join(dir, "legacy-v1.db");
+    const raw = new DatabaseSync(dbPath);
+    raw.exec(SCHEMA_SQL);
+    raw.exec("PRAGMA user_version = 1;");
+    raw
+      .prepare(
+        `INSERT INTO session (id, kind, active_agent_id, state, created_at, updated_at)
+         VALUES ('ses_legacy', 'chat', 'supervisor', 'idle', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+      )
+      .run();
+    raw.close();
+
+    const db = openKernelDb(dbPath);
+    const store = new KernelStore(db, new BlobStore(join(dir, "blobs")));
+    expect(CURRENT_SCHEMA_VERSION).toBeGreaterThanOrEqual(2);
+    expect(store.getSessionOrThrow("ses_legacy").userId).toBe("local");
+    const alice = store.createSession({ userId: "alice", activeAgentId: "supervisor" });
+    expect(alice.userId).toBe("alice");
+    expect(store.listSessions(10, { userId: "alice" }).map((s) => s.id)).toEqual([alice.id]);
+    expect(store.listSessions(10, { userId: "local" }).map((s) => s.id)).toEqual(["ses_legacy"]);
     db.close();
   });
 
