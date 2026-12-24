@@ -1,9 +1,9 @@
 // Local development entry for the Nango Runtime Daemon (HTTP + WebSocket on 127.0.0.1:9310).
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { LocalFsToolProvider } from "@nango/domain-local-fs";
 import { McpHubToolProvider } from "@nango/domain-mcp-hub";
 import { NangoKernel } from "@nango/kernel";
+import { DEFAULT_DATA_SUBDIR, DEFAULT_SPACE_SUBDIR } from "@nango/shared";
 import { tool, type ToolSet } from "ai";
 import { z } from "zod";
 import {
@@ -17,7 +17,7 @@ import {
   createPlanExecuteStrategy,
   createReactStrategy,
   createSupervisorStrategy,
-  resolveDefaultWorkspaceDir,
+  resolveDefaultHomeDir,
   resolveLanguageModel,
 } from "./index.js";
 
@@ -26,8 +26,9 @@ function readCliArg(flag: string): string | undefined {
   return idx !== -1 ? process.argv[idx + 1] : undefined;
 }
 
-const dataDir = readCliArg("--data-dir") ?? join(homedir(), ".nango");
-const spaceDir = readCliArg("--space-dir") ?? resolveDefaultWorkspaceDir();
+const homeDir = readCliArg("--home-dir") ?? resolveDefaultHomeDir();
+const dataDir = readCliArg("--data-dir") ?? join(homeDir, DEFAULT_DATA_SUBDIR);
+const spaceDir = readCliArg("--space-dir") ?? join(homeDir, DEFAULT_SPACE_SUBDIR);
 const RUNTIME_PORT = 9310;
 
 const kernel = new NangoKernel({ dataDir });
@@ -44,6 +45,7 @@ const tools = new ToolRegistry();
 tools.register(
   new LocalFsToolProvider({
     defaultRoot: spaceDir,
+    blockedPaths: [dataDir],
     getAuthorizedPaths: () => config.getAuthorizedPaths(),
     getShellConfig: () => ({
       enabled: config.get("host.shell.enabled"),

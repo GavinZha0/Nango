@@ -1,6 +1,6 @@
 # Architecture Overview
 
-Server-centric personal and equal-rights small-team distributed AI engineering workbench (5–20 trusted members, zero RBAC/visibility, 3-tier isolation: shared local `~/NangoSpace/` → per-user `userId` → per-task `taskId`; source-agnostic local files with optional Git sync) built around a small pure-TS micro-kernel with strict one-way dependencies and a thin multi-client UI.
+Server-centric personal and equal-rights small-team distributed AI engineering workbench (5–20 trusted members, zero RBAC/visibility, 3-tier isolation: shared local `~/Nango/space/` → per-user `userId` → per-task `taskId`, sibling runtime/secret dir `~/Nango/data/`; source-agnostic local files with optional Git sync) built around a small pure-TS micro-kernel with strict one-way dependencies and a thin multi-client UI.
 
 ## Core Engineering Scope
 - **Solution Design**: Specialized agents/skills for architecture, design reviews, diagrams, and Bento slides.

@@ -154,7 +154,7 @@ export function LeftPanel({ width }: { width: number }) {
             ))
           ) : (
             <p className="px-2 py-6 text-center text-xs text-muted-foreground">
-              No agents in ~/NangoSpace/agents/
+              No agents in ~/Nango/space/agents/
             </p>
           ))}
 
@@ -177,7 +177,7 @@ export function LeftPanel({ width }: { width: number }) {
             ))
           ) : (
             <p className="px-2 py-6 text-center text-xs text-muted-foreground">
-              No teams in ~/NangoSpace/teams/
+              No teams in ~/Nango/space/teams/
             </p>
           ))}
 
@@ -200,7 +200,7 @@ export function LeftPanel({ width }: { width: number }) {
             ))
           ) : (
             <p className="px-2 py-6 text-center text-xs text-muted-foreground">
-              No skills in ~/NangoSpace/skills/
+              No skills in ~/Nango/space/skills/
             </p>
           ))}
 

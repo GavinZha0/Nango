@@ -20,6 +20,7 @@ export interface PolicyRule {
 }
 
 export const DEFAULT_BLOCKED_PATHS: readonly string[] = [
+  join(homedir(), "Nango", "data"),
   join(homedir(), ".nango"),
   join(homedir(), ".ssh"),
   join(homedir(), ".aws"),
@@ -82,6 +83,9 @@ export class SecurityGateway implements SecurityCheck {
   private deploymentMode: DeploymentMode = "local";
   private defaultAllowWrites = false;
   private defaultRoot: string | null = null;
+  private readonly pinnedBlockedPaths = new Set<string>(
+    DEFAULT_BLOCKED_PATHS.map((p) => resolve(p)),
+  );
   private blockedPaths: string[] = [...DEFAULT_BLOCKED_PATHS];
   private writeProtectedPaths: string[] = [];
 
@@ -116,8 +120,16 @@ export class SecurityGateway implements SecurityCheck {
     this.defaultRoot = dir;
   }
 
+  pinBlockedPath(path: string): void {
+    const abs = resolve(expandHome(path));
+    this.pinnedBlockedPaths.add(abs);
+    if (!this.blockedPaths.includes(abs)) {
+      this.blockedPaths.push(abs);
+    }
+  }
+
   setBlockedPaths(paths: readonly string[]): void {
-    const merged = new Set<string>(DEFAULT_BLOCKED_PATHS.map((p) => resolve(p)));
+    const merged = new Set<string>(this.pinnedBlockedPaths);
     for (const p of paths) {
       merged.add(resolve(expandHome(p)));
     }

@@ -66,7 +66,7 @@ export function SettingsView() {
       setValues(res.values);
       setSavedValues(res.values);
       setPreviousValues(res.previousValues ?? {});
-      setSavedMsg("Settings saved to ~/NangoSpace/config/settings.yaml");
+      setSavedMsg("Settings saved to ~/Nango/space/config/settings.yaml");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save settings");
     }
@@ -101,7 +101,7 @@ export function SettingsView() {
             <div>
               <h1 className="text-lg font-semibold leading-tight">Settings</h1>
               <p className="text-xs text-muted-foreground">
-                Persisted to <code className="font-mono">~/NangoSpace/config/settings.yaml</code>
+                Persisted to <code className="font-mono">~/Nango/space/config/settings.yaml</code>
               </p>
             </div>
           </div>

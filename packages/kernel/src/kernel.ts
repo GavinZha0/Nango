@@ -66,6 +66,7 @@ export class NangoKernel extends EventEmitter {
     this.inbox = new InboxManager(this.store);
     this.outbox = new OutboxDispatcher(this.store);
     this.security = new SecurityGateway();
+    this.security.pinBlockedPath(opts.dataDir);
     if (opts.deploymentMode) {
       this.security.setDeploymentMode(opts.deploymentMode);
     }

@@ -1,11 +1,12 @@
-// File-first workspace loader for ~/NangoSpace/ (atomic snapshot, zero DB sync).
-// See docs/01-architecture/workspace-and-storage.md.
+// File-first workspace loader for ~/Nango/space/ (atomic snapshot, zero DB sync).
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, extname, join, relative } from "node:path";
 import {
   AgentDefinitionSchema,
-  DEFAULT_WORKSPACE_DIR_NAME,
+  DEFAULT_DATA_SUBDIR,
+  DEFAULT_NANGO_HOME_DIR_NAME,
+  DEFAULT_SPACE_SUBDIR,
   McpServerConfigSchema,
   PolicyConfigSchema,
   SkillDefinitionSchema,
@@ -33,8 +34,16 @@ const WORKSPACE_DIRS = [
   "exports",
 ] as const;
 
-export function resolveDefaultWorkspaceDir(homeDir = homedir()): string {
-  return join(homeDir, DEFAULT_WORKSPACE_DIR_NAME);
+export function resolveDefaultHomeDir(userHome = homedir()): string {
+  return join(userHome, DEFAULT_NANGO_HOME_DIR_NAME);
+}
+
+export function resolveDefaultWorkspaceDir(userHome = homedir()): string {
+  return join(resolveDefaultHomeDir(userHome), DEFAULT_SPACE_SUBDIR);
+}
+
+export function resolveDefaultDataDir(userHome = homedir()): string {
+  return join(resolveDefaultHomeDir(userHome), DEFAULT_DATA_SUBDIR);
 }
 
 export function ensureWorkspaceScaffold(rootDir: string): void {

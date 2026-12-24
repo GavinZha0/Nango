@@ -1,8 +1,9 @@
-// File-first workspace asset contracts for ~/NangoSpace/.
-// See docs/01-architecture/workspace-and-storage.md.
+// File-first workspace asset contracts for ~/Nango/space/.
 import { z } from "zod";
 
-export const DEFAULT_WORKSPACE_DIR_NAME = "NangoSpace";
+export const DEFAULT_NANGO_HOME_DIR_NAME = "Nango";
+export const DEFAULT_SPACE_SUBDIR = "space";
+export const DEFAULT_DATA_SUBDIR = "data";
 
 export const AgentRoleSchema = z.enum([
   "specialist",

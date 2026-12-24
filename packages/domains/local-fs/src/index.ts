@@ -23,6 +23,7 @@ import {
 
 export interface LocalFsOptions {
   defaultRoot: string;
+  blockedPaths?: readonly string[];
   getAuthorizedPaths?: () => AuthorizedPath[];
   getShellConfig?: () => { enabled: boolean; timeoutSec: number; defaultShell: string };
 }
@@ -30,6 +31,7 @@ export interface LocalFsOptions {
 const MAX_OUTPUT_CHARS = 16_000;
 
 const BLOCKED_SENSITIVE_ROOTS = [
+  join(homedir(), "Nango", "data"),
   join(homedir(), ".nango"),
   join(homedir(), ".ssh"),
   join(homedir(), ".aws"),
@@ -255,7 +257,10 @@ export class LocalFsToolProvider implements ToolProvider {
     requiredAccess: "ro" | "rw",
   ): string {
     const candidate = isAbsolute(inputPath) ? resolve(inputPath) : resolve(primaryRoot, inputPath);
-    if (BLOCKED_SENSITIVE_ROOTS.some((root) => isWithin(root, candidate))) {
+    const blockedRoots = this.opts.blockedPaths
+      ? [...BLOCKED_SENSITIVE_ROOTS, ...this.opts.blockedPaths]
+      : BLOCKED_SENSITIVE_ROOTS;
+    if (blockedRoots.some((root) => isWithin(root, candidate))) {
       throw new NangoError("POLICY_DENIED", `Path '${inputPath}' is inside a blocked directory`);
     }
     if (isWithin(primaryRoot, candidate)) {

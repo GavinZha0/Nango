@@ -1,9 +1,15 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { SecurityGateway } from "@nango/kernel";
 import { afterEach, describe, expect, it } from "vitest";
-import { WorkspaceManager, resolveDefaultWorkspaceDir, saveAgentFile } from "../src/index.js";
+import {
+  WorkspaceManager,
+  resolveDefaultDataDir,
+  resolveDefaultHomeDir,
+  resolveDefaultWorkspaceDir,
+  saveAgentFile,
+} from "../src/index.js";
 
 const dirs: string[] = [];
 const makeTemp = () => {
@@ -16,9 +22,11 @@ afterEach(() => {
   while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
 });
 
-describe("NangoSpace WorkspaceManager", () => {
-  it("defaults to ~/NangoSpace and loads agents, teams, skills, mcp, and policies", () => {
-    expect(basename(resolveDefaultWorkspaceDir("/tmp/home"))).toBe("NangoSpace");
+describe("WorkspaceManager (~/Nango/space & ~/Nango/data)", () => {
+  it("defaults to ~/Nango/{space,data} and loads agents, teams, skills, mcp, and policies", () => {
+    expect(resolveDefaultHomeDir("/tmp/home")).toBe(join("/tmp/home", "Nango"));
+    expect(resolveDefaultWorkspaceDir("/tmp/home")).toBe(join("/tmp/home", "Nango", "space"));
+    expect(resolveDefaultDataDir("/tmp/home")).toBe(join("/tmp/home", "Nango", "data"));
 
     const root = makeTemp();
     const wm = new WorkspaceManager(root);
