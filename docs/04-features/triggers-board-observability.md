@@ -88,7 +88,7 @@ Notifications are written atomically inside the same SQLite transaction as task 
 
 ### 5.1 Native Trace View (`/trace/:taskId`)
 Because `run_event` records every step checkpoint (`text.message`, `tool.call`, `tool.result`, `policy.denied`, `interaction.*`, `handoff.completed`, `run.failed`), full observability works **100% locally with zero external SaaS required**:
-- Renders the complete task + subtask tree, per-step latency waterfall (`durationMs`), token usage breakdown, `scriptSha256` audit hashes, and on-demand `BlobStore` payload expansion.
+- Renders an interactive **visual execution tree & latency waterfall** (inspired by VoltOps) built directly from the `task` parent/child hierarchy and `run_event` ledger—showing per-step `durationMs`, `isError`, token usage breakdown, `scriptSha256` audit hashes, and on-demand `BlobStore` payload expansion when clicking any node.
 - **AI-Assisted Forensics (L1/L2)**: Opening `/trace/:taskId` injects a compact L1 summary via `WorkspaceContext`; the right-side chatbot calls `get_trace_details(run, role)` on demand to drill into specific failing steps without flooding context.
 
 ### 5.2 Structured Logs & Optional External Export

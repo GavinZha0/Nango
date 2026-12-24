@@ -1,9 +1,13 @@
 # Workspace & Storage Model
 
-## Two-Tier Workspace
-- **Default Global Workspace (`~/NangoSpace/`)**: Single source of truth for shared assets (`config/`, `agents/`, `teams/`, `skills/`, `kb/`, `workflows/`, `tests/`, `artifacts/`, `exports/`, `memory/`). Loaded into an immutable `WorkspaceSnapshot` and atomically swapped via debounced `fs.watch` (`WorkspaceManager`).
-- **Per-User Space (`~/NangoSpace/users/<userId>/`)**: Isolates per-user personal memory (`USER.md`, gitignored, P2/P2.5) and preferences while keeping all team assets (`agents/`, `skills/`, `kb/`, `workflows/`, `tests/`, `config/`) **equal-rights and shared** (zero RBAC or `visibility` columns). Distributed local workbenches share assets with teammates and the team server directly via **Git** (`Pull / Push`), with zero custom publish protocol.
-- **Optional Task `workingDir` / `gitWorktree`**: Attached to `session` or `task` only when running local CLI or future ACP coding agents. Shared resources (MCP, Skills, KB, SSH, DataSource) always resolve from `~/NangoSpace/`.
+## Three-Tier Context & Isolation Model
+1. **Shared Workspace (`~/NangoSpace/`) — Source-Agnostic Local Files**:
+   - Single source of truth for shared assets (`config/`, `agents/`, `teams/`, `skills/`, `kb/`, `workflows/`, `tests/`, `artifacts/`, `exports/`, `memory/`). Loaded into an immutable `WorkspaceSnapshot` and atomically swapped via debounced `fs.watch` (`WorkspaceManager`).
+   - **No Git Assumption**: Nango manages local files directly regardless of whether `~/NangoSpace/` is a Git repo. Assets (such as Skills) may be installed via `npx`, downloaded from a URL, cloned via `git`, copied from a local directory, or authored directly. Optional lightweight source provenance metadata (e.g., `{ type: "local" | "git" | "npx" | "url", origin, command? }`) allows source-aware update checks; Git is simply one optional sync mechanism for teams.
+2. **Per-User Scope (`userId`)**:
+   - `session.user_id` isolates sessions, task boards, and WS events; `~/NangoSpace/users/<userId>/USER.md` isolates personal memory/preferences; `CredentialVault` supports `ownerUserId` personal credentials; OLAP uses `slots/<userId>/`. All shared assets remain **equal-rights** (zero RBAC or `visibility` columns).
+3. **Per-Task Scope (`taskId`)**:
+   - Each task (and spawned subtask via an isolated `internal` session) owns its execution state, `run_event` ledger, persisted HITL `interaction`s, and optional task-level `workingDir` / `gitWorktree` when bridging local CLI or ACP coding agents. Shared resources always resolve from `~/NangoSpace/`.
 
 ## Runtime Storage (`<AppData>/nango/`)
 | Data Category | Engine | Location / Policy |

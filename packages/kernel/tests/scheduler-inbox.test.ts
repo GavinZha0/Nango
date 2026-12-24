@@ -178,6 +178,13 @@ describe("LaneScheduler, InboxManager & OutboxDispatcher", () => {
     expect(first.completed && first.emitted).toBe(true);
     expect(second.completed && second.emitted).toBe(false);
 
+    // Single-child retry creates a new attemptNo -> emits a fresh join_group.completed wake once.
+    store.createRun({ taskId: c2.id, executorKind: "builtin", agentId: "supervisor" });
+    const afterRetry = inbox.checkJoinGroupCompletion("g1");
+    const afterRetryDup = inbox.checkJoinGroupCompletion("g1");
+    expect(afterRetry.completed && afterRetry.emitted).toBe(true);
+    expect(afterRetryDup.completed && afterRetryDup.emitted).toBe(false);
+
     // Timeout wake
     const sleeper = store.createTask({
       sessionId: ses.id,

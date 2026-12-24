@@ -156,7 +156,8 @@ An agent with `role: "tester"` auto-mounts 12 lifecycle tools and integrates wit
 2. **Plan & Batch Generate (Mode B — Autonomous Save)**: Applies Equivalence Partitioning, Boundary Value Analysis, and negative testing; calls `create_test_suite` / `create_test_cases` (max 20 per call) to write YAML files under `~/NangoSpace/tests/`—**server hardcodes `enabled: false` on new cases** for human review—and `workspace.updated` refreshes the left tree immediately.
 3. **Fine-Tune (Mode A — Draft Co-Editing)**: Uses `propose_page_edit` to stage assertion tweaks on the currently open case with real diff preview and amber Save confirmation.
 4. **Execute, Diagnose (RCA), Remediate & Report**: Calls `run_test_case` / `run_test_suite` → `get_test_results(failedOnly: true)` → performs root-cause analysis → patches broken assertions via `update_test_case` → renders a shareable **A2UI Test Report** in **Canvas** (pass rate, trend delta, failure diffs, RCA summary).
-5. **Hard Safety Boundary**: **Deleting suites or cases is strictly human-only** (UI / IDE); no delete tool is ever mounted on the Tester Agent.
+5. **Debug-to-Eval Promotion ("Save as Test Case")**: From any live Chat turn or `/trace/:taskId` debugging run, engineers can one-click export the prompt/tool-call trace and expected assertions directly into a `~/NangoSpace/tests/` YAML suite—bridging interactive Agent/MCP prototyping with automated regression testing.
+6. **Hard Safety Boundary**: **Deleting suites or cases is strictly human-only** (UI / IDE); no delete tool is ever mounted on the Tester Agent.
 
 ---
 

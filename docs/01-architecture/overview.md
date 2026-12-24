@@ -1,6 +1,13 @@
 # Architecture Overview
 
-Local-first desktop and equal-rights small-team distributed workbench (5–20 trusted members, zero RBAC/visibility, `session.user_id` isolation, Git-synced `~/NangoSpace/` assets) built around a small pure-TS micro-kernel with strict one-way dependencies.
+Server-centric personal and equal-rights small-team distributed AI engineering workbench (5–20 trusted members, zero RBAC/visibility, 3-tier isolation: shared local `~/NangoSpace/` → per-user `userId` → per-task `taskId`; source-agnostic local files with optional Git sync) built around a small pure-TS micro-kernel with strict one-way dependencies and a thin multi-client UI.
+
+## Core Engineering Scope
+- **Solution Design**: Specialized agents/skills for architecture, design reviews, diagrams, and Bento slides.
+- **External Coding Agents**: Thin UI & `Executor` bridge (`cli` / `acp`) to locally installed coding agents without heavy fleet orchestration.
+- **AI Prototyping & Testing**: File-first Agents, Skills, KB, MCP Hub, and unified 3-tier automated testing (MCP Verification / Agent Evaluation / Web Auto).
+- **Ops & Analytics**: Controlled SSH / Docker / K8s operations, multi-datasource adapters, embedded DuckDB 2.0, offline code sandbox, and Code-Mode deterministic workflows.
+- **Credentials & Auth**: Unified encrypted `CredentialVault` and multi-protocol `AuthResolver` (LLM, Agents, MCP, DB, SSH, S3) across Linux, Windows, and macOS.
 
 ```text
 apps/desktop (P1)       Electron shell: tray, OS notifications, Keychain, daemon lifecycle

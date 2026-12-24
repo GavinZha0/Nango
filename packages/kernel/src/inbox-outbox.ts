@@ -103,11 +103,20 @@ export class InboxManager {
     const parentSessionId = parentTask?.sessionId ?? tasks[0]?.sessionId;
     if (!parentSessionId) return { completed: true, emitted: false, tasks };
 
+    const runSignature = tasks
+      .map((t) => {
+        const runs = this.store.listRuns({ taskId: t.id });
+        const latestAttempt = runs[runs.length - 1]?.attemptNo ?? 0;
+        return `${t.id}:${latestAttempt}`;
+      })
+      .sort()
+      .join(",");
+
     const { inserted } = this.store.enqueueInbox({
       sessionId: parentSessionId,
       source: "task_result",
       eventType: "join_group.completed",
-      dedupeKey: `join_completed:${groupId}`,
+      dedupeKey: `join_completed:${groupId}:${runSignature}`,
       payload: {
         joinGroupId: groupId,
         parentTaskId: parentTaskId ?? null,

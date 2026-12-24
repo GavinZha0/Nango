@@ -1,6 +1,6 @@
 # Nango
 
-Local-first personal AI engineering workbench for software engineers, AI agent builders, data engineers, and QA engineers.
+Server-centric personal & equal-rights small-team distributed AI engineering workbench (Linux / Windows / macOS) covering AI solution design, thin CLI/ACP external coding agent bridging, agent/skill/KB/MCP prototyping, 3-tier automated testing, SSH/Docker/K8s ops, multi-datasource DuckDB & Code-Mode analytics, and unified credentials/auth management.
 
 > **Status**: Micro-kernel, shared contracts, AI SDK v7 runtime, core docs, and crash-recovery integration tests ready.
 

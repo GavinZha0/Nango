@@ -2,9 +2,13 @@
 
 ## Positioning & Boundaries
 
-- **Local-first desktop + equal-rights small-team workbench**: one long-running single-process Node 26 daemon serving both personal desktop usage (`127.0.0.1:9310`, macOS/Windows/Linux via a thin Electron shell) and shared internal Linux servers (5–20 trusted members, `deploymentMode: "team"`, zero RBAC/visibility, `session.user_id` as the sole ownership anchor), accessed by the same Vite + React 19 UI (`localhost:9320` in dev) via a Server Switcher.
-- **Default paths**: user assets live in `~/NangoSpace/` (Git-synced for shared team assets; `config/settings.yaml`, `users/<userId>/USER.md`, `artifacts/`, `exports/` stay gitignored); runtime state (`nango.db`, `blobs/`, `auth.json`) lives in `~/.nango/` (OS AppData in Electron).
-- **Explicit non-goals**: no Docker-mandatory server mode, no PostgreSQL, no multi-tenant SaaS ownership columns on shared assets, no hierarchical RBAC, no Next.js, no CopilotKit.
+- **Server-centric personal & equal-rights small-team distributed AI engineering workbench**: one long-running single-process Node 26 daemon serving both personal local usage (`127.0.0.1:9310`, macOS/Windows/Linux via a thin Electron shell or browser) and shared internal team servers (5–20 trusted members, `deploymentMode: "team"`, zero RBAC/visibility), accessed by a thin Vite + React 19 UI (`localhost:9320` in dev) and multi-client endpoints via a Server Switcher.
+- **Full AI engineering lifecycle scope**: architecture & solution design (specialized agents/skills, diagrams, slides), thin CLI/ACP UI bridge for external coding agents (no heavy coding-fleet orchestration), agent/skill/KB/MCP prototyping, 3-tier automated testing (MCP Verification / Agent Eval / Web Auto), deployment & ops (SSH, Docker, K8s maintenance), data analytics (multi-datasource, embedded DuckDB 2.0, offline Sandbox, Code-Mode Workflow), and unified credentials & multi-protocol auth (LLM, Agent, MCP, DB, SSH, S3).
+- **Three-tier isolation & source-agnostic local files**:
+  - **Shared workspace (`~/NangoSpace/`)**: local files are the single source of truth — **do not assume Git**; assets may come from local copy, `npx`, URL, or optional Git sync (with optional source provenance for updates).
+  - **Per-user scope (`userId`)**: `session.user_id` ownership, personal memory (`users/<userId>/USER.md`), personal credentials (`ownerUserId`), and per-user analytics slots (`slots/<userId>/`).
+  - **Per-task scope (`taskId`)**: isolated task/subtask execution state, `workingDir`, `run_event` ledger, and persisted HITL `interaction`s. Runtime state (`nango.db`, `blobs/`, `credentials.enc`, `auth.json`) lives in `~/.nango/` (OS AppData in Electron).
+- **Explicit non-goals**: no Docker-mandatory server mode, no PostgreSQL, no multi-tenant SaaS ownership columns on shared assets, no hierarchical RBAC, no heavy coding-agent fleet orchestrator, no Next.js, no CopilotKit.
 - **Strict one-way dependencies**: `shared` ← `kernel` ← `runtime` / `domains` ← `ui` / `desktop`.
   - `packages/shared`: browser + Node compatible (never import Node-only built-ins).
   - `packages/kernel`: **zero third-party runtime dependencies** (`node:*` + `@nango/shared` only). Never import `ai`, `react`, `electron`, `hono`, or protocol SDKs into `kernel`.

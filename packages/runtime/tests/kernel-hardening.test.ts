@@ -518,4 +518,65 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
 
     await kernel.shutdown();
   });
+
+  it("re-plans in Plan-Execute when plan_confirm is rejected with feedback", async () => {
+    const dir = makeTemp();
+    const kernel = new NangoKernel({ dataDir: dir });
+    const seenPrompts: string[] = [];
+
+    const model = new MockLanguageModelV4({
+      doStream: async ({ prompt }) => {
+        const text = JSON.stringify(prompt);
+        seenPrompts.push(text);
+        const plan = text.includes("add security check")
+          ? [
+              { id: "s1", title: "Step 1", status: "pending" },
+              { id: "s2", title: "Security Check", status: "pending" },
+            ]
+          : [{ id: "s1", title: "Step 1", status: "pending" }];
+        return streamChunks([
+          { type: "text-start", id: "p1" },
+          { type: "text-delta", id: "p1", delta: JSON.stringify(plan) },
+          { type: "text-end", id: "p1" },
+          FINISH_STOP,
+        ]);
+      },
+    });
+
+    const exec = new BuiltinExecutor();
+    exec.registerStrategy(
+      createPlanExecuteStrategy({
+        store: kernel.store,
+        inbox: kernel.inbox,
+        resolveModel: () => model,
+      }),
+    );
+    kernel.registerExecutor(exec);
+    kernel.boot();
+
+    const ses = kernel.createSession();
+    const task = kernel.submitTask({
+      sessionId: ses.id,
+      title: "Plan Rework",
+      goal: "Build feature",
+      strategy: "plan_execute",
+    });
+    await kernel.waitForIdle();
+
+    const firstConfirm = kernel.store.listInteractions({ taskId: task.id, status: "pending" })[0]!;
+    expect(kernel.store.getTaskOrThrow(task.id).plan).toHaveLength(1);
+
+    // Reject with feedback -> re-plans instead of cancelling.
+    kernel.resolveInteraction(firstConfirm.id, {
+      approved: false,
+      feedback: "Please add security check",
+    });
+    await kernel.waitForIdle();
+
+    expect(kernel.store.getTaskOrThrow(task.id).status).toBe("waiting_interaction");
+    expect(kernel.store.getTaskOrThrow(task.id).plan).toHaveLength(2);
+    expect(seenPrompts[1]).toContain("add security check");
+
+    await kernel.shutdown();
+  });
 });

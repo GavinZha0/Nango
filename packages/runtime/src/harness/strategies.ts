@@ -182,57 +182,71 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
 
       const planConfirm = ctx.resumeInteractions.find((r) => r.kind === "plan_confirm");
       if (planConfirm) {
-        const decision = planConfirm.decision as { approved?: boolean } | null;
+        const decision = planConfirm.decision as { approved?: boolean; feedback?: string } | null;
         const approved = decision?.approved === true;
+        const feedback = typeof decision?.feedback === "string" ? decision.feedback.trim() : "";
         deps.store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "interaction.resolved", {
           interactionId: planConfirm.id,
           approved,
           decision: planConfirm.decision,
         });
         if (!approved) {
-          const committed = deps.store.commitStepCheckpoint({
-            runId: ctx.run.id,
-            taskId: task.id,
-            stepNo: ctx.run.stepCursor,
-            events: [{ eventType: "run.failed", payload: { error: "plan_rejected" } }],
-            runStatus: "cancelled",
-            taskStatus: "cancelled",
-            error: "plan_rejected",
-          });
-          const failEvt = committed.events[0];
-          ctx.emit({
-            type: "run.failed",
-            runId: ctx.run.id,
-            taskId: task.id,
-            sessionId: ctx.sessionId,
-            userId: ctx.userId,
-            stepNo: ctx.run.stepCursor,
-            seq: failEvt?.seq ?? deps.store.nextEventSeq(ctx.run.id),
-            timestamp: failEvt?.createdAt ?? new Date().toISOString(),
-            payload: { error: "plan_rejected" },
-          });
-          return { status: "failed", error: "plan_rejected" };
+          const priorPlans = deps.store
+            .listInteractions({ taskId: task.id })
+            .filter((i) => i.kind === "plan_confirm").length;
+          if (feedback && priorPlans <= 3) {
+            deps.store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "text.message", {
+              role: "user",
+              text: `Revise the plan based on user feedback: ${feedback}`,
+            });
+            // Fall through to Phase 1 to generate a revised plan.
+          } else {
+            const committed = deps.store.commitStepCheckpoint({
+              runId: ctx.run.id,
+              taskId: task.id,
+              stepNo: ctx.run.stepCursor,
+              events: [{ eventType: "run.failed", payload: { error: "plan_rejected" } }],
+              runStatus: "cancelled",
+              taskStatus: "cancelled",
+              error: "plan_rejected",
+            });
+            const failEvt = committed.events[0];
+            ctx.emit({
+              type: "run.failed",
+              runId: ctx.run.id,
+              taskId: task.id,
+              sessionId: ctx.sessionId,
+              userId: ctx.userId,
+              stepNo: ctx.run.stepCursor,
+              seq: failEvt?.seq ?? deps.store.nextEventSeq(ctx.run.id),
+              timestamp: failEvt?.createdAt ?? new Date().toISOString(),
+              payload: { error: "plan_rejected" },
+            });
+            return { status: "failed", error: "plan_rejected" };
+          }
         }
-        const plan = task.plan ?? [];
-        const groupId = createId("grp");
-        const children = await ctx.primitives.spawnBatch(
-          plan.map((step) => ({
-            title: step.title,
-            goal: `Execute plan step: ${step.title}`,
-            agentId: step.agentId,
-            strategy: "react" as const,
-            joinGroupId: groupId,
-            deliveryMode: "join_all" as const,
-          })),
-        );
-        const updated: PlanStep[] = plan.map((step, idx) => ({
-          ...step,
-          status: "running",
-          taskId: children[idx]?.id,
-        }));
-        await ctx.primitives.updatePlan(updated);
-        await ctx.primitives.waitFor({ eventTypes: ["join_group.completed"], meta: { groupId } });
-        return { status: "sleeping" };
+        if (approved) {
+          const plan = task.plan ?? [];
+          const groupId = createId("grp");
+          const children = await ctx.primitives.spawnBatch(
+            plan.map((step) => ({
+              title: step.title,
+              goal: `Execute plan step: ${step.title}`,
+              agentId: step.agentId,
+              strategy: "react" as const,
+              joinGroupId: groupId,
+              deliveryMode: "join_all" as const,
+            })),
+          );
+          const updated: PlanStep[] = plan.map((step, idx) => ({
+            ...step,
+            status: "running",
+            taskId: children[idx]?.id,
+          }));
+          await ctx.primitives.updatePlan(updated);
+          await ctx.primitives.waitFor({ eventTypes: ["join_group.completed"], meta: { groupId } });
+          return { status: "sleeping" };
+        }
       }
 
       const planOut = await runAgentLoop(

@@ -157,6 +157,8 @@ endpoints:
     timeoutSec: 600
 ```
 
+> **Boundary for External Coding Agents (`cli` / `acp`)**: Nango acts strictly as a **thin UI & protocol bridge** to locally installed coding agents (streaming events, passing task `workingDir`, and surfacing approvals). Nango deliberately does **not** build a heavy coding-fleet SOP orchestrator on top of them; deterministic exit-code or test verification belongs in ops Skills or the testing platform rather than `packages/kernel`.
+
 **Uniform URL Resolution Rule (A2A & AG-UI)**:
 - `urlTemplate` **must** contain `{agentId}` and `agentIds` **must** be a non-empty array of unique slugs (`^[A-Za-z0-9._-]{1,128}$`).
 - `resolveTemplateUrl(urlTemplate, agentId)` replaces `{agentId}` with `encodeURIComponent(agentId)` and strips trailing slashes.

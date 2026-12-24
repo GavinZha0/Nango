@@ -55,9 +55,9 @@ To prevent cross-user transcript leakage, task board flooding, approval hijackin
 
 ---
 
-## 4. File-First Shared Assets & Git Distribution
+## 4. File-First Shared Assets & Optional Sync Distribution
 
-Instead of building a custom publish/sync protocol, leverage Nango's file-first `~/NangoSpace/` structure with **Git**:
+Nango manages `~/NangoSpace/` purely as **local files without assuming Git**. Assets may originate from local authoring, local directory copies, `npx`/package installs, URLs, or Git repositories. For teams that want cross-machine distribution without a bespoke publish protocol, **Git is supported as an optional sync mechanism**:
 
 ### 4.1 What Goes in Git vs. Stays Local
 

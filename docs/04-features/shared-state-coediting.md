@@ -88,8 +88,9 @@ export interface WorkspaceContext {
 2. **Trace Inspection (L1 + L2)**:
    - `/trace/:id` registers with `isReadOnly: true` and publishes a compact L1 summary (`traceId`, `status`, `runs`, `toolFailures`, `durationMs`, `turns`).
    - Deep payload inspection uses the server-side `get_trace_details(run, role)` tool on demand, avoiding prompt bloat.
-3. **Zero-Token Starter Suggestions**:
-   - Computed deterministically on the frontend from `activeView` + `activeResourceId` (e.g., *"Optimize system prompt"* on `/agents/:id`, *"Generate regression test cases"* on `/mcp/:id`) with zero LLM calls.
+3. **Zero-Token Starter Suggestions & `@` Dynamic Context Picker**:
+   - Starter suggestions are computed deterministically on the frontend from `activeView` + `activeResourceId` (e.g., *"Optimize system prompt"* on `/agents/:id`, *"Generate regression test cases"* on `/mcp/:id`) with zero LLM calls.
+   - **Composer `@` Picker (P2/P3)**: Typing `@` in `ChatPanel` lets engineers explicitly attach workspace assets (`@skill:<id>`, `@kb:<path>`, `@ssh:<host>`, `@db:<source>`, `@dir:<path>`) to the current turn's `workspaceContext`—zero kernel changes required.
 
 ---
 

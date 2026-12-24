@@ -115,6 +115,9 @@ Remote skills discovered via MCP 2026-07-28 (`skills/list`, `skills/get` + SHA-2
 - They appear seamlessly in `## Available Skills`, `get_skill`, `list_skill_files`, and `get_skill_file`.
 - **Trust Boundary**: Remote MCP skills default to **read-only / sandbox-only**—they can **never** auto-declare `scripts-on-ssh` or `scripts-on-db` without explicit local human import and review.
 
+### 3.5 Source-Agnostic Skill Provenance & Updates (No Git Assumption)
+Local skills under `~/NangoSpace/skills/<name>/` do **not** assume a Git repository. A skill may be authored locally, copied from another local directory, installed via `npx`/package command, fetched from a URL, or cloned via `git`. An optional sidecar or frontmatter `source` block (`{ type: "local" | "git" | "npx" | "url", origin, command?, updatedAt? }`) lets Nango check for updates using the matching mechanism (e.g., `git pull` for git sources, file diff for local directory copies, or re-running the install command for `npx` sources).
+
 ---
 
 ## 4. Personal Knowledge Base (LLM Wiki)
