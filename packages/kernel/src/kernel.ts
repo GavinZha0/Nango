@@ -4,7 +4,6 @@ import { join } from "node:path";
 import type {
   CanonicalEvent,
   DeliveryChannel,
-  DeploymentMode,
   Executor,
   InteractionRecord,
   NewInboxEvent,
@@ -29,7 +28,6 @@ export interface KernelOptions {
   dbPath?: string;
   maxConcurrentRuns?: number;
   maxConcurrentRunsPerUser?: number;
-  deploymentMode?: DeploymentMode;
   defaultAgentId?: string;
   defaultNotifyChannels?: string[];
   blobThresholdBytes?: number;
@@ -67,9 +65,6 @@ export class NangoKernel extends EventEmitter {
     this.outbox = new OutboxDispatcher(this.store);
     this.security = new SecurityGateway();
     this.security.pinBlockedPath(opts.dataDir);
-    if (opts.deploymentMode) {
-      this.security.setDeploymentMode(opts.deploymentMode);
-    }
     this.defaultAgentId = opts.defaultAgentId ?? "supervisor";
     this.defaultNotifyChannels =
       opts.defaultNotifyChannels && opts.defaultNotifyChannels.length > 0

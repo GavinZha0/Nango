@@ -450,7 +450,7 @@ export class McpHubToolProvider implements ToolProvider {
         `MCP Streamable HTTP server '${server.id}' missing url`,
       );
     }
-    const targetUrl = assertSafeOutboundUrl(server.url, server.allowPrivateNetwork);
+    const targetUrl = assertSafeOutboundUrl(server.url);
     for (const [k, v] of Object.entries(auth?.queryParams ?? {})) {
       targetUrl.searchParams.set(k, v);
     }

@@ -78,19 +78,20 @@ Nango manages `~/NangoSpace/` purely as **local files without assuming Git**. As
 
 ---
 
-## 5. Team Mode Security Baseline (`deploymentMode: "team"`)
+## 5. Configuration-Driven Security Baseline (No Hardcoded `local` vs `team` Mode Split)
 
-Disabling `run_cmd` alone does **not** secure a shared Linux host—`stdio` MCP servers, unrestricted `local-fs` writes, and unguarded `/api/credentials/probe` requests provide equivalent host escape paths. Team mode enforces **four coupled host locks** plus **two-tier vault handling**:
+Nango intentionally does **not** hardcode a `deploymentMode: "local" | "team"` fork in kernel code—a single developer may run Nango on their own personal Linux dev server with full host shell and local MCP access, while a 10-person shared server may keep host shell off and use an isolated container sandbox. Instead, one unified server model adapts via explicit operator configuration:
 
-1. **Hard-deny host `run_cmd` in Layer 1 (`SecurityGateway`)**: Unbypassable even under `approvalMode: "never"`.
-2. **Restrict `local-fs` writes**: Block host paths and shared workspace control directories (`config/`, `agents/`); allow read-only shared assets or per-user scratch space only.
-3. **Disable dynamic UI `stdio` MCP registration (P2.5)**: On a shared server, UI users may register `streamable-http` MCP servers only; `stdio` servers must be pre-installed/allowlisted by the host operator.
-4. **SSRF guard on outbound probes & HTTP tools (P2.5)**: Block cloud metadata endpoints (`169.254.169.254`) and non-allowlisted internal admin ports on `/api/credentials/probe`, HTTP MCP, and OpenAPI.
+1. **Host Shell (`run_cmd`)**: Disabled by default (`host.shell.enabled: false`); operators enable it when needed (or lock it with a `deny` rule in `policies.yaml`).
+2. **Local FS (`local-fs`)**: Always path-jailed to `~/Nango/space/` + explicitly configured `authorizedPaths`; `~/Nango/data/` is pinned into Layer 1 `blockedPaths` and `config/` / `agents/` stay write-protected.
+3. **MCP Transports & Local/LAN Services**: All transports (`stdio`, `streamable-http`, `openapi`) are supported uniformly. Outbound URL guards block non-HTTP(S) schemes and cloud metadata endpoints (`169.254.169.254`, `metadata.google.internal`) while **allowing `localhost` and private LAN services** so co-located self-hosted MCP/API servers work out of the box.
+4. **Sandbox Backend**: Configured per deployment (`pyodide` WASM default, or container / external sandbox such as `dify-sandbox` on shared servers).
 
-### Two-Tier Credential Vault (Still Zero RBAC)
+### Unified Credential Vault (Shared + Optional `ownerUserId`)
 
-- **Shared service credentials (`ownerUserId` unset)**: Shared LLM keys, DB read-only accounts, SSH hosts, and team MCP tokens. All team members can reference them via `credentialRef` (or overwrite/rotate), while **plaintext `POST /api/credentials/unlock` reveal is disabled for non-admin accounts** in `team` mode.
-- **Personal credentials (`ownerUserId` set, P2/P2.5)**: Personal OAuth 2.1 PKCE authorizations (GitHub, Jira, Slack) and personal API keys. Bound strictly to the owning user so Member B's agent can never act under Member A's identity.
+- **Shared service credentials (`ownerUserId` unset)**: Shared LLM keys, DB accounts, SSH hosts, and MCP tokens accessible to all authenticated members.
+- **Personal credentials (`ownerUserId` set)**: Optional per-user scope for personal OAuth 2.1 tokens (e.g., personal GitHub) so one member's agent never acts under another member's identity.
+- **Uniform Password-Gated Reveal**: Re-entering login password unlocks plaintext reveal for shared credentials and the user's own personal credentials (300s auto-lock TTL).
 
 ### Multi-User Auth (`auth.json`, P2.5)
 

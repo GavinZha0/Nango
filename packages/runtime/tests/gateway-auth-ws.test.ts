@@ -109,17 +109,15 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
       expect(loginRes.headers.get("set-cookie") ?? "").toContain("Max-Age=604800");
       const { token } = (await loginRes.json()) as { token: string };
 
-      // Unauthenticated /api/auth/status shows local displayName, but hides it in team mode
-      const localStatus = (await (await fetch(`${url}/api/auth/status`)).json()) as {
+      // Unauthenticated /api/auth/status hides displayName; authenticated request returns it
+      const anonStatus = (await (await fetch(`${url}/api/auth/status`)).json()) as {
         displayName?: string;
       };
-      expect(localStatus.displayName).toBe("Gavin");
-      kernel.security.setDeploymentMode("team");
-      const teamStatus = (await (await fetch(`${url}/api/auth/status`)).json()) as {
-        displayName?: string;
-      };
-      expect(teamStatus.displayName).toBeUndefined();
-      kernel.security.setDeploymentMode("local");
+      expect(anonStatus.displayName).toBeUndefined();
+      const authStatus = (await (
+        await fetch(`${url}/api/auth/status`, { headers: { authorization: `Bearer ${token}` } })
+      ).json()) as { displayName?: string };
+      expect(authStatus.displayName).toBe("Gavin");
 
       // Authenticated REST succeeds
       const wsInfo = await fetch(`${url}/api/workspace`, {

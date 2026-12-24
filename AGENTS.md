@@ -2,7 +2,7 @@
 
 ## Positioning & Boundaries
 
-- **Server-centric personal & equal-rights small-team distributed AI engineering workbench**: one long-running single-process Node 26 daemon serving both personal local usage (`127.0.0.1:9310`, macOS/Windows/Linux via a thin Electron shell or browser) and shared internal team servers (5–20 trusted members, `deploymentMode: "team"`, zero RBAC/visibility), accessed by a thin Vite + React 19 UI (`localhost:9320` in dev) and multi-client endpoints via a Server Switcher.
+- **Unified server-centric personal & equal-rights small-team AI engineering workbench**: one long-running single-process Node 26 daemon serving personal machines, personal dev servers, and shared internal team servers (1–20 trusted members, zero RBAC/visibility, **no hardcoded `local` vs `team` mode split** — capabilities are governed purely by configuration), accessed by a thin Vite + React 19 UI (`localhost:9320` in dev) and multi-client endpoints via a Server Switcher.
 - **Full AI engineering lifecycle scope**: architecture & solution design (specialized agents/skills, diagrams, slides), thin CLI/ACP UI bridge for external coding agents (no heavy coding-fleet orchestration), agent/skill/KB/MCP prototyping, 3-tier automated testing (MCP Verification / Agent Eval / Web Auto), deployment & ops (SSH, Docker, K8s maintenance), data analytics (multi-datasource, embedded DuckDB 2.0, offline Sandbox, Code-Mode Workflow), and unified credentials & multi-protocol auth (LLM, Agent, MCP, DB, SSH, S3).
 - **Three-tier isolation & unified root (`~/Nango/`)**:
   - **Shared workspace (`~/Nango/space/`)**: local files are the single source of truth — **do not assume Git**; assets may come from local copy, `npx`, URL, or optional Git sync (with optional source provenance for updates).
@@ -41,7 +41,7 @@
 3. **Approval & hard invariants**: Layer 1 hard invariants (path jail, secret isolation, explicit `deny` rules) can never be bypassed. Under default `auto` approval mode, `high`/`critical` (and unattended write) tool calls suspend for persisted human approval (`require_approval`) and can never be bypassed by broad `allow` rules; only an agent explicitly configured with `approvalMode: "never"` skips HITL prompts for autonomous execution.
 4. **No blind crash replay**: Persist `tool.call` before executing tools; after a crash, backfill `INTERRUPTED_TOOL_RESULT` and let the user or Supervisor decide whether to retry.
 5. **Secret isolation**: Never persist plaintext credentials into SQLite, workspace files, logs, or LLM context. Shared workspace files reference credentials by logical name, not machine-local random IDs.
-6. **Team host lock (`deploymentMode: "team"`)**: Hard-deny host `run_cmd` in Layer 1, restrict `local-fs` writes away from host and shared control directories, disallow dynamic UI registration of `stdio` MCP servers, enforce SSRF guards on outbound probes/HTTP tools, and disable plaintext `/api/credentials/unlock` for non-admin accounts.
+6. **Configuration-driven host & network guardrails**: Host `run_cmd` is disabled by default (`host.shell.enabled: false`) and enabled explicitly by the operator when desired; sandbox backend (`pyodide` WASM / container / external) is chosen by deployment config; outbound HTTP guards block non-HTTP(S) schemes and cloud metadata (`169.254.169.254`) while allowing localhost and private LAN services; plaintext `/api/credentials/unlock` is uniformly password-gated (scoped to shared + own `ownerUserId` credentials).
 
 ## Code Style, Comments & Documentation
 

@@ -5,7 +5,6 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import type {
   AuthorizedPath,
   CapabilityGrant,
-  DeploymentMode,
   SecurityCheck,
   SecurityDecision,
   ToolPolicyGuard,
@@ -80,7 +79,6 @@ export class SecurityGateway implements SecurityCheck {
   private readonly rules: PolicyRule[] = [];
   private readonly guards = new Map<string, ToolPolicyGuard>();
   private authorizedPaths: AuthorizedPath[] = [];
-  private deploymentMode: DeploymentMode = "local";
   private defaultAllowWrites = false;
   private defaultRoot: string | null = null;
   private readonly pinnedBlockedPaths = new Set<string>(
@@ -88,14 +86,6 @@ export class SecurityGateway implements SecurityCheck {
   );
   private blockedPaths: string[] = [...DEFAULT_BLOCKED_PATHS];
   private writeProtectedPaths: string[] = [];
-
-  setDeploymentMode(mode: DeploymentMode): void {
-    this.deploymentMode = mode;
-  }
-
-  getDeploymentMode(): DeploymentMode {
-    return this.deploymentMode;
-  }
 
   setGrant(grant: CapabilityGrant): void {
     this.grants.set(grant.agentId, grant);
@@ -162,14 +152,6 @@ export class SecurityGateway implements SecurityCheck {
   }
 
   evaluateToolCall(req: ToolPolicyRequest): SecurityDecision {
-    // SECURITY: Layer 1 hard lock — shared team server mode always blocks host shell execution.
-    if (this.deploymentMode === "team" && req.toolName === "run_cmd") {
-      return {
-        action: "deny",
-        reason: "Host shell execution (run_cmd) is disabled in team deployment mode",
-      };
-    }
-
     const grant = this.grants.get(req.agentId);
 
     // Layer 1 (Hard Invariant): Per-agent capability allow/deny lists.

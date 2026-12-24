@@ -83,7 +83,7 @@ export async function loadOpenApiTools(
   if (server.specPath) {
     rawText = readFileSync(server.specPath, "utf8");
   } else if (server.specUrl) {
-    assertSafeOutboundUrl(server.specUrl, server.allowPrivateNetwork);
+    assertSafeOutboundUrl(server.specUrl);
     const res = await fetchImpl(server.specUrl, { headers: { accept: "application/json" } });
     if (!res.ok) {
       throw new NangoError(
@@ -107,7 +107,7 @@ export async function loadOpenApiTools(
   if (!baseUrl) {
     throw new NangoError("INVALID_STATE", `OpenAPI server '${server.id}' missing baseUrl`);
   }
-  assertSafeOutboundUrl(baseUrl, server.allowPrivateNetwork);
+  assertSafeOutboundUrl(baseUrl);
 
   const disabled = new Set(server.disabledTools ?? []);
   const compiled: CompiledOpenApiTool[] = [];
@@ -216,7 +216,7 @@ export async function invokeOpenApiTool(
   }
 
   const targetUrl = `${tool.baseUrl}${path}${query.size > 0 ? `?${query.toString()}` : ""}`;
-  assertSafeOutboundUrl(targetUrl, server.allowPrivateNetwork);
+  assertSafeOutboundUrl(targetUrl);
 
   let body: string | undefined;
   if (tool.hasBody && input.body !== undefined) {

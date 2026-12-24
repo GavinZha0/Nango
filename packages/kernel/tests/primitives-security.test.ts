@@ -302,8 +302,8 @@ describe("7 primitives & SecurityGateway", () => {
       }).action,
     ).toBe("deny");
 
-    // SECURITY: deploymentMode: 'team' hard-denies host run_cmd even under approvalMode: 'never'.
-    defaultSec.setDeploymentMode("team");
+    // SECURITY: Explicit deny policy rule blocks run_cmd even under approvalMode: 'never'.
+    defaultSec.addRule({ toolPattern: /^run_cmd$/, action: "deny", reason: "Disabled by policy" });
     expect(
       defaultSec.evaluateToolCall({
         toolName: "run_cmd",

@@ -76,7 +76,6 @@ export const McpServerConfigSchema = z.object({
   prefix: z.string().optional(),
   enabled: z.boolean().default(true),
   keepAliveIntervalSec: z.number().int().positive().max(600).optional(),
-  allowPrivateNetwork: z.boolean().default(false),
   includePaths: z.array(z.string()).optional(),
   readOnlyOnly: z.boolean().default(false),
   maxResponseChars: z.number().int().positive().optional(),

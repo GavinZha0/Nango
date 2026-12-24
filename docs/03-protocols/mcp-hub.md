@@ -39,7 +39,7 @@ flowchart TD
 ```
 
 ### Supported Upstream Types (No Legacy SSE)
-1. **`stdio` MCP**: Local subprocesses (`node`, `npx`, `uvx`, local binaries) with connection pooling, automatic config-signature reconnect, clean process-tree teardown, and minimal env allowlist injection (only the server's own credential env var is injected). **Team Mode Lock (`deploymentMode: "team"`)**: Dynamic UI registration/modification of `stdio` MCP servers is disabled on shared Linux servers—users may add `streamable-http` or `openapi` servers only; `stdio` servers must be pre-installed/allowlisted by the host operator.
+1. **`stdio` MCP**: Local subprocesses (`node`, `npx`, `uvx`, local binaries) with connection pooling, automatic config-signature reconnect, clean process-tree teardown, and minimal env allowlist injection (only the server's own credential env var is injected).
 2. **`streamable-http` MCP**: Modern MCP 2026-07-28 remote transport supporting:
    - **Connection Keep-Alive & Reconnect**: Optional `keepAliveIntervalSec` heartbeat and exponential-backoff reconnect so long-lived sessions survive idle timeouts behind corporate reverse proxies/Nginx.
    - **MCP Tasks** (`io.modelcontextprotocol/tasks`): Call-Now / Sleep-Now / Fetch-Later async handles integrated with [long-running-tasks.md](../02-kernel/long-running-tasks.md).

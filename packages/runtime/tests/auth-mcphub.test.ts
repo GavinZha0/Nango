@@ -181,10 +181,11 @@ describe("P2.1: AuthResolver & Complete MCP Hub (OpenAPI, Groups, FTS5 Smart Mod
     const specFile = join(dir, "orders.openapi.json");
     writeFileSync(specFile, JSON.stringify(SAMPLE_OPENAPI));
 
-    // SSRF guard blocks cloud metadata & private hosts by default
+    // SSRF guard blocks cloud metadata & non-HTTP(S) schemes while allowing localhost & LAN services
     expect(() => assertSafeOutboundUrl("http://169.254.169.254/latest/meta-data")).toThrow(/SSRF/);
-    expect(() => assertSafeOutboundUrl("http://127.0.0.1:8080/search")).toThrow(/SSRF/);
-    expect(assertSafeOutboundUrl("http://127.0.0.1:8080/search", true).hostname).toBe("127.0.0.1");
+    expect(() => assertSafeOutboundUrl("file:///etc/passwd")).toThrow(/protocol/);
+    expect(assertSafeOutboundUrl("http://127.0.0.1:8080/search").hostname).toBe("127.0.0.1");
+    expect(assertSafeOutboundUrl("http://localhost:7693/mcp").hostname).toBe("localhost");
     expect(MCP_MARKET_CATALOG.length).toBeGreaterThanOrEqual(5);
 
     const fetchedCalls: Array<{ url: string; method: string; auth?: string }> = [];
@@ -206,7 +207,6 @@ describe("P2.1: AuthResolver & Complete MCP Hub (OpenAPI, Groups, FTS5 Smart Mod
         prefix: "orders",
         credentialRef: "orders-token",
         enabled: true,
-        allowPrivateNetwork: false,
         readOnlyOnly: false,
         toolOverrides: { listOrders: { description: "Fetch orders filtered by status" } },
       },
@@ -216,7 +216,6 @@ describe("P2.1: AuthResolver & Complete MCP Hub (OpenAPI, Groups, FTS5 Smart Mod
         specPath: specFile,
         prefix: "secret",
         enabled: true,
-        allowPrivateNetwork: false,
         readOnlyOnly: true,
       },
     ];

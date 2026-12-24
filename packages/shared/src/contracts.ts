@@ -1,7 +1,6 @@
 import type { PlanStep, TokenUsage } from "./events.js";
 
 export const DEFAULT_USER_ID = "local";
-export type DeploymentMode = "local" | "team";
 
 export type SessionState = "idle" | "busy" | "sleeping";
 export type SessionKind = "chat" | "internal";

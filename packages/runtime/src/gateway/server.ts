@@ -217,11 +217,10 @@ export class RuntimeGateway {
       const token = this.extractToken(c);
       const initialized = this.auth.isInitialized();
       const authenticated = this.auth.verifyToken(token);
-      const exposeLocalName = initialized && this.kernel.security.getDeploymentMode() === "local";
       return c.json({
         initialized,
         authenticated,
-        ...(authenticated || exposeLocalName ? { displayName: this.auth.getDisplayName() } : {}),
+        ...(authenticated ? { displayName: this.auth.getDisplayName() } : {}),
       });
     });
 
