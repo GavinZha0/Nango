@@ -30,7 +30,6 @@ import type { AddressInfo } from "node:net";
 import type { ConfigStore } from "../config/store.js";
 import type { CredentialVault } from "../credentials/vault.js";
 import { DEFAULT_PROVIDER_BASE_URLS } from "../llm/provider.js";
-import type { TurnQueue } from "../steering.js";
 import type { WorkspaceManager } from "../workspace/watcher.js";
 import { saveAgentFile, saveMcpServerConfig, saveSkillFile } from "../workspace/writer.js";
 import type { LocalAuthManager } from "./auth.js";
@@ -40,7 +39,6 @@ const MAX_SESSION_CONTEXTS = 200;
 
 export interface RuntimeGatewayOptions {
   kernel: NangoKernel;
-  turns: TurnQueue;
   workspace: WorkspaceManager;
   auth: LocalAuthManager;
   config?: ConfigStore;
@@ -56,7 +54,6 @@ interface PendingClientTool {
 export class RuntimeGateway {
   readonly app: Hono;
   private readonly kernel: NangoKernel;
-  private readonly turns: TurnQueue;
   private readonly workspace: WorkspaceManager;
   private readonly auth: LocalAuthManager;
   private readonly config?: ConfigStore;
@@ -70,12 +67,10 @@ export class RuntimeGateway {
   private readonly injectWebSocket: ReturnType<typeof createNodeWebSocket>["injectWebSocket"];
   private server: ServerType | null = null;
   private onKernelEvent: ((event: CanonicalEvent) => void) | null = null;
-  private onSessionIdle: ((sessionId: string) => void) | null = null;
   private onWorkspaceUpdated: ((snap: WorkspaceSnapshot) => void) | null = null;
 
   constructor(opts: RuntimeGatewayOptions) {
     this.kernel = opts.kernel;
-    this.turns = opts.turns;
     this.workspace = opts.workspace;
     this.auth = opts.auth;
     this.config = opts.config;
@@ -155,10 +150,6 @@ export class RuntimeGateway {
     if (this.onKernelEvent) {
       this.kernel.off("event", this.onKernelEvent);
       this.onKernelEvent = null;
-    }
-    if (this.onSessionIdle) {
-      this.kernel.off("session.idle", this.onSessionIdle);
-      this.onSessionIdle = null;
     }
     if (this.onWorkspaceUpdated) {
       this.workspace.off("updated", this.onWorkspaceUpdated);
@@ -670,19 +661,6 @@ export class RuntimeGateway {
     };
     this.kernel.on("event", this.onKernelEvent);
 
-    // Automatically dequeue the next queued Follow-up turn when a session becomes idle.
-    this.onSessionIdle = (sessionId: string) => {
-      const next = this.turns.shiftFollowUp(sessionId);
-      if (!next) return;
-      this.kernel.submitTask({
-        sessionId,
-        title: next.text.slice(0, 60),
-        goal: next.text,
-        strategy: "react",
-      });
-    };
-    this.kernel.on("session.idle", this.onSessionIdle);
-
     this.onWorkspaceUpdated = (snap: WorkspaceSnapshot) => {
       this.config?.reload();
       this.workspace.syncSecurity(this.kernel.security, this.config?.getAuthorizedPaths());
@@ -782,16 +760,12 @@ export class RuntimeGateway {
         });
         ackOk({ task });
       } else if (msg.type === "steering.send") {
-        this.kernel.store.assertSessionOwner(msg.sessionId, userId);
+        const item = this.kernel.enqueueSteering(msg.sessionId, msg.text, userId);
         this.bindSessionToSocket(ws, msg.sessionId);
-        const item = { id: createId("str"), text: msg.text, createdAt: new Date().toISOString() };
-        this.turns.enqueueSteering(msg.sessionId, item);
         ackOk({ item });
       } else if (msg.type === "followup.send") {
-        this.kernel.store.assertSessionOwner(msg.sessionId, userId);
+        const item = this.kernel.enqueueFollowUp(msg.sessionId, msg.text, userId);
         this.bindSessionToSocket(ws, msg.sessionId);
-        const item = { id: createId("flw"), text: msg.text, createdAt: new Date().toISOString() };
-        this.turns.enqueueFollowUp(msg.sessionId, item);
         ackOk({ item });
       } else if (msg.type === "interaction.resolve") {
         const interaction = this.kernel.resolveInteraction(msg.interactionId, msg.decision, userId);

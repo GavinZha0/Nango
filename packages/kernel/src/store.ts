@@ -195,7 +195,9 @@ export class KernelStore {
     patch: {
       activeAgentId?: string;
       state?: SessionState;
-      summary?: string | null;
+      handoffSummary?: string | null;
+      compactionSummary?: string | null;
+      compactedBeforeEventId?: string | null;
       workingDir?: string | null;
     },
   ): void {
@@ -209,9 +211,17 @@ export class KernelStore {
       sets.push("state = ?");
       args.push(patch.state);
     }
-    if (patch.summary !== undefined) {
-      sets.push("summary = ?");
-      args.push(patch.summary);
+    if (patch.handoffSummary !== undefined) {
+      sets.push("handoff_summary = ?");
+      args.push(patch.handoffSummary);
+    }
+    if (patch.compactionSummary !== undefined) {
+      sets.push("compaction_summary = ?");
+      args.push(patch.compactionSummary);
+    }
+    if (patch.compactedBeforeEventId !== undefined) {
+      sets.push("compacted_before_event_id = ?");
+      args.push(patch.compactedBeforeEventId);
     }
     if (patch.workingDir !== undefined) {
       sets.push("working_dir = ?");
@@ -491,17 +501,28 @@ export class KernelStore {
     return rows.map((r) => ({ ...mapRunEvent(r), taskId: r.task_id as string }));
   }
 
-  // Main-thread conversation history: only top-level tasks (excluding background spawned subtasks).
-  listMainSessionEvents(sessionId: string): RunEventRecord[] {
-    const rows = this.db.sqlite
-      .prepare(
-        `SELECT re.* FROM run_event re
-         JOIN run r ON r.id = re.run_id
-         JOIN task t ON t.id = r.task_id
-         WHERE t.session_id = ? AND t.parent_task_id IS NULL
-         ORDER BY t.created_at ASC, r.attempt_no ASC, re.seq ASC`,
-      )
-      .all(sessionId) as Array<Record<string, unknown>>;
+  // Main-thread conversation history: only top-level tasks, optionally bounded by compaction watermark.
+  listMainSessionEvents(sessionId: string, afterEventId?: string | null): RunEventRecord[] {
+    const rows = afterEventId
+      ? (this.db.sqlite
+          .prepare(
+            `SELECT re.* FROM run_event re
+             JOIN run r ON r.id = re.run_id
+             JOIN task t ON t.id = r.task_id
+             WHERE t.session_id = ? AND t.parent_task_id IS NULL
+               AND re.rowid > COALESCE((SELECT rowid FROM run_event WHERE id = ?), 0)
+             ORDER BY t.created_at ASC, r.attempt_no ASC, re.seq ASC`,
+          )
+          .all(sessionId, afterEventId) as Array<Record<string, unknown>>)
+      : (this.db.sqlite
+          .prepare(
+            `SELECT re.* FROM run_event re
+             JOIN run r ON r.id = re.run_id
+             JOIN task t ON t.id = r.task_id
+             WHERE t.session_id = ? AND t.parent_task_id IS NULL
+             ORDER BY t.created_at ASC, r.attempt_no ASC, re.seq ASC`,
+          )
+          .all(sessionId) as Array<Record<string, unknown>>);
     return rows.map(mapRunEvent);
   }
 

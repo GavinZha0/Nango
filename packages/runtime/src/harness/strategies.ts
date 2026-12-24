@@ -1,6 +1,5 @@
 // Composable orchestration strategies over the 7 kernel primitives.
-// See docs/02-kernel/orchestration.md.
-import type { KernelStore, InboxManager } from "@nango/kernel";
+import type { InboxManager, KernelStore } from "@nango/kernel";
 import type {
   OrchestrationStrategy,
   PlanStep,
@@ -13,21 +12,29 @@ import type { LanguageModel, ToolSet } from "ai";
 import { tool } from "ai";
 import { z } from "zod";
 import { runAgentLoop } from "./agent-loop.js";
-import type { TurnQueue } from "./steering.js";
+
+export interface ResolvedToolBundle {
+  tools: ToolSet;
+  writeTools?: Set<string>;
+  approvalTools?: Set<string>;
+  toolRisks?: Map<string, ToolRiskLevel>;
+}
 
 export interface StrategyDeps {
   store: KernelStore;
   inbox: InboxManager;
-  turns: TurnQueue;
   resolveModel: (agentId: string, ctx: RunContext) => LanguageModel;
   resolveTools?: (
     agentId: string,
     ctx: RunContext,
     signal: AbortSignal,
-  ) =>
-    | { tools: ToolSet; writeTools?: Set<string>; toolRisks?: Map<string, ToolRiskLevel> }
-    | Promise<{ tools: ToolSet; writeTools?: Set<string>; toolRisks?: Map<string, ToolRiskLevel> }>;
+  ) => ResolvedToolBundle | Promise<ResolvedToolBundle>;
   resolveSystem?: (agentId: string, ctx: RunContext) => string | undefined;
+  resolveLimits?: (
+    agentId: string,
+    ctx: RunContext,
+  ) => { maxSteps?: number; maxConsecutiveToolErrors?: number } | undefined;
+  sanitizeToolOutput?: (toolName: string, output: unknown) => unknown;
 }
 
 export function createReactStrategy(deps: StrategyDeps): OrchestrationStrategy {
@@ -35,21 +42,25 @@ export function createReactStrategy(deps: StrategyDeps): OrchestrationStrategy {
     id: "react",
     async execute(ctx, signal): Promise<StrategyResult> {
       const resolved = await deps.resolveTools?.(ctx.agentId, ctx, signal);
+      const limits = deps.resolveLimits?.(ctx.agentId, ctx);
       const out = await runAgentLoop(
         ctx,
         {
           store: deps.store,
           inbox: deps.inbox,
-          turns: deps.turns,
           model: deps.resolveModel(ctx.agentId, ctx),
           system: deps.resolveSystem?.(ctx.agentId, ctx),
           tools: resolved?.tools,
           writeTools: resolved?.writeTools,
+          approvalTools: resolved?.approvalTools,
           toolRisks: resolved?.toolRisks,
+          maxSteps: limits?.maxSteps,
+          maxConsecutiveToolErrors: limits?.maxConsecutiveToolErrors,
+          sanitizeToolOutput: deps.sanitizeToolOutput,
         },
         signal,
       );
-      return { status: out.status, summary: out.text };
+      return { status: out.status, summary: out.text, error: out.error };
     },
   };
 }
@@ -59,6 +70,7 @@ export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrat
     id: "supervisor",
     async execute(ctx, signal): Promise<StrategyResult> {
       const resolved = await deps.resolveTools?.(ctx.agentId, ctx, signal);
+      const limits = deps.resolveLimits?.(ctx.agentId, ctx);
       const orchTools: ToolSet = {
         ...(resolved?.tools ?? {}),
         spawn: tool({
@@ -122,16 +134,19 @@ export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrat
         {
           store: deps.store,
           inbox: deps.inbox,
-          turns: deps.turns,
           model: deps.resolveModel(ctx.agentId, ctx),
           system: deps.resolveSystem?.(ctx.agentId, ctx),
           tools: orchTools,
           writeTools: resolved?.writeTools,
+          approvalTools: resolved?.approvalTools,
           toolRisks: resolved?.toolRisks,
+          maxSteps: limits?.maxSteps,
+          maxConsecutiveToolErrors: limits?.maxConsecutiveToolErrors,
+          sanitizeToolOutput: deps.sanitizeToolOutput,
         },
         signal,
       );
-      return { status: out.status, summary: out.text };
+      return { status: out.status, summary: out.text, error: out.error };
     },
   };
 }
@@ -143,7 +158,6 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
     async execute(ctx, signal): Promise<StrategyResult> {
       const task = deps.store.getTaskOrThrow(ctx.task.id);
 
-      // Phase 3: Resumed after join_group completed (or retry after synthesis crash) -> synthesize final report.
       const unread = deps.store.listInbox({ sessionId: ctx.sessionId, status: "unread" });
       const joinEvent = unread.find((i) => i.eventType === "join_group.completed");
       const existingChildren = deps.store.listTasks({ parentTaskId: task.id });
@@ -158,16 +172,14 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
           {
             store: deps.store,
             inbox: deps.inbox,
-            turns: deps.turns,
             model: deps.resolveModel(ctx.agentId, ctx),
             system: "Synthesize the completed subtask results into a concise final report.",
           },
           signal,
         );
-        return { status: out.status, summary: out.text };
+        return { status: out.status, summary: out.text, error: out.error };
       }
 
-      // Phase 2: Resumed after user confirmed plan -> atomic fan-out child tasks & wait for join_all.
       const planConfirm = ctx.resumeInteractions.find((r) => r.kind === "plan_confirm");
       if (planConfirm) {
         const decision = planConfirm.decision as { approved?: boolean } | null;
@@ -223,13 +235,11 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
         return { status: "sleeping" };
       }
 
-      // Phase 1: Ask planner model for structured plan, persist, and pause for confirmation.
       const planOut = await runAgentLoop(
         ctx,
         {
           store: deps.store,
           inbox: deps.inbox,
-          turns: deps.turns,
           model: deps.resolveModel(ctx.agentId, ctx),
           system:
             'Respond with a JSON array of plan steps: [{"id":"s1","title":"...","status":"pending"}].',
@@ -239,7 +249,7 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
         signal,
       );
       if (planOut.status !== "completed") {
-        return { status: planOut.status };
+        return { status: planOut.status, error: planOut.error };
       }
 
       const steps = parsePlanSteps(planOut.text);

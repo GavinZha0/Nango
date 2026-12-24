@@ -125,11 +125,13 @@ export class InboxManager {
   }
 
   drainUnreadForSession(sessionId: string): InboxRecord[] {
-    const unread = this.store.listInbox({ sessionId, status: "unread" });
+    const unread = this.store
+      .listInbox({ sessionId, status: "unread" })
+      .filter((i) => i.source !== "followup");
     if (unread.length > 0) {
       this.store.markInboxStatus(
         unread.map((i) => i.id),
-        "injected",
+        "consumed",
       );
     }
     return unread;
@@ -142,10 +144,21 @@ export class InboxManager {
     if (unread.length > 0) {
       this.store.markInboxStatus(
         unread.map((i) => i.id),
-        "injected",
+        "consumed",
       );
     }
     return unread;
+  }
+
+  shiftFollowUpForSession(sessionId: string): InboxRecord | null {
+    return this.store.db.tx(() => {
+      const next = this.store
+        .listInbox({ sessionId, status: "unread" })
+        .find((i) => i.source === "followup");
+      if (!next) return null;
+      this.store.markInboxStatus([next.id], "consumed");
+      return next;
+    });
   }
 
   checkTimeouts(nowIso = new Date().toISOString()): TaskRecord[] {
@@ -175,6 +188,7 @@ export class OutboxDispatcher {
   private readonly store: KernelStore;
   private readonly channels = new Map<string, DeliveryChannel>();
   private readonly maxAttempts: number;
+  private flushing = false;
 
   constructor(store: KernelStore, maxAttempts = 3) {
     this.store = store;
@@ -186,27 +200,33 @@ export class OutboxDispatcher {
   }
 
   async flush(): Promise<{ sent: number; failed: number }> {
-    const pending = this.store.listPendingOutbox();
-    let sent = 0;
-    let failed = 0;
-    for (const item of pending) {
-      const ch = this.channels.get(item.channel);
-      if (!ch) continue;
-      try {
-        await ch.send(item);
-        this.store.markOutboxSent(item.id);
-        sent++;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        const attempts = item.attempts + 1;
-        const nextRetry =
-          attempts >= this.maxAttempts
-            ? null
-            : new Date(Date.now() + 1000 * 2 ** attempts).toISOString();
-        this.store.markOutboxRetry(item.id, msg, nextRetry);
-        failed++;
+    if (this.flushing) return { sent: 0, failed: 0 };
+    this.flushing = true;
+    try {
+      const pending = this.store.listPendingOutbox();
+      let sent = 0;
+      let failed = 0;
+      for (const item of pending) {
+        const ch = this.channels.get(item.channel);
+        if (!ch) continue;
+        try {
+          await ch.send(item);
+          this.store.markOutboxSent(item.id);
+          sent++;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          const attempts = item.attempts + 1;
+          const nextRetry =
+            attempts >= this.maxAttempts
+              ? null
+              : new Date(Date.now() + 1000 * 2 ** attempts).toISOString();
+          this.store.markOutboxRetry(item.id, msg, nextRetry);
+          failed++;
+        }
       }
+      return { sent, failed };
+    } finally {
+      this.flushing = false;
     }
-    return { sent, failed };
   }
 }

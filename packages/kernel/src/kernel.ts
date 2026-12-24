@@ -14,7 +14,7 @@ import type {
   TaskRecord,
   TaskStrategy,
 } from "@nango/shared";
-import { DEFAULT_USER_ID, NangoError, isTerminalTaskStatus } from "@nango/shared";
+import { DEFAULT_USER_ID, NangoError, createId, isTerminalTaskStatus } from "@nango/shared";
 import { BlobStore } from "./db/blobs.js";
 import { openKernelDb, type KernelDb } from "./db/client.js";
 import { InboxManager, OutboxDispatcher } from "./inbox-outbox.js";
@@ -31,6 +31,7 @@ export interface KernelOptions {
   maxConcurrentRunsPerUser?: number;
   deploymentMode?: DeploymentMode;
   defaultAgentId?: string;
+  defaultNotifyChannels?: string[];
   blobThresholdBytes?: number;
 }
 
@@ -49,6 +50,7 @@ export class NangoKernel extends EventEmitter {
   readonly outbox: OutboxDispatcher;
   readonly security: SecurityGateway;
   readonly defaultAgentId: string;
+  readonly defaultNotifyChannels: readonly string[];
 
   private readonly executors = new Map<string, Executor>();
   private readonly activeRuns = new Map<string, ActiveRunHandle>();
@@ -68,6 +70,10 @@ export class NangoKernel extends EventEmitter {
       this.security.setDeploymentMode(opts.deploymentMode);
     }
     this.defaultAgentId = opts.defaultAgentId ?? "supervisor";
+    this.defaultNotifyChannels =
+      opts.defaultNotifyChannels && opts.defaultNotifyChannels.length > 0
+        ? [...opts.defaultNotifyChannels]
+        : ["desktop"];
   }
 
   registerExecutor(executor: Executor): void {
@@ -174,6 +180,34 @@ export class NangoKernel extends EventEmitter {
     const res = this.inbox.enqueue(event);
     for (const t of res.wokenTasks) this.scheduleTask(t.id);
     return { inserted: res.inserted, wokenTasks: res.wokenTasks };
+  }
+
+  enqueueSteering(sessionId: string, text: string, userId?: string) {
+    if (userId !== undefined) this.store.assertSessionOwner(sessionId, userId);
+    else this.store.getSessionOrThrow(sessionId);
+    const id = createId("str");
+    const { record } = this.inbox.enqueue({
+      sessionId,
+      source: "steering",
+      eventType: "steering.message",
+      dedupeKey: `steering:${id}`,
+      payload: { text },
+    });
+    return { id: record.id, text, createdAt: record.createdAt };
+  }
+
+  enqueueFollowUp(sessionId: string, text: string, userId?: string) {
+    if (userId !== undefined) this.store.assertSessionOwner(sessionId, userId);
+    else this.store.getSessionOrThrow(sessionId);
+    const id = createId("flw");
+    const { record } = this.inbox.enqueue({
+      sessionId,
+      source: "followup",
+      eventType: "followup.message",
+      dedupeKey: `followup:${id}`,
+      payload: { text },
+    });
+    return { id: record.id, text, createdAt: record.createdAt };
   }
 
   resolveInteraction(interactionId: string, decision: unknown, userId?: string): InteractionRecord {
@@ -293,7 +327,7 @@ export class NangoKernel extends EventEmitter {
         : task.strategy === "workflow"
           ? "workflow"
           : "builtin");
-    const executor = this.executors.get(executorKind) ?? this.executors.get("builtin");
+    const executor = this.executors.get(executorKind);
     if (!executor)
       throw new NangoError("NOT_FOUND", `No executor registered for '${executorKind}'`);
 
@@ -392,12 +426,14 @@ export class NangoKernel extends EventEmitter {
             completedAt: new Date().toISOString(),
           });
           const evt = this.store.appendRunEvent(run.id, currentStep, "run.failed", { error: msg });
-          this.store.enqueueOutbox(task.id, "desktop", {
-            type: "task.failed",
-            userId: session.userId,
-            taskId: task.id,
-            error: msg,
-          });
+          for (const channel of this.defaultNotifyChannels) {
+            this.store.enqueueOutbox(task.id, channel, {
+              type: "task.failed",
+              userId: session.userId,
+              taskId: task.id,
+              error: msg,
+            });
+          }
           return evt;
         });
         emitCanonical({
@@ -426,6 +462,18 @@ export class NangoKernel extends EventEmitter {
         }
         await this.outbox.flush();
         if (finalSessionState === "idle" && isTerminalTaskStatus(finalTask.status)) {
+          const nextFollowUp = this.inbox.shiftFollowUpForSession(session.id);
+          if (nextFollowUp) {
+            const text = String((nextFollowUp.payload as { text?: string })?.text ?? "");
+            if (text) {
+              this.submitTask({
+                sessionId: session.id,
+                title: text.slice(0, 60),
+                goal: text,
+                strategy: "react",
+              });
+            }
+          }
           this.emit("session.idle", session.id);
         }
       }
@@ -435,14 +483,16 @@ export class NangoKernel extends EventEmitter {
   private handleTaskTerminal(task: TaskRecord): void {
     if (task.deliveryMode === "notify") {
       const userId = this.store.getSession(task.sessionId)?.userId ?? DEFAULT_USER_ID;
-      this.store.enqueueOutbox(task.id, "desktop", {
-        type: `task.${task.status}`,
-        userId,
-        taskId: task.id,
-        title: task.title,
-        summary: task.outcomeSummary,
-        error: task.error,
-      });
+      for (const channel of this.defaultNotifyChannels) {
+        this.store.enqueueOutbox(task.id, channel, {
+          type: `task.${task.status}`,
+          userId,
+          taskId: task.id,
+          title: task.title,
+          summary: task.outcomeSummary,
+          error: task.error,
+        });
+      }
     }
 
     if (task.joinGroupId) {

@@ -8,6 +8,8 @@ import type {
   DeploymentMode,
   SecurityCheck,
   SecurityDecision,
+  ToolPolicyGuard,
+  ToolPolicyRequest,
   ToolRiskLevel,
 } from "@nango/shared";
 
@@ -75,6 +77,7 @@ export function isWithinRoot(root: string, target: string): boolean {
 export class SecurityGateway implements SecurityCheck {
   private readonly grants = new Map<string, CapabilityGrant>();
   private readonly rules: PolicyRule[] = [];
+  private readonly guards = new Map<string, ToolPolicyGuard>();
   private authorizedPaths: AuthorizedPath[] = [];
   private deploymentMode: DeploymentMode = "local";
   private defaultAllowWrites = false;
@@ -138,15 +141,15 @@ export class SecurityGateway implements SecurityCheck {
     this.authorizedPaths = [...paths];
   }
 
-  evaluateToolCall(req: {
-    toolName: string;
-    args: unknown;
-    agentId: string;
-    unattended: boolean;
-    workingDir: string | null;
-    isWrite?: boolean;
-    riskLevel?: ToolRiskLevel;
-  }): SecurityDecision {
+  registerGuard(guard: ToolPolicyGuard): void {
+    this.guards.set(guard.id, guard);
+  }
+
+  unregisterGuard(id: string): void {
+    this.guards.delete(id);
+  }
+
+  evaluateToolCall(req: ToolPolicyRequest): SecurityDecision {
     // SECURITY: Layer 1 hard lock — shared team server mode always blocks host shell execution.
     if (this.deploymentMode === "team" && req.toolName === "run_cmd") {
       return {
@@ -249,7 +252,14 @@ export class SecurityGateway implements SecurityCheck {
       }
     }
 
-    // Layer 1/3: Policy rules evaluated by strict precedence (deny > require_approval > allow).
+    // Layer 1 (Hard Invariant): Registered domain hard guards (never bypassable).
+    for (const guard of this.guards.values()) {
+      if (guard.stage !== "hard") continue;
+      const verdict = guard.evaluate(req);
+      if (verdict) return verdict;
+    }
+
+    // Layer 1/3: Policy rules & policy guards evaluated by strict precedence (deny > require_approval > allow).
     let policyRequireApproval: string | null = null;
     for (const rule of this.rules) {
       if (!rule.toolPattern.test(req.toolName)) continue;
@@ -258,6 +268,15 @@ export class SecurityGateway implements SecurityCheck {
       }
       if (rule.action === "require_approval" && !policyRequireApproval) {
         policyRequireApproval = rule.reason;
+      }
+    }
+    for (const guard of this.guards.values()) {
+      if (guard.stage !== "policy") continue;
+      const verdict = guard.evaluate(req);
+      if (!verdict) continue;
+      if (verdict.action === "deny") return verdict;
+      if (verdict.action === "require_approval" && !policyRequireApproval) {
+        policyRequireApproval = verdict.reason;
       }
     }
 
@@ -273,11 +292,12 @@ export class SecurityGateway implements SecurityCheck {
 
     const allowWrites = grant ? grant.allowWrites : this.defaultAllowWrites;
     const risk: ToolRiskLevel = req.riskLevel ?? (req.isWrite ? "high" : "low");
-    // SECURITY: Under default 'auto' mode, critical calls and unattended/ungranted writes ALWAYS suspend for approval.
-    if (
+    const needsApproval =
+      req.requiresApproval === true ||
       risk === "critical" ||
-      ((req.isWrite || risk === "high") && (req.unattended || !allowWrites))
-    ) {
+      ((req.isWrite || risk === "high") && (req.unattended || !allowWrites));
+    // SECURITY: Under default 'auto' mode, critical/explicit approval and unattended/ungranted writes suspend.
+    if (needsApproval) {
       return {
         action: "require_approval",
         reason: `Tool '${req.toolName}' (${risk}) requires human approval`,

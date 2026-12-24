@@ -47,7 +47,8 @@ export type InboxSource =
   | "heartbeat"
   | "trigger"
   | "interaction"
-  | "steering";
+  | "steering"
+  | "followup";
 
 export type InboxStatus = "unread" | "injected" | "consumed";
 export type OutboxStatus = "pending" | "sent" | "failed";
@@ -66,7 +67,9 @@ export interface SessionRecord {
   activeAgentId: string;
   state: SessionState;
   workingDir: string | null;
-  summary: string | null;
+  handoffSummary: string | null;
+  compactionSummary: string | null;
+  compactedBeforeEventId: string | null;
   createdAt: string;
   updatedAt: string;
 }

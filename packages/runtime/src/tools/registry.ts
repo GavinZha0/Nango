@@ -23,10 +23,12 @@ export class ToolRegistry {
   ): Promise<{
     tools: ToolSet;
     writeTools: Set<string>;
+    approvalTools: Set<string>;
     toolRisks: Map<string, ToolRiskLevel>;
   }> {
     const tools: ToolSet = {};
     const writeTools = new Set<string>();
+    const approvalTools = new Set<string>();
     const toolRisks = new Map<string, ToolRiskLevel>();
 
     for (const provider of this.providers.values()) {
@@ -36,6 +38,7 @@ export class ToolRegistry {
         if (caps.allowedTools && !caps.allowedTools.includes(def.name)) continue;
 
         if (def.isWrite) writeTools.add(def.name);
+        if (def.requiresApproval) approvalTools.add(def.name);
         if (def.riskLevel) toolRisks.set(def.name, def.riskLevel);
 
         tools[def.name] = tool({
@@ -57,6 +60,6 @@ export class ToolRegistry {
       }
     }
 
-    return { tools, writeTools, toolRisks };
+    return { tools, writeTools, approvalTools, toolRisks };
   }
 }

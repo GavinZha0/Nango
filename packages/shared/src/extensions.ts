@@ -113,6 +113,7 @@ export interface ToolDefinition {
   description: string;
   inputSchema: Record<string, unknown>;
   isWrite?: boolean;
+  requiresApproval?: boolean;
   riskLevel?: ToolRiskLevel;
 }
 
@@ -139,16 +140,25 @@ export type SecurityDecision =
   | { action: "deny"; reason: string }
   | { action: "require_approval"; reason: string };
 
+export interface ToolPolicyRequest {
+  toolName: string;
+  args: unknown;
+  agentId: string;
+  unattended: boolean;
+  workingDir: string | null;
+  isWrite?: boolean;
+  requiresApproval?: boolean;
+  riskLevel?: ToolRiskLevel;
+}
+
+export interface ToolPolicyGuard {
+  readonly id: string;
+  readonly stage: "hard" | "policy";
+  evaluate(req: ToolPolicyRequest): SecurityDecision | null;
+}
+
 export interface SecurityCheck {
-  evaluateToolCall(req: {
-    toolName: string;
-    args: unknown;
-    agentId: string;
-    unattended: boolean;
-    workingDir: string | null;
-    isWrite?: boolean;
-    riskLevel?: ToolRiskLevel;
-  }): SecurityDecision;
+  evaluateToolCall(req: ToolPolicyRequest): SecurityDecision;
 }
 
 export interface NewInboxEvent {

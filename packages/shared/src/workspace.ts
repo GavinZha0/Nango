@@ -81,6 +81,7 @@ export type PolicyRuleConfig = z.infer<typeof PolicyRuleConfigSchema>;
 
 export const PolicyConfigSchema = z.object({
   defaultAllowWrites: z.boolean().default(false),
+  maxConsecutiveToolErrors: z.number().int().positive().max(20).default(3),
   blockedPaths: z.array(z.string()).default([]),
   rules: z.array(PolicyRuleConfigSchema).default([]),
 });

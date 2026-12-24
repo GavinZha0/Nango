@@ -12,7 +12,6 @@ import {
   LocalAuthManager,
   RuntimeGateway,
   ToolRegistry,
-  TurnQueue,
   WorkspaceManager,
   createReactStrategy,
   resolveLanguageModel,
@@ -36,7 +35,6 @@ describe("P1.3A foundation: config, credentials, session history, ToolRegistry, 
     const spaceDir = join(root, "NangoSpace");
 
     const kernel = new NangoKernel({ dataDir });
-    const turns = new TurnQueue();
     const workspace = new WorkspaceManager(spaceDir);
     const config = new ConfigStore(spaceDir);
     const vault = new CredentialVault(dataDir);
@@ -47,14 +45,13 @@ describe("P1.3A foundation: config, credentials, session history, ToolRegistry, 
       createReactStrategy({
         store: kernel.store,
         inbox: kernel.inbox,
-        turns,
         resolveModel: () => resolveLanguageModel({ config, vault }),
       }),
     );
     kernel.registerExecutor(exec);
     kernel.boot();
 
-    const gw = new RuntimeGateway({ kernel, turns, workspace, auth, config, vault });
+    const gw = new RuntimeGateway({ kernel, workspace, auth, config, vault });
     const { url } = await gw.start(0);
 
     try {

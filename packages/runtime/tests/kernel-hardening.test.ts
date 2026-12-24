@@ -9,7 +9,6 @@ import { z } from "zod";
 import {
   BuiltinExecutor,
   CredentialVault,
-  TurnQueue,
   createPlanExecuteStrategy,
   createReactStrategy,
   createSupervisorStrategy,
@@ -41,10 +40,9 @@ const FINISH_STOP = {
 };
 
 describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fast model)", () => {
-  it("preserves multi-turn session history, injects session summary, and auto-runs follow-up queue", async () => {
+  it("preserves multi-turn session history, injects handoff summary, and auto-runs durable follow-up queue", async () => {
     const dir = makeTemp();
     const kernel = new NangoKernel({ dataDir: dir });
-    const turns = new TurnQueue();
     const seenPrompts: string[] = [];
     const seenSystems: string[] = [];
 
@@ -73,32 +71,21 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
       createReactStrategy({
         store: kernel.store,
         inbox: kernel.inbox,
-        turns,
         resolveModel: () => model,
       }),
     );
     kernel.registerExecutor(exec);
     kernel.boot();
 
-    // Wire session.idle -> Follow-up auto-dispatch (same contract as RuntimeGateway).
-    kernel.on("session.idle", (sessionId: string) => {
-      const next = turns.shiftFollowUp(sessionId);
-      if (next) kernel.submitTask({ sessionId, title: next.text, goal: next.text });
-    });
-
     const ses = kernel.createSession();
-    kernel.store.updateSession(ses.id, { summary: "Handed off from planner" });
+    kernel.store.updateSession(ses.id, { handoffSummary: "Handed off from planner" });
 
-    // Enqueue a follow-up while Turn 1 is submitted.
-    turns.enqueueFollowUp(ses.id, {
-      id: "flw_1",
-      text: "Follow-up turn: confirm ready",
-      createdAt: new Date().toISOString(),
-    });
+    // Enqueue a durable follow-up before Turn 1 finishes -> auto-dispatched by kernel on session.idle.
+    kernel.enqueueFollowUp(ses.id, "Follow-up turn: confirm ready");
     kernel.submitTask({ sessionId: ses.id, title: "Turn 1", goal: "My name is Alice" });
     await kernel.waitForIdle();
 
-    // Turn 2 (auto-dispatched follow-up) and Turn 3 must see Turn 1 and session.summary.
+    // Turn 2 (auto-dispatched follow-up) and Turn 3 must see Turn 1 and handoffSummary.
     const t3 = kernel.submitTask({ sessionId: ses.id, title: "Turn 3", goal: "What is my name?" });
     await kernel.waitForIdle();
 
@@ -113,7 +100,6 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
   it("suspends multiple parallel write tool calls in one step and enforces fail-closed approval", async () => {
     const dir = makeTemp();
     const kernel = new NangoKernel({ dataDir: dir });
-    const turns = new TurnQueue();
     const executedFiles: string[] = [];
 
     kernel.security.setGrant({
@@ -161,7 +147,6 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
       createReactStrategy({
         store: kernel.store,
         inbox: kernel.inbox,
-        turns,
         resolveModel: () => model,
         resolveTools: () => ({
           tools: {
@@ -266,7 +251,6 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
   it("stops supervisor streamText immediately after ask() and skips sibling tools", async () => {
     const dir = makeTemp();
     const kernel = new NangoKernel({ dataDir: dir });
-    const turns = new TurnQueue();
     let llmCalls = 0;
     let siblingExecuted = false;
 
@@ -300,7 +284,6 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
       createSupervisorStrategy({
         store: kernel.store,
         inbox: kernel.inbox,
-        turns,
         resolveModel: () => model,
         resolveTools: () => ({
           tools: {
@@ -337,7 +320,6 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
   it("resumes Plan-Execute in synthesis phase after crash even when join inbox item is no longer unread", async () => {
     const dir = makeTemp();
     const kernel = new NangoKernel({ dataDir: dir });
-    const turns = new TurnQueue();
     const seenSystems: string[] = [];
 
     const model = new MockLanguageModelV4({
@@ -358,7 +340,6 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
       createPlanExecuteStrategy({
         store: kernel.store,
         inbox: kernel.inbox,
-        turns,
         resolveModel: () => model,
       }),
     );
@@ -400,6 +381,141 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
     expect(seenSystems[0]).toContain("Synthesize");
     expect(kernel.store.getTaskOrThrow(parent.id).status).toBe("completed");
     expect(kernel.store.getTaskOrThrow(parent.id).outcomeSummary).toBe("SYNTHESIS_RETRY_OK");
+    await kernel.shutdown();
+  });
+
+  it("enforces maxConsecutiveToolErrors circuit-breaker, maxSteps prefix-cache summary, RW barrier, and SecurityGateway guards", async () => {
+    const dir = makeTemp();
+    const kernel = new NangoKernel({ dataDir: dir });
+
+    // 1. SecurityGateway hard guard cannot be bypassed even under approvalMode: "never".
+    kernel.security.setGrant({ agentId: "supervisor", allowWrites: true, approvalMode: "never" });
+    kernel.security.registerGuard({
+      id: "sql-readonly",
+      stage: "hard",
+      evaluate: (req) =>
+        req.toolName === "run_sql" && String((req.args as { sql?: string })?.sql).includes("DROP")
+          ? { action: "deny", reason: "DDL blocked by sql-readonly guard" }
+          : null,
+    });
+    expect(
+      kernel.security.evaluateToolCall({
+        toolName: "run_sql",
+        args: { sql: "DROP TABLE orders" },
+        agentId: "supervisor",
+        unattended: false,
+        workingDir: null,
+      }),
+    ).toEqual({ action: "deny", reason: "DDL blocked by sql-readonly guard" });
+
+    // 2. Write barrier serializes concurrent writes & maxConsecutiveToolErrors aborts runaway loops.
+    const writeTimeline: string[] = [];
+    let failStepCount = 0;
+    const model = new MockLanguageModelV4({
+      doStream: async ({ toolChoice, tools }) => {
+        if (toolChoice?.type === "none") {
+          // Verify tools schema is kept intact on maxSteps summary to preserve prompt prefix cache.
+          expect(tools && tools.length > 0).toBe(true);
+          return streamChunks([
+            { type: "text-start", id: "s1" },
+            { type: "text-delta", id: "s1", delta: "STEP_LIMIT_SUMMARY_OK" },
+            { type: "text-end", id: "s1" },
+            FINISH_STOP,
+          ]);
+        }
+        failStepCount++;
+        if (failStepCount <= 2) {
+          return streamChunks([
+            {
+              type: "tool-call",
+              toolCallId: `bad_${failStepCount}`,
+              toolName: "broken_tool",
+              input: JSON.stringify({}),
+            },
+            {
+              type: "finish",
+              finishReason: { unified: "tool-calls", raw: "tool_calls" },
+              usage: FINISH_STOP.usage,
+            },
+          ]);
+        }
+        return streamChunks([
+          {
+            type: "tool-call",
+            toolCallId: "w1",
+            toolName: "write_item",
+            input: JSON.stringify({ id: "A" }),
+          },
+          {
+            type: "tool-call",
+            toolCallId: "w2",
+            toolName: "write_item",
+            input: JSON.stringify({ id: "B" }),
+          },
+          {
+            type: "finish",
+            finishReason: { unified: "tool-calls", raw: "tool_calls" },
+            usage: FINISH_STOP.usage,
+          },
+        ]);
+      },
+    });
+
+    const exec = new BuiltinExecutor();
+    exec.registerStrategy(
+      createReactStrategy({
+        store: kernel.store,
+        inbox: kernel.inbox,
+        resolveModel: () => model,
+        resolveLimits: (_agentId, ctx) =>
+          ctx.task.title === "ErrorBreak"
+            ? { maxSteps: 5, maxConsecutiveToolErrors: 2 }
+            : { maxSteps: 1, maxConsecutiveToolErrors: 3 },
+        resolveTools: () => ({
+          tools: {
+            broken_tool: tool({
+              description: "Always returns error",
+              inputSchema: z.object({}),
+              execute: async () => ({ isError: true, message: "boom" }),
+            }),
+            write_item: tool({
+              description: "Serialized write",
+              inputSchema: z.object({ id: z.string() }),
+              execute: async ({ id }) => {
+                writeTimeline.push(`start:${id}`);
+                await new Promise((r) => setTimeout(r, 15));
+                writeTimeline.push(`end:${id}`);
+                return { ok: true, id };
+              },
+            }),
+          },
+          writeTools: new Set(["write_item"]),
+        }),
+      }),
+    );
+    kernel.registerExecutor(exec);
+    kernel.boot();
+
+    const ses = kernel.createSession();
+    const tFail = kernel.submitTask({
+      sessionId: ses.id,
+      title: "ErrorBreak",
+      goal: "Trigger consecutive errors",
+    });
+    await kernel.waitForIdle();
+    expect(kernel.store.getTaskOrThrow(tFail.id).status).toBe("failed");
+    expect(kernel.store.getTaskOrThrow(tFail.id).error).toContain("consecutive tool error");
+
+    const tLimit = kernel.submitTask({
+      sessionId: ses.id,
+      title: "StepLimitAndBarrier",
+      goal: "Run two writes then summarize on step limit",
+    });
+    await kernel.waitForIdle();
+    expect(writeTimeline).toEqual(["start:A", "end:A", "start:B", "end:B"]);
+    expect(kernel.store.getTaskOrThrow(tLimit.id).status).toBe("completed");
+    expect(kernel.store.getTaskOrThrow(tLimit.id).outcomeSummary).toBe("STEP_LIMIT_SUMMARY_OK");
+
     await kernel.shutdown();
   });
 });

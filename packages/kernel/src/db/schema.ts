@@ -149,6 +149,14 @@ ALTER TABLE session ADD COLUMN user_id TEXT NOT NULL DEFAULT 'local';
 CREATE INDEX IF NOT EXISTS idx_session_user_updated ON session(user_id, updated_at DESC);
 `,
   },
+  {
+    version: 3,
+    sql: `
+ALTER TABLE session ADD COLUMN handoff_summary TEXT;
+ALTER TABLE session ADD COLUMN compaction_summary TEXT;
+ALTER TABLE session ADD COLUMN compacted_before_event_id TEXT;
+`,
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;
@@ -166,7 +174,9 @@ export function mapSession(r: Row): SessionRecord {
     activeAgentId: r.active_agent_id as string,
     state: r.state as SessionState,
     workingDir: (r.working_dir as string | null) ?? null,
-    summary: (r.summary as string | null) ?? null,
+    handoffSummary: (r.handoff_summary as string | null) ?? null,
+    compactionSummary: (r.compaction_summary as string | null) ?? null,
+    compactedBeforeEventId: (r.compacted_before_event_id as string | null) ?? null,
     createdAt: r.created_at as string,
     updatedAt: r.updated_at as string,
   };

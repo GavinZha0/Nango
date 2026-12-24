@@ -18,13 +18,12 @@ export function estimateChars(messages: ModelMessage[]): number {
 export function compactMessages(
   messages: ModelMessage[],
   opts: CompactionOptions = {},
-): { messages: ModelMessage[]; compacted: boolean; summary?: string } {
+): { messages: ModelMessage[]; compacted: boolean; summary?: string; compactedCount: number } {
   const maxChars = opts.maxChars ?? DEFAULT_MAX_CHARS;
   const keepRecent = opts.keepRecent ?? DEFAULT_KEEP_RECENT;
   const toolMaxChars = opts.toolResultMaxChars ?? DEFAULT_TOOL_MAX_CHARS;
 
   let compacted = false;
-  // Tier 1: trim oversized inline tool results (full payload already lives in BlobStore).
   const trimmed: ModelMessage[] = messages.map((m) => {
     if (m.role !== "tool" || !Array.isArray(m.content)) return m;
     const parts = m.content.map((part) => {
@@ -44,18 +43,17 @@ export function compactMessages(
   });
 
   if (estimateChars(trimmed) <= maxChars || trimmed.length <= keepRecent) {
-    return { messages: trimmed, compacted };
+    return { messages: trimmed, compacted, compactedCount: 0 };
   }
 
-  // Tier 2: fold older messages into a concise rolling summary while preserving recent turns.
-  // Align split boundary so we never orphan a leading 'tool' message from its 'assistant' tool-call.
   let splitIdx = trimmed.length - keepRecent;
   while (splitIdx > 0 && trimmed[splitIdx]?.role === "tool") {
     splitIdx--;
   }
   if (splitIdx === 0) {
-    return { messages: trimmed, compacted };
+    return { messages: trimmed, compacted, compactedCount: 0 };
   }
+
   const older = trimmed.slice(0, splitIdx);
   const recent = trimmed.slice(splitIdx);
   const digest = older
@@ -65,6 +63,10 @@ export function compactMessages(
     })
     .join("\n");
   const summary = `[Compacted earlier context — ${older.length} messages]\n${digest}`;
-  const summaryMsg: ModelMessage = { role: "user", content: summary };
-  return { messages: [summaryMsg, ...recent], compacted: true, summary };
+  return {
+    messages: [{ role: "user", content: summary }, ...recent],
+    compacted: true,
+    summary,
+    compactedCount: older.length,
+  };
 }

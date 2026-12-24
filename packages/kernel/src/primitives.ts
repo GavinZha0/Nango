@@ -97,7 +97,7 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
       const { payload, seq } = store.db.tx(() => {
         const session = store.getSessionOrThrow(ctx.sessionId);
         const fromAgentId = session.activeAgentId;
-        store.updateSession(session.id, { activeAgentId: targetAgentId, summary });
+        store.updateSession(session.id, { activeAgentId: targetAgentId, handoffSummary: summary });
         const p = { fromAgentId, toAgentId: targetAgentId, summary };
         const evt = store.appendRunEvent(ctx.runId, ctx.stepNo(), "handoff.completed", p);
         return { payload: p, seq: evt.seq };

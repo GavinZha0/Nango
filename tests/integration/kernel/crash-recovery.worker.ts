@@ -4,7 +4,6 @@ import { createInterface } from "node:readline";
 import { NangoKernel } from "../../../packages/kernel/src/index.js";
 import {
   BuiltinExecutor,
-  TurnQueue,
   createPlanExecuteStrategy,
   createReactStrategy,
   createRouterStrategy,
@@ -62,7 +61,6 @@ const toolCallStream = (toolCallId: string, toolName: string, input: unknown) =>
   });
 
 const kernel = new NangoKernel({ dataDir, maxConcurrentRuns: 4 });
-const turns = new TurnQueue();
 
 kernel.registerDeliveryChannel({
   id: "desktop",
@@ -101,7 +99,6 @@ let childBRunCount = 0;
 const deps: StrategyDeps = {
   store: kernel.store,
   inbox: kernel.inbox,
-  turns,
   resolveTools: (agentId) => {
     if (agentId === "data-worker") {
       return {
@@ -119,11 +116,10 @@ const deps: StrategyDeps = {
         // Steering test
         if (ctx.task.title === "SteeringCheck") {
           if (!promptText.includes("SWITCH_TO_SUMMARY")) {
-            turns.enqueueSteering(ctx.sessionId, {
-              id: "st_1",
-              text: "SWITCH_TO_SUMMARY: stop analyzing and output STEERED_OK",
-              createdAt: new Date().toISOString(),
-            });
+            kernel.enqueueSteering(
+              ctx.sessionId,
+              "SWITCH_TO_SUMMARY: stop analyzing and output STEERED_OK",
+            );
             return { stream: toolCallStream("tc_steer", "slow_scan", { dataset: "S" }) };
           }
           return { stream: textStream("STEERED_OK") };

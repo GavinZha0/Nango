@@ -1,7 +1,12 @@
-// Self-controlled AI SDK v7 loop with atomic step checkpoints, Steering, and HITL suspension.
-// See docs/02-kernel/agent-loop-and-context.md.
-import { formatInboxAsData, type KernelStore, type InboxManager } from "@nango/kernel";
-import type { CanonicalEvent, RunContext, TokenUsage, ToolRiskLevel } from "@nango/shared";
+// Self-controlled AI SDK v7 loop with atomic checkpoints, durable steering, RW tool barrier, and HITL.
+import { formatInboxAsData, type InboxManager, type KernelStore } from "@nango/kernel";
+import type {
+  CanonicalEvent,
+  InboxRecord,
+  RunContext,
+  TokenUsage,
+  ToolRiskLevel,
+} from "@nango/shared";
 import { createId } from "@nango/shared";
 import {
   isStepCount,
@@ -12,45 +17,102 @@ import {
   type ToolSet,
 } from "ai";
 import { compactMessages } from "./compaction.js";
-import type { TurnQueue } from "./steering.js";
 
 export interface AgentLoopConfig {
   store: KernelStore;
   inbox: InboxManager;
-  turns: TurnQueue;
   model: LanguageModel;
   system?: string;
   tools?: ToolSet;
   writeTools?: ReadonlySet<string>;
+  approvalTools?: ReadonlySet<string>;
   toolRisks?: ReadonlyMap<string, ToolRiskLevel>;
   maxSteps?: number;
+  maxConsecutiveToolErrors?: number;
   maxContextChars?: number;
+  sanitizeToolOutput?: (toolName: string, output: unknown) => unknown;
   initialMessages?: ModelMessage[];
   finalizeTask?: boolean;
 }
 
 export interface AgentLoopOutcome {
-  status: "completed" | "waiting" | "sleeping" | "interrupted";
+  status: "completed" | "waiting" | "sleeping" | "interrupted" | "failed";
   text: string;
   interactionId?: string;
   interactionIds?: string[];
+  error?: string;
   usage: TokenUsage;
 }
 
-function reconstructHistory(store: KernelStore, ctx: RunContext): ModelMessage[] {
-  // Top-level chat tasks reconstruct full main-thread session history; spawned subtasks stay isolated.
+// Read-concurrent, write-serialized barrier for tool calls within a single run.
+class ToolExecutionBarrier {
+  private activeReads = 0;
+  private writePending = 0;
+  private chain: Promise<void> = Promise.resolve();
+  private readWaiters: Array<() => void> = [];
+
+  async runRead<T>(fn: () => Promise<T>): Promise<T> {
+    while (this.writePending > 0) {
+      await this.chain;
+    }
+    this.activeReads++;
+    try {
+      return await fn();
+    } finally {
+      this.activeReads--;
+      if (this.activeReads === 0) {
+        const waiters = this.readWaiters.splice(0);
+        for (const w of waiters) w();
+      }
+    }
+  }
+
+  async runWrite<T>(fn: () => Promise<T>): Promise<T> {
+    this.writePending++;
+    const prev = this.chain;
+    let release!: () => void;
+    this.chain = new Promise<void>((r) => {
+      release = r;
+    });
+    try {
+      await prev;
+      while (this.activeReads > 0) {
+        await new Promise<void>((r) => this.readWaiters.push(r));
+      }
+      return await fn();
+    } finally {
+      this.writePending--;
+      release();
+    }
+  }
+}
+
+function isToolOutputError(output: unknown): boolean {
+  if (!output || typeof output !== "object") return false;
+  const o = output as { isError?: unknown; status?: unknown };
+  return o.isError === true || o.status === "error" || o.status === "denied";
+}
+
+function reconstructHistory(
+  store: KernelStore,
+  ctx: RunContext,
+): { messages: ModelMessage[]; eventIds: Array<string | null> } {
+  const session = store.getSession(ctx.sessionId);
   const events =
     ctx.task.parentTaskId === null
-      ? store.listMainSessionEvents(ctx.sessionId)
+      ? store.listMainSessionEvents(ctx.sessionId, session?.compactedBeforeEventId)
       : store.listTaskEvents(ctx.task.id);
   const messages: ModelMessage[] = [];
+  const eventIds: Array<string | null> = [];
   const seenToolCalls = new Set<string>();
+
   for (const e of events) {
     const p = e.payload as Record<string, unknown>;
     if (e.eventType === "text.message") {
       const role = p.role as "user" | "assistant" | "system";
       if (role === "user" || role === "assistant" || role === "system") {
         messages.push({ role, content: String(p.text ?? "") });
+        eventIds.push(e.id);
       }
     } else if (e.eventType === "inbox.injected") {
       const data = p.data ?? p;
@@ -60,6 +122,7 @@ function reconstructHistory(store: KernelStore, ctx: RunContext): ModelMessage[]
           { type: "tool-call", toolCallId: `inb_${e.id}`, toolName: "read_inbox", input: {} },
         ],
       });
+      eventIds.push(e.id);
       messages.push({
         role: "tool",
         content: [
@@ -71,6 +134,7 @@ function reconstructHistory(store: KernelStore, ctx: RunContext): ModelMessage[]
           },
         ],
       });
+      eventIds.push(e.id);
     } else if (e.eventType === "tool.call") {
       const callId = String(p.toolCallId);
       if (seenToolCalls.has(callId)) continue;
@@ -86,6 +150,7 @@ function reconstructHistory(store: KernelStore, ctx: RunContext): ModelMessage[]
           },
         ],
       });
+      eventIds.push(e.id);
     } else if (e.eventType === "tool.result") {
       messages.push({
         role: "tool",
@@ -98,9 +163,58 @@ function reconstructHistory(store: KernelStore, ctx: RunContext): ModelMessage[]
           },
         ],
       });
+      eventIds.push(e.id);
     }
   }
-  return messages;
+  return { messages, eventIds };
+}
+
+function appendInboxMessages(
+  target: ModelMessage[],
+  store: KernelStore,
+  runId: string,
+  stepNo: number,
+  items: InboxRecord[],
+): void {
+  if (items.length === 0) return;
+  const userSteering: string[] = [];
+  const externalItems: InboxRecord[] = [];
+  for (const item of items) {
+    if (item.eventType === "steering.message") {
+      const text = String((item.payload as { text?: string })?.text ?? "");
+      if (text) userSteering.push(text);
+    } else {
+      externalItems.push(item);
+    }
+  }
+  for (const text of userSteering) {
+    target.push({ role: "user", content: text });
+    store.appendRunEvent(runId, stepNo, "text.message", { role: "user", text });
+  }
+  if (externalItems.length > 0) {
+    const data = formatInboxAsData(externalItems);
+    store.appendRunEvent(runId, stepNo, "inbox.injected", {
+      inboxIds: externalItems.map((i) => i.id),
+      count: externalItems.length,
+      data,
+    });
+    const callId = createId("inbcall");
+    target.push({
+      role: "assistant",
+      content: [{ type: "tool-call", toolCallId: callId, toolName: "read_inbox", input: {} }],
+    });
+    target.push({
+      role: "tool",
+      content: [
+        {
+          type: "tool-result",
+          toolCallId: callId,
+          toolName: "read_inbox",
+          output: { type: "json", value: data as never },
+        },
+      ],
+    });
+  }
 }
 
 export async function runAgentLoop(
@@ -108,22 +222,30 @@ export async function runAgentLoop(
   cfg: AgentLoopConfig,
   signal: AbortSignal,
 ): Promise<AgentLoopOutcome> {
-  const { store, inbox, turns } = cfg;
-  const messages: ModelMessage[] = cfg.initialMessages
-    ? [...cfg.initialMessages]
+  const { store, inbox } = cfg;
+  const maxSteps = cfg.maxSteps ?? 12;
+  const maxConsecutiveToolErrors = cfg.maxConsecutiveToolErrors ?? 3;
+  const reconstructed = cfg.initialMessages
+    ? { messages: [...cfg.initialMessages], eventIds: [] as Array<string | null> }
     : reconstructHistory(store, ctx);
+  const messages = reconstructed.messages;
+  const historyEventIds = reconstructed.eventIds;
 
-  // Seed this task's goal as a user turn if the task has no recorded user turn yet.
   const currentTaskEvents = store.listTaskEvents(ctx.task.id);
   const taskHasUserTurn = currentTaskEvents.some(
     (e) => e.eventType === "text.message" && (e.payload as { role?: string }).role === "user",
   );
   if (!cfg.initialMessages && !taskHasUserTurn) {
     messages.push({ role: "user", content: ctx.task.goal });
-    store.appendRunEvent(ctx.run.id, 0, "text.message", { role: "user", text: ctx.task.goal });
+    const evt = store.appendRunEvent(ctx.run.id, 0, "text.message", {
+      role: "user",
+      text: ctx.task.goal,
+    });
+    historyEventIds.push(evt.id);
   }
 
   const rawTools = cfg.tools ?? {};
+  const sanitize = cfg.sanitizeToolOutput;
 
   const emitPersisted = (
     type: CanonicalEvent["type"],
@@ -145,14 +267,12 @@ export async function runAgentLoop(
     } as CanonicalEvent);
   };
 
-  // Resume from one or more resolved HITL interactions (supports multi-tool approval in a single step).
+  // Resume from resolved HITL interactions (supports multi-tool approval in a single step).
   for (const r of ctx.resumeInteractions) {
     // SECURITY: Fail-closed — approval must be explicitly true.
     const approved = (r.decision as { approved?: boolean } | null)?.approved === true;
 
     if (r.kind === "approval" && r.toolCallId) {
-      // CONTRACT: Execute the frozen approved tool call directly (or record denial) so every
-      // tool-call / tool-result pair stays balanced for real LLM APIs.
       const frozen = (r.payload ?? {}) as { toolName?: string; args?: unknown };
       const toolName = frozen.toolName ?? "unknown";
       const targetTool = rawTools[toolName] as
@@ -168,8 +288,7 @@ export async function runAgentLoop(
       let isError = false;
       const startMs = Date.now();
       if (approved && targetTool?.execute) {
-        // CONTRACT: Atomically record interaction.resolved + tool.call before executing the frozen tool
-        // so a mid-tool crash leaves an unmatched call for recoverOnBoot() to backfill.
+        // CONTRACT: Record interaction.resolved + tool.call atomically before executing so a mid-tool crash backfills.
         store.db.tx(() => {
           store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "interaction.resolved", {
             interactionId: r.id,
@@ -183,11 +302,13 @@ export async function runAgentLoop(
           });
         });
         try {
-          toolOutput = await targetTool.execute(frozen.args ?? {}, {
+          const rawOut = await targetTool.execute(frozen.args ?? {}, {
             toolCallId: r.toolCallId,
             messages,
             abortSignal: signal,
           });
+          toolOutput = sanitize ? sanitize(toolName, rawOut) : rawOut;
+          isError = isToolOutputError(toolOutput);
         } catch (err) {
           isError = true;
           toolOutput = {
@@ -242,36 +363,11 @@ export async function runAgentLoop(
     }
   }
 
-  // Zero always-on prompt tax: inject unread inbox items only when present, framed as untrusted data.
-  const initialInbox = store.db.tx(() => {
+  // Zero always-on prompt tax: inject unread inbox items only when present.
+  store.db.tx(() => {
     const items = inbox.drainUnreadForSession(ctx.sessionId);
-    if (items.length === 0) return null;
-    const data = formatInboxAsData(items);
-    store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "inbox.injected", {
-      inboxIds: items.map((i) => i.id),
-      count: items.length,
-      data,
-    });
-    return data;
+    appendInboxMessages(messages, store, ctx.run.id, ctx.run.stepCursor, items);
   });
-  if (initialInbox) {
-    const callId = createId("inbcall");
-    messages.push({
-      role: "assistant",
-      content: [{ type: "tool-call", toolCallId: callId, toolName: "read_inbox", input: {} }],
-    });
-    messages.push({
-      role: "tool",
-      content: [
-        {
-          type: "tool-result",
-          toolCallId: callId,
-          toolName: "read_inbox",
-          output: { type: "json", value: initialInbox as never },
-        },
-      ],
-    });
-  }
 
   let suspendedStatus: "waiting" | "sleeping" | null = null;
   const checkRunSuspended = (): "waiting" | "sleeping" | null => {
@@ -284,36 +380,47 @@ export async function runAgentLoop(
     return null;
   };
 
-  // CONTRACT: Persist tool.call BEFORE tool.execute runs so a mid-tool SIGKILL always leaves
-  // an unmatched tool.call in SQLite for recoverOnBoot() to backfill INTERRUPTED_TOOL_RESULT.
+  // CONTRACT: Persist tool.call before tool.execute runs; serialize write tools via ToolExecutionBarrier.
+  const barrier = new ToolExecutionBarrier();
   const persistedToolCallIds = new Set<string>();
   const toolStartTimes = new Map<string, number>();
   let stepCounter = ctx.run.stepCursor;
+  let consecutiveToolErrors = 0;
+  let lastStepHadToolCalls = false;
+  let lastStepMessages: ModelMessage[] = messages;
+
   const tools: ToolSet = {};
   for (const [name, def] of Object.entries(rawTools)) {
     const t = def as { execute?: (input: unknown, opts: { toolCallId: string }) => unknown };
     if (typeof t.execute === "function") {
       const origExecute = t.execute;
+      const isWrite = cfg.writeTools?.has(name) ?? false;
       tools[name] = {
         ...def,
         execute: async (input: unknown, opts: { toolCallId: string }) => {
           if (checkRunSuspended()) {
             return { isError: true, status: "skipped", message: "Task already suspended" };
           }
-          if (opts?.toolCallId) {
-            toolStartTimes.set(opts.toolCallId, Date.now());
-            if (!persistedToolCallIds.has(opts.toolCallId)) {
-              store.appendRunEvent(ctx.run.id, stepCounter + 1, "tool.call", {
-                toolCallId: opts.toolCallId,
-                toolName: name,
-                args: input,
-              });
-              persistedToolCallIds.add(opts.toolCallId);
+          const runTool = async () => {
+            if (checkRunSuspended()) {
+              return { isError: true, status: "skipped", message: "Task already suspended" };
             }
-          }
-          const out = await origExecute(input, opts);
-          checkRunSuspended();
-          return out;
+            if (opts?.toolCallId) {
+              toolStartTimes.set(opts.toolCallId, Date.now());
+              if (!persistedToolCallIds.has(opts.toolCallId)) {
+                store.appendRunEvent(ctx.run.id, stepCounter + 1, "tool.call", {
+                  toolCallId: opts.toolCallId,
+                  toolName: name,
+                  args: input,
+                });
+                persistedToolCallIds.add(opts.toolCallId);
+              }
+            }
+            const rawOut = await origExecute(input, opts);
+            checkRunSuspended();
+            return sanitize ? sanitize(name, rawOut) : rawOut;
+          };
+          return isWrite ? barrier.runWrite(runTool) : barrier.runRead(runTool);
         },
       } as ToolSet[string];
     } else {
@@ -326,6 +433,7 @@ export async function runAgentLoop(
       return { type: "denied", reason: "Task already suspended" };
     }
     const isWrite = cfg.writeTools?.has(toolCall.toolName) ?? false;
+    const requiresApproval = cfg.approvalTools?.has(toolCall.toolName) ?? false;
     const riskLevel = cfg.toolRisks?.get(toolCall.toolName);
     const verdict = ctx.security.evaluateToolCall({
       toolName: toolCall.toolName,
@@ -334,6 +442,7 @@ export async function runAgentLoop(
       unattended: ctx.unattended,
       workingDir: ctx.workingDir,
       isWrite,
+      requiresApproval,
       riskLevel,
     });
     if (verdict.action === "deny") {
@@ -356,11 +465,13 @@ export async function runAgentLoop(
     return "approved";
   };
 
-  // Inject session summary (from Handoff or earlier Compaction) into system context when present.
-  const sessionSummary = store.getSession(ctx.sessionId)?.summary;
+  const sessionRec = store.getSession(ctx.sessionId);
   const effectiveSystem = [
     cfg.system,
-    sessionSummary ? `## Session Summary\n${sessionSummary}` : undefined,
+    sessionRec?.handoffSummary ? `## Handoff Summary\n${sessionRec.handoffSummary}` : undefined,
+    sessionRec?.compactionSummary
+      ? `## Earlier Context Summary\n${sessionRec.compactionSummary}`
+      : undefined,
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -381,60 +492,39 @@ export async function runAgentLoop(
     tools,
     toolApproval,
     abortSignal: signal,
-    stopWhen: [isStepCount(cfg.maxSteps ?? 12), () => checkRunSuspended() !== null],
+    stopWhen: [
+      isStepCount(maxSteps),
+      () => checkRunSuspended() !== null,
+      () => consecutiveToolErrors >= maxConsecutiveToolErrors,
+    ],
     prepareStep: ({ messages: stepMsgs }) => {
-      const steered = turns.drainSteering(ctx.sessionId);
-      const steeredInbox = store.db.tx(() => {
-        const items = inbox.drainSteeringForSession(ctx.sessionId);
-        if (items.length === 0) return null;
-        const data = formatInboxAsData(items);
-        store.appendRunEvent(ctx.run.id, stepCounter, "inbox.injected", {
-          inboxIds: items.map((i) => i.id),
-          count: items.length,
-          data,
-        });
-        return data;
-      });
       const next: ModelMessage[] = [...stepMsgs];
-      for (const s of steered) {
-        next.push({ role: "user", content: s.text });
-        store.appendRunEvent(ctx.run.id, stepCounter, "text.message", {
-          role: "user",
-          text: s.text,
-        });
-      }
-      if (steeredInbox) {
-        const callId = createId("inbstr");
-        next.push({
-          role: "assistant",
-          content: [{ type: "tool-call", toolCallId: callId, toolName: "read_inbox", input: {} }],
-        });
-        next.push({
-          role: "tool",
-          content: [
-            {
-              type: "tool-result",
-              toolCallId: callId,
-              toolName: "read_inbox",
-              output: { type: "json", value: steeredInbox as never },
-            },
-          ],
-        });
-      }
+      store.db.tx(() => {
+        const items = inbox.drainSteeringForSession(ctx.sessionId);
+        appendInboxMessages(next, store, ctx.run.id, stepCounter, items);
+      });
       const {
         messages: compacted,
         compacted: didCompact,
         summary,
+        compactedCount,
       } = compactMessages(next, {
         maxChars: cfg.maxContextChars,
       });
       if (didCompact && summary) {
-        store.updateSession(ctx.sessionId, { summary });
+        const watermarkIdx = Math.min(compactedCount - 1, historyEventIds.length - 1);
+        const watermarkId = watermarkIdx >= 0 ? (historyEventIds[watermarkIdx] ?? null) : undefined;
+        store.updateSession(ctx.sessionId, {
+          compactionSummary: summary,
+          ...(watermarkId ? { compactedBeforeEventId: watermarkId } : {}),
+        });
       }
+      lastStepMessages = compacted;
       return { messages: compacted };
     },
     onStepEnd: (step) => {
       stepCounter += 1;
+      lastStepHadToolCalls = step.toolCalls.length > 0;
       const events: Array<{ eventType: CanonicalEvent["type"]; payload: unknown }> = [];
       if (step.text) {
         finalText = step.text;
@@ -449,20 +539,29 @@ export async function runAgentLoop(
           persistedToolCallIds.add(tc.toolCallId);
         }
       }
+      let stepErrors = 0;
       for (const tr of step.toolResults) {
         const started = toolStartTimes.get(tr.toolCallId);
         const durationMs = started ? Date.now() - started : undefined;
         toolStartTimes.delete(tr.toolCallId);
+        const isErr = isToolOutputError(tr.output);
+        if (isErr) stepErrors++;
         events.push({
           eventType: "tool.result",
           payload: {
             toolCallId: tr.toolCallId,
             toolName: tr.toolName,
             result: tr.output,
+            ...(isErr ? { isError: true } : {}),
             ...(durationMs !== undefined ? { durationMs } : {}),
           },
         });
       }
+      if (step.toolResults.length > 0) {
+        consecutiveToolErrors =
+          stepErrors === step.toolResults.length ? consecutiveToolErrors + 1 : 0;
+      }
+
       const usage: TokenUsage = {
         inputTokens: step.usage.inputTokens ?? 0,
         outputTokens: step.usage.outputTokens ?? 0,
@@ -493,7 +592,6 @@ export async function runAgentLoop(
 
   for await (const part of result.fullStream) {
     if (part.type === "text-delta") {
-      // Streaming deltas are ephemeral (not persisted to run_event), so seq is 0.
       emitPersisted("text.delta", stepCounter, 0, { delta: part.text });
     } else if (part.type === "tool-approval-request" && !part.isAutomatic) {
       // QUIRK: AI SDK v7 also emits tool-approval-request with isAutomatic: true for auto-approved calls.
@@ -515,7 +613,6 @@ export async function runAgentLoop(
     return { status: suspended, text: finalText, usage: totalUsage };
   }
 
-  // Suspend durably in SQLite and release all runtime memory on approval request(s).
   if (pendingApprovals.length > 0) {
     const { interactions } = store.commitStepCheckpoint({
       runId: ctx.run.id,
@@ -538,6 +635,7 @@ export async function runAgentLoop(
         channel: "desktop",
         payload: {
           type: "interaction.requested",
+          userId: ctx.userId,
           taskId: ctx.task.id,
           title: `Approval needed: ${pa.toolName}`,
         },
@@ -562,7 +660,74 @@ export async function runAgentLoop(
     };
   }
 
-  // Check if a strategy primitive (ask / wait_for) already transitioned the task.
+  if (consecutiveToolErrors >= maxConsecutiveToolErrors) {
+    const errMsg = `Aborted after ${consecutiveToolErrors} consecutive tool error steps`;
+    const committed = store.commitStepCheckpoint({
+      runId: ctx.run.id,
+      taskId: ctx.task.id,
+      stepNo: stepCounter,
+      events: [{ eventType: "run.failed", payload: { error: errMsg } }],
+      taskStatus: "failed",
+      runStatus: "failed",
+      error: errMsg,
+    });
+    const failEvt = committed.events[0];
+    emitPersisted(
+      "run.failed",
+      stepCounter,
+      failEvt?.seq ?? store.nextEventSeq(ctx.run.id),
+      { error: errMsg },
+      failEvt?.createdAt,
+    );
+    return { status: "failed", text: finalText, error: errMsg, usage: totalUsage };
+  }
+
+  // Prefix-cache-preserving final summary when hitting maxSteps mid-tool-loop.
+  if (stepCounter >= maxSteps && lastStepHadToolCalls && !finalText && cfg.finalizeTask !== false) {
+    const summaryStream = streamText({
+      model: cfg.model,
+      system: effectiveSystem || undefined,
+      messages: [
+        ...lastStepMessages,
+        {
+          role: "user",
+          content:
+            "Step limit reached. Summarize what you accomplished and any remaining next steps without calling more tools.",
+        },
+      ],
+      tools,
+      toolChoice: "none",
+      abortSignal: signal,
+      stopWhen: isStepCount(1),
+    });
+    let summaryText = "";
+    for await (const part of summaryStream.fullStream) {
+      if (part.type === "text-delta") {
+        summaryText += part.text;
+        emitPersisted("text.delta", stepCounter + 1, 0, { delta: part.text });
+      }
+    }
+    if (summaryText) {
+      finalText = summaryText;
+      stepCounter += 1;
+      const committed = store.commitStepCheckpoint({
+        runId: ctx.run.id,
+        taskId: ctx.task.id,
+        stepNo: stepCounter,
+        events: [{ eventType: "text.message", payload: { role: "assistant", text: summaryText } }],
+      });
+      for (const e of committed.events) {
+        emitPersisted(
+          e.eventType as CanonicalEvent["type"],
+          e.stepNo,
+          e.seq,
+          e.payload,
+          e.createdAt,
+        );
+      }
+    }
+  }
+
   const latest = store.getTaskOrThrow(ctx.task.id);
   if (latest.status === "waiting_interaction") {
     return { status: "waiting", text: finalText, usage: totalUsage };

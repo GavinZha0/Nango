@@ -13,7 +13,6 @@ import {
   LocalAuthManager,
   RuntimeGateway,
   ToolRegistry,
-  TurnQueue,
   WorkspaceManager,
   createPlanExecuteStrategy,
   createReactStrategy,
@@ -32,7 +31,6 @@ const spaceDir = readCliArg("--space-dir") ?? resolveDefaultWorkspaceDir();
 const RUNTIME_PORT = 9310;
 
 const kernel = new NangoKernel({ dataDir });
-const turns = new TurnQueue();
 const workspace = new WorkspaceManager(spaceDir);
 const config = new ConfigStore(spaceDir);
 const vault = new CredentialVault(dataDir);
@@ -77,12 +75,18 @@ const gatewayRef: { current: RuntimeGateway | null } = { current: null };
 const deps = {
   store: kernel.store,
   inbox: kernel.inbox,
-  turns,
   resolveModel: (agentId: string) =>
     resolveLanguageModel({
       agent: workspace.getSnapshot().agents.get(agentId),
       vault,
     }),
+  resolveLimits: (agentId: string) => {
+    const snap = workspace.getSnapshot();
+    return {
+      maxSteps: snap.agents.get(agentId)?.maxSteps,
+      maxConsecutiveToolErrors: snap.policies.maxConsecutiveToolErrors,
+    };
+  },
   resolveTools: async (
     agentId: string,
     ctx: {
@@ -157,6 +161,7 @@ const deps = {
     return {
       tools: { ...built.tools, ...coeditTools },
       writeTools: built.writeTools,
+      approvalTools: built.approvalTools,
       toolRisks: built.toolRisks,
     };
   },
@@ -181,7 +186,7 @@ exec.registerStrategy(createPlanExecuteStrategy(deps));
 kernel.registerExecutor(exec);
 kernel.boot();
 
-const gateway = new RuntimeGateway({ kernel, turns, workspace, auth, config, vault });
+const gateway = new RuntimeGateway({ kernel, workspace, auth, config, vault });
 gatewayRef.current = gateway;
 const info = await gateway.start(RUNTIME_PORT);
 console.log(`Nango Runtime listening on ${info.url} (workspace: ${spaceDir}, data: ${dataDir})`);

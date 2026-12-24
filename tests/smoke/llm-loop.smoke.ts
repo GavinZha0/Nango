@@ -7,7 +7,6 @@ import { createOpenAICompatible } from "../../packages/runtime/node_modules/@ai-
 import { NangoKernel } from "../../packages/kernel/src/index.js";
 import {
   BuiltinExecutor,
-  TurnQueue,
   createPlanExecuteStrategy,
   createReactStrategy,
   createSupervisorStrategy,
@@ -30,8 +29,7 @@ const dataDir = mkdtempSync(join(tmpdir(), "nango-smoke-"));
 
 try {
   const kernel = new NangoKernel({ dataDir });
-  const turns = new TurnQueue();
-  const deps = { store: kernel.store, inbox: kernel.inbox, turns, resolveModel: () => model };
+  const deps = { store: kernel.store, inbox: kernel.inbox, resolveModel: () => model };
   const exec = new BuiltinExecutor();
   exec.registerStrategy(createReactStrategy(deps));
   exec.registerStrategy(createSupervisorStrategy(deps));

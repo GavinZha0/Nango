@@ -10,7 +10,6 @@ import {
   BuiltinExecutor,
   LocalAuthManager,
   RuntimeGateway,
-  TurnQueue,
   WorkspaceManager,
   createReactStrategy,
 } from "../src/index.js";
@@ -54,7 +53,6 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
     const spaceDir = join(root, "NangoSpace");
 
     const kernel = new NangoKernel({ dataDir });
-    const turns = new TurnQueue();
     const workspace = new WorkspaceManager(spaceDir);
     const auth = new LocalAuthManager(dataDir);
 
@@ -63,14 +61,13 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
       createReactStrategy({
         store: kernel.store,
         inbox: kernel.inbox,
-        turns,
         resolveModel: () => makeTextModel("HELLO_FROM_GATEWAY"),
       }),
     );
     kernel.registerExecutor(exec);
     kernel.boot();
 
-    const gw = new RuntimeGateway({ kernel, turns, workspace, auth });
+    const gw = new RuntimeGateway({ kernel, workspace, auth });
     const { url, wsUrl } = await gw.start(0);
 
     try {

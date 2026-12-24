@@ -35,7 +35,7 @@ flowchart TD
 | `packages/kernel/src/primitives.ts` | 7 orthogonal primitives (`spawn`, `join`, `send`, `handoff`, `waitFor`, `updatePlan`, `ask`) | Multi-agent paradigms compose primitives without modifying the kernel; spawned child sessions inherit parent `userId` |
 | `packages/kernel/src/security.ts` | `SecurityGateway`: 4-layer Local Capability Security (grants, symlink-safe path jail, blocked/write-protected paths, `deploymentMode: "team"` `run_cmd` lock, policy rules, unattended write approval) | Unattended writes can never be bypassed by `allow` rules |
 | `packages/kernel/src/recovery.ts` | `recoverOnBoot()` and `markGracefulShutdown()` | Never blindly replay side-effectful tool calls after a crash |
-| `packages/runtime/src/` | `agent-loop.ts` (AI SDK v7 loop), `strategies.ts` (4 orchestration strategies), `compaction.ts` (2-tier compaction), `steering.ts` (dual queue), `builtin-executor.ts` | Depends on `kernel`, `ai`, and `zod`; owns LLM interaction |
+| `packages/runtime/src/harness/` | `agent-loop.ts` (AI SDK v7 loop, RW tool barrier, `maxSteps` summary, `maxConsecutiveToolErrors`), `strategies.ts` (4 strategies), `compaction.ts` (2-tier compaction), `builtin-executor.ts` | Depends on `kernel`, `ai`, and `zod`; owns LLM interaction |
 
 ---
 
