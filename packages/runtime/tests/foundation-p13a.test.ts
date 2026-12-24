@@ -282,7 +282,11 @@ describe("P1.3A foundation: config, credentials, session history, ToolRegistry, 
 
     // MCP namespace & risk classification helpers
     expect(namespaceMcpTool("github-prod", "create_issue")).toBe("github_prod_create_issue");
-    expect(classifyMcpToolWrite({ readOnlyHint: true })).toBe(false);
-    expect(classifyMcpToolWrite({ destructiveHint: true })).toBe(true);
+    expect(classifyMcpToolWrite({ readOnlyHint: true }).isWrite).toBe(false);
+    expect(classifyMcpToolWrite({ destructiveHint: true })).toEqual({
+      isWrite: true,
+      riskLevel: "critical",
+      requiresApproval: true,
+    });
   });
 });

@@ -4,9 +4,13 @@ import { z } from "zod";
 export const CredentialServiceTypeSchema = z.enum([
   "llm",
   "mcp",
+  "openapi",
   "agent",
   "datasource",
   "ssh",
+  "testing",
+  "notification",
+  "voice",
   "other",
 ]);
 export type CredentialServiceType = z.infer<typeof CredentialServiceTypeSchema>;
@@ -18,6 +22,9 @@ export const CredentialAuthTypeSchema = z.enum([
   "basic_auth",
   "private_key",
   "oauth_client",
+  "oauth2_pkce",
+  "token_server",
+  "mtls",
 ]);
 export type CredentialAuthType = z.infer<typeof CredentialAuthTypeSchema>;
 
@@ -28,10 +35,17 @@ export const CredentialMetadataSchema = z.object({
   apiProtocol: LlmApiProtocolSchema.optional(),
   baseUrl: z.string().optional(),
   headerName: z.string().optional(),
+  queryParamName: z.string().optional(),
   envName: z.string().optional(),
   username: z.string().optional(),
   clientId: z.string().optional(),
+  authUrl: z.string().optional(),
   tokenUrl: z.string().optional(),
+  scopes: z.array(z.string()).optional(),
+  tokenField: z.string().optional(),
+  ttlSec: z.number().int().positive().optional(),
+  expiresAt: z.string().optional(),
+  ownerUserId: z.string().optional(),
   agentIds: z.array(z.string()).optional(),
   description: z.string().optional(),
   keyPreview: z.string().optional(),
@@ -91,5 +105,8 @@ export function extractPrimarySecret(
   if (authType === "basic_auth") return payload.password ?? "";
   if (authType === "private_key") return payload.privateKey ?? "";
   if (authType === "oauth_client") return payload.clientSecret ?? "";
+  if (authType === "oauth2_pkce") return payload.accessToken ?? "";
+  if (authType === "token_server") return payload.secret ?? payload.key ?? payload.token ?? "";
+  if (authType === "mtls") return payload.clientKeyPem ?? "";
   return "";
 }

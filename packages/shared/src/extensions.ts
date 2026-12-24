@@ -104,6 +104,9 @@ export interface CapabilityGrant {
   allowedTools?: string[];
   deniedTools?: string[];
   allowedDirs?: string[];
+  mcpServers?: string[];
+  toolGroups?: string[];
+  toolDiscoveryMode?: "direct" | "smart";
   allowWrites: boolean;
   approvalMode?: ApprovalMode;
 }

@@ -11,11 +11,13 @@ import {
   PolicyConfigSchema,
   SkillDefinitionSchema,
   TeamDefinitionSchema,
+  ToolGroupConfigSchema,
   type AgentDefinition,
   type McpServerConfig,
   type PolicyConfig,
   type SkillDefinition,
   type TeamDefinition,
+  type ToolGroupConfig,
   type WorkspaceLoadError,
   type WorkspaceSnapshot,
 } from "@nango/shared";
@@ -83,6 +85,7 @@ export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
   const teams = new Map<string, TeamDefinition>();
   const skills = new Map<string, SkillDefinition>();
   const mcpServers = new Map<string, McpServerConfig>();
+  const toolGroups = new Map<string, ToolGroupConfig>();
   const errors: WorkspaceLoadError[] = [];
   let policies: PolicyConfig = {
     defaultAllowWrites: false,
@@ -163,24 +166,38 @@ export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
     }
   }
 
-  // 4. config/mcp.json
+  // 4. config/mcp.json (servers + optional virtual tool groups)
   const mcpPath = join(rootDir, "config", "mcp.json");
   if (existsSync(mcpPath)) {
     try {
       const raw = JSON.parse(readFileSync(mcpPath, "utf8")) as
-        | { servers?: Record<string, unknown> }
+        | { servers?: Record<string, unknown>; groups?: Record<string, unknown> }
         | Record<string, unknown>;
-      const entries =
+      const hasEnvelope =
         raw &&
         typeof raw === "object" &&
         "servers" in raw &&
         raw.servers &&
-        typeof raw.servers === "object"
-          ? Object.entries(raw.servers as Record<string, unknown>)
-          : Object.entries(raw ?? {});
+        typeof raw.servers === "object";
+      const entries = hasEnvelope
+        ? Object.entries(raw.servers as Record<string, unknown>)
+        : Object.entries(raw ?? {});
       for (const [id, cfg] of entries) {
+        if (id === "groups") continue;
         const parsed = McpServerConfigSchema.parse({ ...(cfg as Record<string, unknown>), id });
         mcpServers.set(parsed.id, parsed);
+      }
+      if (
+        raw &&
+        typeof raw === "object" &&
+        "groups" in raw &&
+        raw.groups &&
+        typeof raw.groups === "object"
+      ) {
+        for (const [id, cfg] of Object.entries(raw.groups as Record<string, unknown>)) {
+          const parsed = ToolGroupConfigSchema.parse({ ...(cfg as Record<string, unknown>), id });
+          toolGroups.set(parsed.id, parsed);
+        }
       }
     } catch (err) {
       errors.push({ path: mcpPath, message: err instanceof Error ? err.message : String(err) });
@@ -205,6 +222,7 @@ export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
     teams,
     skills,
     mcpServers,
+    toolGroups,
     policies,
     errors,
   };

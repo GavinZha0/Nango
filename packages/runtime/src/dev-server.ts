@@ -1,12 +1,13 @@
 // Local development entry for the Nango Runtime Daemon (HTTP + WebSocket on 127.0.0.1:9310).
 import { join } from "node:path";
 import { LocalFsToolProvider } from "@nango/domain-local-fs";
-import { McpHubToolProvider } from "@nango/domain-mcp-hub";
+import { MCP_MARKET_CATALOG, McpHubToolProvider } from "@nango/domain-mcp-hub";
 import { NangoKernel } from "@nango/kernel";
 import { DEFAULT_DATA_SUBDIR, DEFAULT_SPACE_SUBDIR } from "@nango/shared";
 import { tool, type ToolSet } from "ai";
 import { z } from "zod";
 import {
+  AuthResolver,
   BuiltinExecutor,
   ConfigStore,
   CredentialVault,
@@ -19,6 +20,7 @@ import {
   createSupervisorStrategy,
   resolveDefaultHomeDir,
   resolveLanguageModel,
+  sanitizeExternalOutput,
 } from "./index.js";
 
 function readCliArg(flag: string): string | undefined {
@@ -35,6 +37,7 @@ const kernel = new NangoKernel({ dataDir });
 const workspace = new WorkspaceManager(spaceDir);
 const config = new ConfigStore(spaceDir);
 const vault = new CredentialVault(dataDir);
+const authResolver = new AuthResolver(vault);
 const auth = new LocalAuthManager(dataDir);
 
 workspace.syncSecurity(kernel.security, config.getAuthorizedPaths());
@@ -56,15 +59,12 @@ tools.register(
 );
 const mcpHub = new McpHubToolProvider({
   getServers: () => [...workspace.getSnapshot().mcpServers.values()],
-  resolveCredential: (ref) => {
-    const resolved = vault.resolveSecret(ref);
-    if (!resolved) return null;
-    return {
-      secret: resolved.secret,
-      headerName: resolved.record.metadata.headerName,
-      envName: resolved.record.metadata.envName,
-    };
-  },
+  getGroups: () => [...workspace.getSnapshot().toolGroups.values()],
+  resolveAuth: (ref, opts) =>
+    authResolver.resolve(ref, {
+      allowedServiceTypes: opts?.serviceType === "openapi" ? ["openapi", "mcp"] : ["mcp"],
+      userId: opts?.userId,
+    }),
   getTimeouts: () => ({
     discoverySec: config.get("mcp.discovery_timeout_sec"),
     executionSec: config.get("mcp.execution_timeout_sec"),
@@ -107,6 +107,9 @@ const deps = {
         agentId,
         allowedTools: agent?.allowedTools,
         deniedTools: agent?.deniedTools,
+        mcpServers: agent?.mcpServers,
+        toolGroups: agent?.toolGroups,
+        toolDiscoveryMode: agent?.toolDiscoveryMode ?? "direct",
         allowWrites: agent?.allowWrites ?? false,
         approvalMode: agent?.approvalMode ?? "auto",
       },
@@ -167,6 +170,9 @@ const deps = {
       toolRisks: built.toolRisks,
     };
   },
+  resolveCallToolMeta: (toolName: string) => mcpHub.getToolMetadata(toolName),
+  sanitizeToolOutput: (_toolName: string, out: unknown) =>
+    sanitizeExternalOutput(out, vault.getActiveSecrets()),
   resolveSystem: (agentId: string, ctx: { sessionId: string }) => {
     const parts: string[] = [];
     const base = workspace.getSnapshot().agents.get(agentId)?.systemPrompt;
@@ -188,7 +194,15 @@ exec.registerStrategy(createPlanExecuteStrategy(deps));
 kernel.registerExecutor(exec);
 kernel.boot();
 
-const gateway = new RuntimeGateway({ kernel, workspace, auth, config, vault });
+const gateway = new RuntimeGateway({
+  kernel,
+  workspace,
+  auth,
+  config,
+  vault,
+  mcpHub,
+  marketCatalog: MCP_MARKET_CATALOG,
+});
 gatewayRef.current = gateway;
 const info = await gateway.start(RUNTIME_PORT);
 console.log(`Nango Runtime listening on ${info.url} (workspace: ${spaceDir}, data: ${dataDir})`);

@@ -30,6 +30,9 @@ export interface AgentLoopConfig {
   maxSteps?: number;
   maxConsecutiveToolErrors?: number;
   maxContextChars?: number;
+  resolveCallToolMeta?: (
+    toolName: string,
+  ) => { isWrite?: boolean; requiresApproval?: boolean; riskLevel?: ToolRiskLevel } | undefined;
   sanitizeToolOutput?: (toolName: string, output: unknown) => unknown;
   initialMessages?: ModelMessage[];
   finalizeTask?: boolean;
@@ -432,12 +435,27 @@ export async function runAgentLoop(
     if (checkRunSuspended()) {
       return { type: "denied", reason: "Task already suspended" };
     }
-    const isWrite = cfg.writeTools?.has(toolCall.toolName) ?? false;
-    const requiresApproval = cfg.approvalTools?.has(toolCall.toolName) ?? false;
-    const riskLevel = cfg.toolRisks?.get(toolCall.toolName);
+    // SECURITY: Unwrap Smart Mode call_tool so SecurityGateway evaluates the real underlying tool & args.
+    let effectiveName = toolCall.toolName;
+    let effectiveArgs: unknown = toolCall.input;
+    let metaOverride:
+      | { isWrite?: boolean; requiresApproval?: boolean; riskLevel?: ToolRiskLevel }
+      | undefined;
+    if (toolCall.toolName === "call_tool" && toolCall.input && typeof toolCall.input === "object") {
+      const wrapped = toolCall.input as { toolName?: unknown; args?: unknown };
+      if (typeof wrapped.toolName === "string" && wrapped.toolName.length > 0) {
+        effectiveName = wrapped.toolName;
+        effectiveArgs = wrapped.args ?? {};
+        metaOverride = cfg.resolveCallToolMeta?.(effectiveName);
+      }
+    }
+    const isWrite = metaOverride?.isWrite ?? cfg.writeTools?.has(effectiveName) ?? false;
+    const requiresApproval =
+      metaOverride?.requiresApproval ?? cfg.approvalTools?.has(effectiveName) ?? false;
+    const riskLevel = metaOverride?.riskLevel ?? cfg.toolRisks?.get(effectiveName);
     const verdict = ctx.security.evaluateToolCall({
-      toolName: toolCall.toolName,
-      args: toolCall.input,
+      toolName: effectiveName,
+      args: effectiveArgs,
       agentId: ctx.agentId,
       unattended: ctx.unattended,
       workingDir: ctx.workingDir,
@@ -448,7 +466,7 @@ export async function runAgentLoop(
     if (verdict.action === "deny") {
       const deniedEvt = store.appendRunEvent(ctx.run.id, stepCounter + 1, "policy.denied", {
         toolCallId: toolCall.toolCallId,
-        toolName: toolCall.toolName,
+        toolName: effectiveName,
         reason: verdict.reason,
       });
       emitPersisted(

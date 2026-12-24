@@ -7,6 +7,7 @@ export * from "./workspace/watcher.js";
 export * from "./workspace/writer.js";
 export * from "./config/store.js";
 export * from "./credentials/vault.js";
+export * from "./credentials/auth-resolver.js";
 export * from "./llm/provider.js";
 export * from "./tools/registry.js";
 export * from "./gateway/auth.js";

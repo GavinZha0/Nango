@@ -41,19 +41,25 @@ flowchart TD
 ### Supported Upstream Types (No Legacy SSE)
 1. **`stdio` MCP**: Local subprocesses (`node`, `npx`, `uvx`, local binaries) with connection pooling, automatic config-signature reconnect, clean process-tree teardown, and minimal env allowlist injection (only the server's own credential env var is injected). **Team Mode Lock (`deploymentMode: "team"`)**: Dynamic UI registration/modification of `stdio` MCP servers is disabled on shared Linux servers—users may add `streamable-http` or `openapi` servers only; `stdio` servers must be pre-installed/allowlisted by the host operator.
 2. **`streamable-http` MCP**: Modern MCP 2026-07-28 remote transport supporting:
+   - **Connection Keep-Alive & Reconnect**: Optional `keepAliveIntervalSec` heartbeat and exponential-backoff reconnect so long-lived sessions survive idle timeouts behind corporate reverse proxies/Nginx.
    - **MCP Tasks** (`io.modelcontextprotocol/tasks`): Call-Now / Sleep-Now / Fetch-Later async handles integrated with [long-running-tasks.md](../02-kernel/long-running-tasks.md).
    - **MCP Apps** (`ui://`): sandboxed iframe UI rendering with declared CSP and `postMessage` JSON-RPC calls routed back through `SecurityGateway`.
-   - **Skills over MCP** (`io.modelcontextprotocol/skills`): `skills/list` + `skills/get` + SHA-256 verification + on-demand Resources fetch, unified with local `~/NangoSpace/skills/`.
+   - **Skills over MCP** (`io.modelcontextprotocol/skills`): `skills/list` + `skills/get` + SHA-256 verification + on-demand Resources fetch, unified with local `~/Nango/space/skills/`.
 3. **`openapi` API Server**: Direct ingestion of OpenAPI 3.0/3.1 specs (URL or local file) into `ToolDefinition`—no redundant proxy process. HTTP methods map automatically to default risk tiers:
    - `GET` / `HEAD` / `OPTIONS` → `low`
    - `POST` / `PUT` / `PATCH` → `high`
    - `DELETE` → `critical`
+   - **Ingestion Controls**: Supports `includePaths`, `readOnlyOnly: true` (import `GET`/`HEAD` endpoints only), and `maxResponseChars` trimming before results enter LLM context.
+
+### Per-Tool Filtering, Overrides & Health Playground
+- **Per-Tool Controls (`mcp.json`)**: Each server entry supports optional `disabledTools: string[]` and `toolOverrides: Record<string, { description?: string }>` so operators can hide noisy endpoints or clarify poor upstream descriptions without forking the server.
+- **Health & Try-It → Test Promotion**: The MCP Hub UI displays live connection status (`connected` / `error` / tool count) and lets engineers test-invoke any tool with form inputs, with a one-click **"Save as Test Case"** action exporting into `~/Nango/space/tests/` (MCP Verification).
 
 ---
 
 ## 3. Virtual Tool Groups
 
-Inspired by `samanhappy/mcphub`, MCP Hub supports **Virtual Tool Groups** in `~/NangoSpace/config/mcp.json` so an agent can bind a curated slice of tools across multiple MCP and OpenAPI servers without pulling in dozens of irrelevant tools:
+Inspired by `samanhappy/mcphub`, MCP Hub supports **Virtual Tool Groups** in `~/Nango/space/config/mcp.json` so an agent can bind a curated slice of tools across multiple MCP and OpenAPI servers without pulling in dozens of irrelevant tools:
 
 ```json
 {
@@ -84,7 +90,7 @@ Authentication is cleanly split into two layers shared by **MCP Hub**, **OpenAPI
 
 1. **`CredentialVault` (Encrypted Storage Only)**
    - Stores secrets encrypted at rest (AES-256-GCM; master key in OS Keychain / DPAPI).
-   - Zero plaintext in SQLite, `~/NangoSpace/`, logs, or LLM context.
+   - Zero plaintext in SQLite, `~/Nango/space/`, logs, or LLM context.
    - Persists both static secrets and dynamic OAuth/mTLS fields (`accessToken`, `refreshToken`, `expiresAt`, `scopes`, `clientCertPem`, `clientKeyPem`).
 2. **`AuthResolver` (Runtime Resolution & Refresh)**
    - **Static**: API Key (Header, Query param, or `stdio` env var), Bearer Token, Basic Auth, Custom Headers.
@@ -152,7 +158,7 @@ All tools—built-in, CLI, MCP, and OpenAPI—pass through one unified pipeline:
 ## 7. MCP Market & Skills over MCP
 
 - **MCP Market**: Reuse V1's lightweight curated `market-catalog.json` inside `packages/domains/mcp-hub` for one-click search and setup of popular `stdio` / `streamable-http` MCP servers.
-- **Skills over MCP**: Fetch remote skills (`skills/list`, `skills/get`, SHA-256 digest check, Resources fetch for `SKILL.md` and helper scripts) and present them through the same skill loader as local `~/NangoSpace/skills/`.
+- **Skills over MCP**: Fetch remote skills (`skills/list`, `skills/get`, SHA-256 digest check, Resources fetch for `SKILL.md` and helper scripts) and present them through the same skill loader as local `~/Nango/space/skills/`.
 
 ---
 

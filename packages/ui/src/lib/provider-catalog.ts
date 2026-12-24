@@ -286,6 +286,9 @@ export const AUTH_TYPE_LABELS: Record<CredentialAuthType, string> = {
   basic_auth: "Username & Password",
   private_key: "Private Key (PEM)",
   oauth_client: "OAuth Client",
+  oauth2_pkce: "OAuth 2.1 (PKCE)",
+  token_server: "Token Server",
+  mtls: "mTLS Client Cert",
 };
 
 export interface AuthPayloadField {
@@ -383,6 +386,52 @@ export const AUTH_PAYLOAD_FIELDS: Record<CredentialAuthType, readonly AuthPayloa
       required: true,
     },
   ],
+  oauth2_pkce: [
+    {
+      key: "clientId",
+      label: "Client ID",
+      placeholder: "OAuth 2.1 client ID",
+      inputType: "text",
+      required: true,
+    },
+    {
+      key: "tokenUrl",
+      label: "Token URL",
+      placeholder: "https://auth.example.com/oauth/token",
+      inputType: "text",
+      required: true,
+    },
+    {
+      key: "accessToken",
+      label: "Access Token",
+      placeholder: "Populated by OAuth flow or paste token",
+      inputType: "password",
+    },
+  ],
+  token_server: [
+    {
+      key: "tokenUrl",
+      label: "Token Endpoint URL",
+      placeholder: "https://internal.example.com/token",
+      inputType: "text",
+      required: true,
+    },
+    {
+      key: "secret",
+      label: "Bootstrap Secret (optional)",
+      placeholder: "Optional auth secret for token endpoint",
+      inputType: "password",
+    },
+  ],
+  mtls: [
+    {
+      key: "clientKeyPem",
+      label: "Client Private Key (PEM)",
+      placeholder: "-----BEGIN PRIVATE KEY-----\n...",
+      inputType: "textarea",
+      required: true,
+    },
+  ],
 };
 
 export const ALLOWED_AUTH_TYPES_BY_SERVICE: Record<
@@ -390,11 +439,40 @@ export const ALLOWED_AUTH_TYPES_BY_SERVICE: Record<
   readonly CredentialAuthType[]
 > = {
   llm: ["api_key", "none", "bearer_token"],
-  mcp: ["bearer_token", "api_key", "oauth_client", "none"],
-  agent: ["api_key", "bearer_token", "none", "basic_auth", "oauth_client", "private_key"],
-  datasource: ["basic_auth", "none"],
+  mcp: ["bearer_token", "api_key", "oauth2_pkce", "oauth_client", "token_server", "mtls", "none"],
+  openapi: [
+    "api_key",
+    "bearer_token",
+    "basic_auth",
+    "oauth2_pkce",
+    "oauth_client",
+    "token_server",
+    "none",
+  ],
+  agent: [
+    "api_key",
+    "bearer_token",
+    "none",
+    "basic_auth",
+    "oauth2_pkce",
+    "oauth_client",
+    "token_server",
+    "private_key",
+  ],
+  datasource: ["basic_auth", "mtls", "none"],
   ssh: ["private_key", "basic_auth"],
-  other: ["api_key", "bearer_token", "basic_auth", "private_key", "oauth_client", "none"],
+  testing: ["api_key", "bearer_token", "basic_auth", "none"],
+  notification: ["bearer_token", "api_key", "none"],
+  voice: ["api_key", "bearer_token", "none"],
+  other: [
+    "api_key",
+    "bearer_token",
+    "basic_auth",
+    "private_key",
+    "oauth_client",
+    "token_server",
+    "none",
+  ],
 };
 
 export function defaultAuthTypeForService(service: CredentialServiceType): CredentialAuthType {

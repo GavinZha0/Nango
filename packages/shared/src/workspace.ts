@@ -30,6 +30,8 @@ export const AgentDefinitionSchema = z.object({
   allowWrites: z.boolean().default(false),
   approvalMode: z.enum(["auto", "never"]).default("auto"),
   mcpServers: z.array(z.string()).default([]),
+  toolGroups: z.array(z.string()).default([]),
+  toolDiscoveryMode: z.enum(["direct", "smart"]).default("direct"),
   skills: z.array(z.string()).default([]),
   systemPrompt: z.string().default(""),
   sourcePath: z.string(),
@@ -61,17 +63,40 @@ export type SkillDefinition = z.infer<typeof SkillDefinitionSchema>;
 
 export const McpServerConfigSchema = z.object({
   id: z.string().min(1),
-  transport: z.enum(["stdio", "streamable-http"]),
+  transport: z.enum(["stdio", "streamable-http", "openapi"]),
   command: z.string().optional(),
   args: z.array(z.string()).optional(),
   url: z.string().optional(),
+  specUrl: z.string().optional(),
+  specPath: z.string().optional(),
+  baseUrl: z.string().optional(),
   headers: z.record(z.string(), z.string()).optional(),
-  // SECURITY: Never store raw secrets in mcp.json — reference OS Keychain entry by name.
+  // SECURITY: Never store raw secrets in mcp.json — reference OS Keychain entry by logical name.
   credentialRef: z.string().optional(),
   prefix: z.string().optional(),
   enabled: z.boolean().default(true),
+  keepAliveIntervalSec: z.number().int().positive().max(600).optional(),
+  allowPrivateNetwork: z.boolean().default(false),
+  includePaths: z.array(z.string()).optional(),
+  readOnlyOnly: z.boolean().default(false),
+  maxResponseChars: z.number().int().positive().optional(),
+  disabledTools: z.array(z.string()).optional(),
+  toolOverrides: z.record(z.string(), z.object({ description: z.string().optional() })).optional(),
 });
 export type McpServerConfig = z.infer<typeof McpServerConfigSchema>;
+
+export const ToolGroupMemberSchema = z.object({
+  serverId: z.string().min(1),
+  tools: z.array(z.string().min(1)).optional(),
+});
+export type ToolGroupMember = z.infer<typeof ToolGroupMemberSchema>;
+
+export const ToolGroupConfigSchema = z.object({
+  id: z.string().min(1),
+  description: z.string().default(""),
+  members: z.array(ToolGroupMemberSchema).default([]),
+});
+export type ToolGroupConfig = z.infer<typeof ToolGroupConfigSchema>;
 
 export const PolicyRuleConfigSchema = z.object({
   toolPattern: z.string().min(1),
@@ -100,6 +125,7 @@ export interface WorkspaceSnapshot {
   readonly teams: ReadonlyMap<string, TeamDefinition>;
   readonly skills: ReadonlyMap<string, SkillDefinition>;
   readonly mcpServers: ReadonlyMap<string, McpServerConfig>;
+  readonly toolGroups: ReadonlyMap<string, ToolGroupConfig>;
   readonly policies: PolicyConfig;
   readonly errors: readonly WorkspaceLoadError[];
 }

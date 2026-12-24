@@ -19,6 +19,7 @@ import {
   createId,
   isNangoError,
   type CanonicalEvent,
+  type ToolExecContext,
   type WorkspaceContext,
   type WorkspaceSnapshot,
   type WsServerMessage,
@@ -37,12 +38,19 @@ import type { LocalAuthManager } from "./auth.js";
 const SESSION_COOKIE = "nango_session";
 const MAX_SESSION_CONTEXTS = 200;
 
+export interface McpHubGatewayBridge {
+  getServerHealth(): unknown[];
+  invokeDirect(toolName: string, args: unknown, ctx: ToolExecContext): Promise<unknown>;
+}
+
 export interface RuntimeGatewayOptions {
   kernel: NangoKernel;
   workspace: WorkspaceManager;
   auth: LocalAuthManager;
   config?: ConfigStore;
   vault?: CredentialVault;
+  mcpHub?: McpHubGatewayBridge;
+  marketCatalog?: readonly unknown[];
 }
 
 interface PendingClientTool {
@@ -58,6 +66,8 @@ export class RuntimeGateway {
   private readonly auth: LocalAuthManager;
   private readonly config?: ConfigStore;
   private readonly vault?: CredentialVault;
+  private readonly mcpHub?: McpHubGatewayBridge;
+  private readonly marketCatalog: readonly unknown[];
   private readonly sockets = new Set<WSContext>();
   private readonly socketUsers = new Map<WSContext, string>();
   private readonly socketSessions = new Map<WSContext, Set<string>>();
@@ -75,6 +85,8 @@ export class RuntimeGateway {
     this.auth = opts.auth;
     this.config = opts.config;
     this.vault = opts.vault;
+    this.mcpHub = opts.mcpHub;
+    this.marketCatalog = opts.marketCatalog ?? [];
     this.app = new Hono();
 
     const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app: this.app });
@@ -533,6 +545,38 @@ export class RuntimeGateway {
           apiProtocol: record.metadata.apiProtocol,
         }),
       );
+    });
+
+    this.app.get("/api/mcp/health", (c) => {
+      return c.json({ servers: this.mcpHub?.getServerHealth() ?? [] });
+    });
+
+    this.app.get("/api/mcp/market", (c) => {
+      return c.json({ presets: this.marketCatalog });
+    });
+
+    this.app.post("/api/mcp/invoke", async (c) => {
+      if (!this.mcpHub) return c.json({ code: "NOT_FOUND", error: "MCP Hub not mounted" }, 503);
+      const userId = this.getRequestUserId(c);
+      const body = (await c.req.json().catch(() => ({}))) as {
+        toolName?: string;
+        args?: unknown;
+      };
+      if (!body.toolName) {
+        return c.json({ code: "INVALID_STATE", error: "toolName is required" }, 400);
+      }
+      const controller = new AbortController();
+      const result = await this.mcpHub.invokeDirect(body.toolName, body.args ?? {}, {
+        sessionId: "playground",
+        userId,
+        taskId: "playground",
+        runId: "playground",
+        agentId: "playground",
+        workingDir: null,
+        unattended: false,
+        signal: controller.signal,
+      });
+      return c.json({ ok: true, result });
     });
 
     this.app.use("/ws", async (c, next) => {

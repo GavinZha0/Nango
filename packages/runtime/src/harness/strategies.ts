@@ -34,6 +34,9 @@ export interface StrategyDeps {
     agentId: string,
     ctx: RunContext,
   ) => { maxSteps?: number; maxConsecutiveToolErrors?: number } | undefined;
+  resolveCallToolMeta?: (
+    toolName: string,
+  ) => { isWrite?: boolean; requiresApproval?: boolean; riskLevel?: ToolRiskLevel } | undefined;
   sanitizeToolOutput?: (toolName: string, output: unknown) => unknown;
 }
 
@@ -56,6 +59,7 @@ export function createReactStrategy(deps: StrategyDeps): OrchestrationStrategy {
           toolRisks: resolved?.toolRisks,
           maxSteps: limits?.maxSteps,
           maxConsecutiveToolErrors: limits?.maxConsecutiveToolErrors,
+          resolveCallToolMeta: deps.resolveCallToolMeta,
           sanitizeToolOutput: deps.sanitizeToolOutput,
         },
         signal,
@@ -142,6 +146,7 @@ export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrat
           toolRisks: resolved?.toolRisks,
           maxSteps: limits?.maxSteps,
           maxConsecutiveToolErrors: limits?.maxConsecutiveToolErrors,
+          resolveCallToolMeta: deps.resolveCallToolMeta,
           sanitizeToolOutput: deps.sanitizeToolOutput,
         },
         signal,

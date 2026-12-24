@@ -4,6 +4,7 @@ export type ErrorCode =
   | "POLICY_DENIED"
   | "APPROVAL_REQUIRED"
   | "CONCURRENCY_LIMIT"
+  | "UPSTREAM_ERROR"
   | "ABORTED"
   | "INTERNAL";
 

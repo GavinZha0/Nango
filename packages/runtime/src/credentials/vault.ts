@@ -56,7 +56,7 @@ interface StoredCredentialEntry {
   updatedAt: string;
 }
 
-// SECURITY: Only sensitive secret fields are encrypted; non-sensitive fields (username, headerName, clientId, tokenUrl) stay plaintext in metadata.
+// SECURITY: Only sensitive secret fields are encrypted; non-sensitive fields stay plaintext in metadata.
 const SECRET_PAYLOAD_KEYS = new Set([
   "key",
   "token",
@@ -64,6 +64,10 @@ const SECRET_PAYLOAD_KEYS = new Set([
   "privateKey",
   "passphrase",
   "clientSecret",
+  "accessToken",
+  "refreshToken",
+  "clientKeyPem",
+  "secret",
 ]);
 
 function extractSecretFields(payload: Record<string, string>): Record<string, string> {
@@ -216,18 +220,70 @@ export class CredentialVault {
     this.save();
   }
 
-  // SECURITY: Server-internal secret resolution only — never expose over unauthenticated routes.
-  resolveSecret(idOrName: string): {
+  // SECURITY: Server-internal secret resolution with optional serviceType and ownerUserId isolation.
+  resolveSecret(
+    idOrName: string,
+    opts?: { allowedServiceTypes?: readonly CredentialServiceType[]; userId?: string },
+  ): {
     record: PublicCredentialRecord;
     secret: string;
     payload: Record<string, string>;
   } | null {
     const entry = this.findEntry(idOrName);
     if (!entry) return null;
+    if (opts?.allowedServiceTypes && !opts.allowedServiceTypes.includes(entry.serviceType)) {
+      throw new NangoError(
+        "POLICY_DENIED",
+        `Credential '${entry.name}' (${entry.serviceType}) is not allowed for this service`,
+      );
+    }
+    if (entry.metadata.ownerUserId && opts?.userId && entry.metadata.ownerUserId !== opts.userId) {
+      throw new NangoError(
+        "POLICY_DENIED",
+        `Personal credential '${entry.name}' belongs to another user`,
+      );
+    }
     const secrets = this.decryptPayload(entry.ciphertext);
     const payload = mergePublicAndSecretFields(entry.metadata, secrets);
     const secret = extractPrimarySecret(entry.authType, secrets);
     return { record: this.toPublic(entry), secret, payload };
+  }
+
+  // Persists refreshed dynamic tokens (e.g. OAuth 2.1 PKCE) without altering non-token fields.
+  updateSecretPayload(
+    id: string,
+    secretPatch: Record<string, string>,
+    metadataPatch?: Partial<CredentialMetadata>,
+  ): PublicCredentialRecord {
+    const existing = this.entries.get(id);
+    if (!existing) throw new NangoError("NOT_FOUND", `Credential not found: ${id}`);
+    const mergedSecrets = { ...this.decryptPayload(existing.ciphertext), ...secretPatch };
+    const nextMeta: CredentialMetadata = {
+      ...existing.metadata,
+      ...(metadataPatch ?? {}),
+      keyPreview: makePreview(existing.authType, mergedSecrets),
+    };
+    const updated: StoredCredentialEntry = {
+      ...existing,
+      ciphertext: this.encrypt(JSON.stringify(mergedSecrets)),
+      metadata: nextMeta,
+      updatedAt: new Date().toISOString(),
+    };
+    this.entries.set(id, updated);
+    this.save();
+    return this.toPublic(updated);
+  }
+
+  // Returns decrypted secret strings for SecretRedactor scrubbing (server-internal only).
+  getActiveSecrets(): string[] {
+    const values: string[] = [];
+    for (const entry of this.entries.values()) {
+      const secrets = this.decryptPayload(entry.ciphertext);
+      for (const v of Object.values(secrets)) {
+        if (v && v.length >= 6) values.push(v);
+      }
+    }
+    return values;
   }
 
   // SECURITY: Only called by POST /api/credentials/unlock after re-verifying login password.
