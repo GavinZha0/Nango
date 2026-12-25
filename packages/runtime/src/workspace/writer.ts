@@ -98,17 +98,44 @@ export function saveMcpServerConfig(
   assertSafeId(id);
   const parsed = McpServerConfigSchema.parse({ ...input, id });
   const mcpPath = join(rootDir, "config", "mcp.json");
-  let doc: { servers: Record<string, Omit<McpServerConfig, "id">> } = { servers: {} };
+  let doc: {
+    servers: Record<string, Omit<McpServerConfig, "id">>;
+    groups?: Record<string, unknown>;
+  } = {
+    servers: {},
+  };
   if (existsSync(mcpPath)) {
     const raw = JSON.parse(readFileSync(mcpPath, "utf8")) as {
       servers?: Record<string, Omit<McpServerConfig, "id">>;
+      groups?: Record<string, unknown>;
     };
-    if (raw && typeof raw === "object" && raw.servers) {
-      doc = { servers: { ...raw.servers } };
+    if (raw && typeof raw === "object") {
+      doc = {
+        servers: raw.servers ? { ...raw.servers } : {},
+        ...(raw.groups ? { groups: raw.groups } : {}),
+      };
     }
   }
   const { id: _ignored, ...rest } = parsed;
   doc.servers[id] = rest;
   writeAtomic(mcpPath, JSON.stringify(doc, null, 2) + "\n");
   return parsed;
+}
+
+export function deleteMcpServerConfig(rootDir: string, id: string): void {
+  assertSafeId(id);
+  const mcpPath = join(rootDir, "config", "mcp.json");
+  if (!existsSync(mcpPath)) return;
+  const raw = JSON.parse(readFileSync(mcpPath, "utf8")) as {
+    servers?: Record<string, Omit<McpServerConfig, "id">>;
+    groups?: Record<string, unknown>;
+  };
+  if (!raw || typeof raw !== "object" || !raw.servers || !(id in raw.servers)) return;
+  const nextServers = { ...raw.servers };
+  delete nextServers[id];
+  const doc = {
+    servers: nextServers,
+    ...(raw.groups ? { groups: raw.groups } : {}),
+  };
+  writeAtomic(mcpPath, JSON.stringify(doc, null, 2) + "\n");
 }

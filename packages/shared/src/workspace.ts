@@ -63,6 +63,7 @@ export type SkillDefinition = z.infer<typeof SkillDefinitionSchema>;
 
 export const McpServerConfigSchema = z.object({
   id: z.string().min(1),
+  group: z.string().optional(),
   transport: z.enum(["stdio", "streamable-http", "openapi"]),
   command: z.string().optional(),
   args: z.array(z.string()).optional(),

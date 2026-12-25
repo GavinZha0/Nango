@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Plus, RefreshCw } from "lucide-react";
 import { api } from "../lib/api";
 import { useWorkbenchStore } from "../store/workbench";
+import { McpServerList } from "./mcp/McpServerList";
 
 const STATUS_DOT: Record<string, string> = {
   queued: "bg-sky-400",
@@ -25,6 +26,7 @@ export function LeftPanel({ width }: { width: number }) {
   } = useWorkbenchStore();
   const [creatingId, setCreatingId] = useState("");
   const [showCreate, setShowCreate] = useState(false);
+  const [showMcpAddDialog, setShowMcpAddDialog] = useState(false);
 
   if (activeSection === "credentials" || activeSection === "settings") {
     return null;
@@ -63,8 +65,12 @@ export function LeftPanel({ width }: { width: number }) {
           {canCreate && (
             <button
               type="button"
-              onClick={() => setShowCreate((v) => !v)}
-              title={`New ${activeSection.slice(0, -1)}`}
+              onClick={() =>
+                activeSection === "mcp" ? setShowMcpAddDialog(true) : setShowCreate((v) => !v)
+              }
+              title={
+                activeSection === "mcp" ? "Add MCP Server" : `New ${activeSection.slice(0, -1)}`
+              }
               className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -81,7 +87,7 @@ export function LeftPanel({ width }: { width: number }) {
         </div>
       </div>
 
-      {showCreate && canCreate && (
+      {showCreate && canCreate && activeSection !== "mcp" && (
         <div className="flex items-center gap-1.5 border-b border-border p-2">
           <input
             autoFocus
@@ -204,26 +210,16 @@ export function LeftPanel({ width }: { width: number }) {
             </p>
           ))}
 
-        {activeSection === "mcp" &&
-          (workspace?.mcpServers.length ? (
-            workspace.mcpServers.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => selectItem(m.id)}
-                className={`w-full rounded-lg px-2.5 py-2 text-left text-xs transition ${
-                  selectedId === m.id ? "bg-accent" : "hover:bg-accent/50"
-                }`}
-              >
-                <div className="font-medium">{m.id}</div>
-                <div className="truncate text-[11px] text-muted-foreground">{m.transport}</div>
-              </button>
-            ))
-          ) : (
-            <p className="px-2 py-6 text-center text-xs text-muted-foreground">
-              No MCP servers in config/mcp.json
-            </p>
-          ))}
+        {activeSection === "mcp" && (
+          <McpServerList
+            servers={workspace?.mcpServers ?? []}
+            selectedId={selectedId}
+            showAddDialog={showMcpAddDialog}
+            onCloseAddDialog={() => setShowMcpAddDialog(false)}
+            onSelect={(id) => selectItem(id)}
+            onChanged={refreshWorkspace}
+          />
+        )}
       </div>
     </aside>
   );

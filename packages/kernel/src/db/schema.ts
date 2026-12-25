@@ -157,6 +157,25 @@ ALTER TABLE session ADD COLUMN compaction_summary TEXT;
 ALTER TABLE session ADD COLUMN compacted_before_event_id TEXT;
 `,
   },
+  {
+    version: 4,
+    sql: `
+CREATE TABLE IF NOT EXISTS mcp_tool_history (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL DEFAULT 'local',
+  server_id TEXT NOT NULL,
+  tool_name TEXT NOT NULL,
+  args_json TEXT NOT NULL,
+  result_json TEXT,
+  is_error INTEGER NOT NULL DEFAULT 0,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  pinned INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_history_lookup
+  ON mcp_tool_history(user_id, server_id, tool_name, pinned DESC, created_at DESC);
+`,
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;

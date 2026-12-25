@@ -32,7 +32,12 @@ import type { ConfigStore } from "../config/store.js";
 import type { CredentialVault } from "../credentials/vault.js";
 import { DEFAULT_PROVIDER_BASE_URLS } from "../llm/provider.js";
 import type { WorkspaceManager } from "../workspace/watcher.js";
-import { saveAgentFile, saveMcpServerConfig, saveSkillFile } from "../workspace/writer.js";
+import {
+  deleteMcpServerConfig,
+  saveAgentFile,
+  saveMcpServerConfig,
+  saveSkillFile,
+} from "../workspace/writer.js";
 import type { LocalAuthManager } from "./auth.js";
 
 const SESSION_COOKIE = "nango_session";
@@ -40,6 +45,7 @@ const MAX_SESSION_CONTEXTS = 200;
 
 export interface McpHubGatewayBridge {
   getServerHealth(): unknown[];
+  discoverServer(serverId: string, userId?: string): Promise<unknown>;
   invokeDirect(toolName: string, args: unknown, ctx: ToolExecContext): Promise<unknown>;
 }
 
@@ -355,6 +361,12 @@ export class RuntimeGateway {
       }
     });
 
+    this.app.delete("/api/workspace/mcp/:id", (c) => {
+      deleteMcpServerConfig(this.workspace.rootDir, c.req.param("id"));
+      this.workspace.reload();
+      return c.json({ ok: true });
+    });
+
     this.app.get("/api/board", (c) => {
       const sessionId = c.req.query("sessionId") ?? undefined;
       return c.json({
@@ -550,6 +562,13 @@ export class RuntimeGateway {
       return c.json({ servers: this.mcpHub?.getServerHealth() ?? [] });
     });
 
+    this.app.post("/api/mcp/servers/:id/discover", async (c) => {
+      if (!this.mcpHub) return c.json({ code: "NOT_FOUND", error: "MCP Hub not mounted" }, 503);
+      const userId = this.getRequestUserId(c);
+      const snapshot = await this.mcpHub.discoverServer(c.req.param("id"), userId);
+      return c.json(snapshot);
+    });
+
     this.app.get("/api/mcp/market", (c) => {
       return c.json({ presets: this.marketCatalog });
     });
@@ -558,6 +577,7 @@ export class RuntimeGateway {
       if (!this.mcpHub) return c.json({ code: "NOT_FOUND", error: "MCP Hub not mounted" }, 503);
       const userId = this.getRequestUserId(c);
       const body = (await c.req.json().catch(() => ({}))) as {
+        serverId?: string;
         toolName?: string;
         args?: unknown;
       };
@@ -565,17 +585,63 @@ export class RuntimeGateway {
         return c.json({ code: "INVALID_STATE", error: "toolName is required" }, 400);
       }
       const controller = new AbortController();
-      const result = await this.mcpHub.invokeDirect(body.toolName, body.args ?? {}, {
-        sessionId: "playground",
-        userId,
-        taskId: "playground",
-        runId: "playground",
-        agentId: "playground",
-        workingDir: null,
-        unattended: false,
-        signal: controller.signal,
+      const started = Date.now();
+      let result: unknown;
+      let isError = false;
+      try {
+        result = await this.mcpHub.invokeDirect(body.toolName, body.args ?? {}, {
+          sessionId: "playground",
+          userId,
+          taskId: "playground",
+          runId: "playground",
+          agentId: "playground",
+          workingDir: null,
+          unattended: false,
+          signal: controller.signal,
+        });
+        if (result && typeof result === "object" && (result as { isError?: boolean }).isError) {
+          isError = true;
+        }
+      } catch (err) {
+        isError = true;
+        result = { isError: true, message: err instanceof Error ? err.message : String(err) };
+      }
+      const durationMs = Date.now() - started;
+      const historyItem = body.serverId
+        ? this.kernel.store.saveMcpToolHistory({
+            userId,
+            serverId: body.serverId,
+            toolName: body.toolName,
+            args: body.args ?? {},
+            result,
+            isError,
+            durationMs,
+          })
+        : undefined;
+      return c.json({ ok: !isError, result, isError, durationMs, historyItem });
+    });
+
+    this.app.get("/api/mcp/history", (c) => {
+      const userId = this.getRequestUserId(c);
+      const serverId = c.req.query("serverId");
+      const toolName = c.req.query("toolName");
+      if (!serverId || !toolName) {
+        return c.json({ code: "INVALID_STATE", error: "serverId and toolName are required" }, 400);
+      }
+      return c.json({
+        items: this.kernel.store.listMcpToolHistory({ userId, serverId, toolName }),
       });
-      return c.json({ ok: true, result });
+    });
+
+    this.app.patch("/api/mcp/history/:id/pin", (c) => {
+      const userId = this.getRequestUserId(c);
+      return c.json(this.kernel.store.toggleMcpToolHistoryPin(c.req.param("id"), userId));
+    });
+
+    this.app.delete("/api/mcp/history/:id", (c) => {
+      const userId = this.getRequestUserId(c);
+      this.kernel.store.deleteMcpToolHistory(c.req.param("id"), userId);
+      return c.json({ ok: true });
     });
 
     this.app.use("/ws", async (c, next) => {

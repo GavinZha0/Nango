@@ -40,6 +40,7 @@ describe("node:sqlite kernel db & BlobStore", () => {
     expect(tables.map((t) => t.name)).toEqual([
       "inbox",
       "interaction",
+      "mcp_tool_history",
       "outbox",
       "run",
       "run_event",

@@ -14,6 +14,7 @@ import { useWorkbenchStore } from "../store/workbench";
 import { AgentEditor } from "./AgentEditor";
 import { AssetEditor } from "./AssetEditor";
 import { CredentialsView } from "./CredentialsView";
+import { McpPlayground } from "./mcp/McpPlayground";
 import { SettingsView } from "./SettingsView";
 
 interface CenterPanelProps {
@@ -203,17 +204,10 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
       );
     }
     const existing = workspace?.mcpServers.find((m) => m.id === selectedId);
-    const baseline = existing
-      ? { ...existing }
-      : { transport: "stdio", command: "", enabled: true };
-    return (
-      <AssetEditor
-        key={`mcp:${selectedId}`}
-        resourceType="mcp"
-        resourceId={selectedId}
-        baseline={baseline}
-      />
-    );
+    if (existing) {
+      return <McpPlayground key={`mcp:${existing.id}`} server={existing} />;
+    }
+    return null;
   }
 
   // Team read-only inspector

@@ -1,8 +1,7 @@
 // MCP Hub ToolProvider: stdio / Streamable HTTP (Keep-Alive) / OpenAPI 3.0+,
 // Virtual Groups, SQLite FTS5 Smart Mode (search_tools / call_tool), and live health.
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import {
   NangoError,
   type CapabilityGrant,
@@ -37,8 +36,20 @@ export interface ServerHealthRecord {
   transport: McpServerConfig["transport"];
   status: "connected" | "error" | "idle";
   toolCount: number;
+  serverName?: string;
+  serverVersion?: string;
+  protocolVersion?: string;
+  capabilities?: Record<string, unknown>;
+  instructions?: string;
+  prompts?: Array<{ name: string; description?: string }>;
+  resources?: Array<{ uri: string; name?: string; description?: string; mimeType?: string }>;
   lastError?: string;
   updatedAt: string;
+}
+
+export interface DiscoveredServerSnapshot {
+  health: ServerHealthRecord;
+  tools: Array<ToolDefinition & { rawName: string }>;
 }
 
 export interface McpHubOptions {
@@ -154,6 +165,49 @@ export class McpHubToolProvider implements ToolProvider {
     return this.toolMap.get(toolName)?.def;
   }
 
+  async discoverServer(serverId: string, userId?: string): Promise<DiscoveredServerSnapshot> {
+    const server = this.opts.getServers().find((s) => s.id === serverId);
+    if (!server) {
+      throw new NangoError("NOT_FOUND", `MCP server not found: ${serverId}`);
+    }
+    const timeouts = this.opts.getTimeouts?.() ?? { discoverySec: 10, executionSec: 60 };
+    try {
+      const serverTools = await this.discoverServerTools(
+        server,
+        timeouts.discoverySec * 1000,
+        userId,
+      );
+      for (const entry of serverTools) {
+        this.toolMap.set(entry.def.name, entry);
+      }
+      const meta = await this.collectServerMetadata(server, timeouts.discoverySec * 1000);
+      const record: ServerHealthRecord = {
+        serverId: server.id,
+        transport: server.transport,
+        status: "connected",
+        toolCount: serverTools.length,
+        ...meta,
+        updatedAt: new Date().toISOString(),
+      };
+      this.health.set(server.id, record);
+      return {
+        health: record,
+        tools: serverTools.map((t) => ({ ...t.def, rawName: t.rawName })),
+      };
+    } catch (err) {
+      const record: ServerHealthRecord = {
+        serverId: server.id,
+        transport: server.transport,
+        status: "error",
+        toolCount: 0,
+        lastError: err instanceof Error ? err.message : String(err),
+        updatedAt: new Date().toISOString(),
+      };
+      this.health.set(server.id, record);
+      return { health: record, tools: [] };
+    }
+  }
+
   async listTools(caps: CapabilityGrant): Promise<ToolDefinition[]> {
     const enabledServers = this.opts.getServers().filter((s) => s.enabled);
     const groups = this.opts.getGroups?.() ?? [];
@@ -191,11 +245,24 @@ export class McpHubToolProvider implements ToolProvider {
     for (const server of targetServers) {
       try {
         const serverTools = await this.discoverServerTools(server, timeouts.discoverySec * 1000);
+        const prev = this.health.get(server.id);
+        const meta = prev?.serverVersion
+          ? {
+              serverName: prev.serverName,
+              serverVersion: prev.serverVersion,
+              protocolVersion: prev.protocolVersion,
+              capabilities: prev.capabilities,
+              instructions: prev.instructions,
+              prompts: prev.prompts,
+              resources: prev.resources,
+            }
+          : await this.collectServerMetadata(server, timeouts.discoverySec * 1000);
         this.health.set(server.id, {
           serverId: server.id,
           transport: server.transport,
           status: "connected",
           toolCount: serverTools.length,
+          ...meta,
           updatedAt: new Date().toISOString(),
         });
 
@@ -341,7 +408,6 @@ export class McpHubToolProvider implements ToolProvider {
         name: mapping.rawName,
         arguments: (args && typeof args === "object" ? args : {}) as Record<string, unknown>,
       },
-      undefined,
       { timeout: timeouts.executionSec * 1000, signal: ctx.signal },
     );
   }
@@ -357,9 +423,67 @@ export class McpHubToolProvider implements ToolProvider {
     await Promise.allSettled(entries.map((e) => e.client.close()));
   }
 
+  private async collectServerMetadata(
+    server: McpServerConfig,
+    timeoutMs: number,
+  ): Promise<
+    Pick<
+      ServerHealthRecord,
+      | "serverName"
+      | "serverVersion"
+      | "protocolVersion"
+      | "capabilities"
+      | "instructions"
+      | "prompts"
+      | "resources"
+    >
+  > {
+    if (server.transport === "openapi") {
+      return { serverName: server.id, capabilities: { openapi: true } };
+    }
+    const pooled = this.pool.get(server.id);
+    if (!pooled) return {};
+    const info = pooled.client.getServerVersion();
+    const caps = pooled.client.getServerCapabilities() as Record<string, unknown> | undefined;
+    const instructions = pooled.client.getInstructions();
+    let prompts: ServerHealthRecord["prompts"];
+    let resources: ServerHealthRecord["resources"];
+    if (caps?.prompts) {
+      try {
+        const res = await pooled.client.listPrompts(undefined, { timeout: timeoutMs });
+        prompts = res.prompts.map((p) => ({ name: p.name, description: p.description }));
+      } catch {
+        // Optional capability
+      }
+    }
+    if (caps?.resources) {
+      try {
+        const res = await pooled.client.listResources(undefined, { timeout: timeoutMs });
+        resources = res.resources.map((r) => ({
+          uri: r.uri,
+          name: r.name,
+          description: r.description,
+          mimeType: r.mimeType,
+        }));
+      } catch {
+        // Optional capability
+      }
+    }
+    return {
+      serverName: info?.name,
+      serverVersion: info?.version,
+      protocolVersion: pooled.client.getNegotiatedProtocolVersion(),
+      capabilities: caps,
+      instructions,
+      prompts,
+      resources,
+    };
+  }
+
   private async discoverServerTools(
     server: McpServerConfig,
     timeoutMs: number,
+    userId?: string,
   ): Promise<RegisteredToolMeta[]> {
     const prefix = server.prefix ?? server.id;
     if (server.transport === "openapi") {
@@ -377,7 +501,7 @@ export class McpHubToolProvider implements ToolProvider {
       }));
     }
 
-    const client = await this.getOrConnect(server);
+    const client = await this.getOrConnect(server, userId);
     const listed = await client.listTools(undefined, { timeout: timeoutMs });
     const disabled = new Set(server.disabledTools ?? []);
     const out: RegisteredToolMeta[] = [];
@@ -427,7 +551,17 @@ export class McpHubToolProvider implements ToolProvider {
       ? await this.opts.resolveAuth?.(server.credentialRef, { serviceType: "mcp", userId })
       : null;
 
-    const client = new Client({ name: "nango", version: "0.2.0" });
+    const client = new Client(
+      { name: "nango", version: "0.2.0" },
+      {
+        versionNegotiation: { mode: "auto" },
+        capabilities: {
+          extensions: {
+            "io.modelcontextprotocol/tasks": {},
+          },
+        },
+      },
+    );
 
     if (server.transport === "stdio") {
       if (!server.command) {
@@ -475,7 +609,11 @@ export class McpHubToolProvider implements ToolProvider {
       keepAliveTimer.unref();
     }
 
-    this.pool.set(server.id, { client, signature, keepAliveTimer });
+    this.pool.set(server.id, {
+      client,
+      signature,
+      keepAliveTimer,
+    });
     return client;
   }
 }

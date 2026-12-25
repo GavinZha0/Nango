@@ -19,6 +19,44 @@ import type {
   WorkspaceLoadError,
 } from "@nango/shared";
 
+export interface McpServerHealthDto {
+  serverId: string;
+  transport: McpServerConfig["transport"];
+  status: "connected" | "error" | "idle";
+  toolCount: number;
+  serverName?: string;
+  serverVersion?: string;
+  protocolVersion?: string;
+  capabilities?: Record<string, unknown>;
+  instructions?: string;
+  prompts?: Array<{ name: string; description?: string }>;
+  resources?: Array<{ uri: string; name?: string; description?: string; mimeType?: string }>;
+  lastError?: string;
+  updatedAt: string;
+}
+
+export interface McpDiscoveredToolDto {
+  name: string;
+  rawName: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  isWrite?: boolean;
+  requiresApproval?: boolean;
+  riskLevel?: "low" | "high" | "critical";
+}
+
+export interface McpToolHistoryDto {
+  id: string;
+  serverId: string;
+  toolName: string;
+  args: unknown;
+  result: unknown;
+  isError: boolean;
+  durationMs: number;
+  pinned: boolean;
+  createdAt: string;
+}
+
 export interface WorkspaceDto {
   rootDir: string;
   loadedAt: string;
@@ -123,6 +161,39 @@ export const api = {
     request<{ item: SkillDefinition }>(`/api/workspace/skills/${encodeURIComponent(id)}`, {
       method: "PUT",
       body: JSON.stringify(data),
+    }),
+  deleteMcpServer: (id: string) =>
+    request<{ ok: boolean }>(`/api/workspace/mcp/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  getMcpHealth: () => request<{ servers: McpServerHealthDto[] }>("/api/mcp/health"),
+  discoverMcpServer: (id: string) =>
+    request<{ health: McpServerHealthDto; tools: McpDiscoveredToolDto[] }>(
+      `/api/mcp/servers/${encodeURIComponent(id)}/discover`,
+      { method: "POST" },
+    ),
+  invokeMcpTool: (payload: { serverId: string; toolName: string; args: unknown }) =>
+    request<{
+      ok: boolean;
+      result: unknown;
+      isError: boolean;
+      durationMs: number;
+      historyItem?: McpToolHistoryDto;
+    }>("/api/mcp/invoke", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  listMcpHistory: (serverId: string, toolName: string) =>
+    request<{ items: McpToolHistoryDto[] }>(
+      `/api/mcp/history?serverId=${encodeURIComponent(serverId)}&toolName=${encodeURIComponent(toolName)}`,
+    ),
+  toggleMcpHistoryPin: (id: string) =>
+    request<{ id: string; pinned: boolean }>(`/api/mcp/history/${encodeURIComponent(id)}/pin`, {
+      method: "PATCH",
+    }),
+  deleteMcpHistory: (id: string) =>
+    request<{ ok: boolean }>(`/api/mcp/history/${encodeURIComponent(id)}`, {
+      method: "DELETE",
     }),
   saveMcpServer: (id: string, data: Record<string, unknown>) =>
     request<{ item: McpServerConfig }>(`/api/workspace/mcp/${encodeURIComponent(id)}`, {

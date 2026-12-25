@@ -352,6 +352,41 @@ describe("P2.1: AuthResolver & Complete MCP Hub (OpenAPI, Groups, FTS5 Smart Mod
     expect(kernel.store.getTaskOrThrow(task.id).status).toBe("waiting_interaction");
     expect(fetchedCalls).toHaveLength(0);
 
+    // 4. SQLite-backed MCP tool history: BlobStore externalization + pinned protection on eviction
+    const bigPayload = { data: "x".repeat(12_000) };
+    const h1 = kernel.store.saveMcpToolHistory({
+      serverId: "orders_api",
+      toolName: "orders_listOrders",
+      args: { status: "open" },
+      result: bigPayload,
+      durationMs: 42,
+      maxUnpinned: 1,
+    });
+    kernel.store.toggleMcpToolHistoryPin(h1.id);
+    kernel.store.saveMcpToolHistory({
+      serverId: "orders_api",
+      toolName: "orders_listOrders",
+      args: { status: "closed" },
+      result: { ok: true },
+      durationMs: 12,
+      maxUnpinned: 1,
+    });
+    kernel.store.saveMcpToolHistory({
+      serverId: "orders_api",
+      toolName: "orders_listOrders",
+      args: { status: "pending" },
+      result: { ok: true },
+      durationMs: 15,
+      maxUnpinned: 1,
+    });
+    const hist = kernel.store.listMcpToolHistory({
+      serverId: "orders_api",
+      toolName: "orders_listOrders",
+    });
+    expect(hist).toHaveLength(2); // 1 pinned + 1 latest unpinned
+    expect(hist[0]!.pinned).toBe(true);
+    expect((hist[0]!.result as { data: string }).data.length).toBe(12_000);
+
     await hub.closeAll();
     await kernel.shutdown();
   });

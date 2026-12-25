@@ -100,10 +100,13 @@ export async function loadOpenApiTools(
   }
 
   const spec = JSON.parse(rawText) as OpenApiSpec;
-  const baseUrl = (server.baseUrl ?? server.url ?? spec.servers?.[0]?.url ?? "").replace(
-    /\/+$/,
-    "",
-  );
+  const rawBase = server.baseUrl ?? server.url ?? spec.servers?.[0]?.url ?? "";
+  let baseUrl = rawBase.replace(/\/+$/, "");
+  if (baseUrl && !/^https?:\/\//i.test(baseUrl) && server.specUrl) {
+    baseUrl = new URL(baseUrl, server.specUrl).toString().replace(/\/+$/, "");
+  } else if (!baseUrl && server.specUrl) {
+    baseUrl = new URL(server.specUrl).origin;
+  }
   if (!baseUrl) {
     throw new NangoError("INVALID_STATE", `OpenAPI server '${server.id}' missing baseUrl`);
   }
