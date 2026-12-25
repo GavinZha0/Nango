@@ -15,9 +15,16 @@ import type {
   SkillDefinition,
   TaskRecord,
   TeamDefinition,
+  ToolGroupConfig,
   UpdateCredentialRequest,
   WorkspaceLoadError,
 } from "@nango/shared";
+
+export interface McpPromptArgDto {
+  name: string;
+  description?: string;
+  required?: boolean;
+}
 
 export interface McpServerHealthDto {
   serverId: string;
@@ -28,11 +35,37 @@ export interface McpServerHealthDto {
   serverVersion?: string;
   protocolVersion?: string;
   capabilities?: Record<string, unknown>;
+  supportsTasks?: boolean;
   instructions?: string;
-  prompts?: Array<{ name: string; description?: string }>;
+  prompts?: Array<{ name: string; description?: string; arguments?: McpPromptArgDto[] }>;
   resources?: Array<{ uri: string; name?: string; description?: string; mimeType?: string }>;
+  resourceTemplates?: Array<{
+    uriTemplate: string;
+    name?: string;
+    description?: string;
+    mimeType?: string;
+  }>;
   lastError?: string;
   updatedAt: string;
+}
+
+export interface McpTaskDto {
+  taskId: string;
+  toolName?: string;
+  status: "working" | "input_required" | "completed" | "failed" | "cancelled" | string;
+  statusMessage?: string;
+  createdAt?: string;
+  lastUpdatedAt?: string;
+  pollIntervalMs?: number;
+  latest?: Record<string, unknown>;
+  snapshots?: {
+    initial?: unknown;
+    firstStatus?: unknown;
+    final?: unknown;
+  };
+  inputRequests?: Record<string, unknown>;
+  result?: unknown;
+  error?: unknown;
 }
 
 export interface McpDiscoveredToolDto {
@@ -64,6 +97,7 @@ export interface WorkspaceDto {
   teams: TeamDefinition[];
   skills: SkillDefinition[];
   mcpServers: McpServerConfig[];
+  toolGroups: ToolGroupConfig[];
   errors: WorkspaceLoadError[];
 }
 
@@ -172,16 +206,61 @@ export const api = {
       `/api/mcp/servers/${encodeURIComponent(id)}/discover`,
       { method: "POST" },
     ),
+  discoverAllMcpServers: () =>
+    request<{ servers: McpServerHealthDto[] }>("/api/mcp/discover-all", { method: "POST" }),
   invokeMcpTool: (payload: { serverId: string; toolName: string; args: unknown }) =>
     request<{
       ok: boolean;
+      kind?: "result" | "task";
       result: unknown;
+      task?: McpTaskDto;
       isError: boolean;
       durationMs: number;
       historyItem?: McpToolHistoryDto;
     }>("/api/mcp/invoke", {
       method: "POST",
       body: JSON.stringify(payload),
+    }),
+  readMcpResource: (serverId: string, uri: string) =>
+    request<{ result: unknown }>(
+      `/api/mcp/servers/${encodeURIComponent(serverId)}/resources/read`,
+      {
+        method: "POST",
+        body: JSON.stringify({ uri }),
+      },
+    ),
+  getMcpPrompt: (serverId: string, name: string, args?: Record<string, string>) =>
+    request<{ result: unknown }>(`/api/mcp/servers/${encodeURIComponent(serverId)}/prompts/get`, {
+      method: "POST",
+      body: JSON.stringify({ name, args }),
+    }),
+  listMcpTasks: (serverId: string) =>
+    request<{ tasks: McpTaskDto[] }>(`/api/mcp/servers/${encodeURIComponent(serverId)}/tasks`),
+  getMcpTask: (serverId: string, taskId: string) =>
+    request<{ task: McpTaskDto }>(
+      `/api/mcp/servers/${encodeURIComponent(serverId)}/tasks/${encodeURIComponent(taskId)}`,
+    ),
+  updateMcpTask: (serverId: string, taskId: string, inputResponses: Record<string, unknown>) =>
+    request<{ task: McpTaskDto }>(
+      `/api/mcp/servers/${encodeURIComponent(serverId)}/tasks/${encodeURIComponent(taskId)}/update`,
+      {
+        method: "POST",
+        body: JSON.stringify({ inputResponses }),
+      },
+    ),
+  cancelMcpTask: (serverId: string, taskId: string) =>
+    request<{ task: McpTaskDto }>(
+      `/api/mcp/servers/${encodeURIComponent(serverId)}/tasks/${encodeURIComponent(taskId)}/cancel`,
+      { method: "POST" },
+    ),
+  saveToolGroup: (id: string, data: Omit<ToolGroupConfig, "id">) =>
+    request<{ item: ToolGroupConfig }>(`/api/workspace/mcp-groups/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(data),
+    }),
+  deleteToolGroup: (id: string) =>
+    request<{ ok: boolean }>(`/api/workspace/mcp-groups/${encodeURIComponent(id)}`, {
+      method: "DELETE",
     }),
   listMcpHistory: (serverId: string, toolName: string) =>
     request<{ items: McpToolHistoryDto[] }>(
@@ -190,6 +269,14 @@ export const api = {
   toggleMcpHistoryPin: (id: string) =>
     request<{ id: string; pinned: boolean }>(`/api/mcp/history/${encodeURIComponent(id)}/pin`, {
       method: "PATCH",
+    }),
+  updateMcpHistory: (
+    id: string,
+    payload: { result: unknown; isError: boolean; durationMs: number },
+  ) =>
+    request<{ ok: boolean }>(`/api/mcp/history/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
     }),
   deleteMcpHistory: (id: string) =>
     request<{ ok: boolean }>(`/api/mcp/history/${encodeURIComponent(id)}`, {

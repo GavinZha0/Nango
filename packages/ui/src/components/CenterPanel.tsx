@@ -14,7 +14,7 @@ import { useWorkbenchStore } from "../store/workbench";
 import { AgentEditor } from "./AgentEditor";
 import { AssetEditor } from "./AssetEditor";
 import { CredentialsView } from "./CredentialsView";
-import { McpPlayground } from "./mcp/McpPlayground";
+import { McpInspector } from "./mcp/McpInspector";
 import { SettingsView } from "./SettingsView";
 
 interface CenterPanelProps {
@@ -24,7 +24,7 @@ interface CenterPanelProps {
 }
 
 export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPanelProps) {
-  const { activeSection, selectedId, workspace, board } = useWorkbenchStore();
+  const { activeSection, selectedId, workspace, board, setMcpServerHealth } = useWorkbenchStore();
 
   if (activeSection === "credentials") return <CredentialsView />;
   if (activeSection === "settings") return <SettingsView />;
@@ -205,7 +205,13 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
     }
     const existing = workspace?.mcpServers.find((m) => m.id === selectedId);
     if (existing) {
-      return <McpPlayground key={`mcp:${existing.id}`} server={existing} />;
+      return (
+        <McpInspector
+          key={`mcp:${existing.id}`}
+          server={existing}
+          onHealthUpdated={setMcpServerHealth}
+        />
+      );
     }
     return null;
   }

@@ -19,8 +19,11 @@ import {
   CredentialVault,
   ToolRegistry,
   createReactStrategy,
+  deleteToolGroupConfig,
   generatePkcePair,
+  loadWorkspaceSnapshot,
   sanitizeExternalOutput,
+  saveToolGroupConfig,
 } from "../src/index.js";
 
 const dirs: string[] = [];
@@ -494,6 +497,16 @@ describe("P2.1: AuthResolver & Complete MCP Hub (OpenAPI, Groups, FTS5 Smart Mod
     expect(hist).toHaveLength(2); // 1 pinned + 1 latest unpinned
     expect(hist[0]!.pinned).toBe(true);
     expect((hist[0]!.result as { data: string }).data.length).toBe(12_000);
+
+    // 5. Virtual Tool Group CRUD persistence in config/mcp.json
+    const wsDir = join(dir, "space");
+    saveToolGroupConfig(wsDir, "cluster-inspect", {
+      description: "Cluster inspection slice",
+      members: [{ serverId: "orders_api", tools: ["listOrders"] }],
+    });
+    expect(loadWorkspaceSnapshot(wsDir).toolGroups.get("cluster-inspect")?.members).toHaveLength(1);
+    deleteToolGroupConfig(wsDir, "cluster-inspect");
+    expect(loadWorkspaceSnapshot(wsDir).toolGroups.get("cluster-inspect")).toBeUndefined();
 
     await hub.closeAll();
     await kernel.shutdown();

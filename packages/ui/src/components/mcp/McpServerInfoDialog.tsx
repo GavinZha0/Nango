@@ -59,13 +59,13 @@ export function McpServerInfoDialog({ serverId, health, onClose }: McpServerInfo
             </div>
             <span className="text-muted-foreground/40">·</span>
             <div>
-              <span className="font-semibold">{promptCount}</span>{" "}
-              <span className="text-muted-foreground">Prompts</span>
+              <span className="font-semibold">{resourceCount}</span>{" "}
+              <span className="text-muted-foreground">Resources</span>
             </div>
             <span className="text-muted-foreground/40">·</span>
             <div>
-              <span className="font-semibold">{resourceCount}</span>{" "}
-              <span className="text-muted-foreground">Resources</span>
+              <span className="font-semibold">{promptCount}</span>{" "}
+              <span className="text-muted-foreground">Prompts</span>
             </div>
           </div>
 

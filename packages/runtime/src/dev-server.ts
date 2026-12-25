@@ -210,6 +210,9 @@ gatewayRef.current = gateway;
 const info = await gateway.start(RUNTIME_PORT);
 console.log(`Nango Runtime listening on ${info.url} (workspace: ${spaceDir}, data: ${dataDir})`);
 
+// Non-blocking startup warm-up: connect enabled MCP servers in background and push health to UI.
+void mcpHub.discoverAll().then((servers) => gateway.broadcastMcpHealth(servers));
+
 const shutdown = async () => {
   await gateway.close();
   await mcpHub.closeAll();

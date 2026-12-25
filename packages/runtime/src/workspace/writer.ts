@@ -6,9 +6,11 @@ import {
   McpServerConfigSchema,
   NangoError,
   SkillDefinitionSchema,
+  ToolGroupConfigSchema,
   type AgentDefinition,
   type McpServerConfig,
   type SkillDefinition,
+  type ToolGroupConfig,
 } from "@nango/shared";
 import { stringify as stringifyYaml } from "yaml";
 
@@ -136,6 +138,54 @@ export function deleteMcpServerConfig(rootDir: string, id: string): void {
   const doc = {
     servers: nextServers,
     ...(raw.groups ? { groups: raw.groups } : {}),
+  };
+  writeAtomic(mcpPath, JSON.stringify(doc, null, 2) + "\n");
+}
+
+export function saveToolGroupConfig(
+  rootDir: string,
+  id: string,
+  input: Partial<Omit<ToolGroupConfig, "id">>,
+): ToolGroupConfig {
+  assertSafeId(id);
+  const parsed = ToolGroupConfigSchema.parse({ ...input, id });
+  const mcpPath = join(rootDir, "config", "mcp.json");
+  let doc: {
+    servers: Record<string, unknown>;
+    groups: Record<string, Omit<ToolGroupConfig, "id">>;
+  } = { servers: {}, groups: {} };
+  if (existsSync(mcpPath)) {
+    const raw = JSON.parse(readFileSync(mcpPath, "utf8")) as {
+      servers?: Record<string, unknown>;
+      groups?: Record<string, Omit<ToolGroupConfig, "id">>;
+    };
+    if (raw && typeof raw === "object") {
+      doc = {
+        servers: raw.servers ? { ...raw.servers } : {},
+        groups: raw.groups ? { ...raw.groups } : {},
+      };
+    }
+  }
+  const { id: _ignored, ...rest } = parsed;
+  doc.groups[id] = rest;
+  writeAtomic(mcpPath, JSON.stringify(doc, null, 2) + "\n");
+  return parsed;
+}
+
+export function deleteToolGroupConfig(rootDir: string, id: string): void {
+  assertSafeId(id);
+  const mcpPath = join(rootDir, "config", "mcp.json");
+  if (!existsSync(mcpPath)) return;
+  const raw = JSON.parse(readFileSync(mcpPath, "utf8")) as {
+    servers?: Record<string, unknown>;
+    groups?: Record<string, Omit<ToolGroupConfig, "id">>;
+  };
+  if (!raw || typeof raw !== "object" || !raw.groups || !(id in raw.groups)) return;
+  const nextGroups = { ...raw.groups };
+  delete nextGroups[id];
+  const doc = {
+    servers: raw.servers ?? {},
+    ...(Object.keys(nextGroups).length > 0 ? { groups: nextGroups } : {}),
   };
   writeAtomic(mcpPath, JSON.stringify(doc, null, 2) + "\n");
 }

@@ -1,13 +1,16 @@
 // Grouped two-line MCP server list for LeftPanel with inline actions & dialogs.
 import { useEffect, useMemo, useState } from "react";
-import type { McpServerConfig } from "@nango/shared";
-import { ChevronDown, ChevronRight, Pencil, Power, RefreshCw, Trash2 } from "lucide-react";
-import { api, type McpServerHealthDto } from "../../lib/api";
+import type { McpServerConfig, ToolGroupConfig } from "@nango/shared";
+import { ChevronDown, ChevronRight, Layers, Pencil, Power, RefreshCw, Trash2 } from "lucide-react";
+import { api } from "../../lib/api";
+import { useWorkbenchStore } from "../../store/workbench";
+import { McpGroupDialog } from "./McpGroupDialog";
 import { McpServerDialog } from "./McpServerDialog";
 import { McpServerInfoDialog } from "./McpServerInfoDialog";
 
 interface McpServerListProps {
   servers: McpServerConfig[];
+  toolGroups: ToolGroupConfig[];
   selectedId: string | null;
   showAddDialog: boolean;
   onCloseAddDialog: () => void;
@@ -23,33 +26,26 @@ const TRANSPORT_LABEL: Record<McpServerConfig["transport"], string> = {
 
 export function McpServerList({
   servers,
+  toolGroups,
   selectedId,
   showAddDialog,
   onCloseAddDialog,
   onSelect,
   onChanged,
 }: McpServerListProps) {
-  const [healthMap, setHealthMap] = useState<Record<string, McpServerHealthDto>>({});
+  const healthMap = useWorkbenchStore((s) => s.mcpHealth);
+  const refreshMcpHealth = useWorkbenchStore((s) => s.refreshMcpHealth);
+  const setMcpServerHealth = useWorkbenchStore((s) => s.setMcpServerHealth);
+  const [view, setView] = useState<"servers" | "groups">("servers");
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [discoveringId, setDiscoveringId] = useState<string | null>(null);
   const [editingServer, setEditingServer] = useState<McpServerConfig | null>(null);
+  const [editingGroup, setEditingGroup] = useState<ToolGroupConfig | null>(null);
   const [infoServerId, setInfoServerId] = useState<string | null>(null);
 
   useEffect(() => {
-    let active = true;
-    void api
-      .getMcpHealth()
-      .then(({ servers: list }) => {
-        if (!active) return;
-        const next: Record<string, McpServerHealthDto> = {};
-        for (const h of list) next[h.serverId] = h;
-        setHealthMap(next);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, []);
+    void refreshMcpHealth().catch(() => {});
+  }, [refreshMcpHealth]);
 
   const grouped = useMemo(() => {
     const map = new Map<string, McpServerConfig[]>();
@@ -73,7 +69,7 @@ export function McpServerList({
     setDiscoveringId(serverId);
     try {
       const snap = await api.discoverMcpServer(serverId);
-      setHealthMap((prev) => ({ ...prev, [serverId]: snap.health }));
+      setMcpServerHealth(snap.health);
     } finally {
       setDiscoveringId(null);
     }
@@ -91,9 +87,88 @@ export function McpServerList({
     await onChanged();
   }
 
+  async function handleDeleteGroup(groupId: string) {
+    if (!window.confirm(`Delete virtual tool group "${groupId}"?`)) return;
+    await api.deleteToolGroup(groupId);
+    await onChanged();
+  }
+
   return (
     <>
-      {servers.length === 0 ? (
+      <div className="mb-2 grid grid-cols-2 rounded-md border border-border p-0.5 text-[11px]">
+        <button
+          type="button"
+          onClick={() => setView("servers")}
+          className={`rounded py-1 font-medium transition ${
+            view === "servers"
+              ? "bg-accent text-foreground"
+              : "text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          Servers ({servers.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setView("groups")}
+          className={`rounded py-1 font-medium transition ${
+            view === "groups"
+              ? "bg-accent text-foreground"
+              : "text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          Groups ({toolGroups.length})
+        </button>
+      </div>
+
+      {view === "groups" ? (
+        toolGroups.length === 0 ? (
+          <p className="px-2 py-6 text-center text-xs text-muted-foreground">
+            No virtual tool groups yet. Click + to bundle tools for agents.
+          </p>
+        ) : (
+          <div className="space-y-1">
+            {toolGroups.map((g) => (
+              <div
+                key={g.id}
+                className="group rounded-lg border border-border/60 bg-card/40 px-2.5 py-2 text-xs hover:bg-accent/40"
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <div className="flex min-w-0 items-center gap-1.5 font-medium">
+                    <Layers className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                    <span className="truncate font-mono">{g.id}</span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-0.5 opacity-70 group-hover:opacity-100">
+                    <button
+                      type="button"
+                      title="Edit"
+                      onClick={() => setEditingGroup(g)}
+                      className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"
+                    >
+                      <Pencil className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Delete"
+                      onClick={() => void handleDeleteGroup(g.id)}
+                      className="rounded p-1 text-muted-foreground hover:bg-background hover:text-destructive"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+                {g.description && (
+                  <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                    {g.description}
+                  </p>
+                )}
+                <div className="mt-1 font-mono text-[10px] text-muted-foreground">
+                  {g.members.length} server{g.members.length === 1 ? "" : "s"}
+                </div>
+              </div>
+            ))}
+          </div>
+        )
+      ) : servers.length === 0 ? (
         <p className="px-2 py-6 text-center text-xs text-muted-foreground">
           No MCP servers in ~/Nango/space/config/mcp.json
         </p>
@@ -202,14 +277,7 @@ export function McpServerList({
                               type="button"
                               onClick={() => {
                                 setInfoServerId(m.id);
-                                void api
-                                  .getMcpHealth()
-                                  .then(({ servers: list }) => {
-                                    const next: Record<string, McpServerHealthDto> = {};
-                                    for (const item of list) next[item.serverId] = item;
-                                    setHealthMap(next);
-                                  })
-                                  .catch(() => {});
+                                void refreshMcpHealth().catch(() => {});
                               }}
                               title="View MCP Server Capabilities"
                               className="truncate font-mono hover:text-foreground hover:underline"
@@ -237,7 +305,7 @@ export function McpServerList({
         </div>
       )}
 
-      {(showAddDialog || editingServer) && (
+      {((showAddDialog && view === "servers") || editingServer) && (
         <McpServerDialog
           existing={editingServer ?? undefined}
           existingGroups={existingGroups}
@@ -252,6 +320,22 @@ export function McpServerList({
               onSelect(saved.id);
               void handleDiscover(saved.id);
             });
+          }}
+        />
+      )}
+
+      {((showAddDialog && view === "groups") || editingGroup) && (
+        <McpGroupDialog
+          existing={editingGroup ?? undefined}
+          servers={servers}
+          onClose={() => {
+            onCloseAddDialog();
+            setEditingGroup(null);
+          }}
+          onSaved={() => {
+            onCloseAddDialog();
+            setEditingGroup(null);
+            void onChanged();
           }}
         />
       )}

@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { api, type TaskBoardItem, type WorkspaceDto } from "../lib/api";
+import { api, type McpServerHealthDto, type TaskBoardItem, type WorkspaceDto } from "../lib/api";
 import { formatRoute, parseRoute, pushRoute } from "../lib/router";
 
 export type NavSection =
@@ -19,6 +19,7 @@ interface WorkbenchState {
   theme: "dark" | "light";
   workspace: WorkspaceDto | null;
   board: TaskBoardItem[];
+  mcpHealth: Record<string, McpServerHealthDto>;
 
   setSection: (section: NavSection) => void;
   selectItem: (id: string | null) => void;
@@ -29,6 +30,10 @@ interface WorkbenchState {
   toggleTheme: () => void;
   refreshWorkspace: () => Promise<void>;
   refreshBoard: () => Promise<void>;
+  setMcpHealthList: (servers: McpServerHealthDto[]) => void;
+  setMcpServerHealth: (health: McpServerHealthDto) => void;
+  refreshMcpHealth: () => Promise<void>;
+  discoverAllMcp: () => Promise<void>;
 }
 
 const initialRoute =
@@ -44,6 +49,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   theme: "dark",
   workspace: null,
   board: [],
+  mcpHealth: {},
 
   setSection: (section) => {
     const prev = get();
@@ -105,5 +111,24 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   refreshBoard: async () => {
     const { items } = await api.getBoard();
     set({ board: items });
+  },
+
+  setMcpHealthList: (servers) => {
+    const next: Record<string, McpServerHealthDto> = {};
+    for (const h of servers) next[h.serverId] = h;
+    set({ mcpHealth: next });
+  },
+
+  setMcpServerHealth: (health) =>
+    set((s) => ({ mcpHealth: { ...s.mcpHealth, [health.serverId]: health } })),
+
+  refreshMcpHealth: async () => {
+    const { servers } = await api.getMcpHealth();
+    get().setMcpHealthList(servers);
+  },
+
+  discoverAllMcp: async () => {
+    const { servers } = await api.discoverAllMcpServers();
+    get().setMcpHealthList(servers);
   },
 }));

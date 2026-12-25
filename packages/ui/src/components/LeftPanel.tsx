@@ -23,10 +23,12 @@ export function LeftPanel({ width }: { width: number }) {
     board,
     refreshWorkspace,
     refreshBoard,
+    discoverAllMcp,
   } = useWorkbenchStore();
   const [creatingId, setCreatingId] = useState("");
   const [showCreate, setShowCreate] = useState(false);
   const [showMcpAddDialog, setShowMcpAddDialog] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   if (activeSection === "credentials" || activeSection === "settings") {
     return null;
@@ -36,11 +38,20 @@ export function LeftPanel({ width }: { width: number }) {
     activeSection === "agents" || activeSection === "skills" || activeSection === "mcp";
 
   async function handleRefresh() {
-    if (activeSection === "tasks") {
-      await refreshBoard();
-    } else {
-      await api.reloadWorkspace();
-      await refreshWorkspace();
+    setRefreshing(true);
+    try {
+      if (activeSection === "tasks") {
+        await refreshBoard();
+      } else if (activeSection === "mcp") {
+        await api.reloadWorkspace();
+        await refreshWorkspace();
+        await discoverAllMcp();
+      } else {
+        await api.reloadWorkspace();
+        await refreshWorkspace();
+      }
+    } finally {
+      setRefreshing(false);
     }
   }
 
@@ -78,11 +89,12 @@ export function LeftPanel({ width }: { width: number }) {
           )}
           <button
             type="button"
+            disabled={refreshing}
             onClick={() => void handleRefresh()}
             title="Refresh"
-            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
           </button>
         </div>
       </div>
@@ -213,6 +225,7 @@ export function LeftPanel({ width }: { width: number }) {
         {activeSection === "mcp" && (
           <McpServerList
             servers={workspace?.mcpServers ?? []}
+            toolGroups={workspace?.toolGroups ?? []}
             selectedId={selectedId}
             showAddDialog={showMcpAddDialog}
             onCloseAddDialog={() => setShowMcpAddDialog(false)}

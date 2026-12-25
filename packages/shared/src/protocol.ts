@@ -95,6 +95,7 @@ export type WsServerMessage =
       loadedAt: string;
       counts: { agents: number; teams: number; skills: number; mcpServers: number };
     }
+  | { type: "mcp.health"; servers: unknown[] }
   | {
       type: "client_tool.request";
       callId: string;

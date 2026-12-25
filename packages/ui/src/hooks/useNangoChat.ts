@@ -9,7 +9,8 @@ import type {
   WsClientMessage,
   WsServerMessage,
 } from "@nango/shared";
-import { api, getStoredToken } from "../lib/api";
+import { api, getStoredToken, type McpServerHealthDto } from "../lib/api";
+import { useWorkbenchStore } from "../store/workbench";
 
 export type ChatItem =
   | {
@@ -282,6 +283,8 @@ export function useNangoChat(opts: UseNangoChatOptions) {
           handleCanonicalEvent(msg.event);
         } else if (msg.type === "workspace.updated") {
           optsRef.current.onWorkspaceUpdated?.();
+        } else if (msg.type === "mcp.health") {
+          useWorkbenchStore.getState().setMcpHealthList(msg.servers as McpServerHealthDto[]);
         } else if (msg.type === "client_tool.request") {
           const handler = optsRef.current.onClientTool;
           if (!handler) {

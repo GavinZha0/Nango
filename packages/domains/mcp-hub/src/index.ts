@@ -2,6 +2,12 @@
 // Virtual Groups, SQLite FTS5 Smart Mode (search_tools / call_tool), and live health.
 import { createHash } from "node:crypto";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import {
+  TasksClientExtension,
+  type CallToolOutcome,
+  type DetailedTask,
+  type InputResponses,
+} from "@modelcontextprotocol/client/ext/tasks";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import {
   NangoError,
@@ -35,6 +41,28 @@ export interface ResolvedMcpAuth {
   isPersonal?: boolean;
 }
 
+export type { CallToolOutcome, DetailedTask, InputResponses };
+
+export interface TrackedMcpTask {
+  taskId: string;
+  toolName?: string;
+  status: DetailedTask["status"];
+  statusMessage?: string;
+  createdAt?: string;
+  lastUpdatedAt?: string;
+  pollIntervalMs?: number;
+  latest: DetailedTask;
+  snapshots: {
+    initial?: unknown;
+    firstStatus?: DetailedTask;
+    final?: DetailedTask;
+  };
+}
+
+function isTerminalMcpTaskStatus(status: string): boolean {
+  return status === "completed" || status === "failed" || status === "cancelled";
+}
+
 export interface ServerHealthRecord {
   serverId: string;
   transport: McpServerConfig["transport"];
@@ -44,9 +72,20 @@ export interface ServerHealthRecord {
   serverVersion?: string;
   protocolVersion?: string;
   capabilities?: Record<string, unknown>;
+  supportsTasks?: boolean;
   instructions?: string;
-  prompts?: Array<{ name: string; description?: string }>;
+  prompts?: Array<{
+    name: string;
+    description?: string;
+    arguments?: Array<{ name: string; description?: string; required?: boolean }>;
+  }>;
   resources?: Array<{ uri: string; name?: string; description?: string; mimeType?: string }>;
+  resourceTemplates?: Array<{
+    uriTemplate: string;
+    name?: string;
+    description?: string;
+    mimeType?: string;
+  }>;
   lastError?: string;
   updatedAt: string;
 }
@@ -109,6 +148,7 @@ function buildSafeChildEnv(): Record<string, string> {
 
 interface PooledClient {
   client: Client;
+  tasksExt: TasksClientExtension;
   signature: string;
   keepAliveTimer?: ReturnType<typeof setInterval>;
 }
@@ -173,6 +213,7 @@ export class McpHubToolProvider implements ToolProvider {
   private readonly pool = new Map<string, PooledClient>();
   private readonly toolMap = new Map<string, RegisteredToolMeta>();
   private readonly health = new Map<string, ServerHealthRecord>();
+  private readonly serverTasks = new Map<string, Map<string, TrackedMcpTask>>();
   private readonly index = new LocalToolIndex();
   private readonly agentAllowedTools = new Map<string, Set<string>>();
 
@@ -226,6 +267,18 @@ export class McpHubToolProvider implements ToolProvider {
         tools: serverTools.map((t) => ({ ...t.def, rawName: t.rawName })),
       };
     } catch (err) {
+      // Personal-credential servers cannot be probed without a userId during anonymous startup warm-up.
+      if (!userId && err instanceof NangoError && err.code === "POLICY_DENIED") {
+        const idle: ServerHealthRecord = {
+          serverId: server.id,
+          transport: server.transport,
+          status: "idle",
+          toolCount: 0,
+          updatedAt: new Date().toISOString(),
+        };
+        this.health.set(server.id, idle);
+        return { health: idle, tools: [] };
+      }
       const record: ServerHealthRecord = {
         serverId: server.id,
         transport: server.transport,
@@ -237,6 +290,12 @@ export class McpHubToolProvider implements ToolProvider {
       this.health.set(server.id, record);
       return { health: record, tools: [] };
     }
+  }
+
+  async discoverAll(userId?: string): Promise<ServerHealthRecord[]> {
+    const enabled = this.opts.getServers().filter((s) => s.enabled);
+    await Promise.allSettled(enabled.map((s) => this.discoverServer(s.id, userId)));
+    return this.getServerHealth();
   }
 
   async listTools(caps: CapabilityGrant): Promise<ToolDefinition[]> {
@@ -437,14 +496,163 @@ export class McpHubToolProvider implements ToolProvider {
       );
     }
 
-    const client = await this.getOrConnect(server, ctx.userId);
-    return client.callTool(
+    const pooled = await this.getOrConnectPooled(server, ctx.userId);
+    return pooled.client.callTool(
       {
         name: mapping.rawName,
         arguments: (args && typeof args === "object" ? args : {}) as Record<string, unknown>,
       },
       { timeout: timeouts.executionSec * 1000, signal: ctx.signal },
     );
+  }
+
+  // Unified task-aware tool invocation shared by Inspector, Agents, and Verification.
+  async callTool(
+    serverId: string,
+    toolName: string,
+    args: unknown,
+    ctx: ToolExecContext,
+  ): Promise<{ kind: "result"; result: unknown } | { kind: "task"; task: TrackedMcpTask }> {
+    const server = this.opts.getServers().find((s) => s.id === serverId && s.enabled);
+    if (!server) {
+      throw new NangoError("NOT_FOUND", `Server '${serverId}' is unavailable`);
+    }
+    const mapping = this.toolMap.get(toolName);
+    const timeouts = this.opts.getTimeouts?.() ?? { discoverySec: 10, executionSec: 60 };
+
+    if (server.transport === "openapi") {
+      if (!mapping?.openApi) {
+        throw new NangoError("NOT_FOUND", `Unknown OpenAPI tool: ${toolName}`);
+      }
+      const auth = server.credentialRef
+        ? await this.opts.resolveAuth?.(server.credentialRef, {
+            serviceType: "openapi",
+            userId: ctx.userId,
+          })
+        : null;
+      const result = await invokeOpenApiTool(
+        mapping.openApi,
+        server,
+        args,
+        auth ?? null,
+        ctx.signal,
+        timeouts.executionSec * 1000,
+        this.opts.fetchImpl,
+      );
+      return { kind: "result", result };
+    }
+
+    const rawName = mapping && mapping.serverId === serverId ? mapping.rawName : toolName;
+    const pooled = await this.getOrConnectPooled(server, ctx.userId);
+    const outcome = await pooled.tasksExt.callTool(
+      {
+        name: rawName,
+        arguments: (args && typeof args === "object" ? args : {}) as Record<string, unknown>,
+      },
+      { timeout: timeouts.executionSec * 1000, signal: ctx.signal },
+    );
+    if (outcome.kind === "task") {
+      const created = outcome.task;
+      let tracked = this.rememberTask(serverId, created as DetailedTask, {
+        toolName: rawName,
+        initial: created,
+      });
+      try {
+        const detailed = await pooled.tasksExt.get(created.taskId, {
+          timeout: timeouts.discoverySec * 1000,
+          signal: ctx.signal,
+        });
+        tracked = this.rememberTask(serverId, detailed, { toolName: rawName });
+      } catch {
+        // Keep initial snapshot if immediate tasks/get fails.
+      }
+      return { kind: "task", task: tracked };
+    }
+    return { kind: "result", result: outcome.result };
+  }
+
+  async readResource(serverId: string, uri: string, userId?: string): Promise<unknown> {
+    const server = this.getEnabledMcpServerOrThrow(serverId);
+    const timeouts = this.opts.getTimeouts?.() ?? { discoverySec: 10, executionSec: 60 };
+    const pooled = await this.getOrConnectPooled(server, userId);
+    return pooled.client.readResource({ uri }, { timeout: timeouts.executionSec * 1000 });
+  }
+
+  async getPrompt(
+    serverId: string,
+    name: string,
+    args?: Record<string, string>,
+    userId?: string,
+  ): Promise<unknown> {
+    const server = this.getEnabledMcpServerOrThrow(serverId);
+    const timeouts = this.opts.getTimeouts?.() ?? { discoverySec: 10, executionSec: 60 };
+    const pooled = await this.getOrConnectPooled(server, userId);
+    return pooled.client.getPrompt(
+      { name, ...(args && Object.keys(args).length > 0 ? { arguments: args } : {}) },
+      { timeout: timeouts.executionSec * 1000 },
+    );
+  }
+
+  async listServerTasks(serverId: string, userId?: string): Promise<TrackedMcpTask[]> {
+    const tracked = this.serverTasks.get(serverId);
+    if (!tracked || tracked.size === 0) return [];
+    const server = this.opts.getServers().find((s) => s.id === serverId && s.enabled);
+    if (server && server.transport !== "openapi") {
+      const timeouts = this.opts.getTimeouts?.() ?? { discoverySec: 10, executionSec: 60 };
+      const pooled = await this.getOrConnectPooled(server, userId);
+      await Promise.allSettled(
+        [...tracked.values()]
+          .filter((t) => !isTerminalMcpTaskStatus(t.status))
+          .map(async (t) => {
+            const latest = await pooled.tasksExt.get(t.taskId, {
+              timeout: timeouts.discoverySec * 1000,
+            });
+            this.rememberTask(serverId, latest);
+          }),
+      );
+    }
+    return [...tracked.values()].sort((a, b) =>
+      (b.lastUpdatedAt ?? b.createdAt ?? "").localeCompare(a.lastUpdatedAt ?? a.createdAt ?? ""),
+    );
+  }
+
+  async getTask(serverId: string, taskId: string, userId?: string): Promise<TrackedMcpTask> {
+    const server = this.getEnabledMcpServerOrThrow(serverId);
+    const timeouts = this.opts.getTimeouts?.() ?? { discoverySec: 10, executionSec: 60 };
+    const pooled = await this.getOrConnectPooled(server, userId);
+    const latest = await pooled.tasksExt.get(taskId, { timeout: timeouts.discoverySec * 1000 });
+    return this.rememberTask(serverId, latest);
+  }
+
+  async updateTask(
+    serverId: string,
+    taskId: string,
+    inputResponses: InputResponses,
+    userId?: string,
+  ): Promise<TrackedMcpTask> {
+    const server = this.getEnabledMcpServerOrThrow(serverId);
+    const timeouts = this.opts.getTimeouts?.() ?? { discoverySec: 10, executionSec: 60 };
+    const pooled = await this.getOrConnectPooled(server, userId);
+    await pooled.tasksExt.update(taskId, inputResponses, {
+      timeout: timeouts.executionSec * 1000,
+    });
+    const latest = await pooled.tasksExt.get(taskId, { timeout: timeouts.discoverySec * 1000 });
+    return this.rememberTask(serverId, latest);
+  }
+
+  async cancelTask(serverId: string, taskId: string, userId?: string): Promise<TrackedMcpTask> {
+    const server = this.getEnabledMcpServerOrThrow(serverId);
+    const timeouts = this.opts.getTimeouts?.() ?? { discoverySec: 10, executionSec: 60 };
+    const pooled = await this.getOrConnectPooled(server, userId);
+    await pooled.tasksExt.cancel(taskId, { timeout: timeouts.discoverySec * 1000 });
+    try {
+      const latest = await pooled.tasksExt.get(taskId, { timeout: timeouts.discoverySec * 1000 });
+      return this.rememberTask(serverId, latest);
+    } catch {
+      const prev = this.serverTasks.get(serverId)?.get(taskId)?.latest;
+      const cancelled = { ...(prev ?? { taskId }), status: "cancelled" } as DetailedTask;
+      return this.rememberTask(serverId, cancelled);
+    }
   }
 
   async disconnectServer(serverId: string): Promise<void> {
@@ -460,6 +668,7 @@ export class McpHubToolProvider implements ToolProvider {
       if (meta.serverId === serverId) this.toolMap.delete(name);
     }
     this.health.delete(serverId);
+    this.serverTasks.delete(serverId);
     this.index.removeServer(serverId);
     await Promise.allSettled(toClose.map((e) => e.client.close()));
   }
@@ -523,6 +732,53 @@ export class McpHubToolProvider implements ToolProvider {
     this.index.upsertServer(server.id, indexed);
   }
 
+  private getEnabledMcpServerOrThrow(serverId: string): McpServerConfig {
+    const server = this.opts.getServers().find((s) => s.id === serverId && s.enabled);
+    if (!server) {
+      throw new NangoError("NOT_FOUND", `MCP server '${serverId}' is unavailable`);
+    }
+    if (server.transport === "openapi") {
+      throw new NangoError("INVALID_STATE", `Server '${serverId}' uses OpenAPI transport`);
+    }
+    return server;
+  }
+
+  // Keep at most 3 milestone snapshots per task (initial, first poll status, final) to avoid poll bloat.
+  private rememberTask(
+    serverId: string,
+    latest: DetailedTask,
+    opts?: { toolName?: string; initial?: unknown },
+  ): TrackedMcpTask {
+    let map = this.serverTasks.get(serverId);
+    if (!map) {
+      map = new Map();
+      this.serverTasks.set(serverId, map);
+    }
+    const existing = map.get(latest.taskId);
+    const snapshots: TrackedMcpTask["snapshots"] = { ...(existing?.snapshots ?? {}) };
+    if (opts?.initial !== undefined && snapshots.initial === undefined) {
+      snapshots.initial = opts.initial;
+    }
+    if (isTerminalMcpTaskStatus(latest.status)) {
+      snapshots.final = latest;
+    } else if (opts?.initial === undefined && snapshots.firstStatus === undefined) {
+      snapshots.firstStatus = latest;
+    }
+    const record: TrackedMcpTask = {
+      taskId: latest.taskId,
+      toolName: opts?.toolName ?? existing?.toolName,
+      status: latest.status,
+      statusMessage: latest.statusMessage,
+      createdAt: latest.createdAt ?? existing?.createdAt,
+      lastUpdatedAt: latest.lastUpdatedAt,
+      pollIntervalMs: latest.pollIntervalMs,
+      latest,
+      snapshots,
+    };
+    map.set(latest.taskId, record);
+    return record;
+  }
+
   private async collectServerMetadata(
     server: McpServerConfig,
     timeoutMs: number,
@@ -534,9 +790,11 @@ export class McpHubToolProvider implements ToolProvider {
       | "serverVersion"
       | "protocolVersion"
       | "capabilities"
+      | "supportsTasks"
       | "instructions"
       | "prompts"
       | "resources"
+      | "resourceTemplates"
     >
   > {
     if (server.transport === "openapi") {
@@ -547,12 +805,23 @@ export class McpHubToolProvider implements ToolProvider {
     const info = targetClient.getServerVersion();
     const caps = targetClient.getServerCapabilities() as Record<string, unknown> | undefined;
     const instructions = targetClient.getInstructions();
+    const extensions = caps?.extensions as Record<string, unknown> | undefined;
+    const supportsTasks = Boolean(extensions?.["io.modelcontextprotocol/tasks"] || caps?.tasks);
     let prompts: ServerHealthRecord["prompts"];
     let resources: ServerHealthRecord["resources"];
+    let resourceTemplates: ServerHealthRecord["resourceTemplates"];
     if (caps?.prompts) {
       try {
         const res = await targetClient.listPrompts(undefined, { timeout: timeoutMs });
-        prompts = res.prompts.map((p) => ({ name: p.name, description: p.description }));
+        prompts = res.prompts.map((p) => ({
+          name: p.name,
+          description: p.description,
+          arguments: p.arguments?.map((a) => ({
+            name: a.name,
+            description: a.description,
+            required: a.required,
+          })),
+        }));
       } catch {
         // Optional capability
       }
@@ -569,15 +838,28 @@ export class McpHubToolProvider implements ToolProvider {
       } catch {
         // Optional capability
       }
+      try {
+        const tpl = await targetClient.listResourceTemplates(undefined, { timeout: timeoutMs });
+        resourceTemplates = tpl.resourceTemplates.map((t) => ({
+          uriTemplate: t.uriTemplate,
+          name: t.name,
+          description: t.description,
+          mimeType: t.mimeType,
+        }));
+      } catch {
+        // Optional capability
+      }
     }
     return {
       serverName: info?.name,
       serverVersion: info?.version,
       protocolVersion: targetClient.getNegotiatedProtocolVersion(),
       capabilities: caps,
+      supportsTasks,
       instructions,
       prompts,
       resources,
+      resourceTemplates,
     };
   }
 
@@ -603,7 +885,8 @@ export class McpHubToolProvider implements ToolProvider {
       };
     }
 
-    const client = await this.getOrConnect(server, userId);
+    const pooled = await this.getOrConnectPooled(server, userId);
+    const client = pooled.client;
     const listed = await client.listTools(undefined, { timeout: timeoutMs });
     const out: RegisteredToolMeta[] = [];
 
@@ -635,7 +918,10 @@ export class McpHubToolProvider implements ToolProvider {
     return { tools: out, client };
   }
 
-  private async getOrConnect(server: McpServerConfig, userId?: string): Promise<Client> {
+  private async getOrConnectPooled(
+    server: McpServerConfig,
+    userId?: string,
+  ): Promise<PooledClient> {
     const auth = server.credentialRef
       ? await this.opts.resolveAuth?.(server.credentialRef, { serviceType: "mcp", userId })
       : null;
@@ -645,7 +931,7 @@ export class McpHubToolProvider implements ToolProvider {
     const signature = JSON.stringify(server);
     const existing = this.pool.get(poolKey);
     if (existing && existing.signature === signature) {
-      return existing.client;
+      return existing;
     }
     if (existing) {
       if (existing.keepAliveTimer) clearInterval(existing.keepAliveTimer);
@@ -653,15 +939,12 @@ export class McpHubToolProvider implements ToolProvider {
       this.pool.delete(poolKey);
     }
 
+    const tasksExt = new TasksClientExtension();
     const client = new Client(
       { name: "nango", version: "0.2.0" },
       {
         versionNegotiation: { mode: "auto" },
-        capabilities: {
-          extensions: {
-            "io.modelcontextprotocol/tasks": {},
-          },
-        },
+        extensions: [tasksExt],
       },
     );
 
@@ -676,8 +959,9 @@ export class McpHubToolProvider implements ToolProvider {
         env,
       });
       await client.connect(transport);
-      this.pool.set(poolKey, { client, signature });
-      return client;
+      const entry: PooledClient = { client, tasksExt, signature };
+      this.pool.set(poolKey, entry);
+      return entry;
     }
 
     if (!server.url) {
@@ -722,11 +1006,13 @@ export class McpHubToolProvider implements ToolProvider {
       keepAliveTimer.unref();
     }
 
-    this.pool.set(poolKey, {
+    const entry: PooledClient = {
       client,
+      tasksExt,
       signature,
       keepAliveTimer,
-    });
-    return client;
+    };
+    this.pool.set(poolKey, entry);
+    return entry;
   }
 }

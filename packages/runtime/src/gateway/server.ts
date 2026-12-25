@@ -35,9 +35,11 @@ import { DEFAULT_PROVIDER_BASE_URLS } from "../llm/provider.js";
 import type { WorkspaceManager } from "../workspace/watcher.js";
 import {
   deleteMcpServerConfig,
+  deleteToolGroupConfig,
   saveAgentFile,
   saveMcpServerConfig,
   saveSkillFile,
+  saveToolGroupConfig,
 } from "../workspace/writer.js";
 import type { LocalAuthManager } from "./auth.js";
 
@@ -47,7 +49,30 @@ const MAX_SESSION_CONTEXTS = 200;
 export interface McpHubGatewayBridge {
   getServerHealth(): unknown[];
   discoverServer(serverId: string, userId?: string): Promise<unknown>;
+  discoverAll?(userId?: string): Promise<unknown[]>;
   invokeDirect(toolName: string, args: unknown, ctx: ToolExecContext): Promise<unknown>;
+  callTool?(
+    serverId: string,
+    toolName: string,
+    args: unknown,
+    ctx: ToolExecContext,
+  ): Promise<{ kind: "result"; result: unknown } | { kind: "task"; task: unknown }>;
+  readResource?(serverId: string, uri: string, userId?: string): Promise<unknown>;
+  getPrompt?(
+    serverId: string,
+    name: string,
+    args?: Record<string, string>,
+    userId?: string,
+  ): Promise<unknown>;
+  listServerTasks?(serverId: string, userId?: string): Promise<unknown[]>;
+  getTask?(serverId: string, taskId: string, userId?: string): Promise<unknown>;
+  updateTask?(
+    serverId: string,
+    taskId: string,
+    inputResponses: Record<string, unknown>,
+    userId?: string,
+  ): Promise<unknown>;
+  cancelTask?(serverId: string, taskId: string, userId?: string): Promise<unknown>;
   disconnectServer?(serverId: string): Promise<void>;
   syncServers?(): Promise<void>;
 }
@@ -107,6 +132,13 @@ export class RuntimeGateway {
 
   getWorkspaceContext(sessionId: string): WorkspaceContext | undefined {
     return this.sessionContexts.get(sessionId);
+  }
+
+  broadcastMcpHealth(servers?: unknown[]): void {
+    this.broadcast({
+      type: "mcp.health",
+      servers: servers ?? this.mcpHub?.getServerHealth() ?? [],
+    });
   }
 
   // Bidirectional RPC: backend invokes a frontend tool on the socket owning this session.
@@ -304,6 +336,7 @@ export class RuntimeGateway {
         teams: [...snap.teams.values()],
         skills: [...snap.skills.values()],
         mcpServers: [...snap.mcpServers.values()],
+        toolGroups: [...snap.toolGroups.values()],
         policies: snap.policies,
         errors: snap.errors,
       });
@@ -384,6 +417,26 @@ export class RuntimeGateway {
       deleteMcpServerConfig(this.workspace.rootDir, id);
       this.workspace.reload();
       await this.mcpHub?.disconnectServer?.(id);
+      return c.json({ ok: true });
+    });
+
+    this.app.put("/api/workspace/mcp-groups/:id", async (c) => {
+      const body = await c.req.json().catch(() => null);
+      if (!body || typeof body !== "object") {
+        return c.json({ code: "INVALID_STATE", error: "JSON object required" }, 400);
+      }
+      const saved = saveToolGroupConfig(
+        this.workspace.rootDir,
+        c.req.param("id"),
+        body as Record<string, unknown>,
+      );
+      this.workspace.reload();
+      return c.json({ item: saved });
+    });
+
+    this.app.delete("/api/workspace/mcp-groups/:id", (c) => {
+      deleteToolGroupConfig(this.workspace.rootDir, c.req.param("id"));
+      this.workspace.reload();
       return c.json({ ok: true });
     });
 
@@ -623,6 +676,15 @@ export class RuntimeGateway {
       return c.json(snapshot);
     });
 
+    this.app.post("/api/mcp/discover-all", async (c) => {
+      if (!this.mcpHub?.discoverAll) {
+        return c.json({ code: "NOT_FOUND", error: "MCP Hub not mounted" }, 503);
+      }
+      const userId = this.getRequestUserId(c);
+      const servers = await this.mcpHub.discoverAll(userId);
+      return c.json({ servers });
+    });
+
     this.app.get("/api/mcp/market", (c) => {
       return c.json({ presets: this.marketCatalog });
     });
@@ -640,19 +702,38 @@ export class RuntimeGateway {
       }
       const controller = new AbortController();
       const started = Date.now();
+      let kind: "result" | "task" = "result";
       let result: unknown;
+      let task: unknown;
       let isError = false;
+      const execCtx: ToolExecContext = {
+        sessionId: "inspector",
+        userId,
+        taskId: "inspector",
+        runId: "inspector",
+        agentId: "inspector",
+        workingDir: null,
+        unattended: false,
+        signal: controller.signal,
+      };
       try {
-        result = await this.mcpHub.invokeDirect(body.toolName, body.args ?? {}, {
-          sessionId: "playground",
-          userId,
-          taskId: "playground",
-          runId: "playground",
-          agentId: "playground",
-          workingDir: null,
-          unattended: false,
-          signal: controller.signal,
-        });
+        if (body.serverId && this.mcpHub.callTool) {
+          const outcome = await this.mcpHub.callTool(
+            body.serverId,
+            body.toolName,
+            body.args ?? {},
+            execCtx,
+          );
+          if (outcome.kind === "task") {
+            kind = "task";
+            task = outcome.task;
+            result = outcome.task;
+          } else {
+            result = outcome.result;
+          }
+        } else {
+          result = await this.mcpHub.invokeDirect(body.toolName, body.args ?? {}, execCtx);
+        }
         if (result && typeof result === "object" && (result as { isError?: boolean }).isError) {
           isError = true;
         }
@@ -662,10 +743,17 @@ export class RuntimeGateway {
       }
       // SECURITY: Redact vault secrets before returning or persisting to SQLite, while keeping raw tags for debugging.
       if (this.vault) {
-        result = sanitizeExternalOutput(result, this.vault.getActiveSecrets(), {
+        const secrets = this.vault.getActiveSecrets();
+        result = sanitizeExternalOutput(result, secrets, {
           redactSecrets: true,
           stripControlTags: false,
         });
+        if (task) {
+          task = sanitizeExternalOutput(task, secrets, {
+            redactSecrets: true,
+            stripControlTags: false,
+          });
+        }
       }
       const durationMs = Date.now() - started;
       const historyItem = body.serverId
@@ -679,7 +767,93 @@ export class RuntimeGateway {
             durationMs,
           })
         : undefined;
-      return c.json({ ok: !isError, result, isError, durationMs, historyItem });
+      return c.json({ ok: !isError, kind, result, task, isError, durationMs, historyItem });
+    });
+
+    this.app.post("/api/mcp/servers/:id/resources/read", async (c) => {
+      if (!this.mcpHub?.readResource) {
+        return c.json({ code: "NOT_FOUND", error: "MCP Hub not mounted" }, 503);
+      }
+      const body = (await c.req.json().catch(() => ({}))) as { uri?: string };
+      if (!body.uri) return c.json({ code: "INVALID_STATE", error: "uri is required" }, 400);
+      let result = await this.mcpHub.readResource(
+        c.req.param("id"),
+        body.uri,
+        this.getRequestUserId(c),
+      );
+      if (this.vault) {
+        result = sanitizeExternalOutput(result, this.vault.getActiveSecrets(), {
+          redactSecrets: true,
+          stripControlTags: false,
+        });
+      }
+      return c.json({ result });
+    });
+
+    this.app.post("/api/mcp/servers/:id/prompts/get", async (c) => {
+      if (!this.mcpHub?.getPrompt) {
+        return c.json({ code: "NOT_FOUND", error: "MCP Hub not mounted" }, 503);
+      }
+      const body = (await c.req.json().catch(() => ({}))) as {
+        name?: string;
+        args?: Record<string, string>;
+      };
+      if (!body.name) return c.json({ code: "INVALID_STATE", error: "name is required" }, 400);
+      const result = await this.mcpHub.getPrompt(
+        c.req.param("id"),
+        body.name,
+        body.args,
+        this.getRequestUserId(c),
+      );
+      return c.json({ result });
+    });
+
+    this.app.get("/api/mcp/servers/:id/tasks", async (c) => {
+      if (!this.mcpHub?.listServerTasks) {
+        return c.json({ code: "NOT_FOUND", error: "MCP Hub not mounted" }, 503);
+      }
+      const tasks = await this.mcpHub.listServerTasks(c.req.param("id"), this.getRequestUserId(c));
+      return c.json({ tasks });
+    });
+
+    this.app.get("/api/mcp/servers/:id/tasks/:taskId", async (c) => {
+      if (!this.mcpHub?.getTask) {
+        return c.json({ code: "NOT_FOUND", error: "MCP Hub not mounted" }, 503);
+      }
+      const task = await this.mcpHub.getTask(
+        c.req.param("id"),
+        c.req.param("taskId"),
+        this.getRequestUserId(c),
+      );
+      return c.json({ task });
+    });
+
+    this.app.post("/api/mcp/servers/:id/tasks/:taskId/update", async (c) => {
+      if (!this.mcpHub?.updateTask) {
+        return c.json({ code: "NOT_FOUND", error: "MCP Hub not mounted" }, 503);
+      }
+      const body = (await c.req.json().catch(() => ({}))) as {
+        inputResponses?: Record<string, unknown>;
+      };
+      const task = await this.mcpHub.updateTask(
+        c.req.param("id"),
+        c.req.param("taskId"),
+        body.inputResponses ?? {},
+        this.getRequestUserId(c),
+      );
+      return c.json({ task });
+    });
+
+    this.app.post("/api/mcp/servers/:id/tasks/:taskId/cancel", async (c) => {
+      if (!this.mcpHub?.cancelTask) {
+        return c.json({ code: "NOT_FOUND", error: "MCP Hub not mounted" }, 503);
+      }
+      const task = await this.mcpHub.cancelTask(
+        c.req.param("id"),
+        c.req.param("taskId"),
+        this.getRequestUserId(c),
+      );
+      return c.json({ task });
     });
 
     this.app.get("/api/mcp/history", (c) => {
@@ -697,6 +871,28 @@ export class RuntimeGateway {
     this.app.patch("/api/mcp/history/:id/pin", (c) => {
       const userId = this.getRequestUserId(c);
       return c.json(this.kernel.store.toggleMcpToolHistoryPin(c.req.param("id"), userId));
+    });
+
+    this.app.patch("/api/mcp/history/:id", async (c) => {
+      const userId = this.getRequestUserId(c);
+      const body = (await c.req.json().catch(() => ({}))) as {
+        result?: unknown;
+        isError?: boolean;
+        durationMs?: number;
+      };
+      let result = body.result;
+      if (this.vault) {
+        result = sanitizeExternalOutput(result, this.vault.getActiveSecrets(), {
+          redactSecrets: true,
+          stripControlTags: false,
+        });
+      }
+      this.kernel.store.updateMcpToolHistoryResult(c.req.param("id"), userId, {
+        result,
+        isError: Boolean(body.isError),
+        durationMs: Number(body.durationMs ?? 0),
+      });
+      return c.json({ ok: true });
     });
 
     this.app.delete("/api/mcp/history/:id", (c) => {

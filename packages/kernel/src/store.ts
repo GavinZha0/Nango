@@ -985,6 +985,27 @@ export class KernelStore {
     if (res.changes === 0) throw new NangoError("NOT_FOUND", `History entry not found: ${id}`);
   }
 
+  updateMcpToolHistoryResult(
+    id: string,
+    userId: string,
+    patch: { result: unknown; isError?: boolean; durationMs: number },
+  ): void {
+    const ext = this.blobs.maybeExternalize(patch.result);
+    const storedResult = ext.blobRef ? { blobRef: ext.blobRef } : patch.result;
+    const res = this.db.sqlite
+      .prepare(
+        `UPDATE mcp_tool_history SET result_json = ?, is_error = ?, duration_ms = ? WHERE id = ? AND user_id = ?`,
+      )
+      .run(
+        JSON.stringify(storedResult ?? null),
+        patch.isError ? 1 : 0,
+        Math.max(0, Math.round(patch.durationMs)),
+        id,
+        userId,
+      );
+    if (res.changes === 0) throw new NangoError("NOT_FOUND", `History entry not found: ${id}`);
+  }
+
   // Export readable transcript on demand.
   exportSessionMarkdown(sessionId: string): string {
     const session = this.getSessionOrThrow(sessionId);

@@ -51,9 +51,10 @@ flowchart TD
    - `DELETE` → `critical`
    - **Response Trimming**: Optional `maxResponseChars` trimming before results enter LLM context.
 
-### Universal Tool Filter & Health Playground
-- **Universal `toolFilter` (`mcp.json`)**: Applies uniformly across `stdio`, `streamable-http`, and `openapi` servers to control which upstream tools are imported (supports name globs like `get_*`, OpenAPI paths like `/v1/orders`, HTTP methods like `GET`/`HEAD`, `read-only`, and `!` exclusions; positive rules OR within the same dimension and AND across dimensions). Per-agent tool scoping is handled separately on Agent definitions (`allowedTools` / `deniedTools` / `toolGroups`) so the MCP Playground always shows all imported tools for testing.
-- **Health & Try-It → Test Promotion**: The MCP Hub UI displays live connection status (`connected` / `error` / tool count) and lets engineers test-invoke any tool with form inputs, with a one-click **"Save as Test Case"** action exporting into `~/Nango/space/tests/` (MCP Verification).
+### Universal Tool Filter & Unified `McpInspector`
+- **Single Unified Path**: Built-in Agents (`ToolRegistry`), `McpInspector` UI (`/api/mcp/*`), and MCP Verification automated tests all route through the single `McpHubToolProvider` instance (shared `AuthResolver`, `userId`-isolated connection pooling, `toolFilter`, `ext/tasks`, `resources`, and `prompts`).
+- **Universal `toolFilter` (`mcp.json`)**: Applies uniformly across `stdio`, `streamable-http`, and `openapi` servers to control which upstream tools are imported (supports name globs like `get_*`, OpenAPI paths like `/v1/orders`, HTTP methods like `GET`/`HEAD`, `read-only`, and `!` exclusions; positive rules OR within the same dimension and AND across dimensions). Per-agent tool scoping is handled separately on Agent definitions (`allowedTools` / `deniedTools` / `toolGroups`) so `McpInspector` always shows all imported tools for testing.
+- **Capability-Driven `McpInspector`**: Displays live connection status (with non-blocking startup warm-up) and dynamic tabs for `Tools` (with SQLite history replay + async `ext/tasks` handle support), `Resources` (`resources/read`), `Prompts` (`prompts/get`), `Tasks` (`tasks/get`, `tasks/update` for `input_required`, `tasks/cancel`), plus a `Servers | Groups` toggle for managing Virtual Tool Groups.
 
 ---
 
