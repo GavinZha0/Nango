@@ -71,11 +71,13 @@ export interface McpTaskDto {
 export interface McpDiscoveredToolDto {
   name: string;
   rawName: string;
+  serverId?: string;
   description: string;
   inputSchema: Record<string, unknown>;
   isWrite?: boolean;
   requiresApproval?: boolean;
   riskLevel?: "low" | "high" | "critical";
+  taskSupport?: "optional" | "required" | "forbidden";
 }
 
 export interface McpToolHistoryDto {
@@ -208,6 +210,12 @@ export const api = {
     ),
   discoverAllMcpServers: () =>
     request<{ servers: McpServerHealthDto[] }>("/api/mcp/discover-all", { method: "POST" }),
+  discoverToolGroup: (id: string) =>
+    request<{
+      group: ToolGroupConfig;
+      tools: McpDiscoveredToolDto[];
+      errors: Array<{ serverId: string; error: string }>;
+    }>(`/api/mcp/groups/${encodeURIComponent(id)}/discover`, { method: "POST" }),
   invokeMcpTool: (payload: { serverId: string; toolName: string; args: unknown }) =>
     request<{
       ok: boolean;

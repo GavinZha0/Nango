@@ -685,6 +685,53 @@ export class RuntimeGateway {
       return c.json({ servers });
     });
 
+    this.app.post("/api/mcp/groups/:id/discover", async (c) => {
+      if (!this.mcpHub) return c.json({ code: "NOT_FOUND", error: "MCP Hub not mounted" }, 503);
+      const groupId = c.req.param("id");
+      const group = this.workspace.getSnapshot().toolGroups.get(groupId);
+      if (!group) {
+        throw new NangoError("NOT_FOUND", `Tool group not found: ${groupId}`);
+      }
+      const userId = this.getRequestUserId(c);
+      const settled = await Promise.all(
+        group.members.map(async (member) => {
+          try {
+            const snap = (await this.mcpHub!.discoverServer(member.serverId, userId)) as {
+              health: { status: string; lastError?: string };
+              tools: Array<Record<string, unknown> & { name: string; rawName: string }>;
+            };
+            const allowed = member.tools?.length ? new Set(member.tools) : null;
+            const filtered = snap.tools
+              .filter((t) => !allowed || allowed.has(t.rawName) || allowed.has(t.name))
+              .map((t) => ({ ...t, serverId: member.serverId }));
+            return {
+              tools: filtered,
+              error:
+                snap.health.status === "error"
+                  ? {
+                      serverId: member.serverId,
+                      error: snap.health.lastError ?? "Connection failed",
+                    }
+                  : null,
+            };
+          } catch (err) {
+            return {
+              tools: [],
+              error: {
+                serverId: member.serverId,
+                error: err instanceof Error ? err.message : String(err),
+              },
+            };
+          }
+        }),
+      );
+      const tools = settled.flatMap((s) => s.tools);
+      const errors = settled
+        .map((s) => s.error)
+        .filter((e): e is NonNullable<typeof e> => e !== null);
+      return c.json({ group, tools, errors });
+    });
+
     this.app.get("/api/mcp/market", (c) => {
       return c.json({ presets: this.marketCatalog });
     });

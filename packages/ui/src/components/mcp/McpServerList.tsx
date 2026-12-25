@@ -127,45 +127,64 @@ export function McpServerList({
           </p>
         ) : (
           <div className="space-y-1">
-            {toolGroups.map((g) => (
-              <div
-                key={g.id}
-                className="group rounded-lg border border-border/60 bg-card/40 px-2.5 py-2 text-xs hover:bg-accent/40"
-              >
-                <div className="flex items-center justify-between gap-1">
-                  <div className="flex min-w-0 items-center gap-1.5 font-medium">
-                    <Layers className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                    <span className="truncate font-mono">{g.id}</span>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-0.5 opacity-70 group-hover:opacity-100">
+            {toolGroups.map((g) => {
+              const totalTools = g.members.reduce(
+                (sum, m) =>
+                  sum +
+                  (m.tools && m.tools.length > 0
+                    ? m.tools.length
+                    : (healthMap[m.serverId]?.toolCount ?? 0)),
+                0,
+              );
+              const groupSelectionId = `group:${g.id}`;
+              const active = selectedId === groupSelectionId;
+              return (
+                <div
+                  key={g.id}
+                  className={`group rounded-lg px-2 py-1.5 text-xs transition ${
+                    active ? "bg-accent" : "hover:bg-accent/50"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
                     <button
                       type="button"
-                      title="Edit"
-                      onClick={() => setEditingGroup(g)}
-                      className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"
+                      onClick={() => onSelect(groupSelectionId)}
+                      className="flex min-w-0 flex-1 items-center gap-1.5 text-left font-medium"
+                      title={g.id}
                     >
-                      <Pencil className="h-3 w-3" />
+                      <Layers className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                      <span className="truncate font-mono">{g.id}</span>
                     </button>
-                    <button
-                      type="button"
-                      title="Delete"
-                      onClick={() => void handleDeleteGroup(g.id)}
-                      className="rounded p-1 text-muted-foreground hover:bg-background hover:text-destructive"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
+                    <div className="flex shrink-0 items-center gap-0.5 opacity-70 group-hover:opacity-100">
+                      <button
+                        type="button"
+                        title="Edit"
+                        onClick={() => setEditingGroup(g)}
+                        className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Delete"
+                        onClick={() => void handleDeleteGroup(g.id)}
+                        className="rounded p-1 text-muted-foreground hover:bg-background hover:text-destructive"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                    <span className="font-mono text-[10px]">
+                      {g.members.length} server{g.members.length === 1 ? "" : "s"}
+                    </span>
+                    <span className="ml-auto font-mono text-[10px]">
+                      {totalTools} tool{totalTools === 1 ? "" : "s"}
+                    </span>
                   </div>
                 </div>
-                {g.description && (
-                  <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                    {g.description}
-                  </p>
-                )}
-                <div className="mt-1 font-mono text-[10px] text-muted-foreground">
-                  {g.members.length} server{g.members.length === 1 ? "" : "s"}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )
       ) : servers.length === 0 ? (

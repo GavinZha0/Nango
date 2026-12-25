@@ -119,6 +119,7 @@ export interface ToolDefinition {
   isWrite?: boolean;
   requiresApproval?: boolean;
   riskLevel?: ToolRiskLevel;
+  taskSupport?: "optional" | "required" | "forbidden";
 }
 
 export interface ToolExecContext {

@@ -898,6 +898,9 @@ export class McpHubToolProvider implements ToolProvider {
         continue;
       }
       const namespaced = namespaceMcpTool(server.id, t.name);
+      const taskSupport = (
+        t as { execution?: { taskSupport?: "optional" | "required" | "forbidden" } }
+      ).execution?.taskSupport;
 
       out.push({
         serverId: server.id,
@@ -912,6 +915,7 @@ export class McpHubToolProvider implements ToolProvider {
           isWrite: risk.isWrite,
           riskLevel: risk.riskLevel,
           requiresApproval: risk.requiresApproval,
+          ...(taskSupport ? { taskSupport } : {}),
         },
       });
     }

@@ -1,6 +1,6 @@
 // Capability-driven multi-tab MCP Inspector (Tools, Resources, Prompts, Tasks).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { McpServerConfig } from "@nango/shared";
+import type { McpServerConfig, ToolGroupConfig } from "@nango/shared";
 import {
   ArrowLeft,
   Check,
@@ -33,7 +33,8 @@ import { SchemaForm } from "./SchemaForm";
 type InspectorTab = "tools" | "resources" | "prompts" | "tasks";
 
 interface McpInspectorProps {
-  server: McpServerConfig;
+  server?: McpServerConfig;
+  group?: ToolGroupConfig;
   onHealthUpdated?: (health: McpServerHealthDto) => void;
 }
 
@@ -66,13 +67,16 @@ function isSnapshotError(snap: unknown): boolean {
   );
 }
 
-export function McpInspector({ server, onHealthUpdated }: McpInspectorProps) {
+export function McpInspector({ server, group, onHealthUpdated }: McpInspectorProps) {
+  const isGroupMode = Boolean(group);
+  const resourceId = group ? `group:${group.id}` : (server?.id ?? "");
   const selectItem = useWorkbenchStore((s) => s.selectItem);
   const setWorkspaceContext = useCoeditingStore((s) => s.setWorkspaceContext);
   const [activeTab, setActiveTab] = useState<InspectorTab>("tools");
 
   const [tools, setTools] = useState<McpDiscoveredToolDto[]>([]);
   const [health, setHealth] = useState<McpServerHealthDto | null>(null);
+  const [groupErrors, setGroupErrors] = useState<Array<{ serverId: string; error: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
   const [selectedToolName, setSelectedToolName] = useState<string | null>(null);
@@ -144,6 +148,34 @@ export function McpInspector({ server, onHealthUpdated }: McpInspectorProps) {
 
   useEffect(() => {
     let active = true;
+    if (group) {
+      void api
+        .discoverToolGroup(group.id)
+        .then((res) => {
+          if (!active) return;
+          setTools(res.tools);
+          setGroupErrors(res.errors);
+          setSelectedToolName((prev) =>
+            prev && res.tools.some((t) => t.name === prev) ? prev : (res.tools[0]?.name ?? null),
+          );
+          setLoading(false);
+        })
+        .catch((err) => {
+          if (!active) return;
+          setGroupErrors([
+            {
+              serverId: group.id,
+              error: err instanceof Error ? err.message : "Group discovery failed",
+            },
+          ]);
+          setTools([]);
+          setLoading(false);
+        });
+      return () => {
+        active = false;
+      };
+    }
+    if (!server) return;
     void api
       .discoverMcpServer(server.id)
       .then((snap) => {
@@ -175,9 +207,10 @@ export function McpInspector({ server, onHealthUpdated }: McpInspectorProps) {
     return () => {
       active = false;
     };
-  }, [server.id, server.transport, onHealthUpdated]);
+  }, [server, group, onHealthUpdated]);
 
   const refreshTasks = useCallback(async () => {
+    if (!server) return;
     setTasksLoading(true);
     setTaskActionError(null);
     try {
@@ -191,7 +224,7 @@ export function McpInspector({ server, onHealthUpdated }: McpInspectorProps) {
     } finally {
       setTasksLoading(false);
     }
-  }, [server.id]);
+  }, [server]);
 
   const selectedTool = useMemo(
     () => tools.find((t) => t.name === selectedToolName) ?? null,
@@ -222,11 +255,13 @@ export function McpInspector({ server, onHealthUpdated }: McpInspectorProps) {
   );
 
   const hasResources =
-    Boolean(health?.capabilities?.resources) ||
-    (health?.resources?.length ?? 0) > 0 ||
-    (health?.resourceTemplates?.length ?? 0) > 0;
-  const hasPrompts = Boolean(health?.capabilities?.prompts) || (health?.prompts?.length ?? 0) > 0;
-  const hasTasks = Boolean(health?.supportsTasks) || tasks.length > 0;
+    !isGroupMode &&
+    (Boolean(health?.capabilities?.resources) ||
+      (health?.resources?.length ?? 0) > 0 ||
+      (health?.resourceTemplates?.length ?? 0) > 0);
+  const hasPrompts =
+    !isGroupMode && (Boolean(health?.capabilities?.prompts) || (health?.prompts?.length ?? 0) > 0);
+  const hasTasks = !isGroupMode && (Boolean(health?.supportsTasks) || tasks.length > 0);
 
   function selectTool(toolName: string) {
     stopPolling();
@@ -238,10 +273,11 @@ export function McpInspector({ server, onHealthUpdated }: McpInspectorProps) {
   }
 
   useEffect(() => {
-    if (!selectedTool) return;
+    const targetServerId = selectedTool?.serverId ?? server?.id;
+    if (!selectedTool || !targetServerId) return;
     let active = true;
     void api
-      .listMcpHistory(server.id, selectedTool.name)
+      .listMcpHistory(targetServerId, selectedTool.name)
       .then((res) => {
         if (active) setHistory(res.items);
       })
@@ -251,21 +287,31 @@ export function McpInspector({ server, onHealthUpdated }: McpInspectorProps) {
     return () => {
       active = false;
     };
-  }, [server.id, selectedTool]);
+  }, [server?.id, selectedTool]);
 
   useEffect(() => {
     setWorkspaceContext({
       view: "mcp-inspector",
       resourceType: "mcp",
-      resourceId: server.id,
+      resourceId,
       draft: {
-        serverId: server.id,
+        serverId: selectedTool?.serverId ?? server?.id ?? null,
+        groupId: group?.id ?? null,
         tab: activeTab,
         toolName: selectedTool?.name ?? null,
         args: argsObj,
       },
     });
-  }, [server.id, activeTab, selectedTool?.name, argsObj, setWorkspaceContext]);
+  }, [
+    resourceId,
+    server?.id,
+    group?.id,
+    activeTab,
+    selectedTool?.name,
+    selectedTool?.serverId,
+    argsObj,
+    setWorkspaceContext,
+  ]);
 
   const filteredTools = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -279,6 +325,7 @@ export function McpInspector({ server, onHealthUpdated }: McpInspectorProps) {
   }, [tools, query]);
 
   function startTaskPolling(
+    targetServerId: string,
     taskId: string,
     startedAt: number,
     initialDelayMs: number,
@@ -289,7 +336,7 @@ export function McpInspector({ server, onHealthUpdated }: McpInspectorProps) {
     const tick = async () => {
       if (pollTokenRef.current !== token) return;
       try {
-        const { task } = await api.getMcpTask(server.id, taskId);
+        const { task } = await api.getMcpTask(targetServerId, taskId);
         if (pollTokenRef.current !== token) return;
         const elapsedMs = Date.now() - startedAt;
         const latestPayload = task.latest ?? task;
@@ -329,7 +376,8 @@ export function McpInspector({ server, onHealthUpdated }: McpInspectorProps) {
   }
 
   async function handleRun() {
-    if (!selectedTool) return;
+    const targetServerId = selectedTool?.serverId ?? server?.id;
+    if (!selectedTool || !targetServerId) return;
     let payloadArgs: Record<string, unknown> = argsObj;
     if (inputMode === "json") {
       try {
@@ -345,7 +393,7 @@ export function McpInspector({ server, onHealthUpdated }: McpInspectorProps) {
     setRunning(true);
     try {
       const res = await api.invokeMcpTool({
-        serverId: server.id,
+        serverId: targetServerId,
         toolName: selectedTool.name,
         args: payloadArgs,
       });
@@ -362,6 +410,7 @@ export function McpInspector({ server, onHealthUpdated }: McpInspectorProps) {
         setSelectedTaskId(res.task.taskId);
         if (!isTerminalTaskStatus(res.task.status)) {
           startTaskPolling(
+            targetServerId,
             res.task.taskId,
             startedAt,
             res.task.pollIntervalMs ?? 1000,
@@ -387,7 +436,7 @@ export function McpInspector({ server, onHealthUpdated }: McpInspectorProps) {
   }
 
   async function handleReadResource(uri: string) {
-    if (!uri.trim()) return;
+    if (!server || !uri.trim()) return;
     setSelectedResourceUri(uri);
     setResourceLoading(true);
     setResourceError(null);
@@ -403,7 +452,7 @@ export function McpInspector({ server, onHealthUpdated }: McpInspectorProps) {
   }
 
   async function handleGetPrompt() {
-    if (!selectedPrompt) return;
+    if (!server || !selectedPrompt) return;
     setPromptLoading(true);
     setPromptError(null);
     try {
@@ -423,7 +472,7 @@ export function McpInspector({ server, onHealthUpdated }: McpInspectorProps) {
 
   async function handleLookupTask() {
     const tid = lookupTaskId.trim();
-    if (!tid) return;
+    if (!server || !tid) return;
     setTaskActionError(null);
     try {
       const { task } = await api.getMcpTask(server.id, tid);
@@ -436,6 +485,7 @@ export function McpInspector({ server, onHealthUpdated }: McpInspectorProps) {
   }
 
   async function handleUpdateTask(taskId: string) {
+    if (!server) return;
     setTaskActionError(null);
     let parsed: Record<string, unknown>;
     try {
@@ -453,6 +503,7 @@ export function McpInspector({ server, onHealthUpdated }: McpInspectorProps) {
   }
 
   async function handleCancelTask(taskId: string) {
+    if (!server) return;
     setTaskActionError(null);
     try {
       const { task } = await api.cancelMcpTask(server.id, taskId);
@@ -521,10 +572,12 @@ export function McpInspector({ server, onHealthUpdated }: McpInspectorProps) {
             <ArrowLeft className="h-3.5 w-3.5" />
           </button>
           <span className="truncate text-muted-foreground">
-            {server.group?.trim() || "Default"}
+            {group ? "Groups" : server?.group?.trim() || "Default"}
           </span>
           <span className="text-muted-foreground/50">/</span>
-          <span className="truncate font-medium text-foreground">{server.id}</span>
+          <span className="truncate font-medium text-foreground">
+            {group ? group.id : server?.id}
+          </span>
         </div>
 
         {/* Capability-driven Inspector Tabs */}
@@ -692,6 +745,11 @@ export function McpInspector({ server, onHealthUpdated }: McpInspectorProps) {
           {health.lastError}
         </div>
       )}
+      {isGroupMode && groupErrors.length > 0 && (
+        <div className="border-b border-destructive/40 bg-destructive/10 px-4 py-2 text-xs text-destructive">
+          {groupErrors.map((e) => `${e.serverId}: ${e.error}`).join(" · ")}
+        </div>
+      )}
 
       {/* Tab 1: Tools (3 : 3 : 4) */}
       {activeTab === "tools" && (
@@ -718,6 +776,11 @@ export function McpInspector({ server, onHealthUpdated }: McpInspectorProps) {
               ) : (
                 filteredTools.map((t) => {
                   const active = t.name === selectedToolName;
+                  const supportsTask = t.taskSupport === "optional" || t.taskSupport === "required";
+                  const flags = [t.isWrite ? "W" : null, supportsTask ? "T" : null].filter(Boolean);
+                  const flagTitle = [t.isWrite ? "Write" : null, supportsTask ? "Task" : null]
+                    .filter(Boolean)
+                    .join(" · ");
                   return (
                     <button
                       key={t.name}
@@ -728,10 +791,15 @@ export function McpInspector({ server, onHealthUpdated }: McpInspectorProps) {
                       }`}
                     >
                       <div className="flex items-center justify-between gap-1">
-                        <span className="truncate font-mono text-xs font-medium">{t.rawName}</span>
-                        {t.isWrite && (
-                          <span className="rounded bg-amber-500/20 px-1 text-[9px] text-amber-400">
-                            write
+                        <span className="truncate font-mono text-xs font-medium">
+                          {isGroupMode ? t.name : t.rawName}
+                        </span>
+                        {flags.length > 0 && (
+                          <span
+                            title={flagTitle}
+                            className="shrink-0 rounded bg-secondary px-1 font-mono text-[9px] text-muted-foreground"
+                          >
+                            {flags.join("·")}
                           </span>
                         )}
                       </div>
@@ -860,18 +928,20 @@ export function McpInspector({ server, onHealthUpdated }: McpInspectorProps) {
                         {output.taskStatus}
                       </span>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedTaskId(output.taskId!);
-                        setTaskStage("final");
-                        setActiveTab("tasks");
-                        void refreshTasks();
-                      }}
-                      className="rounded bg-blue-500/20 px-1.5 py-0.5 font-mono text-[10px] text-blue-400 hover:bg-blue-500/30"
-                    >
-                      Open Task →
-                    </button>
+                    {!isGroupMode && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedTaskId(output.taskId!);
+                          setTaskStage("final");
+                          setActiveTab("tasks");
+                          void refreshTasks();
+                        }}
+                        className="rounded bg-blue-500/20 px-1.5 py-0.5 font-mono text-[10px] text-blue-400 hover:bg-blue-500/30"
+                      >
+                        Open Task →
+                      </button>
+                    )}
                   </>
                 )}
               </div>

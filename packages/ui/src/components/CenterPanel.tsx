@@ -203,6 +203,14 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
         />
       );
     }
+    if (selectedId.startsWith("group:")) {
+      const groupId = selectedId.slice("group:".length);
+      const group = workspace?.toolGroups.find((g) => g.id === groupId);
+      if (group) {
+        return <McpInspector key={`mcp-group:${group.id}`} group={group} />;
+      }
+      return null;
+    }
     const existing = workspace?.mcpServers.find((m) => m.id === selectedId);
     if (existing) {
       return (
