@@ -300,6 +300,20 @@ export function stageLocalFiles(files: LocalUploadFile[]): StagedSkill[] {
   return groupFilesIntoSkills(normalized, source);
 }
 
+// 4. MCP Server Skill Import (after SkillsClient SHA-256 & frontmatter verification)
+export function stageMcpSkillFiles(
+  serverId: string,
+  skillUri: string,
+  files: Array<{ path: string; content: Buffer }>,
+): StagedSkill[] {
+  const source: SkillSource = {
+    type: "mcp",
+    origin: `${serverId}:${skillUri}`,
+    updatedAt: new Date().toISOString(),
+  };
+  return groupFilesIntoSkills(files, source);
+}
+
 // 2. GitHub URL Import (REST Git Trees + Raw download — no local git required)
 export interface ParsedGitHubTarget {
   owner: string;

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { McpServerConfig, ToolGroupConfig } from "@nango/shared";
 import {
   ArrowLeft,
+  BookOpen,
   Check,
   ChevronDown,
   Clock,
@@ -28,9 +29,10 @@ import {
 } from "../../lib/api";
 import { useCoeditingStore } from "../../store/coediting";
 import { useWorkbenchStore } from "../../store/workbench";
+import { McpSkillsTab } from "./McpSkillsTab";
 import { SchemaForm } from "./SchemaForm";
 
-type InspectorTab = "tools" | "resources" | "prompts" | "tasks";
+type InspectorTab = "tools" | "resources" | "prompts" | "tasks" | "skills";
 
 interface McpInspectorProps {
   server?: McpServerConfig;
@@ -262,6 +264,7 @@ export function McpInspector({ server, group, onHealthUpdated }: McpInspectorPro
   const hasPrompts =
     !isGroupMode && (Boolean(health?.capabilities?.prompts) || (health?.prompts?.length ?? 0) > 0);
   const hasTasks = !isGroupMode && (Boolean(health?.supportsTasks) || tasks.length > 0);
+  const hasSkills = !isGroupMode && Boolean(health?.supportsSkills);
 
   function selectTool(toolName: string) {
     stopPolling();
@@ -646,6 +649,23 @@ export function McpInspector({ server, group, onHealthUpdated }: McpInspectorPro
               <span>Tasks</span>
               {tasks.length > 0 && (
                 <span className="font-mono text-[10px] opacity-70">{tasks.length}</span>
+              )}
+            </button>
+          )}
+          {hasSkills && (
+            <button
+              type="button"
+              onClick={() => setActiveTab("skills")}
+              className={`flex items-center gap-1.5 rounded px-2.5 py-0.5 transition ${
+                activeTab === "skills"
+                  ? "bg-accent font-medium text-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <BookOpen className="h-3 w-3" />
+              <span>Skills</span>
+              {typeof health?.skillCount === "number" && (
+                <span className="font-mono text-[10px] opacity-70">{health.skillCount}</span>
               )}
             </button>
           )}
@@ -1347,6 +1367,7 @@ export function McpInspector({ server, group, onHealthUpdated }: McpInspectorPro
           </section>
         </div>
       )}
+      {activeTab === "skills" && server && <McpSkillsTab serverId={server.id} />}
     </main>
   );
 }

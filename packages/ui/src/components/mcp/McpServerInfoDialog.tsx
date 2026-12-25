@@ -67,6 +67,15 @@ export function McpServerInfoDialog({ serverId, health, onClose }: McpServerInfo
               <span className="font-semibold">{promptCount}</span>{" "}
               <span className="text-muted-foreground">Prompts</span>
             </div>
+            {health?.supportsSkills && (
+              <>
+                <span className="text-muted-foreground/40">·</span>
+                <div>
+                  <span className="font-semibold">{health.skillCount ?? 0}</span>{" "}
+                  <span className="text-muted-foreground">Skills</span>
+                </div>
+              </>
+            )}
           </div>
 
           <div className="space-y-1.5">

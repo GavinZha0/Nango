@@ -36,6 +36,8 @@ export interface McpServerHealthDto {
   protocolVersion?: string;
   capabilities?: Record<string, unknown>;
   supportsTasks?: boolean;
+  supportsSkills?: boolean;
+  skillCount?: number;
   instructions?: string;
   prompts?: Array<{ name: string; description?: string; arguments?: McpPromptArgDto[] }>;
   resources?: Array<{ uri: string; name?: string; description?: string; mimeType?: string }>;
@@ -91,6 +93,44 @@ export interface McpToolHistoryDto {
   pinned: boolean;
   createdAt: string;
 }
+
+export interface McpSkillDto {
+  uri: string;
+  name: string;
+  description: string;
+  version: string;
+  frontmatter: Record<string, unknown>;
+  dynamic: boolean;
+  files: Array<{ path: string; uri: string; size: number; digest: string }>;
+}
+
+export interface McpSkillListingDto {
+  supported: boolean;
+  skills: McpSkillDto[];
+  invalid: Array<{ index: number; uri?: string; reason: string }>;
+  ttlMs?: number;
+  cacheScope?: string;
+}
+
+export type McpSkillFileReadDto =
+  | {
+      ok: true;
+      uri: string;
+      path: string;
+      mimeType?: string;
+      verified: boolean;
+      encoding: "utf8" | "base64";
+      content: string;
+      size: number;
+    }
+  | {
+      ok: false;
+      verified: false;
+      reason: string;
+      uri: string;
+      message: string;
+      differences: string[];
+    };
 
 export interface SkillFileDto {
   path: string;
@@ -331,6 +371,25 @@ export const api = {
     request<{ task: McpTaskDto }>(
       `/api/mcp/servers/${encodeURIComponent(serverId)}/tasks/${encodeURIComponent(taskId)}/cancel`,
       { method: "POST" },
+    ),
+  listMcpSkills: (serverId: string) =>
+    request<McpSkillListingDto>(`/api/mcp/servers/${encodeURIComponent(serverId)}/skills`),
+  readMcpSkillFile: (serverId: string, skillUri: string, path?: string) =>
+    request<McpSkillFileReadDto>(`/api/mcp/servers/${encodeURIComponent(serverId)}/skills/read`, {
+      method: "POST",
+      body: JSON.stringify({ skillUri, path }),
+    }),
+  installMcpSkill: (
+    serverId: string,
+    skillUri: string,
+    conflictResolution: "ask" | "overwrite" | "skip" | "rename" = "ask",
+  ) =>
+    request<SkillImportResultDto>(
+      `/api/mcp/servers/${encodeURIComponent(serverId)}/skills/install`,
+      {
+        method: "POST",
+        body: JSON.stringify({ skillUri, conflictResolution }),
+      },
     ),
   saveToolGroup: (id: string, data: Omit<ToolGroupConfig, "id">) =>
     request<{ item: ToolGroupConfig }>(`/api/workspace/mcp-groups/${encodeURIComponent(id)}`, {

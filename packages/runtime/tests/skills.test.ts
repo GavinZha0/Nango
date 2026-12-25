@@ -18,6 +18,7 @@ import {
   saveRawSkillMd,
   stageGitHubUrl,
   stageLocalFiles,
+  stageMcpSkillFiles,
   writeSkillHelperFile,
 } from "../src/index.js";
 
@@ -290,5 +291,22 @@ describe("Skill importer (local, GitHub, npx)", () => {
       parseNpxSkillsArgs("npx skills add vercel-labs/agent-skills --skill vercel-optimize"),
     ).toEqual(["vercel-labs/agent-skills", "--skill", "vercel-optimize"]);
     expect(() => parseNpxSkillsArgs("vercel-labs/agent-skills; rm -rf /")).toThrow();
+  });
+
+  it("stages MCP server skills with mcp source provenance", () => {
+    const loader = new WorkspaceManager(rootDir);
+    const staged = stageMcpSkillFiles("srv-1", "skill://ops-check/SKILL.md", [
+      {
+        path: "SKILL.md",
+        content: Buffer.from("---\nname: Ops Check\nversion: 1.1.0\n---\nCheck services.\n"),
+      },
+      { path: "references/checklist.md", content: Buffer.from("- disk\n- cpu\n") },
+    ]);
+    const res = commitStagedSkills(rootDir, staged, loader.getSnapshot().skills, "ask");
+    expect(res.imported).toEqual([{ id: "ops-check", name: "Ops Check", fileCount: 2 }]);
+    const saved = loader.reload().skills.get("ops-check");
+    expect(saved?.source?.type).toBe("mcp");
+    expect(saved?.source?.origin).toBe("srv-1:skill://ops-check/SKILL.md");
+    expect(saved?.files).toEqual(["references/checklist.md"]);
   });
 });

@@ -37,6 +37,7 @@ import {
   commitStagedSkills,
   stageGitHubUrl,
   stageLocalFiles,
+  stageMcpSkillFiles,
   stageNpxSkillsAdd,
   type ConflictResolution,
   type LocalUploadFile,
@@ -87,6 +88,18 @@ export interface McpHubGatewayBridge {
     userId?: string,
   ): Promise<unknown>;
   cancelTask?(serverId: string, taskId: string, userId?: string): Promise<unknown>;
+  listSkills?(serverId: string, userId?: string): Promise<unknown>;
+  readSkillFile?(
+    serverId: string,
+    skillUri: string,
+    relPath?: string,
+    userId?: string,
+  ): Promise<unknown>;
+  downloadSkillFiles?(
+    serverId: string,
+    skillUri: string,
+    userId?: string,
+  ): Promise<{ name: string; version: string; files: Array<{ path: string; content: Buffer }> }>;
   disconnectServer?(serverId: string): Promise<void>;
   syncServers?(): Promise<void>;
 }
@@ -1036,6 +1049,62 @@ export class RuntimeGateway {
         this.getRequestUserId(c),
       );
       return c.json({ task });
+    });
+
+    this.app.get("/api/mcp/servers/:id/skills", async (c) => {
+      if (!this.mcpHub?.listSkills) {
+        return c.json({ code: "NOT_FOUND", error: "MCP Hub not mounted" }, 503);
+      }
+      const listing = await this.mcpHub.listSkills(c.req.param("id"), this.getRequestUserId(c));
+      return c.json(listing);
+    });
+
+    this.app.post("/api/mcp/servers/:id/skills/read", async (c) => {
+      if (!this.mcpHub?.readSkillFile) {
+        return c.json({ code: "NOT_FOUND", error: "MCP Hub not mounted" }, 503);
+      }
+      const body = (await c.req.json().catch(() => ({}))) as {
+        skillUri?: string;
+        path?: string;
+      };
+      if (!body.skillUri) {
+        return c.json({ code: "INVALID_STATE", error: "skillUri is required" }, 400);
+      }
+      const result = await this.mcpHub.readSkillFile(
+        c.req.param("id"),
+        body.skillUri,
+        body.path,
+        this.getRequestUserId(c),
+      );
+      return c.json(result);
+    });
+
+    this.app.post("/api/mcp/servers/:id/skills/install", async (c) => {
+      if (!this.mcpHub?.downloadSkillFiles) {
+        return c.json({ code: "NOT_FOUND", error: "MCP Hub not mounted" }, 503);
+      }
+      const serverId = c.req.param("id");
+      const body = (await c.req.json().catch(() => ({}))) as {
+        skillUri?: string;
+        conflictResolution?: ConflictResolution;
+      };
+      if (!body.skillUri) {
+        return c.json({ code: "INVALID_STATE", error: "skillUri is required" }, 400);
+      }
+      const downloaded = await this.mcpHub.downloadSkillFiles(
+        serverId,
+        body.skillUri,
+        this.getRequestUserId(c),
+      );
+      const staged = stageMcpSkillFiles(serverId, body.skillUri, downloaded.files);
+      const result = commitStagedSkills(
+        this.workspace.rootDir,
+        staged,
+        this.workspace.getSnapshot().skills,
+        body.conflictResolution ?? "ask",
+      );
+      if (result.imported.length > 0) this.workspace.reload();
+      return c.json(result);
     });
 
     this.app.get("/api/mcp/history", (c) => {

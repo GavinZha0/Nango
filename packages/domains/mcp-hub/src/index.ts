@@ -3,6 +3,13 @@
 import { createHash } from "node:crypto";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import {
+  SKILLS_EXTENSION_ID,
+  SkillVerificationError,
+  SkillsClient,
+  type InvalidSkillEntry,
+  type Skill as McpSkill,
+} from "@modelcontextprotocol/client/ext/skills";
+import {
   TasksClientExtension,
   type CallToolOutcome,
   type DetailedTask,
@@ -63,6 +70,57 @@ function isTerminalMcpTaskStatus(status: string): boolean {
   return status === "completed" || status === "failed" || status === "cancelled";
 }
 
+export interface McpSkillFileEntry {
+  path: string;
+  uri: string;
+  size: number;
+  digest: string;
+}
+
+export interface McpSkillSummary {
+  uri: string;
+  name: string;
+  description: string;
+  version: string;
+  frontmatter: Record<string, unknown>;
+  dynamic: boolean;
+  files: McpSkillFileEntry[];
+}
+
+export interface McpSkillListingResult {
+  supported: boolean;
+  skills: McpSkillSummary[];
+  invalid: InvalidSkillEntry[];
+  ttlMs?: number;
+  cacheScope?: string;
+}
+
+export type McpSkillFileReadResult =
+  | {
+      ok: true;
+      uri: string;
+      path: string;
+      mimeType?: string;
+      verified: boolean;
+      encoding: "utf8" | "base64";
+      content: string;
+      size: number;
+    }
+  | {
+      ok: false;
+      verified: false;
+      reason: string;
+      uri: string;
+      message: string;
+      differences: string[];
+    };
+
+export interface McpDownloadedSkill {
+  name: string;
+  version: string;
+  files: Array<{ path: string; content: Buffer }>;
+}
+
 export interface ServerHealthRecord {
   serverId: string;
   transport: McpServerConfig["transport"];
@@ -73,6 +131,8 @@ export interface ServerHealthRecord {
   protocolVersion?: string;
   capabilities?: Record<string, unknown>;
   supportsTasks?: boolean;
+  supportsSkills?: boolean;
+  skillCount?: number;
   instructions?: string;
   prompts?: Array<{
     name: string;
@@ -149,6 +209,8 @@ function buildSafeChildEnv(): Record<string, string> {
 interface PooledClient {
   client: Client;
   tasksExt: TasksClientExtension;
+  skillsClient: SkillsClient;
+  skillsCache: Map<string, McpSkill>;
   signature: string;
   keepAliveTimer?: ReturnType<typeof setInterval>;
 }
@@ -207,6 +269,63 @@ export function classifyMcpToolWrite(annotations?: {
   return { isWrite: false, riskLevel: "low", requiresApproval: false };
 }
 
+function extractMcpSkillVersion(frontmatter: Record<string, unknown>): string {
+  const metadata =
+    frontmatter.metadata &&
+    typeof frontmatter.metadata === "object" &&
+    !Array.isArray(frontmatter.metadata)
+      ? (frontmatter.metadata as Record<string, unknown>)
+      : undefined;
+  const raw = frontmatter.version ?? metadata?.version;
+  if (typeof raw === "string" && raw.trim()) return raw.trim();
+  if (typeof raw === "number" && Number.isFinite(raw)) return String(raw);
+  return "1.0.0";
+}
+
+function toSkillRelPath(skillUri: string, resourceUri: string): string {
+  if (resourceUri === skillUri) return "SKILL.md";
+  const slashIdx = skillUri.lastIndexOf("/");
+  const rootPrefix = slashIdx >= 0 ? skillUri.slice(0, slashIdx + 1) : "";
+  if (rootPrefix && resourceUri.startsWith(rootPrefix)) {
+    try {
+      return decodeURIComponent(resourceUri.slice(rootPrefix.length));
+    } catch {
+      return resourceUri.slice(rootPrefix.length);
+    }
+  }
+  return resourceUri;
+}
+
+function summarizeMcpSkill(skill: McpSkill): McpSkillSummary {
+  const fm = skill.frontmatter as Record<string, unknown>;
+  const dynamic = skill.resources === "dynamic";
+  const files: McpSkillFileEntry[] = Array.isArray(skill.resources)
+    ? skill.resources.map((r) => ({
+        path: toSkillRelPath(skill.uri, r.uri),
+        uri: r.uri,
+        size: r.size,
+        digest: r.digest,
+      }))
+    : [];
+  return {
+    uri: skill.uri,
+    name: skill.frontmatter.name,
+    description: skill.frontmatter.description,
+    version: extractMcpSkillVersion(fm),
+    frontmatter: fm,
+    dynamic,
+    files,
+  };
+}
+
+function isBinaryBytes(bytes: Uint8Array): boolean {
+  const limit = Math.min(bytes.length, 8192);
+  for (let i = 0; i < limit; i++) {
+    if (bytes[i] === 0) return true;
+  }
+  return false;
+}
+
 export class McpHubToolProvider implements ToolProvider {
   readonly namespace = "mcp";
   private readonly opts: McpHubOptions;
@@ -246,13 +365,14 @@ export class McpHubToolProvider implements ToolProvider {
     }
     const timeouts = this.opts.getTimeouts?.() ?? { discoverySec: 10, executionSec: 60 };
     try {
-      const { tools: serverTools, client } = await this.discoverServerTools(
+      const { tools: serverTools, pooled } = await this.discoverServerTools(
         server,
         timeouts.discoverySec * 1000,
         userId,
+        true,
       );
       this.replaceServerTools(server, serverTools);
-      const meta = await this.collectServerMetadata(server, timeouts.discoverySec * 1000, client);
+      const meta = await this.collectServerMetadata(server, timeouts.discoverySec * 1000, pooled);
       const record: ServerHealthRecord = {
         serverId: server.id,
         transport: server.transport,
@@ -333,7 +453,7 @@ export class McpHubToolProvider implements ToolProvider {
 
     for (const server of targetServers) {
       try {
-        const { tools: serverTools, client } = await this.discoverServerTools(
+        const { tools: serverTools, pooled } = await this.discoverServerTools(
           server,
           timeouts.discoverySec * 1000,
           caps.userId,
@@ -345,11 +465,15 @@ export class McpHubToolProvider implements ToolProvider {
               serverVersion: prev.serverVersion,
               protocolVersion: prev.protocolVersion,
               capabilities: prev.capabilities,
+              supportsTasks: prev.supportsTasks,
+              supportsSkills: prev.supportsSkills,
+              skillCount: prev.skillCount,
               instructions: prev.instructions,
               prompts: prev.prompts,
               resources: prev.resources,
+              resourceTemplates: prev.resourceTemplates,
             }
-          : await this.collectServerMetadata(server, timeouts.discoverySec * 1000, client);
+          : await this.collectServerMetadata(server, timeouts.discoverySec * 1000, pooled);
         this.health.set(server.id, {
           serverId: server.id,
           transport: server.transport,
@@ -779,10 +903,128 @@ export class McpHubToolProvider implements ToolProvider {
     return record;
   }
 
+  async listSkills(serverId: string, userId?: string): Promise<McpSkillListingResult> {
+    const server = this.getEnabledMcpServerOrThrow(serverId);
+    const pooled = await this.getOrConnectPooled(server, userId);
+    if (!pooled.skillsClient.supported) {
+      return { supported: false, skills: [], invalid: [] };
+    }
+    const timeoutMs = (this.opts.getTimeouts?.().discoverySec ?? 10) * 1000;
+    const listing = await pooled.skillsClient.list(undefined, { timeout: timeoutMs });
+    pooled.skillsCache.clear();
+    for (const s of listing.skills) {
+      pooled.skillsCache.set(s.uri, s);
+    }
+    return {
+      supported: true,
+      skills: listing.skills.map(summarizeMcpSkill),
+      invalid: listing.invalid,
+      ttlMs: listing.ttlMs,
+      cacheScope: listing.cacheScope,
+    };
+  }
+
+  async readSkillFile(
+    serverId: string,
+    skillUri: string,
+    relPath?: string,
+    userId?: string,
+  ): Promise<McpSkillFileReadResult> {
+    const server = this.getEnabledMcpServerOrThrow(serverId);
+    const pooled = await this.getOrConnectPooled(server, userId);
+    const timeoutMs = (this.opts.getTimeouts?.().executionSec ?? 60) * 1000;
+    const entry = await this.resolveMcpSkillEntry(pooled, skillUri, timeoutMs);
+    const cleanRef = relPath?.trim().replace(/\\/g, "/").replace(/^\/+/, "");
+    const targetRef = !cleanRef || cleanRef === "SKILL.md" ? undefined : cleanRef;
+
+    try {
+      const file = await pooled.skillsClient.read(entry, targetRef, { timeout: timeoutMs });
+      const binary = file.text === undefined && isBinaryBytes(file.bytes);
+      const buf = Buffer.from(file.bytes);
+      return {
+        ok: true,
+        uri: file.uri,
+        path: targetRef ?? "SKILL.md",
+        mimeType: file.mimeType,
+        verified: file.verified,
+        encoding: binary ? "base64" : "utf8",
+        content: binary ? buf.toString("base64") : (file.text ?? buf.toString("utf8")),
+        size: file.bytes.byteLength,
+      };
+    } catch (err) {
+      if (err instanceof SkillVerificationError) {
+        return {
+          ok: false,
+          verified: false,
+          reason: err.reason,
+          uri: err.uri,
+          message: err.message,
+          differences: [...err.differences],
+        };
+      }
+      throw err;
+    }
+  }
+
+  async downloadSkillFiles(
+    serverId: string,
+    skillUri: string,
+    userId?: string,
+  ): Promise<McpDownloadedSkill> {
+    const server = this.getEnabledMcpServerOrThrow(serverId);
+    const pooled = await this.getOrConnectPooled(server, userId);
+    const timeoutMs = (this.opts.getTimeouts?.().executionSec ?? 60) * 1000;
+    const entry = await this.resolveMcpSkillEntry(pooled, skillUri, timeoutMs);
+
+    // Always read & verify SKILL.md first
+    const manifest = await pooled.skillsClient.read(entry, undefined, { timeout: timeoutMs });
+    const files: Array<{ path: string; content: Buffer }> = [
+      { path: "SKILL.md", content: Buffer.from(manifest.bytes) },
+    ];
+
+    if (Array.isArray(entry.resources)) {
+      for (const res of entry.resources) {
+        const rel = toSkillRelPath(entry.uri, res.uri);
+        if (!rel || rel === "SKILL.md") continue;
+        const fetched = await pooled.skillsClient.read(entry, rel, { timeout: timeoutMs });
+        files.push({ path: rel, content: Buffer.from(fetched.bytes) });
+      }
+    }
+
+    const fm = entry.frontmatter as Record<string, unknown>;
+    return {
+      name: entry.frontmatter.name,
+      version: extractMcpSkillVersion(fm),
+      files,
+    };
+  }
+
+  private async resolveMcpSkillEntry(
+    pooled: PooledClient,
+    skillUri: string,
+    timeoutMs: number,
+  ): Promise<McpSkill> {
+    const cached = pooled.skillsCache.get(skillUri);
+    if (cached) return cached;
+    try {
+      const { skill } = await pooled.skillsClient.get(skillUri, { timeout: timeoutMs });
+      pooled.skillsCache.set(skill.uri, skill);
+      return skill;
+    } catch {
+      const listing = await pooled.skillsClient.list(undefined, { timeout: timeoutMs });
+      for (const s of listing.skills) pooled.skillsCache.set(s.uri, s);
+      const found = pooled.skillsCache.get(skillUri);
+      if (!found) {
+        throw new NangoError("NOT_FOUND", `MCP skill not found: '${skillUri}'`);
+      }
+      return found;
+    }
+  }
+
   private async collectServerMetadata(
     server: McpServerConfig,
     timeoutMs: number,
-    client?: Client,
+    pooledArg?: PooledClient,
   ): Promise<
     Pick<
       ServerHealthRecord,
@@ -791,6 +1033,8 @@ export class McpHubToolProvider implements ToolProvider {
       | "protocolVersion"
       | "capabilities"
       | "supportsTasks"
+      | "supportsSkills"
+      | "skillCount"
       | "instructions"
       | "prompts"
       | "resources"
@@ -800,13 +1044,32 @@ export class McpHubToolProvider implements ToolProvider {
     if (server.transport === "openapi") {
       return { serverName: server.id, capabilities: { openapi: true } };
     }
-    const targetClient = client ?? this.pool.get(server.id)?.client;
+    const pooled = pooledArg ?? this.pool.get(server.id);
+    const targetClient = pooled?.client;
     if (!targetClient) return {};
     const info = targetClient.getServerVersion();
     const caps = targetClient.getServerCapabilities() as Record<string, unknown> | undefined;
     const instructions = targetClient.getInstructions();
     const extensions = caps?.extensions as Record<string, unknown> | undefined;
     const supportsTasks = Boolean(extensions?.["io.modelcontextprotocol/tasks"] || caps?.tasks);
+    const skillsClient =
+      pooled?.skillsClient ?? new SkillsClient(targetClient, { skipInvalid: true });
+    const supportsSkills = Boolean(
+      extensions?.[SKILLS_EXTENSION_ID] || caps?.skills || skillsClient.supported,
+    );
+    let skillCount: number | undefined;
+    if (supportsSkills) {
+      try {
+        const listing = await skillsClient.list(undefined, { timeout: timeoutMs });
+        skillCount = listing.skills.length;
+        if (pooled) {
+          pooled.skillsCache.clear();
+          for (const s of listing.skills) pooled.skillsCache.set(s.uri, s);
+        }
+      } catch {
+        // Optional capability
+      }
+    }
     let prompts: ServerHealthRecord["prompts"];
     let resources: ServerHealthRecord["resources"];
     let resourceTemplates: ServerHealthRecord["resourceTemplates"];
@@ -856,6 +1119,8 @@ export class McpHubToolProvider implements ToolProvider {
       protocolVersion: targetClient.getNegotiatedProtocolVersion(),
       capabilities: caps,
       supportsTasks,
+      supportsSkills,
+      skillCount,
       instructions,
       prompts,
       resources,
@@ -867,7 +1132,8 @@ export class McpHubToolProvider implements ToolProvider {
     server: McpServerConfig,
     timeoutMs: number,
     userId?: string,
-  ): Promise<{ tools: RegisteredToolMeta[]; client?: Client }> {
+    forceReconnect = false,
+  ): Promise<{ tools: RegisteredToolMeta[]; pooled?: PooledClient }> {
     if (server.transport === "openapi") {
       const compiled = await loadOpenApiTools(
         server,
@@ -885,7 +1151,7 @@ export class McpHubToolProvider implements ToolProvider {
       };
     }
 
-    const pooled = await this.getOrConnectPooled(server, userId);
+    const pooled = await this.getOrConnectPooled(server, userId, forceReconnect);
     const client = pooled.client;
     const listed = await client.listTools(undefined, { timeout: timeoutMs });
     const out: RegisteredToolMeta[] = [];
@@ -919,12 +1185,13 @@ export class McpHubToolProvider implements ToolProvider {
         },
       });
     }
-    return { tools: out, client };
+    return { tools: out, pooled };
   }
 
   private async getOrConnectPooled(
     server: McpServerConfig,
     userId?: string,
+    forceReconnect = false,
   ): Promise<PooledClient> {
     const auth = server.credentialRef
       ? await this.opts.resolveAuth?.(server.credentialRef, { serviceType: "mcp", userId })
@@ -934,7 +1201,7 @@ export class McpHubToolProvider implements ToolProvider {
     const poolKey = auth?.isPersonal && userId ? `${server.id}::${userId}` : server.id;
     const signature = JSON.stringify(server);
     const existing = this.pool.get(poolKey);
-    if (existing && existing.signature === signature) {
+    if (!forceReconnect && existing && existing.signature === signature) {
       return existing;
     }
     if (existing) {
@@ -963,7 +1230,14 @@ export class McpHubToolProvider implements ToolProvider {
         env,
       });
       await client.connect(transport);
-      const entry: PooledClient = { client, tasksExt, signature };
+      const skillsClient = new SkillsClient(client, { skipInvalid: true });
+      const entry: PooledClient = {
+        client,
+        tasksExt,
+        skillsClient,
+        skillsCache: new Map(),
+        signature,
+      };
       this.pool.set(poolKey, entry);
       return entry;
     }
@@ -1010,9 +1284,12 @@ export class McpHubToolProvider implements ToolProvider {
       keepAliveTimer.unref();
     }
 
+    const skillsClient = new SkillsClient(client, { skipInvalid: true });
     const entry: PooledClient = {
       client,
       tasksExt,
+      skillsClient,
+      skillsCache: new Map(),
       signature,
       keepAliveTimer,
     };
