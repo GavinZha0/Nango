@@ -255,7 +255,7 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
       }
 
       const planOut = await runAgentLoop(
-        ctx,
+        planConfirm ? { ...ctx, resumeInteractions: [] } : ctx,
         {
           store: deps.store,
           inbox: deps.inbox,

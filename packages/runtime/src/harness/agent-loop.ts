@@ -423,7 +423,14 @@ export async function runAgentLoop(
             checkRunSuspended();
             return sanitize ? sanitize(name, rawOut) : rawOut;
           };
-          return isWrite ? barrier.runWrite(runTool) : barrier.runRead(runTool);
+          let effectiveIsWrite = isWrite;
+          if (name === "call_tool" && input && typeof input === "object") {
+            const target = (input as { toolName?: unknown }).toolName;
+            if (typeof target === "string" && target.length > 0) {
+              effectiveIsWrite = cfg.resolveCallToolMeta?.(target)?.isWrite ?? false;
+            }
+          }
+          return effectiveIsWrite ? barrier.runWrite(runTool) : barrier.runRead(runTool);
         },
       } as ToolSet[string];
     } else {

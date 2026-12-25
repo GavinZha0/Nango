@@ -29,6 +29,7 @@ import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import type { WSContext } from "hono/ws";
 import type { AddressInfo } from "node:net";
 import type { ConfigStore } from "../config/store.js";
+import { sanitizeExternalOutput } from "../credentials/auth-resolver.js";
 import type { CredentialVault } from "../credentials/vault.js";
 import { DEFAULT_PROVIDER_BASE_URLS } from "../llm/provider.js";
 import type { WorkspaceManager } from "../workspace/watcher.js";
@@ -47,6 +48,8 @@ export interface McpHubGatewayBridge {
   getServerHealth(): unknown[];
   discoverServer(serverId: string, userId?: string): Promise<unknown>;
   invokeDirect(toolName: string, args: unknown, ctx: ToolExecContext): Promise<unknown>;
+  disconnectServer?(serverId: string): Promise<void>;
+  syncServers?(): Promise<void>;
 }
 
 export interface RuntimeGatewayOptions {
@@ -216,6 +219,21 @@ export class RuntimeGateway {
   private registerRoutes(
     upgradeWebSocket: ReturnType<typeof createNodeWebSocket>["upgradeWebSocket"],
   ): void {
+    this.app.onError((err, c) => {
+      if (isNangoError(err)) {
+        const status =
+          err.code === "NOT_FOUND"
+            ? 404
+            : err.code === "POLICY_DENIED"
+              ? 403
+              : err.code === "INVALID_STATE"
+                ? 400
+                : 500;
+        return c.json({ code: err.code, error: err.message }, status);
+      }
+      return c.json({ code: "INTERNAL", error: err.message }, 500);
+    });
+
     // Public health & auth routes
     this.app.get("/api/health", (c) => c.json({ ok: true, version: "0.1.0" }));
 
@@ -361,9 +379,11 @@ export class RuntimeGateway {
       }
     });
 
-    this.app.delete("/api/workspace/mcp/:id", (c) => {
-      deleteMcpServerConfig(this.workspace.rootDir, c.req.param("id"));
+    this.app.delete("/api/workspace/mcp/:id", async (c) => {
+      const id = c.req.param("id");
+      deleteMcpServerConfig(this.workspace.rootDir, id);
       this.workspace.reload();
+      await this.mcpHub?.disconnectServer?.(id);
       return c.json({ ok: true });
     });
 
@@ -457,7 +477,9 @@ export class RuntimeGateway {
       if (!this.vault) return c.json({ error: "Credential vault not mounted" }, 503);
       const st = c.req.query("serviceType");
       const parsed = st ? CredentialServiceTypeSchema.safeParse(st) : null;
-      return c.json({ items: this.vault.list(parsed?.success ? parsed.data : undefined) });
+      return c.json({
+        items: this.vault.list(parsed?.success ? parsed.data : undefined, this.getRequestUserId(c)),
+      });
     });
 
     this.app.post("/api/credentials", async (c) => {
@@ -467,6 +489,13 @@ export class RuntimeGateway {
         return c.json(
           { code: "INVALID_STATE", error: parsed.error.issues[0]?.message ?? "Invalid credential" },
           400,
+        );
+      }
+      const userId = this.getRequestUserId(c);
+      if (parsed.data.metadata?.ownerUserId && parsed.data.metadata.ownerUserId !== userId) {
+        return c.json(
+          { code: "POLICY_DENIED", error: "Cannot create personal credential for another user" },
+          403,
         );
       }
       try {
@@ -489,9 +518,17 @@ export class RuntimeGateway {
         );
       }
       try {
-        return c.json({ item: this.vault.update(c.req.param("id"), parsed.data) });
+        return c.json({
+          item: this.vault.update(c.req.param("id"), parsed.data, this.getRequestUserId(c)),
+        });
       } catch (err) {
-        const status = isNangoError(err) && err.code === "NOT_FOUND" ? 404 : 409;
+        const status = isNangoError(err)
+          ? err.code === "NOT_FOUND"
+            ? 404
+            : err.code === "POLICY_DENIED"
+              ? 403
+              : 409
+          : 409;
         return c.json({ error: err instanceof Error ? err.message : String(err) }, status);
       }
     });
@@ -499,10 +536,16 @@ export class RuntimeGateway {
     this.app.delete("/api/credentials/:id", (c) => {
       if (!this.vault) return c.json({ error: "Credential vault not mounted" }, 503);
       try {
-        this.vault.delete(c.req.param("id"));
+        this.vault.delete(c.req.param("id"), this.getRequestUserId(c));
         return c.json({ ok: true });
       } catch (err) {
-        const status = isNangoError(err) && err.code === "NOT_FOUND" ? 404 : 500;
+        const status = isNangoError(err)
+          ? err.code === "NOT_FOUND"
+            ? 404
+            : err.code === "POLICY_DENIED"
+              ? 403
+              : 500
+          : 500;
         return c.json({ error: err instanceof Error ? err.message : String(err) }, status);
       }
     });
@@ -519,7 +562,7 @@ export class RuntimeGateway {
       } catch {
         return c.json({ code: "POLICY_DENIED", error: "Invalid password" }, 401);
       }
-      return c.json({ secrets: this.vault.unlockAll(), ttlSec: 300 });
+      return c.json({ secrets: this.vault.unlockAll(this.getRequestUserId(c)), ttlSec: 300 });
     });
 
     // Server-side LLM endpoint connectivity test & live /models discovery (secret never logged).
@@ -538,8 +581,19 @@ export class RuntimeGateway {
     // Fetch live /models for a stored LLM credential (decrypted strictly server-side).
     this.app.get("/api/credentials/:id/models", async (c) => {
       if (!this.vault) return c.json({ ok: false, models: [], error: "Vault not mounted" }, 503);
-      const resolved = this.vault.resolveSecret(c.req.param("id"));
-      if (!resolved || resolved.record.serviceType !== "llm") {
+      let resolved: ReturnType<CredentialVault["resolveSecret"]>;
+      try {
+        resolved = this.vault.resolveSecret(c.req.param("id"), {
+          allowedServiceTypes: ["llm"],
+          userId: this.getRequestUserId(c),
+        });
+      } catch (err) {
+        return c.json(
+          { ok: false, models: [], error: err instanceof Error ? err.message : "Access denied" },
+          403,
+        );
+      }
+      if (!resolved) {
         return c.json({ ok: false, models: [], error: "LLM credential not found" }, 404);
       }
       const { record, secret } = resolved;
@@ -605,6 +659,13 @@ export class RuntimeGateway {
       } catch (err) {
         isError = true;
         result = { isError: true, message: err instanceof Error ? err.message : String(err) };
+      }
+      // SECURITY: Redact vault secrets before returning or persisting to SQLite, while keeping raw tags for debugging.
+      if (this.vault) {
+        result = sanitizeExternalOutput(result, this.vault.getActiveSecrets(), {
+          redactSecrets: true,
+          stripControlTags: false,
+        });
       }
       const durationMs = Date.now() - started;
       const historyItem = body.serverId
@@ -773,6 +834,7 @@ export class RuntimeGateway {
     this.onWorkspaceUpdated = (snap: WorkspaceSnapshot) => {
       this.config?.reload();
       this.workspace.syncSecurity(this.kernel.security, this.config?.getAuthorizedPaths());
+      void this.mcpHub?.syncServers?.();
       this.broadcast({
         type: "workspace.updated",
         loadedAt: snap.loadedAt,

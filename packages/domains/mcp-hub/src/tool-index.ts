@@ -4,6 +4,7 @@ import type { ToolDefinition } from "@nango/shared";
 
 export interface IndexedToolEntry {
   serverId: string;
+  serverGroup?: string;
   def: ToolDefinition;
 }
 
@@ -17,6 +18,7 @@ export class LocalToolIndex {
       CREATE VIRTUAL TABLE tools_fts USING fts5(
         name,
         server_id,
+        server_group,
         description,
         params
       );
@@ -27,14 +29,46 @@ export class LocalToolIndex {
     this.entries.clear();
     this.db.exec("DELETE FROM tools_fts;");
     const stmt = this.db.prepare(
-      "INSERT INTO tools_fts (name, server_id, description, params) VALUES (?, ?, ?, ?)",
+      "INSERT INTO tools_fts (name, server_id, server_group, description, params) VALUES (?, ?, ?, ?, ?)",
     );
     for (const item of items) {
       this.entries.set(item.def.name, item);
       const props = (item.def.inputSchema as { properties?: Record<string, unknown> })?.properties;
       const paramNames = props ? Object.keys(props).join(" ") : "";
-      stmt.run(item.def.name, item.serverId, item.def.description, paramNames);
+      stmt.run(
+        item.def.name,
+        item.serverId,
+        item.serverGroup ?? "",
+        item.def.description,
+        paramNames,
+      );
     }
+  }
+
+  upsertServer(serverId: string, items: readonly IndexedToolEntry[]): void {
+    this.removeServer(serverId);
+    const stmt = this.db.prepare(
+      "INSERT INTO tools_fts (name, server_id, server_group, description, params) VALUES (?, ?, ?, ?, ?)",
+    );
+    for (const item of items) {
+      this.entries.set(item.def.name, item);
+      const props = (item.def.inputSchema as { properties?: Record<string, unknown> })?.properties;
+      const paramNames = props ? Object.keys(props).join(" ") : "";
+      stmt.run(
+        item.def.name,
+        item.serverId,
+        item.serverGroup ?? "",
+        item.def.description,
+        paramNames,
+      );
+    }
+  }
+
+  removeServer(serverId: string): void {
+    for (const [name, entry] of this.entries) {
+      if (entry.serverId === serverId) this.entries.delete(name);
+    }
+    this.db.prepare("DELETE FROM tools_fts WHERE server_id = ?").run(serverId);
   }
 
   search(query: string, allowedNames?: ReadonlySet<string>, limit = 8): ToolDefinition[] {
@@ -71,7 +105,8 @@ export class LocalToolIndex {
       const lower = query.toLowerCase();
       for (const entry of this.entries.values()) {
         if (allowedNames && !allowedNames.has(entry.def.name)) continue;
-        const hay = `${entry.def.name} ${entry.def.description} ${entry.serverId}`.toLowerCase();
+        const hay =
+          `${entry.def.name} ${entry.def.description} ${entry.serverId} ${entry.serverGroup ?? ""}`.toLowerCase();
         if (hay.includes(lower)) {
           matched.push(entry.def);
           if (matched.length >= limit) break;

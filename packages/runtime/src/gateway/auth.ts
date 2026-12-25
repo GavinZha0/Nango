@@ -42,7 +42,7 @@ export class LocalAuthManager {
     return this.load() !== null;
   }
 
-  getDisplayName(): string | undefined {
+  getDisplayName(_userId?: string): string | undefined {
     return this.load()?.displayName;
   }
 

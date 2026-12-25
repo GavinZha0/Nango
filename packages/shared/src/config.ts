@@ -52,6 +52,11 @@ export const CONFIG_DEFAULTS = {
     valueType: "number",
     description: "Timeout in seconds for individual MCP tool calls",
   },
+  "mcp.keep_alive_interval_sec": {
+    defaultValue: 0,
+    valueType: "number",
+    description: "Keep-alive ping interval in seconds for HTTP MCP servers (0 = disabled, max 600)",
+  },
 } as const;
 
 export type ConfigKey = keyof typeof CONFIG_DEFAULTS;

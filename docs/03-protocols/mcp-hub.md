@@ -15,8 +15,8 @@ Across trust boundaries, tools fall into four distinct categories:
 |---|---|---|---|
 | **1. Built-in Local & Domain Tools** | `local-fs` (`read_file`, `write_file`, `list_dir`, `run_cmd`), `datasource`, `sandbox`, `ssh`, `skills`, `kb`, `workflow` | Host / local runtime; unprefixed | Layer 1 hard invariants (Path Jail, SQL AST, SSH policy, Sandbox offline mode); local CLI (`run_cmd`) is strictly separate from MCP `stdio` and gated by `host.shell.enabled` |
 | **2. Frontend Co-Editing Tools** | `propose_page_edit`, `discard_page_edit`, `navigate_to` | Executed in UI via WS `client_tool` RPC | Non-destructive draft proposals only; persistence requires human click on Save |
-| **3. External MCP Servers** | `stdio` (managed subprocess) & `streamable-http` (MCP 2026-07-28) | Forced `<prefix>_<rawTool>` namespace | Managed process tree & env isolation; outputs treated as untrusted external data |
-| **4. OpenAPI 3.0/3.1 APIs** | Legacy/enterprise REST APIs via OpenAPI JSON/YAML or URL | Forced `<prefix>_<operationId>` namespace | Parsed directly into `ToolDefinition` inside MCP Hub (no dummy MCP subprocess); SSRF protection + method-based risk tiers |
+| **3. External MCP Servers** | `stdio` (managed subprocess) & `streamable-http` (MCP 2026-07-28) | Deterministic `<serverId>_<rawTool>` namespace (prefix <= 24 chars, total <= 64 chars with 6-char hash on overflow) | Managed process tree & env isolation; outputs treated as untrusted external data |
+| **4. OpenAPI 3.0/3.1 APIs** | Legacy/enterprise REST APIs via OpenAPI JSON/YAML or URL | Deterministic `<serverId>_<operationId>` namespace (<= 64 chars) | Parsed directly into `ToolDefinition` inside MCP Hub (no dummy MCP subprocess); SSRF protection + method-based risk tiers |
 
 ---
 
@@ -41,7 +41,7 @@ flowchart TD
 ### Supported Upstream Types (No Legacy SSE)
 1. **`stdio` MCP**: Local subprocesses (`node`, `npx`, `uvx`, local binaries) with connection pooling, automatic config-signature reconnect, clean process-tree teardown, and minimal env allowlist injection (only the server's own credential env var is injected).
 2. **`streamable-http` MCP**: Modern MCP 2026-07-28 remote transport supporting:
-   - **Connection Keep-Alive & Reconnect**: Optional `keepAliveIntervalSec` heartbeat and exponential-backoff reconnect so long-lived sessions survive idle timeouts behind corporate reverse proxies/Nginx.
+   - **Connection Keep-Alive & Reconnect**: Global `mcp.keep_alive_interval_sec` setting in `config/settings.yaml` (default `0` = off, up to `600s`) so long-lived sessions survive idle timeouts behind corporate reverse proxies/Nginx.
    - **MCP Tasks** (`io.modelcontextprotocol/tasks`): Call-Now / Sleep-Now / Fetch-Later async handles integrated with [long-running-tasks.md](../02-kernel/long-running-tasks.md).
    - **MCP Apps** (`ui://`): sandboxed iframe UI rendering with declared CSP and `postMessage` JSON-RPC calls routed back through `SecurityGateway`.
    - **Skills over MCP** (`io.modelcontextprotocol/skills`): `skills/list` + `skills/get` + SHA-256 verification + on-demand Resources fetch, unified with local `~/Nango/space/skills/`.
@@ -49,10 +49,10 @@ flowchart TD
    - `GET` / `HEAD` / `OPTIONS` → `low`
    - `POST` / `PUT` / `PATCH` → `high`
    - `DELETE` → `critical`
-   - **Ingestion Controls**: Supports `includePaths`, `readOnlyOnly: true` (import `GET`/`HEAD` endpoints only), and `maxResponseChars` trimming before results enter LLM context.
+   - **Response Trimming**: Optional `maxResponseChars` trimming before results enter LLM context.
 
-### Per-Tool Filtering, Overrides & Health Playground
-- **Per-Tool Controls (`mcp.json`)**: Each server entry supports optional `disabledTools: string[]` and `toolOverrides: Record<string, { description?: string }>` so operators can hide noisy endpoints or clarify poor upstream descriptions without forking the server.
+### Universal Tool Filter & Health Playground
+- **Universal `toolFilter` (`mcp.json`)**: Applies uniformly across `stdio`, `streamable-http`, and `openapi` servers to control which upstream tools are imported (supports name globs like `get_*`, OpenAPI paths like `/v1/orders`, HTTP methods like `GET`/`HEAD`, `read-only`, and `!` exclusions; positive rules OR within the same dimension and AND across dimensions). Per-agent tool scoping is handled separately on Agent definitions (`allowedTools` / `deniedTools` / `toolGroups`) so the MCP Playground always shows all imported tools for testing.
 - **Health & Try-It → Test Promotion**: The MCP Hub UI displays live connection status (`connected` / `error` / tool count) and lets engineers test-invoke any tool with form inputs, with a one-click **"Save as Test Case"** action exporting into `~/Nango/space/tests/` (MCP Verification).
 
 ---
@@ -113,7 +113,7 @@ When an agent is granted many tools (e.g. > 20 across multiple MCP/OpenAPI serve
   2. `call_tool({ toolName, args })` — invokes a discovered tool by its exact namespaced name.
 
 ### Local-First Indexing (Zero External DB)
-- **Stage 1 (Zero Embedding Cost)**: Index tool names, descriptions, tags, and parameter names using `node:sqlite` built-in **FTS5 (BM25)**. Sub-millisecond latency, zero external dependencies, zero API cost.
+- **Stage 1 (Zero Embedding Cost)**: Index tool names, server IDs, server `group` labels, descriptions, and parameter names using `node:sqlite` built-in **FTS5 (BM25)** with per-server incremental updates (`upsertServer` / `removeServer`). Sub-millisecond latency, zero external dependencies, zero API cost.
 - **Stage 2 (Optional Hybrid Search)**: Load **`sqlite-vec`** via the already-reserved `allowExtension: true` handle to combine FTS5 + semantic vector search. Index lives under `~/.nango/` as a rebuildable derived cache.
 
 ### Hard Security Invariant for `call_tool`

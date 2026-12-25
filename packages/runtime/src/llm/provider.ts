@@ -67,13 +67,17 @@ export function createLocalEchoModel(): LanguageModel {
 export function resolveLanguageModel(opts: {
   agent?: AgentDefinition;
   vault: CredentialVault;
+  userId?: string;
 }): LanguageModel {
   const credRef = opts.agent?.credentialId;
   const modelId = opts.agent?.model;
   if (!credRef || !modelId) {
     return createLocalEchoModel();
   }
-  const resolved = opts.vault.resolveSecret(credRef);
+  const resolved = opts.vault.resolveSecret(credRef, {
+    allowedServiceTypes: ["llm"],
+    userId: opts.userId,
+  });
   if (!resolved) {
     return createLocalEchoModel();
   }

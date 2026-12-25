@@ -7,6 +7,7 @@ import {
   type ToolRiskLevel,
 } from "@nango/shared";
 import { assertSafeOutboundUrl } from "./ssrf.js";
+import { matchesToolFilter } from "./tool-filter.js";
 
 export interface ResolvedHttpAuth {
   headers: Record<string, string>;
@@ -112,26 +113,25 @@ export async function loadOpenApiTools(
   }
   assertSafeOutboundUrl(baseUrl);
 
-  const disabled = new Set(server.disabledTools ?? []);
   const compiled: CompiledOpenApiTool[] = [];
 
   for (const [pathTemplate, pathItem] of Object.entries(spec.paths ?? {})) {
-    if (
-      server.includePaths?.length &&
-      !server.includePaths.some((p) => pathTemplate.startsWith(p))
-    ) {
-      continue;
-    }
     for (const [method, op] of Object.entries(pathItem ?? {})) {
       const mLower = method.toLowerCase();
       if (!HTTP_METHODS.has(mLower) || !op || typeof op !== "object") continue;
-      if (server.readOnlyOnly && mLower !== "get" && mLower !== "head" && mLower !== "options") {
+
+      const rawName = makeOperationName(mLower, pathTemplate, op.operationId);
+      const risk = classifyHttpMethodRisk(mLower);
+      if (
+        !matchesToolFilter(
+          { rawName, path: pathTemplate, method: mLower.toUpperCase(), isWrite: risk.isWrite },
+          server.toolFilter,
+        )
+      ) {
         continue;
       }
 
-      const rawName = makeOperationName(mLower, pathTemplate, op.operationId);
       const namespaced = namespaceFn(prefix, rawName);
-      if (disabled.has(rawName) || disabled.has(namespaced)) continue;
 
       const params = (op.parameters ?? []).filter(
         (p) => p && (p.in === "path" || p.in === "query" || p.in === "header"),
@@ -152,11 +152,6 @@ export async function loadOpenApiTools(
         if (op.requestBody?.required) required.push("body");
       }
 
-      const risk = classifyHttpMethodRisk(mLower);
-      const overrideDesc =
-        server.toolOverrides?.[rawName]?.description ??
-        server.toolOverrides?.[namespaced]?.description;
-
       compiled.push({
         rawName,
         method: mLower.toUpperCase(),
@@ -166,11 +161,7 @@ export async function loadOpenApiTools(
         hasBody,
         def: {
           name: namespaced,
-          description:
-            overrideDesc ??
-            op.summary ??
-            op.description ??
-            `${mLower.toUpperCase()} ${pathTemplate}`,
+          description: op.summary ?? op.description ?? `${mLower.toUpperCase()} ${pathTemplate}`,
           inputSchema: {
             type: "object",
             properties,

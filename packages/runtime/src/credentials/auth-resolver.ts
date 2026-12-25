@@ -8,6 +8,7 @@ export interface ResolvedAuth {
   headers: Record<string, string>;
   queryParams: Record<string, string>;
   env: Record<string, string>;
+  isPersonal?: boolean;
 }
 
 export interface ResolveAuthOptions {
@@ -48,9 +49,10 @@ export class AuthResolver {
     const headers: Record<string, string> = {};
     const queryParams: Record<string, string> = {};
     const env: Record<string, string> = {};
+    const isPersonal = Boolean(meta.ownerUserId);
 
     if (record.authType === "none") {
-      return { headers, queryParams, env };
+      return { headers, queryParams, env, isPersonal };
     }
 
     if (record.authType === "api_key") {
@@ -58,19 +60,19 @@ export class AuthResolver {
       else if (meta.headerName) headers[meta.headerName] = secret;
       else headers["Authorization"] = `Bearer ${secret}`;
       env[meta.envName ?? "MCP_API_KEY"] = secret;
-      return { headers, queryParams, env };
+      return { headers, queryParams, env, isPersonal };
     }
 
     if (record.authType === "bearer_token") {
       headers[meta.headerName ?? "Authorization"] = meta.headerName ? secret : `Bearer ${secret}`;
       env[meta.envName ?? "MCP_API_KEY"] = secret;
-      return { headers, queryParams, env };
+      return { headers, queryParams, env, isPersonal };
     }
 
     if (record.authType === "basic_auth") {
       const encoded = Buffer.from(`${meta.username ?? ""}:${secret}`, "utf8").toString("base64");
       headers["Authorization"] = `Basic ${encoded}`;
-      return { headers, queryParams, env };
+      return { headers, queryParams, env, isPersonal };
     }
 
     if (record.authType === "oauth_client") {
@@ -79,7 +81,7 @@ export class AuthResolver {
       );
       headers[meta.headerName ?? "Authorization"] = meta.headerName ? token : `Bearer ${token}`;
       env[meta.envName ?? "MCP_API_KEY"] = token;
-      return { headers, queryParams, env };
+      return { headers, queryParams, env, isPersonal };
     }
 
     if (record.authType === "oauth2_pkce") {
@@ -118,7 +120,7 @@ export class AuthResolver {
         ? accessToken
         : `Bearer ${accessToken}`;
       env[meta.envName ?? "MCP_API_KEY"] = accessToken;
-      return { headers, queryParams, env };
+      return { headers, queryParams, env, isPersonal };
     }
 
     if (record.authType === "token_server") {
@@ -127,10 +129,10 @@ export class AuthResolver {
       );
       headers[meta.headerName ?? "Authorization"] = meta.headerName ? token : `Bearer ${token}`;
       env[meta.envName ?? "MCP_API_KEY"] = token;
-      return { headers, queryParams, env };
+      return { headers, queryParams, env, isPersonal };
     }
 
-    return { headers, queryParams, env };
+    return { headers, queryParams, env, isPersonal };
   }
 
   invalidate(credentialId: string): void {
@@ -259,13 +261,26 @@ export class AuthResolver {
 const CONTROL_TAG_RE =
   /<\/?(?:system-reminder|system|assistant|user|\|im_start\||\|im_end\|)[^>]*>/gi;
 
-// SECURITY: Scrub known vault secrets (longest-first) and prompt-injection control tags from external outputs.
-export function sanitizeExternalOutput(value: unknown, secrets: readonly string[]): unknown {
-  const sorted = [...new Set(secrets)]
-    .filter((s) => s.length >= 6)
-    .sort((a, b) => b.length - a.length);
+export interface SanitizeOptions {
+  redactSecrets?: boolean;
+  stripControlTags?: boolean;
+}
+
+// SECURITY: Scrub known vault secrets (longest-first) and/or prompt-injection control tags by scenario.
+export function sanitizeExternalOutput(
+  value: unknown,
+  secrets: readonly string[],
+  opts?: SanitizeOptions,
+): unknown {
+  const redactSecrets = opts?.redactSecrets ?? true;
+  const stripControlTags = opts?.stripControlTags ?? true;
+  if (!redactSecrets && !stripControlTags) return value;
+
+  const sorted = redactSecrets
+    ? [...new Set(secrets)].filter((s) => s.length >= 6).sort((a, b) => b.length - a.length)
+    : [];
   const scrubString = (str: string): string => {
-    let out = str.replace(CONTROL_TAG_RE, "[filtered]");
+    let out = stripControlTags ? str.replace(CONTROL_TAG_RE, "[filtered]") : str;
     for (const s of sorted) {
       if (out.includes(s)) out = out.split(s).join("[REDACTED]");
     }

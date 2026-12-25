@@ -138,19 +138,24 @@ export class CredentialVault {
     this.load();
   }
 
-  list(serviceType?: CredentialServiceType): PublicCredentialRecord[] {
-    const all = [...this.entries.values()];
+  list(serviceType?: CredentialServiceType, userId?: string): PublicCredentialRecord[] {
+    const all = [...this.entries.values()].filter(
+      (e) => !e.metadata.ownerUserId || (userId !== undefined && e.metadata.ownerUserId === userId),
+    );
     const filtered = serviceType ? all.filter((e) => e.serviceType === serviceType) : all;
     return filtered.map((e) => this.toPublic(e));
   }
 
-  getPublic(idOrName: string): PublicCredentialRecord | null {
-    const entry = this.findEntry(idOrName);
+  getPublic(idOrName: string, userId?: string): PublicCredentialRecord | null {
+    const entry = this.findEntry(idOrName, userId);
     return entry ? this.toPublic(entry) : null;
   }
 
   create(req: CreateCredentialRequest): PublicCredentialRecord {
-    const dup = [...this.entries.values()].find((e) => e.name === req.name);
+    const owner = req.metadata?.ownerUserId ?? "";
+    const dup = [...this.entries.values()].find(
+      (e) => e.name === req.name && (e.metadata.ownerUserId ?? "") === owner,
+    );
     if (dup) {
       throw new NangoError("INVALID_STATE", `Credential named '${req.name}' already exists`);
     }
@@ -173,11 +178,23 @@ export class CredentialVault {
     return this.toPublic(entry);
   }
 
-  update(id: string, req: UpdateCredentialRequest): PublicCredentialRecord {
+  update(id: string, req: UpdateCredentialRequest, userId?: string): PublicCredentialRecord {
     const existing = this.entries.get(id);
     if (!existing) throw new NangoError("NOT_FOUND", `Credential not found: ${id}`);
+    if (existing.metadata.ownerUserId && existing.metadata.ownerUserId !== userId) {
+      throw new NangoError(
+        "POLICY_DENIED",
+        `Personal credential '${existing.name}' belongs to another user`,
+      );
+    }
+    const nextOwner = req.metadata?.ownerUserId ?? existing.metadata.ownerUserId ?? "";
+    if (nextOwner && userId !== undefined && nextOwner !== userId) {
+      throw new NangoError("POLICY_DENIED", "Cannot assign personal credential to another user");
+    }
     if (req.name && req.name !== existing.name) {
-      const dup = [...this.entries.values()].find((e) => e.name === req.name && e.id !== id);
+      const dup = [...this.entries.values()].find(
+        (e) => e.name === req.name && (e.metadata.ownerUserId ?? "") === nextOwner && e.id !== id,
+      );
       if (dup) {
         throw new NangoError("INVALID_STATE", `Credential named '${req.name}' already exists`);
       }
@@ -213,14 +230,22 @@ export class CredentialVault {
     return this.toPublic(updated);
   }
 
-  delete(id: string): void {
-    if (!this.entries.delete(id)) {
+  delete(id: string, userId?: string): void {
+    const existing = this.entries.get(id);
+    if (!existing) {
       throw new NangoError("NOT_FOUND", `Credential not found: ${id}`);
     }
+    if (existing.metadata.ownerUserId && existing.metadata.ownerUserId !== userId) {
+      throw new NangoError(
+        "POLICY_DENIED",
+        `Personal credential '${existing.name}' belongs to another user`,
+      );
+    }
+    this.entries.delete(id);
     this.save();
   }
 
-  // SECURITY: Server-internal secret resolution with optional serviceType and ownerUserId isolation.
+  // SECURITY: Server-internal secret resolution with serviceType and fail-closed ownerUserId isolation.
   resolveSecret(
     idOrName: string,
     opts?: { allowedServiceTypes?: readonly CredentialServiceType[]; userId?: string },
@@ -229,7 +254,7 @@ export class CredentialVault {
     secret: string;
     payload: Record<string, string>;
   } | null {
-    const entry = this.findEntry(idOrName);
+    const entry = this.findEntry(idOrName, opts?.userId);
     if (!entry) return null;
     if (opts?.allowedServiceTypes && !opts.allowedServiceTypes.includes(entry.serviceType)) {
       throw new NangoError(
@@ -237,7 +262,7 @@ export class CredentialVault {
         `Credential '${entry.name}' (${entry.serviceType}) is not allowed for this service`,
       );
     }
-    if (entry.metadata.ownerUserId && opts?.userId && entry.metadata.ownerUserId !== opts.userId) {
+    if (entry.metadata.ownerUserId && entry.metadata.ownerUserId !== opts?.userId) {
       throw new NangoError(
         "POLICY_DENIED",
         `Personal credential '${entry.name}' belongs to another user`,
@@ -287,9 +312,10 @@ export class CredentialVault {
   }
 
   // SECURITY: Only called by POST /api/credentials/unlock after re-verifying login password.
-  unlockAll(): Record<string, Record<string, string>> {
+  unlockAll(userId?: string): Record<string, Record<string, string>> {
     const out: Record<string, Record<string, string>> = {};
     for (const entry of this.entries.values()) {
+      if (entry.metadata.ownerUserId && entry.metadata.ownerUserId !== userId) continue;
       out[entry.id] = mergePublicAndSecretFields(
         entry.metadata,
         this.decryptPayload(entry.ciphertext),
@@ -298,10 +324,19 @@ export class CredentialVault {
     return out;
   }
 
-  private findEntry(idOrName: string): StoredCredentialEntry | undefined {
+  // Prefer the caller's own personal credential, fall back to shared, then surface foreign personal match for denial.
+  private findEntry(idOrName: string, userId?: string): StoredCredentialEntry | undefined {
     const direct = this.entries.get(idOrName);
     if (direct) return direct;
-    return [...this.entries.values()].find((e) => e.name === idOrName);
+    let shared: StoredCredentialEntry | undefined;
+    let foreign: StoredCredentialEntry | undefined;
+    for (const e of this.entries.values()) {
+      if (e.name !== idOrName) continue;
+      if (userId !== undefined && e.metadata.ownerUserId === userId) return e;
+      if (!e.metadata.ownerUserId) shared = e;
+      else foreign ??= e;
+    }
+    return shared ?? foreign;
   }
 
   private toPublic(e: StoredCredentialEntry): PublicCredentialRecord {

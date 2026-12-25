@@ -68,6 +68,7 @@ const mcpHub = new McpHubToolProvider({
   getTimeouts: () => ({
     discoverySec: config.get("mcp.discovery_timeout_sec"),
     executionSec: config.get("mcp.execution_timeout_sec"),
+    keepAliveSec: config.get("mcp.keep_alive_interval_sec"),
   }),
 });
 tools.register(mcpHub);
@@ -77,10 +78,11 @@ const gatewayRef: { current: RuntimeGateway | null } = { current: null };
 const deps = {
   store: kernel.store,
   inbox: kernel.inbox,
-  resolveModel: (agentId: string) =>
+  resolveModel: (agentId: string, ctx: { userId: string }) =>
     resolveLanguageModel({
       agent: workspace.getSnapshot().agents.get(agentId),
       vault,
+      userId: ctx.userId,
     }),
   resolveLimits: (agentId: string) => {
     const snap = workspace.getSnapshot();
@@ -105,6 +107,7 @@ const deps = {
     const built = await tools.buildToolSet(
       {
         agentId,
+        userId: ctx.userId,
         allowedTools: agent?.allowedTools,
         deniedTools: agent?.deniedTools,
         mcpServers: agent?.mcpServers,
@@ -173,11 +176,11 @@ const deps = {
   resolveCallToolMeta: (toolName: string) => mcpHub.getToolMetadata(toolName),
   sanitizeToolOutput: (_toolName: string, out: unknown) =>
     sanitizeExternalOutput(out, vault.getActiveSecrets()),
-  resolveSystem: (agentId: string, ctx: { sessionId: string }) => {
+  resolveSystem: (agentId: string, ctx: { sessionId: string; userId: string }) => {
     const parts: string[] = [];
     const base = workspace.getSnapshot().agents.get(agentId)?.systemPrompt;
     if (base) parts.push(base);
-    const userName = auth.getDisplayName();
+    const userName = auth.getDisplayName(ctx.userId);
     if (userName) parts.push(`User's preferred name: ${userName}`);
     const wsCtx = gatewayRef.current?.getWorkspaceContext(ctx.sessionId);
     if (wsCtx) {

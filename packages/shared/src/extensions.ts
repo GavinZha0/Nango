@@ -101,6 +101,7 @@ export interface OrchestrationStrategy {
 
 export interface CapabilityGrant {
   agentId: string;
+  userId?: string;
   allowedTools?: string[];
   deniedTools?: string[];
   allowedDirs?: string[];

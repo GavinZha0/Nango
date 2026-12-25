@@ -461,6 +461,7 @@ export function McpPlayground({ server, onHealthUpdated }: McpPlaygroundProps) {
               <div className="flex-1 overflow-y-auto p-3">
                 {inputMode === "form" ? (
                   <SchemaForm
+                    key={selectedTool.name}
                     schema={selectedTool.inputSchema}
                     value={argsObj}
                     onChange={(next) => {

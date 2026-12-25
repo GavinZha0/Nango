@@ -23,7 +23,7 @@ const ALLOWED_FIELDS: Record<EditableResourceType, readonly string[]> = {
     "systemPrompt",
   ],
   skill: ["name", "description", "version", "body"],
-  mcp: ["transport", "command", "args", "url", "prefix", "credentialRef", "enabled"],
+  mcp: ["transport", "command", "args", "url", "group", "credentialRef", "enabled"],
 };
 
 export function AssetEditor({ resourceType, resourceId, baseline }: AssetEditorProps) {

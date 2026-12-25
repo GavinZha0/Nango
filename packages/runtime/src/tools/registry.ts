@@ -31,8 +31,9 @@ export class ToolRegistry {
     const approvalTools = new Set<string>();
     const toolRisks = new Map<string, ToolRiskLevel>();
 
+    const scopedCaps: CapabilityGrant = { ...caps, userId: caps.userId ?? ctx.userId };
     for (const provider of this.providers.values()) {
-      const defs = await provider.listTools(caps);
+      const defs = await provider.listTools(scopedCaps);
       for (const def of defs) {
         if (caps.deniedTools?.includes(def.name)) continue;
         if (caps.allowedTools && !caps.allowedTools.includes(def.name)) continue;

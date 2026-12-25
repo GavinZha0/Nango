@@ -74,14 +74,9 @@ export const McpServerConfigSchema = z.object({
   headers: z.record(z.string(), z.string()).optional(),
   // SECURITY: Never store raw secrets in mcp.json — reference OS Keychain entry by logical name.
   credentialRef: z.string().optional(),
-  prefix: z.string().optional(),
   enabled: z.boolean().default(true),
-  keepAliveIntervalSec: z.number().int().positive().max(600).optional(),
-  includePaths: z.array(z.string()).optional(),
-  readOnlyOnly: z.boolean().default(false),
+  toolFilter: z.array(z.string()).optional(),
   maxResponseChars: z.number().int().positive().optional(),
-  disabledTools: z.array(z.string()).optional(),
-  toolOverrides: z.record(z.string(), z.object({ description: z.string().optional() })).optional(),
 });
 export type McpServerConfig = z.infer<typeof McpServerConfigSchema>;
 

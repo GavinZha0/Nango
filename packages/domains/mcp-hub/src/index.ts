@@ -1,5 +1,6 @@
 // MCP Hub ToolProvider: stdio / Streamable HTTP (Keep-Alive) / OpenAPI 3.0+,
 // Virtual Groups, SQLite FTS5 Smart Mode (search_tools / call_tool), and live health.
+import { createHash } from "node:crypto";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import {
@@ -18,17 +19,20 @@ import {
   type CompiledOpenApiTool,
 } from "./openapi-provider.js";
 import { assertSafeOutboundUrl } from "./ssrf.js";
+import { matchesToolFilter } from "./tool-filter.js";
 import { LocalToolIndex, type IndexedToolEntry } from "./tool-index.js";
 
 export { MCP_MARKET_CATALOG, type MarketPreset } from "./market-catalog.js";
 export { assertSafeOutboundUrl } from "./ssrf.js";
 export { classifyHttpMethodRisk } from "./openapi-provider.js";
+export { matchesToolFilter } from "./tool-filter.js";
 export { LocalToolIndex } from "./tool-index.js";
 
 export interface ResolvedMcpAuth {
   headers: Record<string, string>;
   queryParams: Record<string, string>;
   env: Record<string, string>;
+  isPersonal?: boolean;
 }
 
 export interface ServerHealthRecord {
@@ -59,7 +63,7 @@ export interface McpHubOptions {
     ref: string,
     opts?: { serviceType: "mcp" | "openapi"; userId?: string },
   ) => Promise<ResolvedMcpAuth | null> | ResolvedMcpAuth | null;
-  getTimeouts?: () => { discoverySec: number; executionSec: number };
+  getTimeouts?: () => { discoverySec: number; executionSec: number; keepAliveSec?: number };
   fetchImpl?: typeof fetch;
 }
 
@@ -116,9 +120,38 @@ interface RegisteredToolMeta {
   openApi?: CompiledOpenApiTool;
 }
 
-export function namespaceMcpTool(prefix: string, rawToolName: string): string {
-  const cleanPrefix = prefix.replace(/[^a-zA-Z0-9_]/g, "_").replace(/_+/g, "_");
-  return `${cleanPrefix}_${rawToolName}`.slice(0, 64);
+const MAX_PREFIX_LEN = 24;
+const MAX_TOOL_NAME_LEN = 64;
+const HASH_LEN = 6;
+
+function shortHash(input: string): string {
+  return BigInt(`0x${createHash("sha1").update(input).digest("hex").slice(0, 12)}`)
+    .toString(36)
+    .padStart(HASH_LEN, "0")
+    .slice(0, HASH_LEN);
+}
+
+function sanitizeSegment(value: string): string {
+  return value
+    .replace(/[^a-zA-Z0-9_-]/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^[_-]+|[_-]+$/g, "");
+}
+
+// CONTRACT: Deterministic, collision-resistant tool name matching ^[a-zA-Z0-9_-]+$ and <= 64 chars.
+export function namespaceMcpTool(serverId: string, rawToolName: string): string {
+  let prefix = sanitizeSegment(serverId) || `mcp-${shortHash(serverId)}`;
+  if (prefix.length > MAX_PREFIX_LEN) {
+    const head = prefix.slice(0, MAX_PREFIX_LEN - 1 - HASH_LEN).replace(/[_-]+$/g, "") || "mcp";
+    prefix = `${head}-${shortHash(serverId)}`;
+  }
+  const safeRaw = sanitizeSegment(rawToolName) || "tool";
+  const candidate = `${prefix}_${safeRaw}`;
+  if (candidate.length <= MAX_TOOL_NAME_LEN) return candidate;
+  const maxRawLen = Math.max(1, MAX_TOOL_NAME_LEN - prefix.length - 2 - HASH_LEN);
+  const truncatedRaw =
+    safeRaw.slice(0, maxRawLen).replace(/[_-]+$/g, "") || safeRaw.slice(0, maxRawLen);
+  return `${prefix}_${truncatedRaw}-${shortHash(rawToolName)}`;
 }
 
 export function classifyMcpToolWrite(annotations?: {
@@ -172,15 +205,13 @@ export class McpHubToolProvider implements ToolProvider {
     }
     const timeouts = this.opts.getTimeouts?.() ?? { discoverySec: 10, executionSec: 60 };
     try {
-      const serverTools = await this.discoverServerTools(
+      const { tools: serverTools, client } = await this.discoverServerTools(
         server,
         timeouts.discoverySec * 1000,
         userId,
       );
-      for (const entry of serverTools) {
-        this.toolMap.set(entry.def.name, entry);
-      }
-      const meta = await this.collectServerMetadata(server, timeouts.discoverySec * 1000);
+      this.replaceServerTools(server, serverTools);
+      const meta = await this.collectServerMetadata(server, timeouts.discoverySec * 1000, client);
       const record: ServerHealthRecord = {
         serverId: server.id,
         transport: server.transport,
@@ -239,12 +270,15 @@ export class McpHubToolProvider implements ToolProvider {
       ? enabledServers.filter((s) => grantedServers.has(s.id))
       : enabledServers;
 
-    const allDiscovered: IndexedToolEntry[] = [];
     const grantedDefs: ToolDefinition[] = [];
 
     for (const server of targetServers) {
       try {
-        const serverTools = await this.discoverServerTools(server, timeouts.discoverySec * 1000);
+        const { tools: serverTools, client } = await this.discoverServerTools(
+          server,
+          timeouts.discoverySec * 1000,
+          caps.userId,
+        );
         const prev = this.health.get(server.id);
         const meta = prev?.serverVersion
           ? {
@@ -256,7 +290,7 @@ export class McpHubToolProvider implements ToolProvider {
               prompts: prev.prompts,
               resources: prev.resources,
             }
-          : await this.collectServerMetadata(server, timeouts.discoverySec * 1000);
+          : await this.collectServerMetadata(server, timeouts.discoverySec * 1000, client);
         this.health.set(server.id, {
           serverId: server.id,
           transport: server.transport,
@@ -266,14 +300,13 @@ export class McpHubToolProvider implements ToolProvider {
           updatedAt: new Date().toISOString(),
         });
 
+        this.replaceServerTools(server, serverTools);
+
         const directServerGrant =
           !hasExplicitScope || (caps.mcpServers?.includes(server.id) ?? false);
         const allowedFromGroup = groupToolFilter.get(server.id);
 
         for (const entry of serverTools) {
-          this.toolMap.set(entry.def.name, entry);
-          allDiscovered.push({ serverId: server.id, def: entry.def });
-
           const permitted =
             directServerGrant ||
             allowedFromGroup === null ||
@@ -295,8 +328,10 @@ export class McpHubToolProvider implements ToolProvider {
       }
     }
 
-    this.index.rebuild(allDiscovered);
-    this.agentAllowedTools.set(caps.agentId, new Set(grantedDefs.map((d) => d.name)));
+    this.agentAllowedTools.set(
+      this.agentScopeKey(caps.agentId, caps.userId),
+      new Set(grantedDefs.map((d) => d.name)),
+    );
 
     if (caps.toolDiscoveryMode === "smart" && grantedDefs.length > 0) {
       return [
@@ -341,7 +376,7 @@ export class McpHubToolProvider implements ToolProvider {
         query?: string;
         limit?: number;
       };
-      const allowed = this.agentAllowedTools.get(ctx.agentId);
+      const allowed = this.getAllowedTools(ctx.agentId, ctx.userId);
       const matches = this.index.search(String(query), allowed, Math.min(Number(limit) || 8, 20));
       return {
         count: matches.length,
@@ -360,7 +395,7 @@ export class McpHubToolProvider implements ToolProvider {
       if (!targetName) {
         throw new NangoError("INVALID_STATE", "call_tool requires 'toolName'");
       }
-      const allowed = this.agentAllowedTools.get(ctx.agentId);
+      const allowed = this.getAllowedTools(ctx.agentId, ctx.userId);
       if (allowed && !allowed.has(targetName)) {
         throw new NangoError(
           "POLICY_DENIED",
@@ -412,10 +447,49 @@ export class McpHubToolProvider implements ToolProvider {
     );
   }
 
+  async disconnectServer(serverId: string): Promise<void> {
+    const toClose: PooledClient[] = [];
+    for (const [key, entry] of this.pool) {
+      if (key === serverId || key.startsWith(`${serverId}::`)) {
+        if (entry.keepAliveTimer) clearInterval(entry.keepAliveTimer);
+        toClose.push(entry);
+        this.pool.delete(key);
+      }
+    }
+    for (const [name, meta] of this.toolMap) {
+      if (meta.serverId === serverId) this.toolMap.delete(name);
+    }
+    this.health.delete(serverId);
+    this.index.removeServer(serverId);
+    await Promise.allSettled(toClose.map((e) => e.client.close()));
+  }
+
+  async syncServers(): Promise<void> {
+    const activeIds = new Set(
+      this.opts
+        .getServers()
+        .filter((s) => s.enabled)
+        .map((s) => s.id),
+    );
+    const staleIds = new Set<string>();
+    for (const key of this.pool.keys()) {
+      const serverId = key.split("::")[0]!;
+      if (!activeIds.has(serverId)) staleIds.add(serverId);
+    }
+    for (const serverId of this.health.keys()) {
+      if (!activeIds.has(serverId)) staleIds.add(serverId);
+    }
+    for (const meta of this.toolMap.values()) {
+      if (!activeIds.has(meta.serverId)) staleIds.add(meta.serverId);
+    }
+    await Promise.allSettled([...staleIds].map((id) => this.disconnectServer(id)));
+  }
+
   async closeAll(): Promise<void> {
     const entries = [...this.pool.values()];
     this.pool.clear();
     this.toolMap.clear();
+    this.health.clear();
     this.index.close();
     for (const e of entries) {
       if (e.keepAliveTimer) clearInterval(e.keepAliveTimer);
@@ -423,9 +497,36 @@ export class McpHubToolProvider implements ToolProvider {
     await Promise.allSettled(entries.map((e) => e.client.close()));
   }
 
+  private agentScopeKey(agentId: string, userId?: string): string {
+    return `${agentId}::${userId ?? ""}`;
+  }
+
+  private getAllowedTools(agentId: string, userId?: string): Set<string> | undefined {
+    return (
+      this.agentAllowedTools.get(this.agentScopeKey(agentId, userId)) ??
+      this.agentAllowedTools.get(this.agentScopeKey(agentId))
+    );
+  }
+
+  private replaceServerTools(
+    server: McpServerConfig,
+    entries: readonly RegisteredToolMeta[],
+  ): void {
+    for (const [name, meta] of this.toolMap) {
+      if (meta.serverId === server.id) this.toolMap.delete(name);
+    }
+    const indexed: IndexedToolEntry[] = [];
+    for (const entry of entries) {
+      this.toolMap.set(entry.def.name, entry);
+      indexed.push({ serverId: server.id, serverGroup: server.group, def: entry.def });
+    }
+    this.index.upsertServer(server.id, indexed);
+  }
+
   private async collectServerMetadata(
     server: McpServerConfig,
     timeoutMs: number,
+    client?: Client,
   ): Promise<
     Pick<
       ServerHealthRecord,
@@ -441,16 +542,16 @@ export class McpHubToolProvider implements ToolProvider {
     if (server.transport === "openapi") {
       return { serverName: server.id, capabilities: { openapi: true } };
     }
-    const pooled = this.pool.get(server.id);
-    if (!pooled) return {};
-    const info = pooled.client.getServerVersion();
-    const caps = pooled.client.getServerCapabilities() as Record<string, unknown> | undefined;
-    const instructions = pooled.client.getInstructions();
+    const targetClient = client ?? this.pool.get(server.id)?.client;
+    if (!targetClient) return {};
+    const info = targetClient.getServerVersion();
+    const caps = targetClient.getServerCapabilities() as Record<string, unknown> | undefined;
+    const instructions = targetClient.getInstructions();
     let prompts: ServerHealthRecord["prompts"];
     let resources: ServerHealthRecord["resources"];
     if (caps?.prompts) {
       try {
-        const res = await pooled.client.listPrompts(undefined, { timeout: timeoutMs });
+        const res = await targetClient.listPrompts(undefined, { timeout: timeoutMs });
         prompts = res.prompts.map((p) => ({ name: p.name, description: p.description }));
       } catch {
         // Optional capability
@@ -458,7 +559,7 @@ export class McpHubToolProvider implements ToolProvider {
     }
     if (caps?.resources) {
       try {
-        const res = await pooled.client.listResources(undefined, { timeout: timeoutMs });
+        const res = await targetClient.listResources(undefined, { timeout: timeoutMs });
         resources = res.resources.map((r) => ({
           uri: r.uri,
           name: r.name,
@@ -472,7 +573,7 @@ export class McpHubToolProvider implements ToolProvider {
     return {
       serverName: info?.name,
       serverVersion: info?.version,
-      protocolVersion: pooled.client.getNegotiatedProtocolVersion(),
+      protocolVersion: targetClient.getNegotiatedProtocolVersion(),
       capabilities: caps,
       instructions,
       prompts,
@@ -484,44 +585,43 @@ export class McpHubToolProvider implements ToolProvider {
     server: McpServerConfig,
     timeoutMs: number,
     userId?: string,
-  ): Promise<RegisteredToolMeta[]> {
-    const prefix = server.prefix ?? server.id;
+  ): Promise<{ tools: RegisteredToolMeta[]; client?: Client }> {
     if (server.transport === "openapi") {
       const compiled = await loadOpenApiTools(
         server,
-        prefix,
+        server.id,
         namespaceMcpTool,
         this.opts.fetchImpl,
       );
-      return compiled.map((c) => ({
-        serverId: server.id,
-        rawName: c.rawName,
-        def: c.def,
-        openApi: c,
-      }));
+      return {
+        tools: compiled.map((c) => ({
+          serverId: server.id,
+          rawName: c.rawName,
+          def: c.def,
+          openApi: c,
+        })),
+      };
     }
 
     const client = await this.getOrConnect(server, userId);
     const listed = await client.listTools(undefined, { timeout: timeoutMs });
-    const disabled = new Set(server.disabledTools ?? []);
     const out: RegisteredToolMeta[] = [];
 
     for (const t of listed.tools) {
-      const namespaced = namespaceMcpTool(prefix, t.name);
-      if (disabled.has(t.name) || disabled.has(namespaced)) continue;
       const risk = classifyMcpToolWrite(
         t.annotations as { readOnlyHint?: boolean; destructiveHint?: boolean } | undefined,
       );
-      const overrideDesc =
-        server.toolOverrides?.[t.name]?.description ??
-        server.toolOverrides?.[namespaced]?.description;
+      if (!matchesToolFilter({ rawName: t.name, isWrite: risk.isWrite }, server.toolFilter)) {
+        continue;
+      }
+      const namespaced = namespaceMcpTool(server.id, t.name);
 
       out.push({
         serverId: server.id,
         rawName: t.name,
         def: {
           name: namespaced,
-          description: overrideDesc ?? t.description ?? `MCP tool ${t.name} from ${server.id}`,
+          description: t.description ?? `MCP tool ${t.name} from ${server.id}`,
           inputSchema: (t.inputSchema as Record<string, unknown>) ?? {
             type: "object",
             properties: {},
@@ -532,24 +632,26 @@ export class McpHubToolProvider implements ToolProvider {
         },
       });
     }
-    return out;
+    return { tools: out, client };
   }
 
   private async getOrConnect(server: McpServerConfig, userId?: string): Promise<Client> {
-    const signature = JSON.stringify({ server, userId: userId ?? "" });
-    const existing = this.pool.get(server.id);
+    const auth = server.credentialRef
+      ? await this.opts.resolveAuth?.(server.credentialRef, { serviceType: "mcp", userId })
+      : null;
+
+    // Shared credentials share one pooled connection per server; personal credentials isolate per user.
+    const poolKey = auth?.isPersonal && userId ? `${server.id}::${userId}` : server.id;
+    const signature = JSON.stringify(server);
+    const existing = this.pool.get(poolKey);
     if (existing && existing.signature === signature) {
       return existing.client;
     }
     if (existing) {
       if (existing.keepAliveTimer) clearInterval(existing.keepAliveTimer);
       await existing.client.close().catch(() => {});
-      this.pool.delete(server.id);
+      this.pool.delete(poolKey);
     }
-
-    const auth = server.credentialRef
-      ? await this.opts.resolveAuth?.(server.credentialRef, { serviceType: "mcp", userId })
-      : null;
 
     const client = new Client(
       { name: "nango", version: "0.2.0" },
@@ -574,7 +676,7 @@ export class McpHubToolProvider implements ToolProvider {
         env,
       });
       await client.connect(transport);
-      this.pool.set(server.id, { client, signature });
+      this.pool.set(poolKey, { client, signature });
       return client;
     }
 
@@ -585,31 +687,42 @@ export class McpHubToolProvider implements ToolProvider {
       );
     }
     const targetUrl = assertSafeOutboundUrl(server.url);
-    for (const [k, v] of Object.entries(auth?.queryParams ?? {})) {
-      targetUrl.searchParams.set(k, v);
-    }
-    const headers: Record<string, string> = {
-      ...(server.headers ?? {}),
-      ...(auth?.headers ?? {}),
+    const baseFetch = this.opts.fetchImpl ?? fetch;
+    const dynamicFetch = async (input: string | URL, init?: RequestInit): Promise<Response> => {
+      const latest = server.credentialRef
+        ? await this.opts.resolveAuth?.(server.credentialRef, { serviceType: "mcp", userId })
+        : null;
+      const urlObj = new URL(typeof input === "string" ? input : input.toString());
+      for (const [k, v] of Object.entries(latest?.queryParams ?? {})) {
+        urlObj.searchParams.set(k, v);
+      }
+      const merged = new Headers(init?.headers);
+      for (const [k, v] of Object.entries(latest?.headers ?? {})) {
+        merged.set(k, v);
+      }
+      return baseFetch(urlObj, { ...init, headers: merged });
     };
+
     const transport = new StreamableHTTPClientTransport(targetUrl, {
-      requestInit: { headers },
+      requestInit: { headers: server.headers ?? {} },
+      fetch: dynamicFetch,
     });
     await client.connect(transport);
 
     let keepAliveTimer: ReturnType<typeof setInterval> | undefined;
-    if (server.keepAliveIntervalSec) {
+    const keepAliveSec = Math.min(600, Math.max(0, this.opts.getTimeouts?.().keepAliveSec ?? 0));
+    if (keepAliveSec > 0) {
       keepAliveTimer = setInterval(() => {
         void client.ping().catch(() => {
           // Drop broken pooled connection so next call reconnects cleanly.
           if (keepAliveTimer) clearInterval(keepAliveTimer);
-          this.pool.delete(server.id);
+          this.pool.delete(poolKey);
         });
-      }, server.keepAliveIntervalSec * 1000);
+      }, keepAliveSec * 1000);
       keepAliveTimer.unref();
     }
 
-    this.pool.set(server.id, {
+    this.pool.set(poolKey, {
       client,
       signature,
       keepAliveTimer,

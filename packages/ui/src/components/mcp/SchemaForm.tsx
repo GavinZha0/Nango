@@ -142,10 +142,10 @@ function JsonFieldInput({
   placeholder: string;
   onChange: (next: unknown) => void;
 }) {
-  const [text, setText] = useState(() =>
-    value === undefined ? "" : JSON.stringify(value, null, 2),
-  );
-  const [invalid, setInvalid] = useState(false);
+  const serialized = value === undefined ? "" : JSON.stringify(value, null, 2);
+  const [draft, setDraft] = useState<{ base: string; text: string; invalid: boolean } | null>(null);
+  const text = draft && draft.base === serialized ? draft.text : serialized;
+  const invalid = draft && draft.base === serialized ? draft.invalid : false;
 
   return (
     <textarea
@@ -154,17 +154,17 @@ function JsonFieldInput({
       placeholder={placeholder}
       onChange={(e) => {
         const next = e.target.value;
-        setText(next);
         if (!next.trim()) {
-          setInvalid(false);
+          setDraft(null);
           onChange(undefined);
           return;
         }
         try {
-          onChange(JSON.parse(next));
-          setInvalid(false);
+          const parsed = JSON.parse(next);
+          setDraft({ base: JSON.stringify(parsed, null, 2), text: next, invalid: false });
+          onChange(parsed);
         } catch {
-          setInvalid(true);
+          setDraft({ base: serialized, text: next, invalid: true });
         }
       }}
       className={`w-full rounded-md border bg-card px-2.5 py-1.5 font-mono text-xs ${
