@@ -92,6 +92,25 @@ export interface McpToolHistoryDto {
   createdAt: string;
 }
 
+export interface SkillFileDto {
+  path: string;
+  encoding: "utf8" | "base64";
+  content: string;
+  size: number;
+}
+
+export interface SkillImportResultDto {
+  imported: Array<{ id: string; name: string; fileCount: number }>;
+  skipped: string[];
+  conflicts: Array<{
+    id: string;
+    name: string;
+    existingVersion?: string;
+    incomingVersion?: string;
+  }>;
+  stagingId?: string;
+}
+
 export interface WorkspaceDto {
   rootDir: string;
   loadedAt: string;
@@ -197,6 +216,58 @@ export const api = {
     request<{ item: SkillDefinition }>(`/api/workspace/skills/${encodeURIComponent(id)}`, {
       method: "PUT",
       body: JSON.stringify(data),
+    }),
+  deleteSkill: (id: string) =>
+    request<{ ok: boolean }>(`/api/workspace/skills/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  readSkillFile: (id: string, path: string) =>
+    request<{ file: SkillFileDto }>(
+      `/api/workspace/skills/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}`,
+    ),
+  writeSkillFile: (id: string, path: string, content: string) =>
+    request<{ ok: boolean }>(`/api/workspace/skills/${encodeURIComponent(id)}/file`, {
+      method: "PUT",
+      body: JSON.stringify({ path, content }),
+    }),
+  renameSkillFile: (id: string, fromPath: string, toPath: string) =>
+    request<{ ok: boolean }>(`/api/workspace/skills/${encodeURIComponent(id)}/file/rename`, {
+      method: "POST",
+      body: JSON.stringify({ fromPath, toPath }),
+    }),
+  deleteSkillFile: (id: string, path: string) =>
+    request<{ ok: boolean }>(
+      `/api/workspace/skills/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}`,
+      { method: "DELETE" },
+    ),
+  importSkillsLocal: (
+    files: Array<{ path: string; content: string; encoding?: "utf8" | "base64" }>,
+    conflictResolution: "ask" | "overwrite" | "skip" | "rename" = "ask",
+  ) =>
+    request<SkillImportResultDto>("/api/workspace/skills/import/local", {
+      method: "POST",
+      body: JSON.stringify({ files, conflictResolution }),
+    }),
+  importSkillsGitHub: (
+    url: string,
+    conflictResolution: "ask" | "overwrite" | "skip" | "rename" = "ask",
+  ) =>
+    request<SkillImportResultDto>("/api/workspace/skills/import/github", {
+      method: "POST",
+      body: JSON.stringify({ url, conflictResolution }),
+    }),
+  importSkillsNpx: (
+    command: string,
+    conflictResolution: "ask" | "overwrite" | "skip" | "rename" = "ask",
+  ) =>
+    request<SkillImportResultDto>("/api/workspace/skills/import/npx", {
+      method: "POST",
+      body: JSON.stringify({ command, conflictResolution }),
+    }),
+  commitSkillImport: (stagingId: string, resolution: "overwrite" | "skip" | "rename") =>
+    request<SkillImportResultDto>("/api/workspace/skills/import/commit", {
+      method: "POST",
+      body: JSON.stringify({ stagingId, resolution }),
     }),
   deleteMcpServer: (id: string) =>
     request<{ ok: boolean }>(`/api/workspace/mcp/${encodeURIComponent(id)}`, {

@@ -1,8 +1,10 @@
 import { useState } from "react";
-import { Plus, RefreshCw } from "lucide-react";
+import { Download, Plus, RefreshCw } from "lucide-react";
 import { api } from "../lib/api";
 import { useWorkbenchStore } from "../store/workbench";
 import { McpServerList } from "./mcp/McpServerList";
+import { SkillImportDialog } from "./skills/SkillImportDialog";
+import { SkillList } from "./skills/SkillList";
 
 const STATUS_DOT: Record<string, string> = {
   queued: "bg-sky-400",
@@ -28,6 +30,7 @@ export function LeftPanel({ width }: { width: number }) {
   const [creatingId, setCreatingId] = useState("");
   const [showCreate, setShowCreate] = useState(false);
   const [showMcpAddDialog, setShowMcpAddDialog] = useState(false);
+  const [showSkillImportDialog, setShowSkillImportDialog] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   if (activeSection === "credentials" || activeSection === "settings") {
@@ -73,12 +76,24 @@ export function LeftPanel({ width }: { width: number }) {
           {activeSection}
         </span>
         <div className="flex items-center gap-1">
+          {activeSection === "skills" && (
+            <button
+              type="button"
+              onClick={() => setShowSkillImportDialog(true)}
+              title="Import Skills"
+              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <Download className="h-3.5 w-3.5" />
+            </button>
+          )}
           {canCreate && (
             <button
               type="button"
-              onClick={() =>
-                activeSection === "mcp" ? setShowMcpAddDialog(true) : setShowCreate((v) => !v)
-              }
+              onClick={() => {
+                if (activeSection === "mcp") setShowMcpAddDialog(true);
+                else if (activeSection === "skills") selectItem("__new__");
+                else setShowCreate((v) => !v);
+              }}
               title={
                 activeSection === "mcp" ? "Add MCP Server" : `New ${activeSection.slice(0, -1)}`
               }
@@ -99,7 +114,7 @@ export function LeftPanel({ width }: { width: number }) {
         </div>
       </div>
 
-      {showCreate && canCreate && activeSection !== "mcp" && (
+      {showCreate && activeSection === "agents" && (
         <div className="flex items-center gap-1.5 border-b border-border p-2">
           <input
             autoFocus
@@ -199,28 +214,13 @@ export function LeftPanel({ width }: { width: number }) {
             </p>
           ))}
 
-        {activeSection === "skills" &&
-          (workspace?.skills.length ? (
-            workspace.skills.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => selectItem(s.id)}
-                className={`w-full rounded-lg px-2.5 py-2 text-left text-xs transition ${
-                  selectedId === s.id ? "bg-accent" : "hover:bg-accent/50"
-                }`}
-              >
-                <div className="font-medium">{s.name}</div>
-                <div className="truncate text-[11px] text-muted-foreground">
-                  v{s.version} · {s.files.length} files
-                </div>
-              </button>
-            ))
-          ) : (
-            <p className="px-2 py-6 text-center text-xs text-muted-foreground">
-              No skills in ~/Nango/space/skills/
-            </p>
-          ))}
+        {activeSection === "skills" && (
+          <SkillList
+            skills={workspace?.skills ?? []}
+            selectedId={selectedId}
+            onSelect={(id) => selectItem(id)}
+          />
+        )}
 
         {activeSection === "mcp" && (
           <McpServerList
@@ -234,6 +234,15 @@ export function LeftPanel({ width }: { width: number }) {
           />
         )}
       </div>
+      {showSkillImportDialog && (
+        <SkillImportDialog
+          onClose={() => setShowSkillImportDialog(false)}
+          onImported={async (firstId) => {
+            await refreshWorkspace();
+            if (firstId) selectItem(firstId);
+          }}
+        />
+      )}
     </aside>
   );
 }

@@ -1,6 +1,15 @@
-// File-first writers for ~/NangoSpace/ assets (agents/*.md, skills/<id>/SKILL.md, config/mcp.json).
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+// File-first writers for ~/Nango/space/ assets (agents/*.md, skills/<id>/, config/mcp.json).
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   AgentDefinitionSchema,
   McpServerConfigSchema,
@@ -13,6 +22,7 @@ import {
   type ToolGroupConfig,
 } from "@nango/shared";
 import { stringify as stringifyYaml } from "yaml";
+import { parseMarkdownFrontmatter, resolveSkillVersion } from "./loader.js";
 
 const SAFE_ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$/;
 
@@ -86,10 +96,154 @@ export function saveSkillFile(
     version: parsed.version,
   };
   if (parsed.description) frontmatter.description = parsed.description;
+  if (parsed.scriptsOnSsh.length) frontmatter["scripts-on-ssh"] = parsed.scriptsOnSsh;
+  if (parsed.scriptsOnDb.length) frontmatter["scripts-on-db"] = parsed.scriptsOnDb;
+  if (parsed.source) frontmatter.source = parsed.source;
 
   const content = `---\n${stringifyYaml(frontmatter).trim()}\n---\n\n${parsed.body.trim()}\n`;
   writeAtomic(filePath, content);
   return parsed;
+}
+
+// SECURITY: Strictly confine every skill file operation inside ~/Nango/space/skills/<id>/.
+function resolveSkillPath(rootDir: string, skillId: string, relPath: string): string {
+  assertSafeId(skillId);
+  const cleanRel = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
+  if (
+    !cleanRel ||
+    isAbsolute(relPath) ||
+    cleanRel.split("/").some((s) => s === ".." || s === ".")
+  ) {
+    throw new NangoError("POLICY_DENIED", `Invalid skill file path: '${relPath}'`);
+  }
+  const skillDir = resolve(join(rootDir, "skills", skillId));
+  const target = resolve(skillDir, cleanRel);
+  if (target !== skillDir && !target.startsWith(`${skillDir}${sep}`)) {
+    throw new NangoError("POLICY_DENIED", `Skill path escapes directory: '${relPath}'`);
+  }
+  if (existsSync(skillDir) && existsSync(target)) {
+    const realRoot = realpathSync(skillDir);
+    const realTarget = realpathSync(target);
+    if (realTarget !== realRoot && !realTarget.startsWith(`${realRoot}${sep}`)) {
+      throw new NangoError("POLICY_DENIED", `Symlink escapes skill directory: '${relPath}'`);
+    }
+  }
+  return target;
+}
+
+export interface SkillFileContent {
+  path: string;
+  encoding: "utf8" | "base64";
+  content: string;
+  size: number;
+}
+
+export function readSkillHelperFile(
+  rootDir: string,
+  skillId: string,
+  relPath: string,
+  maxBytes = 512 * 1024,
+): SkillFileContent {
+  const fullPath = resolveSkillPath(rootDir, skillId, relPath);
+  if (!existsSync(fullPath) || !statSync(fullPath).isFile()) {
+    throw new NangoError("NOT_FOUND", `Skill file not found: '${relPath}'`);
+  }
+  const buf = readFileSync(fullPath);
+  if (buf.byteLength > maxBytes) {
+    throw new NangoError(
+      "INVALID_STATE",
+      `Skill file '${relPath}' exceeds limit (${buf.byteLength} > ${maxBytes} bytes)`,
+    );
+  }
+  const normalizedPath = relative(resolve(join(rootDir, "skills", skillId)), fullPath).replace(
+    /\\/g,
+    "/",
+  );
+  // NUL-byte heuristic distinguishes binary assets from UTF-8 text files.
+  const isBinary = buf.subarray(0, Math.min(buf.length, 8192)).includes(0);
+  return {
+    path: normalizedPath,
+    encoding: isBinary ? "base64" : "utf8",
+    content: isBinary ? buf.toString("base64") : buf.toString("utf8"),
+    size: buf.byteLength,
+  };
+}
+
+export function saveRawSkillMd(rootDir: string, skillId: string, rawSkillMd: string): void {
+  assertSafeId(skillId);
+  const { meta, body } = parseMarkdownFrontmatter(rawSkillMd);
+  const dirPath = join(rootDir, "skills", skillId);
+  const version = resolveSkillVersion(meta);
+  SkillDefinitionSchema.parse({
+    ...meta,
+    id: skillId,
+    name: meta.name ?? skillId,
+    ...(version ? { version } : {}),
+    body,
+    dirPath,
+    files: [],
+  });
+  writeAtomic(
+    join(dirPath, "SKILL.md"),
+    rawSkillMd.endsWith("\n") ? rawSkillMd : `${rawSkillMd}\n`,
+  );
+}
+
+export function writeSkillHelperFile(
+  rootDir: string,
+  skillId: string,
+  relPath: string,
+  content: string,
+): void {
+  const cleanRel = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
+  if (cleanRel === "SKILL.md") {
+    saveRawSkillMd(rootDir, skillId, content);
+    return;
+  }
+  const fullPath = resolveSkillPath(rootDir, skillId, cleanRel);
+  writeAtomic(fullPath, content);
+}
+
+export function renameSkillHelperPath(
+  rootDir: string,
+  skillId: string,
+  fromPath: string,
+  toPath: string,
+): void {
+  const fromClean = fromPath.replace(/\\/g, "/").replace(/^\/+/, "");
+  const toClean = toPath.replace(/\\/g, "/").replace(/^\/+/, "");
+  if (fromClean === "SKILL.md" || toClean === "SKILL.md") {
+    throw new NangoError("INVALID_STATE", "Cannot rename SKILL.md");
+  }
+  const src = resolveSkillPath(rootDir, skillId, fromClean);
+  const dst = resolveSkillPath(rootDir, skillId, toClean);
+  if (!existsSync(src)) {
+    throw new NangoError("NOT_FOUND", `Skill path not found: '${fromPath}'`);
+  }
+  if (existsSync(dst)) {
+    throw new NangoError("INVALID_STATE", `Target path already exists: '${toPath}'`);
+  }
+  mkdirSync(dirname(dst), { recursive: true });
+  renameSync(src, dst);
+}
+
+export function deleteSkillHelperPath(rootDir: string, skillId: string, relPath: string): void {
+  const cleanRel = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
+  if (cleanRel === "SKILL.md") {
+    throw new NangoError("INVALID_STATE", "Cannot delete SKILL.md; delete the skill instead");
+  }
+  const target = resolveSkillPath(rootDir, skillId, cleanRel);
+  if (!existsSync(target)) {
+    throw new NangoError("NOT_FOUND", `Skill path not found: '${relPath}'`);
+  }
+  rmSync(target, { recursive: true, force: true });
+}
+
+export function deleteSkillDir(rootDir: string, skillId: string): void {
+  assertSafeId(skillId);
+  const dirPath = join(rootDir, "skills", skillId);
+  if (!existsSync(dirPath)) return;
+  rmSync(dirPath, { recursive: true, force: true });
 }
 
 export function saveMcpServerConfig(

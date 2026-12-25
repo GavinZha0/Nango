@@ -50,11 +50,22 @@ export const TeamDefinitionSchema = z.object({
 });
 export type TeamDefinition = z.infer<typeof TeamDefinitionSchema>;
 
+export const SkillSourceSchema = z.object({
+  type: z.enum(["local", "github", "npx", "url", "mcp"]),
+  origin: z.string().min(1),
+  command: z.string().optional(),
+  updatedAt: z.string().optional(),
+});
+export type SkillSource = z.infer<typeof SkillSourceSchema>;
+
 export const SkillDefinitionSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   description: z.string().default(""),
   version: z.string().default("1.0.0"),
+  scriptsOnSsh: z.array(z.string()).default([]),
+  scriptsOnDb: z.array(z.string()).default([]),
+  source: SkillSourceSchema.optional(),
   body: z.string(),
   dirPath: z.string(),
   files: z.array(z.string()).default([]),

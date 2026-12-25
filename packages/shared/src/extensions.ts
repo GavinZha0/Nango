@@ -108,6 +108,7 @@ export interface CapabilityGrant {
   mcpServers?: string[];
   toolGroups?: string[];
   toolDiscoveryMode?: "direct" | "smart";
+  skills?: string[];
   allowWrites: boolean;
   approvalMode?: ApprovalMode;
 }

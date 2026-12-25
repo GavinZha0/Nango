@@ -32,14 +32,28 @@ import type { ConfigStore } from "../config/store.js";
 import { sanitizeExternalOutput } from "../credentials/auth-resolver.js";
 import type { CredentialVault } from "../credentials/vault.js";
 import { DEFAULT_PROVIDER_BASE_URLS } from "../llm/provider.js";
+import {
+  commitByStagingId,
+  commitStagedSkills,
+  stageGitHubUrl,
+  stageLocalFiles,
+  stageNpxSkillsAdd,
+  type ConflictResolution,
+  type LocalUploadFile,
+} from "../skills/importer.js";
 import type { WorkspaceManager } from "../workspace/watcher.js";
 import {
   deleteMcpServerConfig,
+  deleteSkillDir,
+  deleteSkillHelperPath,
   deleteToolGroupConfig,
+  readSkillHelperFile,
+  renameSkillHelperPath,
   saveAgentFile,
   saveMcpServerConfig,
   saveSkillFile,
   saveToolGroupConfig,
+  writeSkillHelperFile,
 } from "../workspace/writer.js";
 import type { LocalAuthManager } from "./auth.js";
 
@@ -389,6 +403,127 @@ export class RuntimeGateway {
           400,
         );
       }
+    });
+
+    this.app.delete("/api/workspace/skills/:id", (c) => {
+      deleteSkillDir(this.workspace.rootDir, c.req.param("id"));
+      this.workspace.reload();
+      return c.json({ ok: true });
+    });
+
+    this.app.get("/api/workspace/skills/:id/file", (c) => {
+      const relPath = c.req.query("path") ?? "SKILL.md";
+      const file = readSkillHelperFile(this.workspace.rootDir, c.req.param("id"), relPath);
+      return c.json({ file });
+    });
+
+    this.app.put("/api/workspace/skills/:id/file", async (c) => {
+      const body = (await c.req.json().catch(() => ({}))) as { path?: string; content?: string };
+      if (!body.path || typeof body.content !== "string") {
+        return c.json({ code: "INVALID_STATE", error: "path and content are required" }, 400);
+      }
+      writeSkillHelperFile(this.workspace.rootDir, c.req.param("id"), body.path, body.content);
+      this.workspace.reload();
+      return c.json({ ok: true });
+    });
+
+    this.app.post("/api/workspace/skills/:id/file/rename", async (c) => {
+      const body = (await c.req.json().catch(() => ({}))) as {
+        fromPath?: string;
+        toPath?: string;
+      };
+      if (!body.fromPath || !body.toPath) {
+        return c.json({ code: "INVALID_STATE", error: "fromPath and toPath are required" }, 400);
+      }
+      renameSkillHelperPath(this.workspace.rootDir, c.req.param("id"), body.fromPath, body.toPath);
+      this.workspace.reload();
+      return c.json({ ok: true });
+    });
+
+    this.app.delete("/api/workspace/skills/:id/file", (c) => {
+      const relPath = c.req.query("path");
+      if (!relPath) return c.json({ code: "INVALID_STATE", error: "path is required" }, 400);
+      deleteSkillHelperPath(this.workspace.rootDir, c.req.param("id"), relPath);
+      this.workspace.reload();
+      return c.json({ ok: true });
+    });
+
+    this.app.post("/api/workspace/skills/import/local", async (c) => {
+      const body = (await c.req.json().catch(() => null)) as {
+        files?: LocalUploadFile[];
+        conflictResolution?: ConflictResolution;
+      } | null;
+      if (!body?.files) {
+        return c.json({ code: "INVALID_STATE", error: "files array is required" }, 400);
+      }
+      const staged = stageLocalFiles(body.files);
+      const result = commitStagedSkills(
+        this.workspace.rootDir,
+        staged,
+        this.workspace.getSnapshot().skills,
+        body.conflictResolution ?? "ask",
+      );
+      if (result.imported.length > 0) this.workspace.reload();
+      return c.json(result);
+    });
+
+    this.app.post("/api/workspace/skills/import/github", async (c) => {
+      const body = (await c.req.json().catch(() => null)) as {
+        url?: string;
+        conflictResolution?: ConflictResolution;
+      } | null;
+      if (!body?.url) {
+        return c.json({ code: "INVALID_STATE", error: "url is required" }, 400);
+      }
+      const staged = await stageGitHubUrl(body.url);
+      const result = commitStagedSkills(
+        this.workspace.rootDir,
+        staged,
+        this.workspace.getSnapshot().skills,
+        body.conflictResolution ?? "ask",
+      );
+      if (result.imported.length > 0) this.workspace.reload();
+      return c.json(result);
+    });
+
+    this.app.post("/api/workspace/skills/import/npx", async (c) => {
+      const body = (await c.req.json().catch(() => null)) as {
+        command?: string;
+        conflictResolution?: ConflictResolution;
+      } | null;
+      if (!body?.command) {
+        return c.json({ code: "INVALID_STATE", error: "command is required" }, 400);
+      }
+      const staged = await stageNpxSkillsAdd(body.command);
+      const result = commitStagedSkills(
+        this.workspace.rootDir,
+        staged,
+        this.workspace.getSnapshot().skills,
+        body.conflictResolution ?? "ask",
+      );
+      if (result.imported.length > 0) this.workspace.reload();
+      return c.json(result);
+    });
+
+    this.app.post("/api/workspace/skills/import/commit", async (c) => {
+      const body = (await c.req.json().catch(() => null)) as {
+        stagingId?: string;
+        resolution?: Exclude<ConflictResolution, "ask">;
+      } | null;
+      if (!body?.stagingId || !body.resolution) {
+        return c.json(
+          { code: "INVALID_STATE", error: "stagingId and resolution are required" },
+          400,
+        );
+      }
+      const result = commitByStagingId(
+        this.workspace.rootDir,
+        body.stagingId,
+        this.workspace.getSnapshot().skills,
+        body.resolution,
+      );
+      if (result.imported.length > 0) this.workspace.reload();
+      return c.json(result);
     });
 
     this.app.put("/api/workspace/mcp/:id", async (c) => {

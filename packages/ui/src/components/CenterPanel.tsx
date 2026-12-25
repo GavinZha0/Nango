@@ -12,10 +12,10 @@ import {
 } from "lucide-react";
 import { useWorkbenchStore } from "../store/workbench";
 import { AgentEditor } from "./AgentEditor";
-import { AssetEditor } from "./AssetEditor";
 import { CredentialsView } from "./CredentialsView";
 import { McpInspector } from "./mcp/McpInspector";
 import { SettingsView } from "./SettingsView";
+import { SkillEditor } from "./skills/SkillEditor";
 
 interface CenterPanelProps {
   onApprove: (interactionId: string, approved: boolean) => void;
@@ -190,18 +190,11 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
       return <AgentEditor key={`agent:${selectedId}`} agentId={selectedId} baseline={baseline} />;
     }
     if (activeSection === "skills") {
+      if (selectedId === "__new__") {
+        return <SkillEditor key="skill:__new__" />;
+      }
       const existing = workspace?.skills.find((s) => s.id === selectedId);
-      const baseline = existing
-        ? { ...existing }
-        : { name: selectedId, version: "1.0.0", description: "", body: "" };
-      return (
-        <AssetEditor
-          key={`skill:${selectedId}`}
-          resourceType="skill"
-          resourceId={selectedId}
-          baseline={baseline}
-        />
-      );
+      return <SkillEditor key={`skill:${selectedId}`} skillId={selectedId} skill={existing} />;
     }
     if (selectedId.startsWith("group:")) {
       const groupId = selectedId.slice("group:".length);

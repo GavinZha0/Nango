@@ -13,11 +13,13 @@ import {
   CredentialVault,
   LocalAuthManager,
   RuntimeGateway,
+  SkillToolProvider,
   ToolRegistry,
   WorkspaceManager,
   createPlanExecuteStrategy,
   createReactStrategy,
   createSupervisorStrategy,
+  formatAvailableSkillsPrompt,
   resolveDefaultHomeDir,
   resolveLanguageModel,
   sanitizeExternalOutput,
@@ -72,6 +74,12 @@ const mcpHub = new McpHubToolProvider({
   }),
 });
 tools.register(mcpHub);
+tools.register(
+  new SkillToolProvider({
+    rootDir: spaceDir,
+    getSkills: () => workspace.getSnapshot().skills,
+  }),
+);
 
 const gatewayRef: { current: RuntimeGateway | null } = { current: null };
 
@@ -113,6 +121,7 @@ const deps = {
         mcpServers: agent?.mcpServers,
         toolGroups: agent?.toolGroups,
         toolDiscoveryMode: agent?.toolDiscoveryMode ?? "direct",
+        skills: agent?.skills,
         allowWrites: agent?.allowWrites ?? false,
         approvalMode: agent?.approvalMode ?? "auto",
       },
@@ -178,8 +187,14 @@ const deps = {
     sanitizeExternalOutput(out, vault.getActiveSecrets()),
   resolveSystem: (agentId: string, ctx: { sessionId: string; userId: string }) => {
     const parts: string[] = [];
-    const base = workspace.getSnapshot().agents.get(agentId)?.systemPrompt;
-    if (base) parts.push(base);
+    const snap = workspace.getSnapshot();
+    const agent = snap.agents.get(agentId);
+    if (agent?.systemPrompt) parts.push(agent.systemPrompt);
+    const boundSkills = (agent?.skills ?? [])
+      .map((ref) => snap.skills.get(ref) ?? [...snap.skills.values()].find((s) => s.name === ref))
+      .filter((s): s is NonNullable<typeof s> => Boolean(s));
+    const skillsPrompt = formatAvailableSkillsPrompt(boundSkills);
+    if (skillsPrompt) parts.push(skillsPrompt);
     const userName = auth.getDisplayName(ctx.userId);
     if (userName) parts.push(`User's preferred name: ${userName}`);
     const wsCtx = gatewayRef.current?.getWorkspaceContext(ctx.sessionId);

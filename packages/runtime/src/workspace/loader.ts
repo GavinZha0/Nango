@@ -80,6 +80,17 @@ function listRelativeFiles(dir: string, baseDir = dir): string[] {
   return out;
 }
 
+export function resolveSkillVersion(meta: Record<string, unknown>): string | undefined {
+  const metadata =
+    meta.metadata && typeof meta.metadata === "object" && !Array.isArray(meta.metadata)
+      ? (meta.metadata as Record<string, unknown>)
+      : undefined;
+  const raw = meta.version ?? metadata?.version;
+  if (typeof raw === "string" && raw.trim()) return raw.trim();
+  if (typeof raw === "number" && Number.isFinite(raw)) return String(raw);
+  return undefined;
+}
+
 export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
   const agents = new Map<string, AgentDefinition>();
   const teams = new Map<string, TeamDefinition>();
@@ -143,6 +154,15 @@ export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
   // 3. skills/<name>/SKILL.md
   const skillsDir = join(rootDir, "skills");
   if (existsSync(skillsDir)) {
+    const normalizeScriptList = (raw: unknown): string[] => {
+      if (!Array.isArray(raw)) return [];
+      return raw
+        .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+        .map((x) => {
+          const clean = x.trim().replace(/\\/g, "/").replace(/^\/+/, "");
+          return clean.startsWith("scripts/") ? clean : `scripts/${clean}`;
+        });
+    };
     for (const entry of readdirSync(skillsDir, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
       const skillDir = join(skillsDir, entry.name);
@@ -150,11 +170,27 @@ export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
       if (!existsSync(skillMd)) continue;
       try {
         const { meta, body } = parseMarkdownFrontmatter(readFileSync(skillMd, "utf8"));
-        const files = listRelativeFiles(skillDir).filter((f) => f !== "SKILL.md");
+        const files = listRelativeFiles(skillDir).filter(
+          (f) => f !== "SKILL.md" && f !== ".nango-source.json",
+        );
+        const version = resolveSkillVersion(meta);
+        let source = meta.source;
+        const sourceFile = join(skillDir, ".nango-source.json");
+        if (!source && existsSync(sourceFile)) {
+          try {
+            source = JSON.parse(readFileSync(sourceFile, "utf8"));
+          } catch {
+            // Ignore malformed provenance sidecar
+          }
+        }
         const parsed = SkillDefinitionSchema.parse({
           ...meta,
-          id: meta.id ?? meta.name ?? entry.name,
+          id: meta.id ?? entry.name,
           name: meta.name ?? entry.name,
+          ...(version ? { version } : {}),
+          ...(source ? { source } : {}),
+          scriptsOnSsh: normalizeScriptList(meta["scripts-on-ssh"] ?? meta.scriptsOnSsh),
+          scriptsOnDb: normalizeScriptList(meta["scripts-on-db"] ?? meta.scriptsOnDb),
           body,
           dirPath: skillDir,
           files,

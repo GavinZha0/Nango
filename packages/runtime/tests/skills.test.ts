@@ -1,0 +1,294 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { ToolExecContext } from "@nango/shared";
+import {
+  SkillToolProvider,
+  WorkspaceManager,
+  commitByStagingId,
+  commitStagedSkills,
+  deleteSkillDir,
+  deleteSkillHelperPath,
+  formatAvailableSkillsPrompt,
+  parseGitHubUrl,
+  parseNpxSkillsArgs,
+  readSkillHelperFile,
+  renameSkillHelperPath,
+  saveRawSkillMd,
+  stageGitHubUrl,
+  stageLocalFiles,
+  writeSkillHelperFile,
+} from "../src/index.js";
+
+function makeExecCtx(agentId = "agent-1", userId = "user-1"): ToolExecContext {
+  return {
+    agentId,
+    userId,
+    taskId: "task-1",
+    runId: "run-1",
+    sessionId: "session-1",
+    workingDir: process.cwd(),
+    signal: new AbortController().signal,
+  };
+}
+
+describe("Skills file operations & loader", () => {
+  let rootDir: string;
+
+  beforeEach(() => {
+    rootDir = mkdtempSync(join(tmpdir(), "nango-skills-test-"));
+  });
+
+  afterEach(() => {
+    rmSync(rootDir, { recursive: true, force: true });
+  });
+
+  it("saves, loads, edits, renames, toggles, and deletes skill files safely", () => {
+    const rawMd = `---
+name: Deploy Helper
+description: Helps deploy services cleanly
+version: 1.2.0
+scripts-on-ssh:
+  - deploy.sh
+scripts-on-db:
+  - scripts/migrate.sql
+---
+
+# Deploy Helper
+Follow the checklist.
+`;
+    saveRawSkillMd(rootDir, "deploy-helper", rawMd);
+    writeSkillHelperFile(rootDir, "deploy-helper", "scripts/deploy.sh", "#!/bin/sh\necho ok\n");
+    writeSkillHelperFile(rootDir, "deploy-helper", "references/guide.md", "# Guide\n");
+
+    const loader = new WorkspaceManager(rootDir);
+    const snap = loader.getSnapshot();
+    const skill = snap.skills.get("deploy-helper");
+    expect(skill).toBeDefined();
+    expect(skill?.name).toBe("Deploy Helper");
+    expect(skill?.scriptsOnSsh).toEqual(["scripts/deploy.sh"]);
+    expect(skill?.scriptsOnDb).toEqual(["scripts/migrate.sql"]);
+    expect(skill?.files.sort()).toEqual(["references/guide.md", "scripts/deploy.sh"]);
+
+    const loadedGuide = readSkillHelperFile(rootDir, "deploy-helper", "references/guide.md");
+    expect(loadedGuide.encoding).toBe("utf8");
+    expect(loadedGuide.content).toBe("# Guide\n");
+
+    // Binary NUL detection
+    writeFileSync(
+      join(rootDir, "skills", "deploy-helper", "assets.bin"),
+      Buffer.from([0, 1, 2, 3]),
+    );
+    const binFile = readSkillHelperFile(rootDir, "deploy-helper", "assets.bin");
+    expect(binFile.encoding).toBe("base64");
+
+    // Rename & delete helper files
+    renameSkillHelperPath(rootDir, "deploy-helper", "references/guide.md", "references/runbook.md");
+    expect(readSkillHelperFile(rootDir, "deploy-helper", "references/runbook.md").content).toBe(
+      "# Guide\n",
+    );
+    deleteSkillHelperPath(rootDir, "deploy-helper", "references/runbook.md");
+
+    // Supports version inside nested metadata block (Agent Skills spec)
+    saveRawSkillMd(
+      rootDir,
+      "vercel-optimize",
+      `---\nname: vercel-optimize\ndescription: Vercel optimization\nmetadata:\n  version: "1.2.0"\n---\n\nBody\n`,
+    );
+    expect(loader.reload().skills.get("vercel-optimize")?.version).toBe("1.2.0");
+
+    // Delete skill directory
+    deleteSkillDir(rootDir, "deploy-helper");
+    expect(loader.reload().skills.has("deploy-helper")).toBe(false);
+  });
+
+  it("blocks path traversal and protects SKILL.md from rename/delete", () => {
+    saveRawSkillMd(rootDir, "safe-skill", "---\nname: Safe\n---\nBody\n");
+    expect(() => readSkillHelperFile(rootDir, "safe-skill", "../outside.txt")).toThrow();
+    expect(() => writeSkillHelperFile(rootDir, "safe-skill", "../../evil.txt", "nope")).toThrow();
+    expect(() => renameSkillHelperPath(rootDir, "safe-skill", "SKILL.md", "OTHER.md")).toThrow();
+    expect(() => deleteSkillHelperPath(rootDir, "safe-skill", "SKILL.md")).toThrow();
+  });
+});
+
+describe("SkillToolProvider progressive disclosure", () => {
+  let rootDir: string;
+
+  beforeEach(() => {
+    rootDir = mkdtempSync(join(tmpdir(), "nango-skill-provider-"));
+  });
+
+  afterEach(() => {
+    rmSync(rootDir, { recursive: true, force: true });
+  });
+
+  it("inlines files for small skills, summarizes folders for large skills, and enforces binding", async () => {
+    saveRawSkillMd(rootDir, "small-skill", "---\nname: Small\ndescription: Small skill\n---\nHi\n");
+    writeSkillHelperFile(rootDir, "small-skill", "references/a.md", "Alpha");
+    writeSkillHelperFile(rootDir, "small-skill", "scripts/run.sh", "echo 1");
+
+    saveRawSkillMd(
+      rootDir,
+      "large-skill",
+      "---\nname: Large\ndescription: Large skill\n---\nBig\n",
+    );
+    for (let i = 0; i < 25; i++) {
+      writeSkillHelperFile(rootDir, "large-skill", `references/rule-${i}.md`, `Rule ${i}`);
+    }
+
+    saveRawSkillMd(
+      rootDir,
+      "secret-skill",
+      "---\nname: Secret\ndescription: Unbound\n---\nSecret\n",
+    );
+
+    const loader = new WorkspaceManager(rootDir);
+    const snap = loader.getSnapshot();
+
+    const prompt = formatAvailableSkillsPrompt([snap.skills.get("small-skill")!]);
+    expect(prompt).toContain("small-skill: Small skill");
+    expect(prompt).not.toContain("secret-skill");
+
+    const provider = new SkillToolProvider({
+      rootDir,
+      getSkills: () => loader.getSnapshot().skills,
+    });
+
+    const tools = await provider.listTools({
+      agentId: "agent-1",
+      userId: "user-1",
+      skills: ["small-skill", "large-skill"],
+    });
+    expect(tools.map((t) => t.name)).toEqual(["get_skill", "list_skill_files", "get_skill_file"]);
+
+    const ctx = makeExecCtx("agent-1", "user-1");
+
+    // Small skill: files array is inlined
+    const smallRes = (await provider.invoke("get_skill", { name: "small-skill" }, ctx)) as {
+      files?: string[];
+      totalFiles: number;
+    };
+    expect(smallRes.totalFiles).toBe(2);
+    expect(smallRes.files?.sort()).toEqual(["references/a.md", "scripts/run.sh"]);
+
+    // Large skill (> 20 files): files array omitted, folders summary returned
+    const largeRes = (await provider.invoke("get_skill", { name: "large-skill" }, ctx)) as {
+      files?: string[];
+      totalFiles: number;
+      folders: Array<{ folder: string; count: number }>;
+    };
+    expect(largeRes.totalFiles).toBe(25);
+    expect(largeRes.files).toBeUndefined();
+    expect(largeRes.folders).toEqual([{ folder: "references", count: 25 }]);
+
+    // list_skill_files with folder & query filter
+    const listRes = (await provider.invoke(
+      "list_skill_files",
+      { name: "large-skill", folder: "references", query: "rule-12" },
+      ctx,
+    )) as { total: number; files: string[] };
+    expect(listRes.total).toBe(1);
+    expect(listRes.files).toEqual(["references/rule-12.md"]);
+
+    // get_skill_file reads text
+    const fileRes = (await provider.invoke(
+      "get_skill_file",
+      { name: "small-skill", path: "references/a.md" },
+      ctx,
+    )) as { content: string };
+    expect(fileRes.content).toBe("Alpha");
+
+    // Unbound skill rejected cleanly
+    await expect(provider.invoke("get_skill", { name: "secret-skill" }, ctx)).rejects.toThrow(
+      /No skill named "secret-skill" is available/,
+    );
+  });
+});
+
+describe("Skill importer (local, GitHub, npx)", () => {
+  let rootDir: string;
+
+  beforeEach(() => {
+    rootDir = mkdtempSync(join(tmpdir(), "nango-skill-import-"));
+  });
+
+  afterEach(() => {
+    rmSync(rootDir, { recursive: true, force: true });
+  });
+
+  it("imports local folders, handles conflicts via staging, and writes provenance sidecar", () => {
+    const loader = new WorkspaceManager(rootDir);
+    const staged = stageLocalFiles([
+      {
+        path: "bundle/alpha/SKILL.md",
+        content: "---\nname: Alpha Skill\nmetadata:\n  version: '1.0.0'\n---\nHello\n",
+      },
+      { path: "bundle/alpha/references/doc.md", content: "# Doc" },
+      { path: "bundle/alpha/.git/HEAD", content: "ignored" },
+    ]);
+    expect(staged).toHaveLength(1);
+    expect(staged[0]?.id).toBe("alpha-skill");
+
+    const first = commitStagedSkills(rootDir, staged, loader.getSnapshot().skills, "ask");
+    expect(first.imported).toEqual([{ id: "alpha-skill", name: "Alpha Skill", fileCount: 2 }]);
+
+    const snap1 = loader.reload();
+    expect(snap1.skills.get("alpha-skill")?.source?.type).toBe("local");
+    expect(snap1.skills.get("alpha-skill")?.files).toEqual(["references/doc.md"]);
+
+    // Second import triggers conflict with stagingId
+    const second = commitStagedSkills(rootDir, staged, snap1.skills, "ask");
+    expect(second.conflicts).toHaveLength(1);
+    expect(second.stagingId).toBeDefined();
+
+    // Resolve with rename -> alpha-skill-2
+    const resolved = commitByStagingId(rootDir, second.stagingId!, snap1.skills, "rename");
+    expect(resolved.imported[0]?.id).toBe("alpha-skill-2");
+    expect(loader.reload().skills.has("alpha-skill-2")).toBe(true);
+  });
+
+  it("parses and downloads skills from GitHub URLs without local git", async () => {
+    expect(parseGitHubUrl("https://github.com/acme/skills/tree/main/skills/demo")).toEqual({
+      owner: "acme",
+      repo: "skills",
+      branch: "main",
+      subpath: "skills/demo",
+    });
+
+    const mockFetch = (async (input: string | URL) => {
+      const url = String(input);
+      if (url.includes("/git/trees/")) {
+        return new Response(
+          JSON.stringify({
+            tree: [
+              { path: "skills/demo/SKILL.md", type: "blob", size: 64 },
+              { path: "skills/demo/references/tip.md", type: "blob", size: 12 },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("SKILL.md")) {
+        return new Response("---\nname: Demo Skill\nversion: 2.0.0\n---\nBody\n", { status: 200 });
+      }
+      return new Response("Tip content", { status: 200 });
+    }) as typeof fetch;
+
+    const staged = await stageGitHubUrl(
+      "https://github.com/acme/skills/tree/main/skills/demo",
+      mockFetch,
+    );
+    expect(staged).toHaveLength(1);
+    expect(staged[0]?.id).toBe("demo-skill");
+    expect(staged[0]?.source.type).toBe("github");
+    expect(staged[0]?.files.map((f) => f.path).sort()).toEqual(["SKILL.md", "references/tip.md"]);
+  });
+
+  it("validates npx skills add args and blocks shell metacharacters", () => {
+    expect(
+      parseNpxSkillsArgs("npx skills add vercel-labs/agent-skills --skill vercel-optimize"),
+    ).toEqual(["vercel-labs/agent-skills", "--skill", "vercel-optimize"]);
+    expect(() => parseNpxSkillsArgs("vercel-labs/agent-skills; rm -rf /")).toThrow();
+  });
+});
