@@ -1,15 +1,19 @@
-import { Bot, BookOpen, KeyRound, ListTodo, Plug, Settings, Users } from "lucide-react";
+import type { ComponentType } from "react";
+import { BicepsFlexed, Bot, KeyRound, ListTodo, Settings, Users } from "lucide-react";
 import { useWorkbenchStore, type NavSection } from "../store/workbench";
+import { McpIcon } from "./icons/McpIcon";
 
-const TOP_ITEMS: Array<{ id: NavSection; label: string; icon: typeof ListTodo }> = [
+type NavIcon = ComponentType<{ className?: string }>;
+
+const TOP_ITEMS: Array<{ id: NavSection; label: string; icon: NavIcon }> = [
   { id: "tasks", label: "Tasks & Approvals", icon: ListTodo },
   { id: "agents", label: "Agents", icon: Bot },
   { id: "teams", label: "Teams", icon: Users },
-  { id: "skills", label: "Skills", icon: BookOpen },
-  { id: "mcp", label: "MCP Servers", icon: Plug },
+  { id: "skills", label: "Skills", icon: BicepsFlexed },
+  { id: "mcp", label: "MCP Servers", icon: McpIcon },
 ];
 
-const BOTTOM_ITEMS: Array<{ id: NavSection; label: string; icon: typeof ListTodo }> = [
+const BOTTOM_ITEMS: Array<{ id: NavSection; label: string; icon: NavIcon }> = [
   { id: "credentials", label: "Credentials", icon: KeyRound },
   { id: "settings", label: "Settings", icon: Settings },
 ];
@@ -32,7 +36,7 @@ export function LeftRail({ pendingApprovals }: { pendingApprovals: number }) {
             : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
         }`}
       >
-        <Icon className="h-4 w-4" />
+        <Icon className="h-5 w-5" />
         {id === "tasks" && pendingApprovals > 0 && (
           <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-amber-500" />
         )}

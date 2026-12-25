@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { McpServerConfig, ToolGroupConfig } from "@nango/shared";
 import {
   ArrowLeft,
-  BookOpen,
+  BicepsFlexed,
   Check,
   ChevronDown,
   Clock,
@@ -662,7 +662,7 @@ export function McpInspector({ server, group, onHealthUpdated }: McpInspectorPro
                   : "text-muted-foreground hover:text-foreground"
               }`}
             >
-              <BookOpen className="h-3 w-3" />
+              <BicepsFlexed className="h-3 w-3" />
               <span>Skills</span>
               {typeof health?.skillCount === "number" && (
                 <span className="font-mono text-[10px] opacity-70">{health.skillCount}</span>

@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Lock, Moon, PanelRight, Sun, WifiOff } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { BotMessageSquare, LogOut, Moon, Sun, WifiOff } from "lucide-react";
 import { useWorkbenchStore } from "../store/workbench";
 
 interface HeaderProps {
@@ -10,9 +10,11 @@ interface HeaderProps {
 }
 
 export function Header({ connected, displayName, pendingApprovals, onLogout }: HeaderProps) {
-  const { theme, toggleTheme, toggleRight } = useWorkbenchStore();
+  const { theme, toggleTheme, toggleRight, navigate } = useWorkbenchStore();
   const initial = displayName?.[0]?.toUpperCase() ?? "U";
   const [showDisconnected, setShowDisconnected] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const userMenuRef = useRef<HTMLDivElement>(null);
 
   // Delay disconnect banner so normal page refresh handshakes (~20ms) never flash an alert.
   useEffect(() => {
@@ -24,12 +26,37 @@ export function Header({ connected, displayName, pendingApprovals, onLogout }: H
     return () => clearTimeout(timer);
   }, [connected]);
 
+  useEffect(() => {
+    if (!userMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
+        setUserMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setUserMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [userMenuOpen]);
+
   return (
     <header className="flex h-12 flex-shrink-0 items-center justify-between border-b border-border bg-background px-3">
-      <div className="flex items-center gap-2.5">
+      <a
+        href="/"
+        onClick={(e) => {
+          e.preventDefault();
+          navigate("/");
+        }}
+        className="flex items-center gap-2.5 rounded-md py-1 pr-1.5 transition hover:opacity-85"
+      >
         <img src="/logo.png" alt="Nango" className="h-7 w-7 rounded-full ring-1 ring-border" />
         <span className="text-sm font-semibold tracking-tight">Nango</span>
-      </div>
+      </a>
 
       {/* Center alert slot: only visible when runtime WebSocket stays disconnected */}
       <div className="flex min-w-0 flex-1 items-center justify-center px-4">
@@ -57,7 +84,7 @@ export function Header({ connected, displayName, pendingApprovals, onLogout }: H
           title="Toggle chat panel"
           className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
         >
-          <PanelRight className="h-4 w-4" />
+          <BotMessageSquare className="h-4 w-4" />
         </button>
         <button
           type="button"
@@ -67,25 +94,44 @@ export function Header({ connected, displayName, pendingApprovals, onLogout }: H
         >
           {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
         </button>
-        {displayName && (
-          <div className="ml-1 flex items-center gap-1.5 rounded-md px-1.5 py-1">
+        <div ref={userMenuRef} className="relative ml-1">
+          <button
+            type="button"
+            onClick={() => setUserMenuOpen((v) => !v)}
+            aria-expanded={userMenuOpen}
+            aria-haspopup="menu"
+            className="flex items-center gap-1.5 rounded-md px-1.5 py-1 transition hover:bg-accent"
+          >
             <span className="flex h-6 w-6 items-center justify-center rounded-full bg-accent text-xs font-semibold text-accent-foreground">
               {initial}
             </span>
-            <span className="hidden text-xs font-medium text-muted-foreground sm:inline">
-              {displayName}
-            </span>
-          </div>
-        )}
-        <button
-          type="button"
-          onClick={onLogout}
-          title="Sign out"
-          className="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
-        >
-          <Lock className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">Sign out</span>
-        </button>
+            {displayName && (
+              <span className="hidden text-xs font-medium text-muted-foreground sm:inline">
+                {displayName}
+              </span>
+            )}
+          </button>
+
+          {userMenuOpen && (
+            <div
+              role="menu"
+              className="absolute right-0 top-full z-50 mt-1 min-w-[140px] rounded-lg border border-border bg-background p-1 shadow-lg"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setUserMenuOpen(false);
+                  onLogout();
+                }}
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>Sign out</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </header>
   );
