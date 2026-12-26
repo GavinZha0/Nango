@@ -17,7 +17,13 @@ const STATUS_DOT: Record<string, string> = {
   cancelled: "bg-zinc-500",
 };
 
-export function LeftPanel({ width }: { width: number }) {
+export function LeftPanel({
+  width,
+  onStartChat,
+}: {
+  width: number;
+  onStartChat: (agentId: string) => void;
+}) {
   const {
     activeSection,
     selectedId,
@@ -73,6 +79,7 @@ export function LeftPanel({ width }: { width: number }) {
           selectedId={selectedId}
           refreshing={refreshing}
           onSelect={(id) => selectItem(id)}
+          onStartChat={onStartChat}
           onRefreshBuiltin={() => void handleRefresh()}
           onDiscoverExternal={(endpointId) => discoverExternalAgents(endpointId)}
           onEndpointsChanged={async (savedId) => {

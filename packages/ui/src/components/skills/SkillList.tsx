@@ -1,4 +1,5 @@
-import type { SkillDefinition } from "@nango/shared";
+import { useMemo } from "react";
+import { alphabeticCompare, type SkillDefinition } from "@nango/shared";
 
 interface SkillListProps {
   skills: SkillDefinition[];
@@ -7,7 +8,12 @@ interface SkillListProps {
 }
 
 export function SkillList({ skills, selectedId, onSelect }: SkillListProps) {
-  if (skills.length === 0) {
+  const sorted = useMemo(
+    () => [...skills].sort((a, b) => alphabeticCompare(a.name, b.name)),
+    [skills],
+  );
+
+  if (sorted.length === 0) {
     return (
       <p className="px-2 py-6 text-center text-xs text-muted-foreground">
         No skills in ~/Nango/space/skills/
@@ -17,7 +23,7 @@ export function SkillList({ skills, selectedId, onSelect }: SkillListProps) {
 
   return (
     <div className="space-y-1">
-      {skills.map((s) => (
+      {sorted.map((s) => (
         <button
           key={s.id}
           type="button"

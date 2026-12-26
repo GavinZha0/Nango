@@ -29,7 +29,11 @@ interface RawAgentCard {
     extendedAgentCard?: boolean;
     stateTransitionHistory?: boolean;
   };
-  supportedInterfaces?: Array<{ url?: string; protocolBinding?: string }>;
+  supportedInterfaces?: Array<{
+    url?: string;
+    protocolBinding?: string;
+    protocolVersion?: string;
+  }>;
   skills?: Array<{
     id?: string;
     name?: string;
@@ -39,7 +43,10 @@ interface RawAgentCard {
   }>;
 }
 
-function resolveCardEndpoint(card: RawAgentCard, fallbackUrl: string): string {
+function resolveCardInterface(
+  card: RawAgentCard,
+  fallbackUrl: string,
+): { endpoint: string; protocolVersion?: string } {
   if (Array.isArray(card.supportedInterfaces)) {
     const httpIface = card.supportedInterfaces.find(
       (i) =>
@@ -47,12 +54,18 @@ function resolveCardEndpoint(card: RawAgentCard, fallbackUrl: string): string {
         i.url.trim().length > 0 &&
         (!i.protocolBinding || !i.protocolBinding.toLowerCase().includes("grpc")),
     );
-    if (httpIface?.url) return stripTrailingSlash(httpIface.url);
+    if (httpIface?.url) {
+      return {
+        endpoint: stripTrailingSlash(httpIface.url),
+        protocolVersion: httpIface.protocolVersion?.trim() || card.protocolVersion?.trim(),
+      };
+    }
   }
-  if (typeof card.url === "string" && card.url.trim().length > 0) {
-    return stripTrailingSlash(card.url);
-  }
-  return fallbackUrl;
+  const endpoint =
+    typeof card.url === "string" && card.url.trim().length > 0
+      ? stripTrailingSlash(card.url)
+      : fallbackUrl;
+  return { endpoint, protocolVersion: card.protocolVersion?.trim() };
 }
 
 function normalizeSkills(raw: RawAgentCard["skills"]): DiscoveredExternalAgentSkill[] | undefined {
@@ -132,20 +145,20 @@ export async function discoverA2aEndpoint(
       assertSafeOutboundUrl(baseUrl, config.allowPrivateNetwork);
 
       let card = await fetchPublicCard(baseUrl, authHeaders, fetchImpl, opts?.signal);
-      let activeEndpoint = resolveCardEndpoint(card, baseUrl);
-      assertSafeOutboundUrl(activeEndpoint, config.allowPrivateNetwork);
+      let resolved = resolveCardInterface(card, baseUrl);
+      assertSafeOutboundUrl(resolved.endpoint, config.allowPrivateNetwork);
 
       if (card.capabilities?.extendedAgentCard && hasAuth) {
         const ext = await tryFetchExtendedCard(
-          activeEndpoint,
+          resolved.endpoint,
           authHeaders,
           fetchImpl,
           opts?.signal,
         );
         if (ext) {
           card = ext;
-          activeEndpoint = resolveCardEndpoint(card, activeEndpoint);
-          assertSafeOutboundUrl(activeEndpoint, config.allowPrivateNetwork);
+          resolved = resolveCardInterface(card, resolved.endpoint);
+          assertSafeOutboundUrl(resolved.endpoint, config.allowPrivateNetwork);
         }
       }
 
@@ -158,7 +171,8 @@ export async function discoverA2aEndpoint(
         name: card.name?.trim() || agentId,
         ...(card.description ? { description: card.description } : {}),
         ...(card.version ? { version: card.version } : {}),
-        endpoint: activeEndpoint,
+        discoveryUrl: `${stripTrailingSlash(baseUrl)}/.well-known/agent-card.json`,
+        endpoint: resolved.endpoint,
         capabilities: {
           streaming: card.capabilities?.streaming !== false,
           asyncTasks: true,
@@ -168,7 +182,7 @@ export async function discoverA2aEndpoint(
           extendedAgentCard: Boolean(card.capabilities?.extendedAgentCard),
         },
         skills: normalizeSkills(card.skills),
-        ...(card.protocolVersion ? { protocolVersion: card.protocolVersion } : {}),
+        ...(resolved.protocolVersion ? { protocolVersion: resolved.protocolVersion } : {}),
         ...(card.documentationUrl ? { documentationUrl: card.documentationUrl } : {}),
         raw: card,
       });

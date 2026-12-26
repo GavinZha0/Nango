@@ -1,5 +1,5 @@
 // Grouped Credentials management page (V1 filter-pill + single table + unlock session + LLM presets).
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   extractPrimarySecret,
   type CredentialAuthType,
@@ -9,6 +9,7 @@ import {
 } from "@nango/shared";
 import { Check, Copy, KeyRound, Lock, LockOpen, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { api } from "../lib/api";
+import { DeleteConfirmDialog } from "./DeleteConfirmDialog";
 import {
   AGENT_PROVIDER_PRESETS,
   ALLOWED_AUTH_TYPES_BY_SERVICE,
@@ -85,7 +86,27 @@ export function CredentialsView() {
   const [probing, setProbing] = useState(false);
   const [probeStatus, setProbeStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [fetchedModels, setFetchedModels] = useState<string[]>([]);
+  const [missingFields, setMissingFields] = useState<Set<string>>(() => new Set());
   const [formError, setFormError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<PublicCredentialRecord | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const providerInputRef = useRef<HTMLInputElement>(null);
+
+  function clearMissing(field: string) {
+    if (!missingFields.has(field)) return;
+    setMissingFields((prev) => {
+      const next = new Set(prev);
+      next.delete(field);
+      return next;
+    });
+  }
+
+  function fieldBorder(field: string): string {
+    return missingFields.has(field)
+      ? "border-destructive ring-1 ring-destructive/40"
+      : "border-input";
+  }
 
   const isUnlocked = unlockRemainingSec > 0;
 
@@ -146,6 +167,7 @@ export function CredentialsView() {
   function openCreateModal() {
     setEditingItem(null);
     setFormError(null);
+    setMissingFields(new Set());
     setProbeStatus(null);
     setFetchedModels([]);
     setPayloadFields({});
@@ -169,6 +191,7 @@ export function CredentialsView() {
   function openEditModal(item: PublicCredentialRecord) {
     setEditingItem(item);
     setFormError(null);
+    setMissingFields(new Set());
     setProbeStatus(null);
     setFetchedModels([]);
     setProvider(item.provider);
@@ -241,13 +264,21 @@ export function CredentialsView() {
     }
 
     const isEditingLocked = Boolean(editingItem && !unlockedSecrets[editingItem.id]);
+    const missing = new Set<string>();
+    if (!name.trim()) missing.add("name");
+    if (!provider.trim()) missing.add("provider");
     for (const f of fields) {
       const keepExistingSecret =
         isEditingLocked && editingItem?.authType === authType && f.inputType !== "text";
       if (f.required && !keepExistingSecret && !cleanPayload[f.key]) {
-        setFormError(`${f.label} is required`);
-        return;
+        missing.add(`payload:${f.key}`);
       }
+    }
+    if (missing.size > 0) {
+      setMissingFields(missing);
+      if (missing.has("name")) nameInputRef.current?.focus();
+      else if (missing.has("provider")) providerInputRef.current?.focus();
+      return;
     }
 
     const modalSvc = editingItem?.serviceType ?? activeService;
@@ -318,15 +349,23 @@ export function CredentialsView() {
     setTimeout(() => setCopiedId((prev) => (prev === item.id ? null : prev)), 1500);
   }
 
-  async function handleDelete(id: string) {
-    await api.deleteCredential(id);
-    setUnlockedSecrets((prev) => {
-      if (!(id in prev)) return prev;
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
-    await load();
+  async function handleConfirmDelete() {
+    if (!deleteTarget) return;
+    const id = deleteTarget.id;
+    setDeleting(true);
+    try {
+      await api.deleteCredential(id);
+      setDeleteTarget(null);
+      setUnlockedSecrets((prev) => {
+        if (!(id in prev)) return prev;
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      await load();
+    } finally {
+      setDeleting(false);
+    }
   }
 
   const activeCategory = SERVICE_CATEGORIES.find((c) => c.service === activeService)!;
@@ -491,7 +530,7 @@ export function CredentialsView() {
                         <button
                           type="button"
                           title="Delete"
-                          onClick={() => void handleDelete(c.id)}
+                          onClick={() => setDeleteTarget(c)}
                           className="rounded border border-border p-1 text-muted-foreground hover:border-destructive/50 hover:text-destructive"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -525,7 +564,7 @@ export function CredentialsView() {
               </button>
             </div>
 
-            <form onSubmit={handleSave} className="space-y-4 p-5 text-xs">
+            <form noValidate onSubmit={handleSave} className="space-y-4 p-5 text-xs">
               {/* LLM Provider Preset Cards (4 x 4) */}
               {modalService === "llm" && (
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -576,25 +615,35 @@ export function CredentialsView() {
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label className="space-y-1">
-                  <span className="text-muted-foreground">Name</span>
+                  <span className="text-muted-foreground">
+                    Name<span className="ml-0.5 text-destructive">*</span>
+                  </span>
                   <input
-                    required
+                    ref={nameInputRef}
                     placeholder={
                       modalService === "llm" ? "e.g. OpenAI Main" : `e.g. Prod ${modalServiceLabel}`
                     }
                     value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    className="w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm outline-none"
+                    onChange={(e) => {
+                      setName(e.target.value);
+                      clearMissing("name");
+                    }}
+                    className={`w-full rounded-md border bg-background px-3 py-1.5 text-sm outline-none ${fieldBorder("name")}`}
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="text-muted-foreground">Provider</span>
+                  <span className="text-muted-foreground">
+                    Provider<span className="ml-0.5 text-destructive">*</span>
+                  </span>
                   <input
-                    required
+                    ref={providerInputRef}
                     placeholder={modalService === "llm" ? "openai / deepseek" : modalService}
                     value={provider}
-                    onChange={(e) => setProvider(e.target.value)}
-                    className="w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm outline-none"
+                    onChange={(e) => {
+                      setProvider(e.target.value);
+                      clearMissing("provider");
+                    }}
+                    className={`w-full rounded-md border bg-background px-3 py-1.5 text-sm outline-none ${fieldBorder("provider")}`}
                   />
                 </label>
               </div>
@@ -653,35 +702,38 @@ export function CredentialsView() {
                       <label key={field.key} className="block space-y-1">
                         <span className="text-muted-foreground">
                           {field.label}
+                          {field.required && !keepExisting && (
+                            <span className="ml-0.5 text-destructive">*</span>
+                          )}
                           {keepExisting ? " (leave blank to keep existing)" : ""}
                         </span>
                         {field.inputType === "textarea" ? (
                           <textarea
                             rows={4}
-                            required={Boolean(field.required && !keepExisting)}
                             placeholder={field.placeholder}
                             value={payloadFields[field.key] ?? ""}
-                            onChange={(e) =>
+                            onChange={(e) => {
                               setPayloadFields((prev) => ({
                                 ...prev,
                                 [field.key]: e.target.value,
-                              }))
-                            }
-                            className="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs outline-none"
+                              }));
+                              clearMissing(`payload:${field.key}`);
+                            }}
+                            className={`w-full rounded-md border bg-background px-3 py-1.5 font-mono text-xs outline-none ${fieldBorder(`payload:${field.key}`)}`}
                           />
                         ) : (
                           <input
                             type={field.inputType}
-                            required={Boolean(field.required && !keepExisting)}
                             placeholder={keepExisting ? "•••••••• (unchanged)" : field.placeholder}
                             value={payloadFields[field.key] ?? ""}
-                            onChange={(e) =>
+                            onChange={(e) => {
                               setPayloadFields((prev) => ({
                                 ...prev,
                                 [field.key]: e.target.value,
-                              }))
-                            }
-                            className="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-sm outline-none"
+                              }));
+                              clearMissing(`payload:${field.key}`);
+                            }}
+                            className={`w-full rounded-md border bg-background px-3 py-1.5 font-mono text-sm outline-none ${fieldBorder(`payload:${field.key}`)}`}
                           />
                         )}
                       </label>
@@ -756,7 +808,7 @@ export function CredentialsView() {
                     entry stores authentication credentials only.
                   </p>
                   <label className="block space-y-1">
-                    <span className="text-muted-foreground">Description (optional)</span>
+                    <span className="text-muted-foreground">Description</span>
                     <input
                       placeholder="Short note for this agent credential"
                       value={description}
@@ -773,9 +825,7 @@ export function CredentialsView() {
                 modalService === "other") && (
                 <div className="space-y-3">
                   <label className="block space-y-1">
-                    <span className="text-muted-foreground">
-                      Server URL (optional, for reference only)
-                    </span>
+                    <span className="text-muted-foreground">Server URL (for reference only)</span>
                     <input
                       placeholder={
                         modalService === "mcp"
@@ -793,7 +843,7 @@ export function CredentialsView() {
                   </label>
                   {modalService === "mcp" && (
                     <label className="block space-y-1">
-                      <span className="text-muted-foreground">Stdio Env Name (optional)</span>
+                      <span className="text-muted-foreground">Stdio Env Name</span>
                       <input
                         placeholder="MCP_API_KEY"
                         value={envName}
@@ -823,7 +873,7 @@ export function CredentialsView() {
                   type="submit"
                   className="rounded-md bg-indigo-600 px-3.5 py-1.5 font-medium text-white hover:bg-indigo-500"
                 >
-                  Save Credential
+                  Save
                 </button>
               </div>
             </form>
@@ -886,6 +936,19 @@ export function CredentialsView() {
           </div>
         </div>
       )}
+
+      <DeleteConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete credential"
+        description={
+          <>
+            Permanently delete <strong>{deleteTarget?.name}</strong>? This cannot be undone.
+          </>
+        }
+        deleting={deleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </main>
   );
 }

@@ -53,6 +53,16 @@
 - **No doc section references in comments**: Architecture, workflows, and interface contracts belong in `docs/` (pure English) — never reference specific doc section numbers or headings in code comments, as docs evolve frequently and section pointers go stale.
 - **Keep docs in sync**: When changing contracts, schemas, or recovery semantics, update the matching live doc under `docs/` in the same commit.
 
+## UI Dialog & Form Standards
+
+All modal dialogs, forms, and destructive confirmations in `packages/ui` must follow these uniform rules:
+
+1. **Required vs. optional labels**: Mark required fields with a red asterisk (`<span className="ml-0.5 text-destructive">*</span>`) immediately after the label. Never annotate optional fields with `(optional)`.
+2. **Missing-field validation**: Use `noValidate` on `<form>`. When submitting with empty required fields, highlight all empty required inputs with `border-destructive ring-1 ring-destructive/40` and focus the first missing input instead of showing `"xxx is required"` alert banners. Reserve error banners for format/business/server errors.
+3. **Auto-generated IDs**: When a resource has both a human-readable `Name` and a slug `id`, collect only `Name` in the UI and auto-generate a unique valid slug ID on creation.
+4. **Generic action buttons**: Use standard button labels (`Save`, `Cancel`, `Delete`) rather than bespoke variants (e.g. avoid `Save & Discover`).
+5. **Unified delete confirmation**: Always use the shared `DeleteConfirmDialog` component for destructive deletions — never `window.confirm()`.
+
 ## Verification & Quality Gates
 
 Every change must pass all applicable checks before completion or commit:

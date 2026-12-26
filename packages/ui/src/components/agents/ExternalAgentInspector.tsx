@@ -1,10 +1,10 @@
 import { useState, type ReactNode } from "react";
 import type { DiscoveredExternalAgent } from "@nango/shared";
-import { Check, Copy, Globe, MessageSquare } from "lucide-react";
+import { ArrowLeft, Check, Copy, Globe } from "lucide-react";
+import { useWorkbenchStore } from "../../store/workbench";
 
 interface ExternalAgentInspectorProps {
   agent: DiscoveredExternalAgent;
-  onStartChat: (agentKey: string) => void;
 }
 
 function Row({ label, value }: { label: string; value: ReactNode }) {
@@ -24,7 +24,8 @@ function CapBadge({ supported }: { supported?: boolean }) {
   );
 }
 
-export function ExternalAgentInspector({ agent, onStartChat }: ExternalAgentInspectorProps) {
+export function ExternalAgentInspector({ agent }: ExternalAgentInspectorProps) {
+  const selectItem = useWorkbenchStore((s) => s.selectItem);
   const [copied, setCopied] = useState(false);
   const rawJson = agent.raw ? JSON.stringify(agent.raw, null, 2) : "";
 
@@ -40,22 +41,21 @@ export function ExternalAgentInspector({ agent, onStartChat }: ExternalAgentInsp
     <main className="flex flex-1 flex-col overflow-hidden">
       <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => selectItem(null)}
+            title="Back"
+            aria-label="Back to agents"
+            className="shrink-0 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+          </button>
           <Globe className="h-4 w-4 shrink-0 text-sky-400" />
           <h1 className="truncate text-sm font-semibold">{agent.name}</h1>
           <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] uppercase text-muted-foreground">
             {agent.executorKind}
           </span>
-          {agent.version && (
-            <span className="font-mono text-[11px] text-muted-foreground">v{agent.version}</span>
-          )}
         </div>
-        <button
-          type="button"
-          onClick={() => onStartChat(agent.key)}
-          className="flex shrink-0 items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1 text-xs font-medium text-white hover:bg-indigo-500"
-        >
-          <MessageSquare className="h-3.5 w-3.5" /> Chat
-        </button>
       </div>
 
       <div className="flex-1 overflow-y-auto">
@@ -67,8 +67,22 @@ export function ExternalAgentInspector({ agent, onStartChat }: ExternalAgentInsp
               </h2>
               <Row label="Agent Key" value={<span className="font-mono">{agent.key}</span>} />
               <Row label="Remote ID" value={<span className="font-mono">{agent.id}</span>} />
-              <Row label="Endpoint" value={<span className="font-mono">{agent.endpoint}</span>} />
-              <Row label="Source" value={agent.endpointName} />
+              {agent.discoveryUrl && (
+                <Row
+                  label="Discovery URL"
+                  value={<span className="font-mono">{agent.discoveryUrl}</span>}
+                />
+              )}
+              <Row
+                label={agent.discoveryUrl ? "Service Endpoint" : "Endpoint"}
+                value={<span className="font-mono">{agent.endpoint}</span>}
+              />
+              {agent.version && (
+                <Row
+                  label="Agent Ver."
+                  value={<span className="font-mono">{agent.version}</span>}
+                />
+              )}
               {agent.protocolVersion && (
                 <Row
                   label="Protocol Ver."

@@ -1,10 +1,19 @@
 import { useMemo, useState } from "react";
-import type {
-  DiscoveredExternalAgent,
-  ExternalEndpointConfig,
-  ExternalEndpointHealth,
+import {
+  alphabeticCompare,
+  type DiscoveredExternalAgent,
+  type ExternalEndpointConfig,
+  type ExternalEndpointHealth,
 } from "@nango/shared";
-import { AlertCircle, ChevronDown, ChevronRight, Globe, Pencil, RefreshCw } from "lucide-react";
+import {
+  AlertCircle,
+  ChevronDown,
+  ChevronRight,
+  Globe,
+  MessageSquare,
+  Pencil,
+  RefreshCw,
+} from "lucide-react";
 
 const KIND_BADGE: Record<string, string> = {
   a2a: "bg-sky-500/15 text-sky-400",
@@ -20,6 +29,7 @@ interface ExternalEndpointListProps {
   healthMap: Record<string, ExternalEndpointHealth>;
   selectedId: string | null;
   onSelect: (agentKey: string) => void;
+  onStartChat: (agentKey: string) => void;
   onEditEndpoint: (endpoint: ExternalEndpointConfig) => void;
   onDiscoverEndpoint: (endpointId: string) => Promise<void>;
   onAddNew: () => void;
@@ -31,6 +41,7 @@ export function ExternalEndpointList({
   healthMap,
   selectedId,
   onSelect,
+  onStartChat,
   onEditEndpoint,
   onDiscoverEndpoint,
   onAddNew,
@@ -38,12 +49,20 @@ export function ExternalEndpointList({
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
 
+  const sortedEndpoints = useMemo(
+    () => [...endpoints].sort((a, b) => alphabeticCompare(a.name ?? a.id, b.name ?? b.id)),
+    [endpoints],
+  );
+
   const agentsByEndpoint = useMemo(() => {
     const map = new Map<string, DiscoveredExternalAgent[]>();
     for (const a of agents) {
       const list = map.get(a.endpointId);
       if (list) list.push(a);
       else map.set(a.endpointId, [a]);
+    }
+    for (const list of map.values()) {
+      list.sort((a, b) => alphabeticCompare(a.name, b.name));
     }
     return map;
   }, [agents]);
@@ -66,7 +85,7 @@ export function ExternalEndpointList({
 
   return (
     <div className="space-y-2">
-      {endpoints.map((ep) => {
+      {sortedEndpoints.map((ep) => {
         const isCollapsed = Boolean(collapsed[ep.id]);
         const Chevron = isCollapsed ? ChevronRight : ChevronDown;
         const epAgents = agentsByEndpoint.get(ep.id) ?? [];
@@ -140,29 +159,42 @@ export function ExternalEndpointList({
                     {epAgents.map((agent) => {
                       const active = selectedId === agent.key;
                       return (
-                        <button
+                        <div
                           key={agent.key}
-                          type="button"
-                          onClick={() => onSelect(agent.key)}
-                          className={`flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-xs transition ${
+                          className={`group flex items-center gap-1 rounded-md px-2 py-1.5 text-xs transition ${
                             active ? "bg-accent text-foreground" : "hover:bg-accent/50"
                           }`}
                         >
-                          <Globe className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <span className="truncate font-medium">{agent.name}</span>
-                              {agent.version && (
-                                <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
-                                  v{agent.version}
-                                </span>
-                              )}
+                          <button
+                            type="button"
+                            onClick={() => onSelect(agent.key)}
+                            className="flex min-w-0 flex-1 items-start gap-2 text-left"
+                          >
+                            <Globe className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate font-medium">{agent.name}</span>
+                                {agent.version && (
+                                  <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                                    v{agent.version}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="truncate text-[11px] text-muted-foreground">
+                                {agent.description?.trim() || agent.id}
+                              </div>
                             </div>
-                            <div className="truncate text-[11px] text-muted-foreground">
-                              {agent.description?.trim() || agent.id}
-                            </div>
-                          </div>
-                        </button>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onStartChat(agent.key)}
+                            title={`Chat with ${agent.name}`}
+                            aria-label={`Chat with ${agent.name}`}
+                            className="shrink-0 rounded-md p-1 text-muted-foreground transition hover:bg-background/80 hover:text-foreground"
+                          >
+                            <MessageSquare className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       );
                     })}
                   </div>

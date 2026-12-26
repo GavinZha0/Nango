@@ -1,6 +1,6 @@
 // Capability-driven multi-tab MCP Inspector (Tools, Resources, Prompts, Tasks, Skills).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { McpServerConfig, ToolGroupConfig } from "@nango/shared";
+import { alphabeticCompare, type McpServerConfig, type ToolGroupConfig } from "@nango/shared";
 import {
   ArrowLeft,
   BicepsFlexed,
@@ -256,13 +256,15 @@ export function McpInspector({ server, group, onHealthUpdated }: McpInspectorPro
 
   const filteredTools = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return tools;
-    return tools.filter(
-      (t) =>
-        t.rawName.toLowerCase().includes(q) ||
-        t.name.toLowerCase().includes(q) ||
-        t.description.toLowerCase().includes(q),
-    );
+    const list = !q
+      ? tools
+      : tools.filter(
+          (t) =>
+            t.rawName.toLowerCase().includes(q) ||
+            t.name.toLowerCase().includes(q) ||
+            t.description.toLowerCase().includes(q),
+        );
+    return [...list].sort((a, b) => alphabeticCompare(a.rawName, b.rawName));
   }, [tools, query]);
 
   function startTaskPolling(

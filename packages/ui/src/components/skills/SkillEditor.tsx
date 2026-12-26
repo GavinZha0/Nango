@@ -4,6 +4,7 @@ import { FileWarning, RotateCcw, Save, Trash2 } from "lucide-react";
 import { api, type SkillFileDto } from "../../lib/api";
 import { sanitizeDraft, useCoeditingStore } from "../../store/coediting";
 import { useWorkbenchStore } from "../../store/workbench";
+import { DeleteConfirmDialog } from "../DeleteConfirmDialog";
 import { SkillFileTree } from "./SkillFileTree";
 
 interface SkillEditorProps {
@@ -66,6 +67,10 @@ export function SkillEditor({ skillId, skill }: SkillEditorProps) {
     isNew ? DEFAULT_SKILL_TEMPLATE : "",
   );
   const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<
+    { kind: "skill" } | { kind: "file"; path: string } | null
+  >(null);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [aiProposed, setAiProposed] = useState(false);
 
@@ -220,18 +225,34 @@ export function SkillEditor({ skillId, skill }: SkillEditorProps) {
     }
   }
 
-  async function handleDeleteSkill() {
+  function handleDeleteSkill() {
     if (!skillId) return;
-    if (!window.confirm(`Delete skill "${skill?.name ?? skillId}" and all its files?`)) {
-      return;
-    }
+    setDeleteTarget({ kind: "skill" });
+  }
+
+  async function handleConfirmDelete() {
+    if (!skillId || !deleteTarget) return;
+    setDeleting(true);
     setError(null);
     try {
-      await api.deleteSkill(skillId);
-      await refreshWorkspace();
-      selectItem(null);
+      if (deleteTarget.kind === "skill") {
+        await api.deleteSkill(skillId);
+        setDeleteTarget(null);
+        await refreshWorkspace();
+        selectItem(null);
+      } else {
+        await api.deleteSkillFile(skillId, deleteTarget.path);
+        setDeleteTarget(null);
+        await refreshWorkspace();
+        if (selectedPath === deleteTarget.path) {
+          setSelectedPath("SKILL.md");
+          void fetchFile("SKILL.md");
+        }
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete skill");
+      setError(err instanceof Error ? err.message : "Failed to delete");
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -264,20 +285,9 @@ export function SkillEditor({ skillId, skill }: SkillEditorProps) {
     }
   }
 
-  async function handleDeleteHelperFile(relPath: string) {
+  function handleDeleteHelperFile(relPath: string) {
     if (!skillId) return;
-    if (!window.confirm(`Delete "${relPath}"?`)) return;
-    setError(null);
-    try {
-      await api.deleteSkillFile(skillId, relPath);
-      await refreshWorkspace();
-      if (selectedPath === relPath) {
-        setSelectedPath("SKILL.md");
-        void fetchFile("SKILL.md");
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete file");
-    }
+    setDeleteTarget({ kind: "file", path: relPath });
   }
 
   const helperFiles = skill?.files ?? [];
@@ -431,6 +441,26 @@ export function SkillEditor({ skillId, skill }: SkillEditorProps) {
           )}
         </div>
       </div>
+
+      <DeleteConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={deleteTarget?.kind === "skill" ? "Delete skill" : "Delete file"}
+        description={
+          deleteTarget?.kind === "skill" ? (
+            <>
+              Permanently delete <strong>{skill?.name ?? skillId}</strong> and all its files? This
+              cannot be undone.
+            </>
+          ) : (
+            <>
+              Permanently delete <strong>{deleteTarget?.path}</strong>? This cannot be undone.
+            </>
+          )
+        }
+        deleting={deleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </main>
   );
 }

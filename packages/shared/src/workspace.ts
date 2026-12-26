@@ -5,6 +5,11 @@ export const DEFAULT_NANGO_HOME_DIR_NAME = "Nango";
 export const DEFAULT_SPACE_SUBDIR = "space";
 export const DEFAULT_DATA_SUBDIR = "data";
 
+// CONTRACT: Standard alphabetical comparison with numeric value support across frontend and backend.
+export function alphabeticCompare(a: string, b: string): number {
+  return a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
+}
+
 export const AgentRoleSchema = z.enum([
   "specialist",
   "supervisor",
@@ -17,6 +22,7 @@ export type AgentRole = z.infer<typeof AgentRoleSchema>;
 export const AgentDefinitionSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
+  icon: z.string().min(1).optional(),
   group: z.string().optional(),
   role: AgentRoleSchema.default("specialist"),
   description: z.string().optional(),
@@ -191,6 +197,7 @@ export interface DiscoveredExternalAgent {
   name: string;
   description?: string;
   version?: string;
+  discoveryUrl?: string;
   endpoint: string;
   capabilities: {
     streaming: boolean;

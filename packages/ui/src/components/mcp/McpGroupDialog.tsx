@@ -33,7 +33,9 @@ export function McpGroupDialog({ existing, servers, onClose, onSaved }: McpGroup
   const [toolsByServer, setToolsByServer] = useState<Record<string, McpDiscoveredToolDto[]>>({});
   const [loadingServers, setLoadingServers] = useState<Record<string, boolean>>({});
   const [saving, setSaving] = useState(false);
+  const [nameMissing, setNameMissing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
 
   function loadServerTools(serverId: string) {
     if (!serverId || toolsByServer[serverId] || loadingServers[serverId]) return;
@@ -55,7 +57,8 @@ export function McpGroupDialog({ existing, servers, onClose, onSaved }: McpGroup
     e.preventDefault();
     const groupId = id.trim();
     if (!groupId) {
-      setError("Group name is required");
+      setNameMissing(true);
+      nameRef.current?.focus();
       return;
     }
     const cleanMembers = members
@@ -97,7 +100,11 @@ export function McpGroupDialog({ existing, servers, onClose, onSaved }: McpGroup
           </button>
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3.5 px-5 py-4 text-xs">
+        <form
+          noValidate
+          onSubmit={(e) => void handleSubmit(e)}
+          className="space-y-3.5 px-5 py-4 text-xs"
+        >
           {error && (
             <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-destructive">
               {error}
@@ -105,13 +112,22 @@ export function McpGroupDialog({ existing, servers, onClose, onSaved }: McpGroup
           )}
 
           <label className="block space-y-1">
-            <span className="font-medium text-muted-foreground">Name *</span>
+            <span className="font-medium text-muted-foreground">
+              Name
+              <span className="ml-0.5 text-destructive">*</span>
+            </span>
             <input
+              ref={nameRef}
               value={id}
               disabled={isEdit}
-              onChange={(e) => setId(e.target.value)}
+              onChange={(e) => {
+                setId(e.target.value);
+                if (nameMissing) setNameMissing(false);
+              }}
               placeholder="unique id (e.g. cluster-inspect)"
-              className="w-full rounded-md border border-border bg-card px-2.5 py-1.5 font-mono text-xs disabled:opacity-60"
+              className={`w-full rounded-md border bg-card px-2.5 py-1.5 font-mono text-xs outline-none disabled:opacity-60 ${
+                nameMissing ? "border-destructive ring-1 ring-destructive/40" : "border-border"
+              }`}
             />
           </label>
 

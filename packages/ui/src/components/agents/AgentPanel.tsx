@@ -30,6 +30,7 @@ interface AgentPanelProps {
   selectedId: string | null;
   refreshing: boolean;
   onSelect: (id: string) => void;
+  onStartChat: (agentId: string) => void;
   onRefreshBuiltin: () => void;
   onDiscoverExternal: (endpointId?: string) => Promise<void>;
   onEndpointsChanged: (savedId?: string) => Promise<void>;
@@ -43,6 +44,7 @@ export function AgentPanel({
   selectedId,
   refreshing,
   onSelect,
+  onStartChat,
   onRefreshBuiltin,
   onDiscoverExternal,
   onEndpointsChanged,
@@ -151,6 +153,7 @@ export function AgentPanel({
             agents={agents}
             selectedId={selectedId}
             onSelect={onSelect}
+            onStartChat={onStartChat}
             onCreateNew={() => onSelect("__new__")}
           />
         ) : (
@@ -160,6 +163,7 @@ export function AgentPanel({
             healthMap={externalHealth}
             selectedId={selectedId}
             onSelect={onSelect}
+            onStartChat={onStartChat}
             onEditEndpoint={(ep) => setDialogEndpoint(ep)}
             onDiscoverEndpoint={(id) => onDiscoverExternal(id)}
             onAddNew={() => setDialogEndpoint(null)}
@@ -170,6 +174,7 @@ export function AgentPanel({
       {dialogEndpoint !== undefined && (
         <ExternalEndpointDialog
           initial={dialogEndpoint}
+          existingIds={endpoints.map((e) => e.id)}
           onClose={() => setDialogEndpoint(undefined)}
           onSaved={async (savedId) => {
             await onEndpointsChanged(savedId);

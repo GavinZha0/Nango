@@ -167,7 +167,13 @@ export function App() {
         <LeftRail pendingApprovals={pendingApprovals} />
         {showLeftPanel && (
           <>
-            <LeftPanel width={leftWidth} />
+            <LeftPanel
+              width={leftWidth}
+              onStartChat={(agentId) => {
+                if (!rightOpen) toggleRight();
+                void chat.switchAgent(agentId);
+              }}
+            />
             <div
               role="separator"
               aria-orientation="vertical"
@@ -180,10 +186,6 @@ export function App() {
           onApprove={(id, approved) => void chat.resolveInteraction(id, { approved })}
           onCancelTask={(id) => void chat.cancelTask(id)}
           onRetryTask={(id) => void chat.retryTask(id)}
-          onStartChat={(agentId) => {
-            if (!rightOpen) toggleRight();
-            void chat.switchAgent(agentId);
-          }}
         />
         {rightOpen && (
           <>

@@ -311,7 +311,7 @@ export const AUTH_PAYLOAD_FIELDS: Record<CredentialAuthType, readonly AuthPayloa
     },
     {
       key: "headerName",
-      label: "Header Name (optional)",
+      label: "Header Name",
       placeholder: "Authorization or X-API-Key",
       inputType: "text",
     },
@@ -358,7 +358,7 @@ export const AUTH_PAYLOAD_FIELDS: Record<CredentialAuthType, readonly AuthPayloa
     },
     {
       key: "passphrase",
-      label: "Key Passphrase (optional)",
+      label: "Key Passphrase",
       placeholder: "Leave blank if unencrypted",
       inputType: "password",
     },
@@ -418,8 +418,8 @@ export const AUTH_PAYLOAD_FIELDS: Record<CredentialAuthType, readonly AuthPayloa
     },
     {
       key: "secret",
-      label: "Bootstrap Secret (optional)",
-      placeholder: "Optional auth secret for token endpoint",
+      label: "Bootstrap Secret",
+      placeholder: "Auth secret for token endpoint",
       inputType: "password",
     },
   ],

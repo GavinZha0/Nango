@@ -1,9 +1,10 @@
 // Grouped two-line MCP server list for LeftPanel with inline actions & dialogs.
 import { useEffect, useMemo, useState } from "react";
-import type { McpServerConfig, ToolGroupConfig } from "@nango/shared";
+import { alphabeticCompare, type McpServerConfig, type ToolGroupConfig } from "@nango/shared";
 import { ChevronDown, ChevronRight, Layers, Pencil, Power, RefreshCw, Trash2 } from "lucide-react";
 import { api } from "../../lib/api";
 import { useWorkbenchStore } from "../../store/workbench";
+import { DeleteConfirmDialog } from "../DeleteConfirmDialog";
 import { McpGroupDialog } from "./McpGroupDialog";
 import { McpServerDialog } from "./McpServerDialog";
 import { McpServerInfoDialog } from "./McpServerInfoDialog";
@@ -42,6 +43,10 @@ export function McpServerList({
   const [editingServer, setEditingServer] = useState<McpServerConfig | null>(null);
   const [editingGroup, setEditingGroup] = useState<ToolGroupConfig | null>(null);
   const [infoServerId, setInfoServerId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ kind: "server" | "group"; id: string } | null>(
+    null,
+  );
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     void refreshMcpHealth().catch(() => {});
@@ -55,13 +60,24 @@ export function McpServerList({
       list.push(s);
       map.set(g, list);
     }
+    for (const list of map.values()) {
+      list.sort((a, b) => alphabeticCompare(a.id, b.id));
+    }
     return [...map.entries()].sort(([a], [b]) =>
-      a === "Default" ? -1 : b === "Default" ? 1 : a.localeCompare(b),
+      a === "Default" ? -1 : b === "Default" ? 1 : alphabeticCompare(a, b),
     );
   }, [servers]);
 
+  const sortedToolGroups = useMemo(
+    () => [...toolGroups].sort((a, b) => alphabeticCompare(a.id, b.id)),
+    [toolGroups],
+  );
+
   const existingGroups = useMemo(
-    () => [...new Set(servers.map((s) => s.group?.trim()).filter(Boolean) as string[])],
+    () =>
+      [...new Set(servers.map((s) => s.group?.trim()).filter(Boolean) as string[])].sort(
+        alphabeticCompare,
+      ),
     [servers],
   );
 
@@ -81,16 +97,25 @@ export function McpServerList({
     await onChanged();
   }
 
-  async function handleDelete(serverId: string) {
-    if (!window.confirm(`Delete MCP server "${serverId}"?`)) return;
-    await api.deleteMcpServer(serverId);
-    await onChanged();
+  function handleDelete(serverId: string) {
+    setDeleteTarget({ kind: "server", id: serverId });
   }
 
-  async function handleDeleteGroup(groupId: string) {
-    if (!window.confirm(`Delete virtual tool group "${groupId}"?`)) return;
-    await api.deleteToolGroup(groupId);
-    await onChanged();
+  function handleDeleteGroup(groupId: string) {
+    setDeleteTarget({ kind: "group", id: groupId });
+  }
+
+  async function handleConfirmDelete() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      if (deleteTarget.kind === "server") await api.deleteMcpServer(deleteTarget.id);
+      else await api.deleteToolGroup(deleteTarget.id);
+      setDeleteTarget(null);
+      await onChanged();
+    } finally {
+      setDeleting(false);
+    }
   }
 
   return (
@@ -127,7 +152,7 @@ export function McpServerList({
           </p>
         ) : (
           <div className="space-y-1">
-            {toolGroups.map((g) => {
+            {sortedToolGroups.map((g) => {
               const totalTools = g.members.reduce(
                 (sum, m) =>
                   sum +
@@ -366,6 +391,19 @@ export function McpServerList({
           onClose={() => setInfoServerId(null)}
         />
       )}
+
+      <DeleteConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={deleteTarget?.kind === "group" ? "Delete tool group" : "Delete MCP server"}
+        description={
+          <>
+            Permanently delete <strong>{deleteTarget?.id}</strong>? This cannot be undone.
+          </>
+        }
+        deleting={deleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </>
   );
 }

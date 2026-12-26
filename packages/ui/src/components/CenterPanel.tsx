@@ -22,15 +22,9 @@ interface CenterPanelProps {
   onApprove: (interactionId: string, approved: boolean) => void;
   onCancelTask: (taskId: string) => void;
   onRetryTask: (taskId: string) => void;
-  onStartChat: (agentId: string) => void;
 }
 
-export function CenterPanel({
-  onApprove,
-  onCancelTask,
-  onRetryTask,
-  onStartChat,
-}: CenterPanelProps) {
+export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPanelProps) {
   const { activeSection, selectedId, workspace, board, externalAgents, setMcpServerHealth } =
     useWorkbenchStore();
 
@@ -183,7 +177,7 @@ export function CenterPanel({
       if (selectedId.startsWith("ext:")) {
         const ext = externalAgents.find((a) => a.key === selectedId);
         if (ext) {
-          return <ExternalAgentInspector key={ext.key} agent={ext} onStartChat={onStartChat} />;
+          return <ExternalAgentInspector key={ext.key} agent={ext} />;
         }
         return (
           <main className="flex flex-1 items-center justify-center p-6 text-xs text-muted-foreground">
@@ -197,7 +191,7 @@ export function CenterPanel({
         ? { ...existing }
         : {
             name: isNew ? "" : selectedId,
-            group: "",
+            icon: undefined,
             role: "specialist",
             strategy: "react",
             temperature: 0.3,
@@ -216,7 +210,6 @@ export function CenterPanel({
           agentId={selectedId}
           baseline={baseline}
           isNew={isNew || !existing}
-          onStartChat={onStartChat}
         />
       );
     }

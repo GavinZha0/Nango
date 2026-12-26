@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { alphabeticCompare } from "@nango/shared";
 import {
   AlertTriangle,
   ChevronDown,
@@ -35,8 +36,6 @@ interface TreeNode {
   children: TreeNode[];
 }
 
-const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-
 function buildTree(paths: string[]): TreeNode[] {
   const root: TreeNode[] = [];
   const dirMap = new Map<string, TreeNode>();
@@ -70,7 +69,7 @@ function buildTree(paths: string[]): TreeNode[] {
   const sortNodes = (nodes: TreeNode[]): TreeNode[] => {
     nodes.sort((a, b) => {
       if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
-      return collator.compare(a.name, b.name);
+      return alphabeticCompare(a.name, b.name);
     });
     for (const n of nodes) {
       if (n.isDir) sortNodes(n.children);

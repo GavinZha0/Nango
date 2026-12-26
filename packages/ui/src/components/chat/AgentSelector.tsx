@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { AgentDefinition, DiscoveredExternalAgent } from "@nango/shared";
+import {
+  alphabeticCompare,
+  type AgentDefinition,
+  type DiscoveredExternalAgent,
+} from "@nango/shared";
 import {
   BookMarked,
   Bot,
@@ -12,7 +16,14 @@ import {
   Webhook,
 } from "lucide-react";
 
-export function AgentRoleIcon({ role }: { role?: string }) {
+export function AgentRoleIcon({ role, icon }: { role?: string; icon?: string }) {
+  if (icon?.trim()) {
+    return (
+      <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-sm leading-none">
+        {icon.trim()}
+      </span>
+    );
+  }
   switch (role) {
     case "supervisor":
       return <Star className="h-3.5 w-3.5 shrink-0 fill-amber-400 text-amber-500" />;
@@ -30,7 +41,7 @@ export function AgentRoleIcon({ role }: { role?: string }) {
 function resolveAgentGroup(agent: AgentDefinition): string {
   const explicit = agent.group?.trim();
   if (explicit) return explicit;
-  return agent.role && agent.role !== "specialist" ? "System" : "Default";
+  return agent.role && agent.role !== "specialist" ? "System" : "Built-in";
 }
 
 interface SelectorEntry {
@@ -39,6 +50,7 @@ interface SelectorEntry {
   group: string;
   subtitle?: string;
   role?: string;
+  icon?: string;
   externalKind?: string;
 }
 
@@ -66,11 +78,12 @@ export function AgentSelector({
       group: resolveAgentGroup(a),
       subtitle: a.model,
       role: a.role,
+      icon: a.icon,
     }));
     const external: SelectorEntry[] = externalAgents.map((e) => ({
       id: e.key,
       name: e.name,
-      group: `External · ${e.endpointName}`,
+      group: e.endpointName,
       subtitle: e.executorKind.toUpperCase(),
       externalKind: e.executorKind,
     }));
@@ -81,28 +94,31 @@ export function AgentSelector({
     () => allEntries.find((a) => a.id === activeAgentId),
     [allEntries, activeAgentId],
   );
-  const activeGroup = activeEntry?.group ?? "Default";
+  const activeGroup = activeEntry?.group ?? "Built-in";
 
   const groups = useMemo(() => {
-    const map = new Map<string, SelectorEntry[]>();
-    const sorted = [...allEntries].sort((a, b) => a.name.localeCompare(b.name));
+    const map = new Map<string, { items: SelectorEntry[]; external: boolean }>();
+    const sorted = [...allEntries].sort((a, b) => alphabeticCompare(a.name, b.name));
     for (const entry of sorted) {
-      const list = map.get(entry.group);
-      if (list) list.push(entry);
-      else map.set(entry.group, [entry]);
+      const existing = map.get(entry.group);
+      if (existing) {
+        existing.items.push(entry);
+      } else {
+        map.set(entry.group, { items: [entry], external: Boolean(entry.externalKind) });
+      }
     }
-    // Order: Default first, custom groups, External groups, System last.
+    // Order: Built-in first, custom built-in groups, external platforms, System last.
     const keys = [...map.keys()].sort((a, b) => {
-      if (a === "Default") return -1;
-      if (b === "Default") return 1;
+      if (a === "Built-in") return -1;
+      if (b === "Built-in") return 1;
       if (a === "System") return 1;
       if (b === "System") return -1;
-      const aExt = a.startsWith("External · ");
-      const bExt = b.startsWith("External · ");
+      const aExt = map.get(a)!.external;
+      const bExt = map.get(b)!.external;
       if (aExt !== bExt) return aExt ? 1 : -1;
-      return a.localeCompare(b);
+      return alphabeticCompare(a, b);
     });
-    return keys.map((name) => ({ name, items: map.get(name)! }));
+    return keys.map((name) => ({ name, items: map.get(name)!.items }));
   }, [allEntries]);
 
   useEffect(() => {
@@ -128,7 +144,7 @@ export function AgentSelector({
   }
 
   function isDefaultExpanded(name: string): boolean {
-    return name === activeGroup || name === "Default" || groups.length <= 2;
+    return name === activeGroup || name === "Built-in" || groups.length <= 2;
   }
 
   return (
@@ -142,7 +158,7 @@ export function AgentSelector({
         {activeEntry?.externalKind ? (
           <Globe className="h-3.5 w-3.5 shrink-0 text-sky-400" />
         ) : (
-          <AgentRoleIcon role={activeEntry?.role} />
+          <AgentRoleIcon role={activeEntry?.role} icon={activeEntry?.icon} />
         )}
         <span className="truncate">{activeEntry?.name ?? activeAgentId}</span>
         <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
@@ -190,7 +206,7 @@ export function AgentSelector({
                               {entry.externalKind ? (
                                 <Globe className="h-3.5 w-3.5 shrink-0 text-sky-400" />
                               ) : (
-                                <AgentRoleIcon role={entry.role} />
+                                <AgentRoleIcon role={entry.role} icon={entry.icon} />
                               )}
                               <div className="min-w-0 flex-1">
                                 <div className="truncate font-medium">{entry.name}</div>

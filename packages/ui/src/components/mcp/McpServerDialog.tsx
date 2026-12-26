@@ -1,8 +1,12 @@
 // Unified Add / Edit MCP Server modal dialog (supports stdio, streamable-http, and openapi).
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { McpServerConfig, PublicCredentialRecord } from "@nango/shared";
 import { Plus, Trash2, X } from "lucide-react";
 import { api } from "../../lib/api";
+
+function RequiredStar() {
+  return <span className="ml-0.5 text-destructive">*</span>;
+}
 
 interface McpServerDialogProps {
   existing?: McpServerConfig;
@@ -35,8 +39,29 @@ export function McpServerDialog({
     Object.entries(existing?.headers ?? {}).map(([key, value]) => ({ key, value })),
   );
   const [credentials, setCredentials] = useState<PublicCredentialRecord[]>([]);
+  const [missingFields, setMissingFields] = useState<Set<string>>(() => new Set());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const idRef = useRef<HTMLInputElement>(null);
+  const urlRef = useRef<HTMLInputElement>(null);
+  const cmdRef = useRef<HTMLInputElement>(null);
+  const specRef = useRef<HTMLInputElement>(null);
+
+  function clearMissing(field: string) {
+    if (!missingFields.has(field)) return;
+    setMissingFields((prev) => {
+      const next = new Set(prev);
+      next.delete(field);
+      return next;
+    });
+  }
+
+  function inputClass(field: string, extra = ""): string {
+    const invalid = missingFields.has(field);
+    return `w-full rounded-md border bg-card px-2.5 py-1.5 text-xs outline-none transition ${
+      invalid ? "border-destructive ring-1 ring-destructive/40" : "border-border"
+    } ${extra}`;
+  }
 
   useEffect(() => {
     void api
@@ -52,8 +77,17 @@ export function McpServerDialog({
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     const serverId = id.trim();
-    if (!serverId) {
-      setError("Server ID is required");
+    const missing = new Set<string>();
+    if (!serverId) missing.add("id");
+    if (transport === "streamable-http" && !url.trim()) missing.add("url");
+    if (transport === "stdio" && !command.trim()) missing.add("command");
+    if (transport === "openapi" && !specSource.trim()) missing.add("spec");
+    if (missing.size > 0) {
+      setMissingFields(missing);
+      if (missing.has("id")) idRef.current?.focus();
+      else if (missing.has("url")) urlRef.current?.focus();
+      else if (missing.has("command")) cmdRef.current?.focus();
+      else if (missing.has("spec")) specRef.current?.focus();
       return;
     }
     setSaving(true);
@@ -116,7 +150,11 @@ export function McpServerDialog({
           </button>
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3.5 px-5 py-4 text-xs">
+        <form
+          noValidate
+          onSubmit={(e) => void handleSubmit(e)}
+          className="space-y-3.5 px-5 py-4 text-xs"
+        >
           {error && (
             <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-destructive">
               {error}
@@ -125,13 +163,20 @@ export function McpServerDialog({
 
           <div className="grid grid-cols-2 gap-3">
             <label className="block space-y-1">
-              <span className="font-medium text-muted-foreground">Name *</span>
+              <span className="font-medium text-muted-foreground">
+                Name
+                <RequiredStar />
+              </span>
               <input
+                ref={idRef}
                 value={id}
                 disabled={isEdit}
-                onChange={(e) => setId(e.target.value)}
+                onChange={(e) => {
+                  setId(e.target.value);
+                  clearMissing("id");
+                }}
                 placeholder="unique id (e.g. playwright)"
-                className="w-full rounded-md border border-border bg-card px-2.5 py-1.5 font-mono text-xs disabled:opacity-60"
+                className={inputClass("id", "font-mono disabled:opacity-60")}
               />
             </label>
             <label className="block space-y-1">
@@ -214,12 +259,19 @@ export function McpServerDialog({
 
           {transport === "streamable-http" && (
             <label className="block space-y-1">
-              <span className="font-medium text-muted-foreground">Server URL *</span>
+              <span className="font-medium text-muted-foreground">
+                Server URL
+                <RequiredStar />
+              </span>
               <input
+                ref={urlRef}
                 value={url}
-                onChange={(e) => setUrl(e.target.value)}
+                onChange={(e) => {
+                  setUrl(e.target.value);
+                  clearMissing("url");
+                }}
                 placeholder="http://localhost:7693/mcp"
-                className="w-full rounded-md border border-border bg-card px-2.5 py-1.5 font-mono text-xs"
+                className={inputClass("url", "font-mono")}
               />
             </label>
           )}
@@ -227,12 +279,19 @@ export function McpServerDialog({
           {transport === "stdio" && (
             <div className="space-y-3">
               <label className="block space-y-1">
-                <span className="font-medium text-muted-foreground">Command *</span>
+                <span className="font-medium text-muted-foreground">
+                  Command
+                  <RequiredStar />
+                </span>
                 <input
+                  ref={cmdRef}
                   value={command}
-                  onChange={(e) => setCommand(e.target.value)}
+                  onChange={(e) => {
+                    setCommand(e.target.value);
+                    clearMissing("command");
+                  }}
                   placeholder="npx"
-                  className="w-full rounded-md border border-border bg-card px-2.5 py-1.5 font-mono text-xs"
+                  className={inputClass("command", "font-mono")}
                 />
               </label>
               <label className="block space-y-1">
@@ -251,17 +310,22 @@ export function McpServerDialog({
             <div className="space-y-3">
               <label className="block space-y-1">
                 <span className="font-medium text-muted-foreground">
-                  OpenAPI Spec (URL or Local Path) *
+                  OpenAPI Spec (URL or Local Path)
+                  <RequiredStar />
                 </span>
                 <input
+                  ref={specRef}
                   value={specSource}
-                  onChange={(e) => setSpecSource(e.target.value)}
+                  onChange={(e) => {
+                    setSpecSource(e.target.value);
+                    clearMissing("spec");
+                  }}
                   placeholder="https://petstore3.swagger.io/api/v3/openapi.json"
-                  className="w-full rounded-md border border-border bg-card px-2.5 py-1.5 font-mono text-xs"
+                  className={inputClass("spec", "font-mono")}
                 />
               </label>
               <label className="block space-y-1">
-                <span className="font-medium text-muted-foreground">Base URL (optional)</span>
+                <span className="font-medium text-muted-foreground">Base URL</span>
                 <input
                   value={baseUrl}
                   onChange={(e) => setBaseUrl(e.target.value)}
@@ -273,7 +337,7 @@ export function McpServerDialog({
           )}
 
           <label className="block space-y-1">
-            <span className="font-medium text-muted-foreground">Tool Filter (optional)</span>
+            <span className="font-medium text-muted-foreground">Tool Filter</span>
             <input
               value={toolFilterText}
               onChange={(e) => setToolFilterText(e.target.value)}
