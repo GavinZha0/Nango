@@ -1,0 +1,359 @@
+// A2A v1.0+ JSON-RPC 2.0 Executor (streaming SSE + non-streaming + HITL resume + CancelTask).
+import {
+  NangoError,
+  createId,
+  parseExternalAgentKey,
+  type CanonicalEvent,
+  type DiscoveredExternalAgent,
+  type Executor,
+  type ExternalEndpointConfig,
+  type ExternalRunRef,
+  type RunContext,
+} from "@nango/shared";
+import { parseSseStream } from "../shared/sse.js";
+import { assertSafeOutboundUrl } from "../shared/ssrf.js";
+import { resolveTemplateUrl } from "../shared/template.js";
+
+export interface A2aExecutorDeps {
+  getEndpoint: (endpointId: string) => ExternalEndpointConfig | undefined;
+  getDiscoveredAgent: (key: string) => DiscoveredExternalAgent | undefined;
+  resolveHeaders: (
+    credentialRef: string | undefined,
+    userId?: string,
+  ) => Promise<Record<string, string>>;
+  getLastExternalRef?: (taskId: string) => ExternalRunRef | null;
+  redact?: (text: string) => string;
+  fetchImpl?: typeof fetch;
+}
+
+interface A2aPart {
+  kind?: string;
+  type?: string;
+  text?: string;
+  data?: unknown;
+}
+
+interface A2aMessage {
+  role?: string;
+  parts?: A2aPart[];
+  messageId?: string;
+}
+
+interface A2aTaskStatus {
+  state?: string;
+  message?: A2aMessage;
+}
+
+interface A2aResultEnvelope {
+  id?: string;
+  taskId?: string;
+  contextId?: string;
+  kind?: string;
+  append?: boolean;
+  lastChunk?: boolean;
+  status?: A2aTaskStatus;
+  artifact?: {
+    artifactId?: string;
+    name?: string;
+    metadata?: Record<string, unknown>;
+    parts?: A2aPart[];
+  };
+  artifacts?: Array<{ parts?: A2aPart[] }>;
+  parts?: A2aPart[];
+  metadata?: {
+    metrics?: {
+      input_tokens?: number;
+      output_tokens?: number;
+      total_tokens?: number;
+    };
+  };
+  final?: boolean;
+}
+
+function extractPartsText(parts: readonly A2aPart[] | undefined): string {
+  if (!Array.isArray(parts)) return "";
+  const chunks: string[] = [];
+  for (const part of parts) {
+    if (typeof part?.text === "string" && part.text.length > 0) {
+      chunks.push(part.text);
+    } else if (part?.data !== undefined) {
+      chunks.push(typeof part.data === "string" ? part.data : JSON.stringify(part.data));
+    }
+  }
+  return chunks.join("");
+}
+
+function normalizeTaskState(raw?: string): string {
+  if (!raw) return "";
+  return raw
+    .toLowerCase()
+    .replace(/^task_state_/, "")
+    .replaceAll("_", "-");
+}
+
+function extractResumeText(ctx: RunContext): string | null {
+  const last = ctx.resumeInteractions[ctx.resumeInteractions.length - 1];
+  if (!last) return null;
+  const d = last.decision as { answer?: unknown; feedback?: unknown; approved?: unknown } | null;
+  if (typeof d?.answer === "string" && d.answer.trim()) return d.answer.trim();
+  if (typeof d?.feedback === "string" && d.feedback.trim()) return d.feedback.trim();
+  if (d?.approved === false) return "Cancelled by user.";
+  if (d?.approved === true) return "Approved.";
+  return JSON.stringify(last.decision ?? "");
+}
+
+export class A2aExecutor implements Executor {
+  readonly kind = "a2a";
+  private readonly deps: A2aExecutorDeps;
+
+  constructor(deps: A2aExecutorDeps) {
+    this.deps = deps;
+  }
+
+  async *start(ctx: RunContext, signal: AbortSignal): AsyncIterable<CanonicalEvent> {
+    const parsedKey = parseExternalAgentKey(ctx.agentId);
+    if (!parsedKey) {
+      throw new NangoError("INVALID_STATE", `Invalid A2A agent key: '${ctx.agentId}'`);
+    }
+    const endpointCfg = this.deps.getEndpoint(parsedKey.endpointId);
+    if (!endpointCfg || !endpointCfg.enabled) {
+      throw new NangoError("NOT_FOUND", `External endpoint '${parsedKey.endpointId}' unavailable`);
+    }
+    const discovered = this.deps.getDiscoveredAgent(ctx.agentId);
+    const activeUrl =
+      discovered?.endpoint ?? resolveTemplateUrl(endpointCfg.urlTemplate ?? "", parsedKey.agentId);
+    assertSafeOutboundUrl(activeUrl, endpointCfg.allowPrivateNetwork);
+
+    const fetchImpl = this.deps.fetchImpl ?? fetch;
+    const authHeaders = await this.deps.resolveHeaders(endpointCfg.credentialRef, ctx.userId);
+    const redact = this.deps.redact ?? ((s: string) => s);
+
+    const prevRef = this.deps.getLastExternalRef?.(ctx.task.id) ?? null;
+    const resumeText = extractResumeText(ctx);
+    const messageText = resumeText ?? ctx.task.goal;
+    // Direct 1:1 chat keeps session affinity; delegated subtasks run isolated.
+    const contextId =
+      prevRef?.contextId ?? (ctx.task.parentTaskId === null ? ctx.sessionId : undefined);
+    const remoteTaskId = resumeText ? prevRef?.remoteTaskId : undefined;
+
+    const streaming = discovered ? discovered.capabilities.streaming : true;
+    const method = streaming ? "message/stream" : "message/send";
+    const messagePayload: Record<string, unknown> = {
+      kind: "message",
+      messageId: createId("msg"),
+      role: "user",
+      parts: [{ kind: "text", text: messageText }],
+      ...(contextId ? { contextId } : {}),
+      ...(remoteTaskId ? { taskId: remoteTaskId } : {}),
+    };
+
+    const rpcBody = {
+      jsonrpc: "2.0",
+      id: createId("rpc"),
+      method,
+      params: { message: messagePayload },
+    };
+
+    let seq = 1;
+    const makeEvent = <T extends CanonicalEvent["type"]>(
+      type: T,
+      payload: Extract<CanonicalEvent, { type: T }>["payload"],
+      raw?: unknown,
+    ): CanonicalEvent =>
+      ({
+        type,
+        runId: ctx.run.id,
+        taskId: ctx.task.id,
+        sessionId: ctx.sessionId,
+        userId: ctx.userId,
+        stepNo: 1,
+        seq: seq++,
+        timestamp: new Date().toISOString(),
+        payload,
+        ...(raw !== undefined ? { raw } : {}),
+      }) as CanonicalEvent;
+
+    yield makeEvent("run.started", {
+      executorKind: this.kind,
+      agentId: ctx.agentId,
+      attemptNo: ctx.run.attemptNo,
+    });
+
+    const timeoutSignal = AbortSignal.timeout(endpointCfg.syncTimeoutSec * 1000);
+    const combinedSignal = AbortSignal.any([signal, timeoutSignal]);
+
+    const res = await fetchImpl(activeUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: streaming ? "text/event-stream, application/json" : "application/json",
+        ...authHeaders,
+      },
+      body: JSON.stringify(rpcBody),
+      signal: combinedSignal,
+    });
+
+    if (!res.ok) {
+      const errText = (await res.text().catch(() => "")).slice(0, 500);
+      throw new Error(`A2A request failed (${res.status}): ${errText || res.statusText}`);
+    }
+
+    let accumulated = "";
+    let reasoningText = "";
+    let usage: { inputTokens: number; outputTokens: number; totalTokens: number } | undefined;
+    let trackedTaskId: string | undefined = remoteTaskId;
+    let trackedContextId: string | undefined = contextId;
+    let awaitingInput = false;
+
+    const processResult = async (result: A2aResultEnvelope): Promise<CanonicalEvent[]> => {
+      const emitted: CanonicalEvent[] = [];
+      const tid =
+        result.taskId ?? (result.kind === "task" || result.status ? result.id : undefined);
+      if (tid && tid !== trackedTaskId) {
+        trackedTaskId = tid;
+        trackedContextId = result.contextId ?? trackedContextId;
+        ctx.setExternalRef?.({
+          kind: "a2a",
+          remoteTaskId: trackedTaskId,
+          endpoint: activeUrl,
+          ...(trackedContextId ? { contextId: trackedContextId } : {}),
+        });
+      }
+
+      const m = result.metadata?.metrics;
+      if (m && typeof m.total_tokens === "number" && m.total_tokens > 0) {
+        usage = {
+          inputTokens: Math.round(m.input_tokens ?? 0),
+          outputTokens: Math.round(m.output_tokens ?? 0),
+          totalTokens: Math.round(m.total_tokens),
+        };
+      }
+
+      // Direct message or artifact or status text chunks
+      const directParts =
+        result.artifact?.parts ??
+        result.parts ??
+        result.artifacts?.flatMap((a) => a.parts ?? []) ??
+        result.status?.message?.parts;
+      const text = redact(extractPartsText(directParts));
+
+      const state = normalizeTaskState(result.status?.state);
+      if (state === "input-required" || state === "auth-required") {
+        awaitingInput = true;
+        await ctx.primitives.ask({
+          kind: "question",
+          title: state === "auth-required" ? "Authentication required" : "Agent requests input",
+          payload: {
+            remoteTaskId: trackedTaskId,
+            state,
+            prompt: text || "The remote agent requested additional input to continue.",
+          },
+        });
+        return emitted;
+      }
+
+      if (state === "failed" || state === "rejected") {
+        throw new Error(text || `Remote A2A task ${state}`);
+      }
+
+      if (text) {
+        const isReasoning =
+          result.artifact?.name === "reasoning" ||
+          result.artifact?.metadata?.agno_content_category === "reasoning";
+        if (isReasoning) {
+          if (result.kind === "artifact-update" && result.append === false) {
+            if (text === reasoningText) return emitted;
+            const delta = text.startsWith(reasoningText) ? text.slice(reasoningText.length) : text;
+            reasoningText = text;
+            if (delta) emitted.push(makeEvent("reasoning.delta", { delta }, result));
+          } else {
+            reasoningText += text;
+            emitted.push(makeEvent("reasoning.delta", { delta: text }, result));
+          }
+          return emitted;
+        }
+
+        // Per A2A spec, artifact-update with append=false replaces the artifact content.
+        if (result.kind === "artifact-update" && result.append === false) {
+          if (text === accumulated) return emitted;
+          const delta = text.startsWith(accumulated) ? text.slice(accumulated.length) : text;
+          accumulated = text;
+          if (delta) emitted.push(makeEvent("text.delta", { delta }, result));
+        } else {
+          const delta = text.startsWith(accumulated) ? text.slice(accumulated.length) : text;
+          if (delta) {
+            accumulated += delta;
+            emitted.push(makeEvent("text.delta", { delta }, result));
+          }
+        }
+      }
+      return emitted;
+    };
+
+    const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+    if (contentType.includes("text/event-stream") && res.body) {
+      for await (const frame of parseSseStream(res.body, combinedSignal)) {
+        if (!frame.data || frame.data === "[DONE]") continue;
+        let parsed: { result?: A2aResultEnvelope; error?: { message?: string } };
+        try {
+          parsed = JSON.parse(frame.data) as typeof parsed;
+        } catch {
+          continue;
+        }
+        if (parsed.error) {
+          throw new Error(parsed.error.message ?? "A2A stream error");
+        }
+        if (parsed.result) {
+          for (const ev of await processResult(parsed.result)) {
+            yield ev;
+          }
+        }
+      }
+    } else {
+      const json = (await res.json()) as {
+        result?: A2aResultEnvelope;
+        error?: { message?: string };
+      };
+      if (json.error) {
+        throw new Error(json.error.message ?? "A2A RPC error");
+      }
+      if (json.result) {
+        for (const ev of await processResult(json.result)) {
+          yield ev;
+        }
+      }
+    }
+
+    if (reasoningText) {
+      yield makeEvent("reasoning.message", { text: reasoningText });
+    }
+    if (accumulated) {
+      yield makeEvent("text.message", { role: "assistant", text: accumulated });
+    }
+    yield makeEvent("run.finished", {
+      status: awaitingInput ? "waiting" : "completed",
+      ...(accumulated ? { summary: accumulated.slice(0, 400) } : {}),
+      ...(usage ? { usage } : {}),
+    });
+  }
+
+  async cancel(_runId: string, ref?: ExternalRunRef | null): Promise<void> {
+    if (!ref?.remoteTaskId || !ref.endpoint) return;
+    const fetchImpl = this.deps.fetchImpl ?? fetch;
+    try {
+      await fetchImpl(ref.endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: createId("cancel"),
+          method: "tasks/cancel",
+          params: { id: ref.remoteTaskId },
+        }),
+        signal: AbortSignal.timeout(5000),
+      });
+    } catch {
+      // Best-effort remote cancellation.
+    }
+  }
+}

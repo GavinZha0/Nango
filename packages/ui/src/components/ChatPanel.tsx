@@ -1,7 +1,13 @@
 import { useMemo, useState } from "react";
-import type { AgentDefinition, ApprovalMode, SessionRecord, TaskStrategy } from "@nango/shared";
-import { ArrowLeft, History, Plus } from "lucide-react";
-import type { ChatItem } from "../hooks/useNangoChat";
+import type {
+  AgentDefinition,
+  ApprovalMode,
+  DiscoveredExternalAgent,
+  SessionRecord,
+  TaskStrategy,
+} from "@nango/shared";
+import { AlertCircle, ArrowLeft, History, Loader2, Plus, RotateCcw, WifiOff } from "lucide-react";
+import type { ChatItem, InteractionDecisionPayload } from "../hooks/useNangoChat";
 import {
   CollapsibleUserMessage,
   Confirmation,
@@ -26,6 +32,7 @@ interface ChatPanelProps {
   width: number;
   connected: boolean;
   agents: AgentDefinition[];
+  externalAgents?: DiscoveredExternalAgent[];
   sessions: SessionRecord[];
   sessionId: string | null;
   activeAgentId: string;
@@ -34,7 +41,8 @@ interface ChatPanelProps {
   items: ChatItem[];
   onSend: (text: string, strategy: TaskStrategy, approvalMode: ApprovalMode) => void;
   onStop: () => void;
-  onResolveInteraction: (interactionId: string, approved: boolean) => void;
+  onRetryTask?: (taskId: string) => void;
+  onResolveInteraction: (interactionId: string, decision: InteractionDecisionPayload) => void;
   onSelectAgent: (agentId: string) => void;
   onSelectSession: (id: string) => void;
   onNewSession: () => void;
@@ -80,6 +88,7 @@ export function ChatPanel({
   width,
   connected,
   agents,
+  externalAgents = [],
   sessions,
   sessionId,
   activeAgentId,
@@ -88,6 +97,7 @@ export function ChatPanel({
   items,
   onSend,
   onStop,
+  onRetryTask,
   onResolveInteraction,
   onSelectAgent,
   onSelectSession,
@@ -105,6 +115,11 @@ export function ChatPanel({
     () => agents.find((a) => a.id === activeAgentId),
     [agents, activeAgentId],
   );
+  const activeExternalAgent = useMemo(
+    () => externalAgents.find((a) => a.key === activeAgentId),
+    [externalAgents, activeAgentId],
+  );
+  const isExternalAgent = activeAgentId.startsWith("ext:");
   const defaultStrategy: TaskStrategy = activeAgent?.strategy ?? "react";
   const defaultApprovalMode: ApprovalMode = activeAgent?.approvalMode ?? "auto";
   const strategy = strategyOverride ?? defaultStrategy;
@@ -160,6 +175,14 @@ export function ChatPanel({
       ? lastItem.text.length
       : 0;
   const scrollKey = items.length * 100_000 + lastTextLen;
+  const activeAgentName = activeAgent?.name ?? activeExternalAgent?.name ?? activeAgentId;
+  const activeAgentDesc =
+    activeAgent?.description?.trim() || activeExternalAgent?.description?.trim();
+  const isWaitingForOutput =
+    running &&
+    (!lastItem ||
+      (lastItem.kind !== "message" && lastItem.kind !== "reasoning") ||
+      (lastItem.kind === "message" && lastItem.role === "user"));
 
   return (
     <aside
@@ -189,11 +212,12 @@ export function ChatPanel({
               />
               <AgentSelector
                 agents={agents}
+                externalAgents={externalAgents}
                 activeAgentId={activeAgentId}
-                onSelect={(agent) => {
+                onSelect={(agentId) => {
                   setStrategyOverride(null);
                   setApprovalOverride(null);
-                  onSelectAgent(agent.id);
+                  onSelectAgent(agentId);
                 }}
               />
             </>
@@ -229,6 +253,13 @@ export function ChatPanel({
         </div>
       </div>
 
+      {!connected && (
+        <div className="flex shrink-0 items-center gap-1.5 border-b border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-500">
+          <WifiOff className="h-3.5 w-3.5 shrink-0" />
+          <span>Disconnected from server — reconnecting…</span>
+        </div>
+      )}
+
       {view === "history" ? (
         <ChatHistoryView
           sessions={sessions}
@@ -249,8 +280,11 @@ export function ChatPanel({
                 icon={
                   <img src="/logo.png" alt="Nango" className="h-10 w-10 rounded-full opacity-85" />
                 }
-                title="Ask Nango anything."
-                description="Messages sent while running automatically steer the next step."
+                title={`Ask ${activeAgentName} anything.`}
+                description={
+                  activeAgentDesc ||
+                  "Messages sent while running automatically steer the next step."
+                }
               />
             ) : (
               <ConversationContent autoScrollKey={scrollKey}>
@@ -305,9 +339,30 @@ export function ChatPanel({
                         kind={item.interactionKind}
                         payload={item.payload}
                         resolved={item.resolved}
-                        onApprove={() => onResolveInteraction(item.interactionId, true)}
-                        onReject={() => onResolveInteraction(item.interactionId, false)}
+                        onResolve={(decision) => onResolveInteraction(item.interactionId, decision)}
                       />
+                    );
+                  }
+                  if (item.kind === "error") {
+                    return (
+                      <div
+                        key={item.id}
+                        className="flex w-full max-w-[90%] items-start justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                      >
+                        <div className="flex min-w-0 items-start gap-2">
+                          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                          <span className="break-words whitespace-pre-wrap">{item.text}</span>
+                        </div>
+                        {item.taskId && onRetryTask && !running && (
+                          <button
+                            type="button"
+                            onClick={() => onRetryTask(item.taskId!)}
+                            className="flex shrink-0 items-center gap-1 rounded border border-destructive/40 px-2 py-0.5 text-[11px] font-medium hover:bg-destructive/15"
+                          >
+                            <RotateCcw className="h-3 w-3" /> Retry
+                          </button>
+                        )}
+                      </div>
                     );
                   }
                   return (
@@ -316,6 +371,12 @@ export function ChatPanel({
                     </div>
                   );
                 })}
+                {isWaitingForOutput && (
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Thinking…</span>
+                  </div>
+                )}
               </ConversationContent>
             )}
             <ConversationScrollButton />
@@ -328,6 +389,7 @@ export function ChatPanel({
             onStop={onStop}
             strategy={strategy}
             onStrategyChange={(next) => setStrategyOverride(next === defaultStrategy ? null : next)}
+            hideStrategy={isExternalAgent}
             approvalMode={approvalMode}
             defaultApprovalMode={defaultApprovalMode}
             onApprovalModeChange={(next) =>
@@ -336,7 +398,7 @@ export function ChatPanel({
             disabled={!connected}
             running={running}
             canStop={canStop}
-            placeholder={running ? "Steer active run…" : "Message Nango…"}
+            placeholder={running ? "Steer active run…" : `Message ${activeAgentName}…`}
           />
         </>
       )}

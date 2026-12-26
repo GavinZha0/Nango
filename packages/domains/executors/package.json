@@ -1,0 +1,15 @@
+{
+  "name": "@nango/domain-executors",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@nango/shared": "workspace:*"
+  }
+}

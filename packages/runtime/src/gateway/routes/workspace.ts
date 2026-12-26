@@ -10,6 +10,8 @@ import {
   type LocalUploadFile,
 } from "../../skills/importer.js";
 import {
+  deleteAgentFile,
+  deleteExternalEndpointConfig,
   deleteMcpServerConfig,
   deleteSkillDir,
   deleteSkillHelperPath,
@@ -17,6 +19,7 @@ import {
   readSkillHelperFile,
   renameSkillHelperPath,
   saveAgentFile,
+  saveExternalEndpointConfig,
   saveMcpServerConfig,
   saveSkillFile,
   saveToolGroupConfig,
@@ -35,6 +38,7 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
       skills: [...snap.skills.values()],
       mcpServers: [...snap.mcpServers.values()],
       toolGroups: [...snap.toolGroups.values()],
+      externalEndpoints: [...snap.externalEndpoints.values()],
       policies: snap.policies,
       errors: snap.errors,
     });
@@ -66,6 +70,78 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
         400,
       );
     }
+  });
+
+  app.delete("/api/workspace/agents/:id", (c) => {
+    try {
+      deleteAgentFile(ctx.workspace.rootDir, c.req.param("id"));
+      ctx.workspace.reload();
+      ctx.workspace.syncSecurity(ctx.kernel.security, ctx.config?.getAuthorizedPaths());
+      return c.json({ ok: true });
+    } catch (err) {
+      return c.json(
+        { code: "INVALID_STATE", error: err instanceof Error ? err.message : String(err) },
+        400,
+      );
+    }
+  });
+
+  app.put("/api/workspace/external-endpoints/:id", async (c) => {
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return c.json({ code: "INVALID_STATE", error: "JSON object required" }, 400);
+    }
+    try {
+      const saved = saveExternalEndpointConfig(
+        ctx.workspace.rootDir,
+        c.req.param("id"),
+        body as Record<string, unknown>,
+      );
+      ctx.workspace.reload();
+      return c.json({ item: saved });
+    } catch (err) {
+      return c.json(
+        { code: "INVALID_STATE", error: err instanceof Error ? err.message : String(err) },
+        400,
+      );
+    }
+  });
+
+  app.delete("/api/workspace/external-endpoints/:id", (c) => {
+    try {
+      deleteExternalEndpointConfig(ctx.workspace.rootDir, c.req.param("id"));
+      ctx.workspace.reload();
+      return c.json({ ok: true });
+    } catch (err) {
+      return c.json(
+        { code: "INVALID_STATE", error: err instanceof Error ? err.message : String(err) },
+        400,
+      );
+    }
+  });
+
+  app.get("/api/external-agents", (c) => {
+    return c.json({
+      agents: ctx.externalHub?.getAgents() ?? [],
+      health: ctx.externalHub?.getHealth() ?? [],
+    });
+  });
+
+  app.post("/api/external-agents/discover", async (c) => {
+    if (!ctx.externalHub) {
+      return c.json({ agents: [], health: [] });
+    }
+    const body = (await c.req.json().catch(() => ({}))) as { endpointId?: string };
+    const userId = ctx.getRequestUserId(c);
+    if (body.endpointId) {
+      await ctx.externalHub.discoverEndpoint(body.endpointId, { userId });
+    } else {
+      await ctx.externalHub.discoverAll({ userId });
+    }
+    return c.json({
+      agents: ctx.externalHub.getAgents(),
+      health: ctx.externalHub.getHealth(),
+    });
   });
 
   app.put("/api/workspace/skills/:id", async (c) => {
@@ -277,12 +353,20 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
 
   app.get("/api/sessions/:id/events", (c) => {
     try {
-      const session = ctx.kernel.store.assertSessionOwner(
-        c.req.param("id"),
-        ctx.getRequestUserId(c),
-      );
+      const userId = ctx.getRequestUserId(c);
+      const session = ctx.kernel.store.assertSessionOwner(c.req.param("id"), userId);
       const events = ctx.kernel.store.listSessionEvents(session.id);
-      return c.json({ session, events });
+      const boardItems = ctx.kernel.getTaskBoard({ sessionId: session.id, userId });
+      const activeTask =
+        boardItems.find((b) => b.task.status === "running" || b.task.status === "queued")?.task ??
+        null;
+      const pendingInteractions = boardItems.flatMap((b) => b.pendingInteractions);
+      return c.json({
+        session,
+        events,
+        activeTaskId: activeTask?.id ?? null,
+        pendingInteractions,
+      });
     } catch (err) {
       const status = isNangoError(err)
         ? err.code === "NOT_FOUND"
@@ -320,16 +404,20 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
     const body = (await c.req.json().catch(() => null)) as {
       title?: string | null;
       pinned?: boolean;
+      activeAgentId?: string;
     } | null;
     if (!body || typeof body !== "object") {
       return c.json({ code: "INVALID_STATE", error: "JSON object required" }, 400);
     }
-    const patch: { title?: string | null; pinned?: boolean } = {};
+    const patch: { title?: string | null; pinned?: boolean; activeAgentId?: string } = {};
     if (body.title !== undefined) {
       patch.title = body.title === null ? null : String(body.title).trim().slice(0, 120) || null;
     }
     if (typeof body.pinned === "boolean") {
       patch.pinned = body.pinned;
+    }
+    if (typeof body.activeAgentId === "string" && body.activeAgentId.trim()) {
+      patch.activeAgentId = body.activeAgentId.trim();
     }
     ctx.kernel.store.updateSession(session.id, patch);
     return c.json({ session: ctx.kernel.store.getSessionOrThrow(session.id) });

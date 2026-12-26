@@ -1,18 +1,31 @@
-// Dedicated two-column Agent Editor aligned with V1 BuiltinAgentEditor layout & parameters.
+// Dedicated two-column Built-in Agent Editor with co-editing, tool bindings, and CRUD actions.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PublicCredentialRecord } from "@nango/shared";
-import { ChevronDown, ChevronRight, RefreshCw, RotateCcw, Save } from "lucide-react";
-import { api } from "../lib/api";
-import { sanitizeDraft, useCoeditingStore } from "../store/coediting";
-import { useWorkbenchStore } from "../store/workbench";
+import {
+  ChevronDown,
+  ChevronRight,
+  MessageSquare,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Trash2,
+} from "lucide-react";
+import { api } from "../../lib/api";
+import { sanitizeDraft, useCoeditingStore } from "../../store/coediting";
+import { useWorkbenchStore } from "../../store/workbench";
 
-interface AgentEditorProps {
+interface BuiltinAgentEditorProps {
   agentId: string;
   baseline: Record<string, unknown>;
+  isNew?: boolean;
+  onStartChat?: (agentId: string) => void;
 }
+
+const SAFE_ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$/;
 
 const AGENT_FIELDS = [
   "name",
+  "group",
   "role",
   "description",
   "strategy",
@@ -23,10 +36,20 @@ const AGENT_FIELDS = [
   "maxSteps",
   "approvalMode",
   "allowWrites",
+  "toolDiscoveryMode",
   "mcpServers",
+  "toolGroups",
   "skills",
   "systemPrompt",
 ] as const;
+
+function slugifyId(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 63);
+}
 
 function Section({
   title,
@@ -64,13 +87,20 @@ function Section({
   );
 }
 
-export function AgentEditor({ agentId, baseline }: AgentEditorProps) {
-  const { workspace, refreshWorkspace } = useWorkbenchStore();
+export function BuiltinAgentEditor({
+  agentId,
+  baseline,
+  isNew = false,
+  onStartChat,
+}: BuiltinAgentEditorProps) {
+  const { workspace, refreshWorkspace, selectItem, setEditorDirty } = useWorkbenchStore();
   const registerEditor = useCoeditingStore((s) => s.registerEditor);
   const unregisterEditor = useCoeditingStore((s) => s.unregisterEditor);
   const setWorkspaceContext = useCoeditingStore((s) => s.setWorkspaceContext);
 
   const [draft, setDraft] = useState<Record<string, unknown>>(baseline);
+  const [customId, setCustomId] = useState(isNew ? "" : agentId);
+  const [idTouched, setIdTouched] = useState(!isNew);
   const [llmCreds, setLlmCreds] = useState<PublicCredentialRecord[]>([]);
   const [fetchedModels, setFetchedModels] = useState<string[]>([]);
   const [modelDropdownOpen, setModelDropdownOpen] = useState(false);
@@ -78,6 +108,7 @@ export function AgentEditor({ agentId, baseline }: AgentEditorProps) {
   const [modelHint, setModelHint] = useState<string | null>(null);
   const [aiProposed, setAiProposed] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const baselineRef = useRef(baseline);
   const modelComboRef = useRef<HTMLDivElement>(null);
@@ -86,7 +117,6 @@ export function AgentEditor({ agentId, baseline }: AgentEditorProps) {
     baselineRef.current = baseline;
   }, [baseline]);
 
-  // Load LLM credentials for Provider dropdown
   useEffect(() => {
     let active = true;
     api
@@ -105,6 +135,15 @@ export function AgentEditor({ agentId, baseline }: AgentEditorProps) {
     () => llmCreds.find((c) => c.name === selectedCredRef || c.id === selectedCredRef),
     [llmCreds, selectedCredRef],
   );
+
+  const existingGroups = useMemo(() => {
+    const set = new Set<string>();
+    for (const a of workspace?.agents ?? []) {
+      const g = a.group?.trim();
+      if (g) set.add(g);
+    }
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }, [workspace?.agents]);
 
   const loadModelsForCred = useCallback(async (credRef: string) => {
     if (!credRef) {
@@ -179,28 +218,32 @@ export function AgentEditor({ agentId, baseline }: AgentEditorProps) {
     return () => unregisterEditor(instanceId);
   }, [agentId, registerEditor, unregisterEditor]);
 
-  // 150ms debounced read-only workspaceContext snapshot for right-panel chatbot.
   useEffect(() => {
     const timer = setTimeout(() => {
       setWorkspaceContext({
         view: "agent-editor",
         resourceType: "agent",
-        resourceId: agentId,
+        resourceId: isNew ? customId.trim() || "__new__" : agentId,
         draft: sanitizeDraft(draft),
       });
     }, 150);
     return () => clearTimeout(timer);
-  }, [agentId, draft, setWorkspaceContext]);
+  }, [agentId, customId, draft, isNew, setWorkspaceContext]);
 
   const dirty = useMemo(() => {
+    if (isNew && customId.trim().length > 0) return true;
     for (const key of AGENT_FIELDS) {
       if (JSON.stringify(baseline[key]) !== JSON.stringify(draft[key])) {
         return true;
       }
     }
     return false;
-  }, [baseline, draft]);
-  const isNew = !workspace?.agents.some((a) => a.id === agentId);
+  }, [baseline, customId, draft, isNew]);
+
+  useEffect(() => {
+    setEditorDirty(dirty);
+    return () => setEditorDirty(false);
+  }, [dirty, setEditorDirty]);
 
   const filteredModels = useMemo(() => {
     if (fetchedModels.length === 0) return [];
@@ -211,11 +254,13 @@ export function AgentEditor({ agentId, baseline }: AgentEditorProps) {
   }, [fetchedModels, draft.model]);
 
   const selectedMcp = Array.isArray(draft.mcpServers) ? (draft.mcpServers as string[]) : [];
+  const selectedGroups = Array.isArray(draft.toolGroups) ? (draft.toolGroups as string[]) : [];
   const selectedSkills = Array.isArray(draft.skills) ? (draft.skills as string[]) : [];
   const mcpList = workspace?.mcpServers ?? [];
+  const toolGroupList = workspace?.toolGroups ?? [];
   const skillList = workspace?.skills ?? [];
 
-  function toggleArrayField(field: "mcpServers" | "skills", id: string) {
+  function toggleArrayField(field: "mcpServers" | "toolGroups" | "skills", id: string) {
     const current = Array.isArray(draft[field]) ? (draft[field] as string[]) : [];
     const next = current.includes(id) ? current.filter((x) => x !== id) : [...current, id];
     setDraft({ ...draft, [field]: next });
@@ -223,6 +268,15 @@ export function AgentEditor({ agentId, baseline }: AgentEditorProps) {
 
   async function handleSave() {
     setError(null);
+    const targetId = isNew ? customId.trim() : agentId;
+    if (!SAFE_ID.test(targetId)) {
+      setError("Agent ID must start with a letter/digit and contain only letters, digits, _ or -.");
+      return;
+    }
+    if (isNew && workspace?.agents.some((a) => a.id === targetId)) {
+      setError(`Agent '${targetId}' already exists.`);
+      return;
+    }
     if (!String(draft.credentialId ?? "").trim()) {
       setError("Provider (LLM Credential) is required for an agent.");
       return;
@@ -231,12 +285,21 @@ export function AgentEditor({ agentId, baseline }: AgentEditorProps) {
       setError("Model ID is required for an agent.");
       return;
     }
+
+    const payload: Record<string, unknown> = {
+      ...draft,
+      name: String(draft.name ?? "").trim() || targetId,
+      group: String(draft.group ?? "").trim() || undefined,
+    };
+
     setSaving(true);
     try {
-      const saved = await api.saveAgent(agentId, draft);
+      const saved = await api.saveAgent(targetId, payload);
       setDraft({ ...saved.item });
       setAiProposed(false);
+      setEditorDirty(false);
       await refreshWorkspace();
+      if (isNew) selectItem(saved.item.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save agent");
     } finally {
@@ -244,14 +307,34 @@ export function AgentEditor({ agentId, baseline }: AgentEditorProps) {
     }
   }
 
+  async function handleDelete() {
+    if (isNew || agentId === "supervisor") return;
+    if (!window.confirm(`Delete agent '${String(draft.name ?? agentId)}'?`)) return;
+    setDeleting(true);
+    setError(null);
+    try {
+      await api.deleteAgent(agentId);
+      setEditorDirty(false);
+      await refreshWorkspace();
+      selectItem(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete agent");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  const canDelete = !isNew && agentId !== "supervisor";
+
   return (
     <main className="flex flex-1 flex-col overflow-hidden">
-      {/* Header */}
       <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-2.5">
         <div className="min-w-0">
           <h1 className="truncate text-sm font-semibold">
-            {String(draft.name ?? agentId)}{" "}
-            <span className="font-mono text-[11px] font-normal text-muted-foreground">(agent)</span>
+            {isNew ? "New Agent" : String(draft.name ?? agentId)}{" "}
+            <span className="font-mono text-[11px] font-normal text-muted-foreground">
+              ({isNew ? customId.trim() || "draft" : agentId})
+            </span>
           </h1>
           {aiProposed && (
             <p className="mt-0.5 text-[11px] text-amber-400">
@@ -260,11 +343,36 @@ export function AgentEditor({ agentId, baseline }: AgentEditorProps) {
           )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          {!isNew && onStartChat && (
+            <button
+              type="button"
+              onClick={() => onStartChat(agentId)}
+              title="Start chat with this agent"
+              className="flex items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs hover:bg-accent"
+            >
+              <MessageSquare className="h-3.5 w-3.5" /> Chat
+            </button>
+          )}
+          {canDelete && (
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={() => void handleDelete()}
+              title="Delete agent"
+              className="flex items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground hover:border-destructive/50 hover:bg-destructive/10 hover:text-destructive disabled:opacity-40"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          )}
           {dirty && (
             <button
               type="button"
               onClick={() => {
                 setDraft(baseline);
+                if (isNew) {
+                  setCustomId("");
+                  setIdTouched(false);
+                }
                 setAiProposed(false);
                 setError(null);
               }}
@@ -295,7 +403,6 @@ export function AgentEditor({ agentId, baseline }: AgentEditorProps) {
         </div>
       )}
 
-      {/* V1 Two-column layout: Left = Basic + Tool Bindings, Right = Sticky System Prompt */}
       <div className="flex-1 overflow-y-auto">
         <div className="grid grid-cols-1 lg:grid-cols-2">
           {/* LEFT COLUMN */}
@@ -308,9 +415,53 @@ export function AgentEditor({ agentId, baseline }: AgentEditorProps) {
                 <input
                   id="agent-name"
                   value={String(draft.name ?? "")}
-                  onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                  onChange={(e) => {
+                    const nextName = e.target.value;
+                    setDraft({ ...draft, name: nextName });
+                    if (isNew && !idTouched) {
+                      setCustomId(slugifyId(nextName));
+                    }
+                  }}
+                  placeholder="e.g. Data Analyst"
                   className="h-8 flex-1 rounded-md border border-input bg-background px-2.5 text-xs outline-none"
                 />
+              </div>
+
+              {isNew && (
+                <div className="flex items-center gap-2 text-xs">
+                  <label htmlFor="agent-id" className="w-24 shrink-0 text-muted-foreground">
+                    ID
+                  </label>
+                  <input
+                    id="agent-id"
+                    value={customId}
+                    onChange={(e) => {
+                      setIdTouched(true);
+                      setCustomId(e.target.value);
+                    }}
+                    placeholder="data-analyst"
+                    className="h-8 flex-1 rounded-md border border-input bg-background px-2.5 font-mono text-xs outline-none"
+                  />
+                </div>
+              )}
+
+              <div className="flex items-center gap-2 text-xs">
+                <label htmlFor="agent-group" className="w-24 shrink-0 text-muted-foreground">
+                  Group
+                </label>
+                <input
+                  id="agent-group"
+                  list="agent-group-suggestions"
+                  value={String(draft.group ?? "")}
+                  onChange={(e) => setDraft({ ...draft, group: e.target.value })}
+                  placeholder="Optional (defaults to Default / System)"
+                  className="h-8 flex-1 rounded-md border border-input bg-background px-2.5 text-xs outline-none"
+                />
+                <datalist id="agent-group-suggestions">
+                  {existingGroups.map((g) => (
+                    <option key={g} value={g} />
+                  ))}
+                </datalist>
               </div>
 
               <div className="flex items-center gap-2 text-xs">
@@ -518,6 +669,21 @@ export function AgentEditor({ agentId, baseline }: AgentEditorProps) {
               </div>
 
               <div className="flex items-center gap-2 text-xs">
+                <label htmlFor="agent-discovery" className="w-24 shrink-0 text-muted-foreground">
+                  Tool Discovery
+                </label>
+                <select
+                  id="agent-discovery"
+                  value={String(draft.toolDiscoveryMode ?? "direct")}
+                  onChange={(e) => setDraft({ ...draft, toolDiscoveryMode: e.target.value })}
+                  className="h-8 flex-1 rounded-md border border-input bg-background px-2.5 text-xs outline-none"
+                >
+                  <option value="direct">Direct (mount all bound tools)</option>
+                  <option value="smart">Smart (discover tools on demand)</option>
+                </select>
+              </div>
+
+              <div className="flex items-center gap-2 text-xs">
                 <span className="w-24 shrink-0" />
                 <label className="inline-flex cursor-pointer items-center gap-2 text-muted-foreground">
                   <input
@@ -554,6 +720,40 @@ export function AgentEditor({ agentId, baseline }: AgentEditorProps) {
                         <div className="truncate font-mono text-[11px] text-muted-foreground">
                           {m.transport}
                         </div>
+                      </div>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </Section>
+
+            <Section
+              title="Tool Groups"
+              count={{ selected: selectedGroups.length, total: toolGroupList.length }}
+              defaultOpen={toolGroupList.length > 0}
+            >
+              {toolGroupList.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No MCP tool groups configured yet.</p>
+              ) : (
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  {toolGroupList.map((g) => (
+                    <label
+                      key={g.id}
+                      className="flex cursor-pointer items-start gap-2 rounded-md px-1.5 py-1 text-xs hover:bg-accent/40"
+                    >
+                      <input
+                        type="checkbox"
+                        className="mt-0.5"
+                        checked={selectedGroups.includes(g.id)}
+                        onChange={() => toggleArrayField("toolGroups", g.id)}
+                      />
+                      <div className="min-w-0">
+                        <div className="truncate font-medium">{g.id}</div>
+                        {g.description && (
+                          <div className="truncate text-[11px] text-muted-foreground">
+                            {g.description}
+                          </div>
+                        )}
                       </div>
                     </label>
                   ))}

@@ -120,6 +120,115 @@ export const PolicyConfigSchema = z.object({
 });
 export type PolicyConfig = z.infer<typeof PolicyConfigSchema>;
 
+export const ExternalExecutorKindSchema = z.enum(["a2a", "agui", "rest", "cli", "acp"]);
+export type ExternalExecutorKind = z.infer<typeof ExternalExecutorKindSchema>;
+
+export const RestPresetSchema = z.enum(["agno", "mastra", "dify", "generic"]);
+export type RestPreset = z.infer<typeof RestPresetSchema>;
+
+const EXTERNAL_AGENT_SLUG = /^[A-Za-z0-9._-]{1,128}$/;
+
+export const ExternalEndpointConfigSchema = z
+  .object({
+    id: z.string().min(1),
+    name: z.string().min(1).optional(),
+    kind: ExternalExecutorKindSchema,
+    enabled: z.boolean().default(true),
+    urlTemplate: z.string().min(1).optional(),
+    agentIds: z.array(z.string().regex(EXTERNAL_AGENT_SLUG)).default([]),
+    preset: RestPresetSchema.optional(),
+    // SECURITY: Never store raw secrets in external-agents.yaml — reference OS Keychain by logical name.
+    credentialRef: z.string().min(1).optional(),
+    syncTimeoutSec: z.number().int().positive().max(3600).default(300),
+    allowPrivateNetwork: z.boolean().default(true),
+    sendFullHistory: z.boolean().default(true),
+    command: z.string().min(1).optional(),
+    args: z.array(z.string()).optional(),
+    description: z.string().optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.kind === "a2a" || val.kind === "agui") {
+      if (!val.urlTemplate || !val.urlTemplate.includes("{agentId}")) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["urlTemplate"],
+          message: "urlTemplate must include '{agentId}' for a2a/agui endpoints",
+        });
+      }
+      if (val.agentIds.length === 0) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["agentIds"],
+          message: "agentIds must contain at least one agent ID",
+        });
+      }
+    } else if (val.kind === "rest") {
+      if (!val.urlTemplate) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["urlTemplate"],
+          message: "urlTemplate (base URL or endpoint URL) is required for rest endpoints",
+        });
+      }
+    }
+  });
+export type ExternalEndpointConfig = z.infer<typeof ExternalEndpointConfigSchema>;
+
+export interface DiscoveredExternalAgentSkill {
+  id: string;
+  name: string;
+  description?: string;
+  tags?: string[];
+  examples?: string[];
+}
+
+export interface DiscoveredExternalAgent {
+  key: string; // ext:<endpointId>:<agentId>
+  endpointId: string;
+  endpointName: string;
+  id: string;
+  executorKind: ExternalExecutorKind;
+  name: string;
+  description?: string;
+  version?: string;
+  endpoint: string;
+  capabilities: {
+    streaming: boolean;
+    asyncTasks: boolean;
+    hitl: boolean;
+    resume: boolean;
+    pushNotifications?: boolean;
+    extendedAgentCard?: boolean;
+  };
+  skills?: DiscoveredExternalAgentSkill[];
+  protocolVersion?: string;
+  documentationUrl?: string;
+  raw?: unknown;
+}
+
+export interface ExternalEndpointHealth {
+  endpointId: string;
+  kind: ExternalExecutorKind;
+  status: "connected" | "error" | "idle" | "disabled";
+  agentCount: number;
+  lastError?: string;
+  updatedAt: string;
+}
+
+export const EXTERNAL_AGENT_PREFIX = "ext:";
+
+export function makeExternalAgentKey(endpointId: string, agentId: string): string {
+  return `${EXTERNAL_AGENT_PREFIX}${endpointId}:${agentId}`;
+}
+
+export function parseExternalAgentKey(key: string): { endpointId: string; agentId: string } | null {
+  if (!key.startsWith(EXTERNAL_AGENT_PREFIX)) return null;
+  const rest = key.slice(EXTERNAL_AGENT_PREFIX.length);
+  const idx = rest.indexOf(":");
+  if (idx <= 0 || idx === rest.length - 1) return null;
+  return { endpointId: rest.slice(0, idx), agentId: rest.slice(idx + 1) };
+}
+
 export interface WorkspaceLoadError {
   path: string;
   message: string;
@@ -133,6 +242,7 @@ export interface WorkspaceSnapshot {
   readonly skills: ReadonlyMap<string, SkillDefinition>;
   readonly mcpServers: ReadonlyMap<string, McpServerConfig>;
   readonly toolGroups: ReadonlyMap<string, ToolGroupConfig>;
+  readonly externalEndpoints: ReadonlyMap<string, ExternalEndpointConfig>;
   readonly policies: PolicyConfig;
   readonly errors: readonly WorkspaceLoadError[];
 }

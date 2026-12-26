@@ -2,6 +2,7 @@
 import type {
   ApprovalMode,
   DeliveryMode,
+  ExternalRunRef,
   InboxSource,
   InteractionKind,
   OutboxRecord,
@@ -33,6 +34,7 @@ export interface RunContext {
   primitives: KernelPrimitives;
   security: SecurityCheck;
   emit: (event: CanonicalEvent) => void;
+  setExternalRef?: (ref: ExternalRunRef | null) => void;
 }
 
 export interface ExecutorCapabilities {
@@ -40,6 +42,8 @@ export interface ExecutorCapabilities {
   asyncTasks: boolean;
   hitl: boolean;
   resume: boolean;
+  pushNotifications?: boolean;
+  extendedAgentCard?: boolean;
 }
 
 // 1. Executor
@@ -47,9 +51,8 @@ export interface Executor {
   readonly kind: string;
   discoverCapabilities?(): Promise<ExecutorCapabilities>;
   start(ctx: RunContext, signal: AbortSignal): AsyncIterable<CanonicalEvent>;
-  respond?(interactionId: string, decision: unknown): Promise<void>;
-  cancel(runId: string): Promise<void>;
-  resume?(run: RunRecord): Promise<"resumed" | "unsupported">;
+  cancel(runId: string, ref?: ExternalRunRef | null): Promise<void>;
+  resume?(run: RunRecord): Promise<"resumed" | "sleeping" | "completed" | "failed" | "unsupported">;
 }
 
 export interface SpawnSpec {

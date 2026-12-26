@@ -1,3 +1,4 @@
+import type { DiscoveredExternalAgent, ExternalEndpointHealth } from "@nango/shared";
 import { create } from "zustand";
 import { api, type McpServerHealthDto, type TaskBoardItem, type WorkspaceDto } from "../lib/api";
 import { formatRoute, parseRoute, pushRoute } from "../lib/router";
@@ -20,7 +21,11 @@ interface WorkbenchState {
   workspace: WorkspaceDto | null;
   board: TaskBoardItem[];
   mcpHealth: Record<string, McpServerHealthDto>;
+  externalAgents: DiscoveredExternalAgent[];
+  externalHealth: Record<string, ExternalEndpointHealth>;
+  editorDirty: boolean;
 
+  setEditorDirty: (dirty: boolean) => void;
   setSection: (section: NavSection) => void;
   selectItem: (id: string | null) => void;
   navigate: (path: string) => { path: string; section: NavSection; selectedId: string | null };
@@ -34,6 +39,8 @@ interface WorkbenchState {
   setMcpServerHealth: (health: McpServerHealthDto) => void;
   refreshMcpHealth: () => Promise<void>;
   discoverAllMcp: () => Promise<void>;
+  refreshExternalAgents: () => Promise<void>;
+  discoverExternalAgents: (endpointId?: string) => Promise<void>;
 }
 
 const initialRoute =
@@ -50,15 +57,24 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   workspace: null,
   board: [],
   mcpHealth: {},
+  externalAgents: [],
+  externalHealth: {},
+  editorDirty: false,
+
+  setEditorDirty: (dirty) => set({ editorDirty: dirty }),
 
   setSection: (section) => {
     const prev = get();
     const same = prev.activeSection === section;
+    if (!same && prev.editorDirty && typeof window !== "undefined") {
+      if (!window.confirm("You have unsaved changes. Discard them?")) return;
+    }
     const nextSelected = same ? prev.selectedId : null;
     set({
       activeSection: section,
       leftOpen: same ? !prev.leftOpen : true,
       selectedId: nextSelected,
+      ...(same ? {} : { editorDirty: false }),
     });
     if (!same) {
       pushRoute(formatRoute(section, nextSelected));
@@ -66,8 +82,12 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   },
 
   selectItem: (id) => {
-    set({ selectedId: id });
-    pushRoute(formatRoute(get().activeSection, id));
+    const prev = get();
+    if (id !== prev.selectedId && prev.editorDirty && typeof window !== "undefined") {
+      if (!window.confirm("You have unsaved changes. Discard them?")) return;
+    }
+    set({ selectedId: id, editorDirty: false });
+    pushRoute(formatRoute(prev.activeSection, id));
   },
 
   navigate: (path) => {
@@ -130,5 +150,19 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   discoverAllMcp: async () => {
     const { servers } = await api.discoverAllMcpServers();
     get().setMcpHealthList(servers);
+  },
+
+  refreshExternalAgents: async () => {
+    const res = await api.getExternalAgents();
+    const healthMap: Record<string, ExternalEndpointHealth> = {};
+    for (const h of res.health) healthMap[h.endpointId] = h;
+    set({ externalAgents: res.agents, externalHealth: healthMap });
+  },
+
+  discoverExternalAgents: async (endpointId) => {
+    const res = await api.discoverExternalAgents(endpointId);
+    const healthMap: Record<string, ExternalEndpointHealth> = {};
+    for (const h of res.health) healthMap[h.endpointId] = h;
+    set({ externalAgents: res.agents, externalHealth: healthMap });
   },
 }));

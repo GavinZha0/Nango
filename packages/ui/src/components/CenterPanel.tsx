@@ -11,7 +11,8 @@ import {
   X,
 } from "lucide-react";
 import { useWorkbenchStore } from "../store/workbench";
-import { AgentEditor } from "./AgentEditor";
+import { BuiltinAgentEditor } from "./agents/BuiltinAgentEditor";
+import { ExternalAgentInspector } from "./agents/ExternalAgentInspector";
 import { CredentialsView } from "./CredentialsView";
 import { McpInspector } from "./mcp/McpInspector";
 import { SettingsView } from "./SettingsView";
@@ -21,10 +22,17 @@ interface CenterPanelProps {
   onApprove: (interactionId: string, approved: boolean) => void;
   onCancelTask: (taskId: string) => void;
   onRetryTask: (taskId: string) => void;
+  onStartChat: (agentId: string) => void;
 }
 
-export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPanelProps) {
-  const { activeSection, selectedId, workspace, board, setMcpServerHealth } = useWorkbenchStore();
+export function CenterPanel({
+  onApprove,
+  onCancelTask,
+  onRetryTask,
+  onStartChat,
+}: CenterPanelProps) {
+  const { activeSection, selectedId, workspace, board, externalAgents, setMcpServerHealth } =
+    useWorkbenchStore();
 
   if (activeSection === "credentials") return <CredentialsView />;
   if (activeSection === "settings") return <SettingsView />;
@@ -172,22 +180,45 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
     (activeSection === "agents" || activeSection === "skills" || activeSection === "mcp")
   ) {
     if (activeSection === "agents") {
-      const existing = workspace?.agents.find((a) => a.id === selectedId);
+      if (selectedId.startsWith("ext:")) {
+        const ext = externalAgents.find((a) => a.key === selectedId);
+        if (ext) {
+          return <ExternalAgentInspector key={ext.key} agent={ext} onStartChat={onStartChat} />;
+        }
+        return (
+          <main className="flex flex-1 items-center justify-center p-6 text-xs text-muted-foreground">
+            External agent not discovered yet. Refresh the External tab to load its metadata.
+          </main>
+        );
+      }
+      const isNew = selectedId === "__new__";
+      const existing = isNew ? undefined : workspace?.agents.find((a) => a.id === selectedId);
       const baseline = existing
         ? { ...existing }
         : {
-            name: selectedId,
+            name: isNew ? "" : selectedId,
+            group: "",
             role: "specialist",
             strategy: "react",
             temperature: 0.3,
             maxSteps: 30,
             approvalMode: "auto",
             allowWrites: false,
+            toolDiscoveryMode: "direct",
             mcpServers: [],
+            toolGroups: [],
             skills: [],
             systemPrompt: "",
           };
-      return <AgentEditor key={`agent:${selectedId}`} agentId={selectedId} baseline={baseline} />;
+      return (
+        <BuiltinAgentEditor
+          key={`agent:${selectedId}`}
+          agentId={selectedId}
+          baseline={baseline}
+          isNew={isNew || !existing}
+          onStartChat={onStartChat}
+        />
+      );
     }
     if (activeSection === "skills") {
       if (selectedId === "__new__") {

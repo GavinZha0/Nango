@@ -12,16 +12,18 @@ import {
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   AgentDefinitionSchema,
+  ExternalEndpointConfigSchema,
   McpServerConfigSchema,
   NangoError,
   SkillDefinitionSchema,
   ToolGroupConfigSchema,
   type AgentDefinition,
+  type ExternalEndpointConfig,
   type McpServerConfig,
   type SkillDefinition,
   type ToolGroupConfig,
 } from "@nango/shared";
-import { stringify as stringifyYaml } from "yaml";
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { parseMarkdownFrontmatter, resolveSkillVersion } from "./loader.js";
 
 const SAFE_ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$/;
@@ -69,11 +71,25 @@ export function saveAgentFile(
   if (parsed.allowedTools?.length) frontmatter.allowedTools = parsed.allowedTools;
   if (parsed.deniedTools?.length) frontmatter.deniedTools = parsed.deniedTools;
   if (parsed.mcpServers.length) frontmatter.mcpServers = parsed.mcpServers;
+  if (parsed.toolGroups.length) frontmatter.toolGroups = parsed.toolGroups;
+  if (parsed.toolDiscoveryMode !== "direct") {
+    frontmatter.toolDiscoveryMode = parsed.toolDiscoveryMode;
+  }
   if (parsed.skills.length) frontmatter.skills = parsed.skills;
 
   const content = `---\n${stringifyYaml(frontmatter).trim()}\n---\n\n${parsed.systemPrompt.trim()}\n`;
   writeAtomic(filePath, content);
   return parsed;
+}
+
+export function deleteAgentFile(rootDir: string, id: string): void {
+  assertSafeId(id);
+  if (id === "supervisor") {
+    throw new NangoError("INVALID_STATE", "Cannot delete the default supervisor agent");
+  }
+  const filePath = join(rootDir, "agents", `${id}.md`);
+  if (!existsSync(filePath)) return;
+  rmSync(filePath, { force: true });
 }
 
 export function saveSkillFile(
@@ -343,4 +359,42 @@ export function deleteToolGroupConfig(rootDir: string, id: string): void {
     ...(Object.keys(nextGroups).length > 0 ? { groups: nextGroups } : {}),
   };
   writeAtomic(mcpPath, JSON.stringify(doc, null, 2) + "\n");
+}
+
+function readExternalEndpointsList(rootDir: string): ExternalEndpointConfig[] {
+  const filePath = join(rootDir, "config", "external-agents.yaml");
+  if (!existsSync(filePath)) return [];
+  const raw = parseYaml(readFileSync(filePath, "utf8")) as { endpoints?: unknown[] } | null;
+  if (!Array.isArray(raw?.endpoints)) return [];
+  const out: ExternalEndpointConfig[] = [];
+  for (const item of raw.endpoints) {
+    const parsed = ExternalEndpointConfigSchema.safeParse(item);
+    if (parsed.success) out.push(parsed.data);
+  }
+  return out;
+}
+
+export function saveExternalEndpointConfig(
+  rootDir: string,
+  id: string,
+  input: Partial<Omit<ExternalEndpointConfig, "id">>,
+): ExternalEndpointConfig {
+  assertSafeId(id);
+  const parsed = ExternalEndpointConfigSchema.parse({ ...input, id });
+  const existing = readExternalEndpointsList(rootDir);
+  const idx = existing.findIndex((e) => e.id === id);
+  if (idx >= 0) existing[idx] = parsed;
+  else existing.push(parsed);
+  const filePath = join(rootDir, "config", "external-agents.yaml");
+  writeAtomic(filePath, `${stringifyYaml({ endpoints: existing }).trim()}\n`);
+  return parsed;
+}
+
+export function deleteExternalEndpointConfig(rootDir: string, id: string): void {
+  assertSafeId(id);
+  const existing = readExternalEndpointsList(rootDir);
+  const next = existing.filter((e) => e.id !== id);
+  const filePath = join(rootDir, "config", "external-agents.yaml");
+  if (!existsSync(filePath)) return;
+  writeAtomic(filePath, `${stringifyYaml({ endpoints: next }).trim()}\n`);
 }

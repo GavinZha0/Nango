@@ -4,6 +4,7 @@ import type {
   ApprovalMode,
   BlobRef,
   CanonicalEvent,
+  InteractionRecord,
   RunEventRecord,
   SessionRecord,
   TaskRecord,
@@ -15,6 +16,12 @@ import type {
 } from "@nango/shared";
 import { api, getStoredToken, type McpServerHealthDto } from "../lib/api";
 import { useWorkbenchStore } from "../store/workbench";
+
+export interface InteractionDecisionPayload {
+  approved: boolean;
+  answer?: string;
+  feedback?: string;
+}
 
 export type ChatItem =
   | {
@@ -53,6 +60,7 @@ export type ChatItem =
       payload: unknown;
       resolved?: boolean;
     }
+  | { id: string; kind: "error"; text: string; taskId?: string }
   | { id: string; kind: "notice"; text: string };
 
 export interface UseNangoChatOptions {
@@ -101,7 +109,10 @@ function finalizeAllStreaming(items: ChatItem[]): ChatItem[] {
   return changed ? next : items;
 }
 
-function eventsToChatItems(events: Array<RunEventRecord & { taskId: string }>): ChatItem[] {
+function eventsToChatItems(
+  events: Array<RunEventRecord & { taskId: string }>,
+  pendingInteractions: readonly InteractionRecord[] = [],
+): ChatItem[] {
   const out: ChatItem[] = [];
   const seenToolCalls = new Set<string>();
   for (const ev of events) {
@@ -152,6 +163,13 @@ function eventsToChatItems(events: Array<RunEventRecord & { taskId: string }>): 
           }
         }
       }
+    } else if (ev.eventType === "run.failed") {
+      out.push({
+        id: `hist_err_${ev.id}`,
+        kind: "error",
+        text: String(p.error ?? "Run failed"),
+        taskId: ev.taskId,
+      });
     } else if (ev.eventType === "handoff.completed") {
       out.push({
         id: `hist_ho_${ev.id}`,
@@ -159,6 +177,17 @@ function eventsToChatItems(events: Array<RunEventRecord & { taskId: string }>): 
         text: `Handed off to ${String(p.toAgentId)}: ${String(p.summary ?? "")}`,
       });
     }
+  }
+  for (const int of pendingInteractions) {
+    out.push({
+      id: `int_${int.id}`,
+      kind: "interaction",
+      interactionId: int.id,
+      interactionKind: int.kind,
+      title: int.title,
+      payload: int.payload,
+      resolved: false,
+    });
   }
   return out;
 }
@@ -363,17 +392,27 @@ export function useNangoChat(opts: UseNangoChatOptions) {
       });
     } else if (ev.type === "interaction.requested") {
       setRunning(false);
-      setItems((prev) => [
-        ...finalizeAllStreaming(prev),
-        {
-          id: `int_${ev.payload.interactionId}`,
-          kind: "interaction",
-          interactionId: ev.payload.interactionId,
-          interactionKind: ev.payload.kind,
-          title: ev.payload.title,
-          payload: ev.payload.payload,
-        },
-      ]);
+      setItems((prev) => {
+        const finalized = finalizeAllStreaming(prev);
+        if (
+          finalized.some(
+            (it) => it.kind === "interaction" && it.interactionId === ev.payload.interactionId,
+          )
+        ) {
+          return finalized;
+        }
+        return [
+          ...finalized,
+          {
+            id: `int_${ev.payload.interactionId}`,
+            kind: "interaction",
+            interactionId: ev.payload.interactionId,
+            interactionKind: ev.payload.kind,
+            title: ev.payload.title,
+            payload: ev.payload.payload,
+          },
+        ];
+      });
       optsRef.current.onBoardChange?.();
     } else if (ev.type === "handoff.completed") {
       setActiveAgentId(ev.payload.toAgentId);
@@ -385,10 +424,10 @@ export function useNangoChat(opts: UseNangoChatOptions) {
           text: `Handed off to ${ev.payload.toAgentId}: ${ev.payload.summary}`,
         },
       ]);
-    } else if (ev.type === "run.finished" || ev.type === "run.failed") {
+    } else if (ev.type === "run.finished") {
       setRunning(false);
       setActiveTaskId(null);
-      const usage = ev.type === "run.finished" ? ev.payload.usage : undefined;
+      const usage = ev.payload.usage;
       setItems((prev) => {
         const finalized = finalizeAllStreaming(prev);
         if (!usage || usage.totalTokens <= 0) return finalized;
@@ -402,6 +441,19 @@ export function useNangoChat(opts: UseNangoChatOptions) {
         }
         return next;
       });
+      optsRef.current.onBoardChange?.();
+    } else if (ev.type === "run.failed") {
+      setRunning(false);
+      setActiveTaskId(null);
+      setItems((prev) => [
+        ...finalizeAllStreaming(prev),
+        {
+          id: `err_${ev.runId}_${ev.seq}`,
+          kind: "error",
+          text: ev.payload.error || "Run failed",
+          taskId: ev.taskId,
+        },
+      ]);
       optsRef.current.onBoardChange?.();
     }
   }, []);
@@ -431,7 +483,9 @@ export function useNangoChat(opts: UseNangoChatOptions) {
             setActiveAgentId(latest.activeAgentId);
             sendRaw({ type: "session.subscribe", sessionId: latest.id });
             const hist = await api.getSessionEvents(latest.id);
-            setItems(eventsToChatItems(hist.events));
+            setItems(eventsToChatItems(hist.events, hist.pendingInteractions ?? []));
+            setActiveTaskId(hist.activeTaskId ?? null);
+            setRunning(Boolean(hist.activeTaskId));
             return;
           }
         } catch {
@@ -456,6 +510,13 @@ export function useNangoChat(opts: UseNangoChatOptions) {
           }
         } else if (msg.type === "event") {
           handleCanonicalEvent(msg.event);
+        } else if (msg.type === "error") {
+          setRunning(false);
+          setActiveTaskId(null);
+          setItems((prev) => [
+            ...finalizeAllStreaming(prev),
+            { id: `ws_err_${Date.now()}`, kind: "error", text: msg.message || "Request error" },
+          ]);
         } else if (msg.type === "workspace.updated") {
           optsRef.current.onWorkspaceUpdated?.();
         } else if (msg.type === "mcp.health") {
@@ -542,7 +603,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
   );
 
   const resolveInteraction = useCallback(
-    async (interactionId: string, approved: boolean) => {
+    async (interactionId: string, decision: InteractionDecisionPayload) => {
       setItems((prev) =>
         prev.map((it) =>
           it.kind === "interaction" && it.interactionId === interactionId
@@ -551,7 +612,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
         ),
       );
       setRunning(true);
-      await rpc({ type: "interaction.resolve", interactionId, decision: { approved } });
+      await rpc({ type: "interaction.resolve", interactionId, decision });
       optsRef.current.onBoardChange?.();
     },
     [rpc],
@@ -574,6 +635,8 @@ export function useNangoChat(opts: UseNangoChatOptions) {
 
   const retryTask = useCallback(
     async (taskId: string) => {
+      setRunning(true);
+      setActiveTaskId(taskId);
       await rpc({ type: "task.retry", taskId });
       optsRef.current.onBoardChange?.();
     },
@@ -587,9 +650,9 @@ export function useNangoChat(opts: UseNangoChatOptions) {
       const hist = await api.getSessionEvents(id);
       setSessionId(hist.session.id);
       setActiveAgentId(hist.session.activeAgentId);
-      setItems(eventsToChatItems(hist.events));
-      setRunning(false);
-      setActiveTaskId(null);
+      setItems(eventsToChatItems(hist.events, hist.pendingInteractions ?? []));
+      setActiveTaskId(hist.activeTaskId ?? null);
+      setRunning(Boolean(hist.activeTaskId));
     },
     [sendRaw],
   );
@@ -611,6 +674,19 @@ export function useNangoChat(opts: UseNangoChatOptions) {
       }
     },
     [rpc],
+  );
+
+  const switchAgent = useCallback(
+    async (agentId: string) => {
+      if (sessionId && items.length === 0 && !running) {
+        const { session } = await api.updateSession(sessionId, { activeAgentId: agentId });
+        setActiveAgentId(session.activeAgentId);
+        setSessions((prev) => prev.map((s) => (s.id === session.id ? session : s)));
+        return;
+      }
+      await newSession(agentId);
+    },
+    [sessionId, items.length, running, newSession],
   );
 
   const refreshSessions = useCallback(async () => {
@@ -662,6 +738,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
     retryTask,
     selectSession,
     newSession,
+    switchAgent,
     refreshSessions,
     updateSessionMeta,
     deleteSession,

@@ -336,7 +336,6 @@ export function CredentialsView() {
     SERVICE_CATEGORIES.find((c) => c.service === modalService)?.label ?? modalService;
   const allowedAuthTypes = ALLOWED_AUTH_TYPES_BY_SERVICE[modalService];
   const authFields = AUTH_PAYLOAD_FIELDS[authType];
-  const activeAgentPreset = modalService === "agent" ? findAgentPreset(provider) : undefined;
   const editingLocked = Boolean(editingItem && !unlockedSecrets[editingItem.id]);
 
   return (
@@ -751,30 +750,15 @@ export function CredentialsView() {
 
               {modalService === "agent" && (
                 <div className="space-y-3">
-                  <label className="block space-y-1">
-                    <span className="text-muted-foreground">Endpoint URL</span>
-                    <input
-                      placeholder={activeAgentPreset?.urlPlaceholder ?? "http://127.0.0.1:7878"}
-                      value={baseUrl}
-                      onChange={(e) => setBaseUrl(e.target.value)}
-                      className="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs outline-none"
-                    />
-                  </label>
-                  {activeAgentPreset?.supportsAgentIds && (
-                    <label className="block space-y-1">
-                      <span className="text-muted-foreground">Agent IDs (optional)</span>
-                      <input
-                        placeholder="Comma-separated IDs for {agentId} template"
-                        value={agentIdsText}
-                        onChange={(e) => setAgentIdsText(e.target.value)}
-                        className="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-xs outline-none"
-                      />
-                    </label>
-                  )}
+                  <p className="rounded-md border border-border/60 bg-muted/30 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                    Endpoint URLs and Agent IDs are configured under{" "}
+                    <span className="font-medium text-foreground">Agents → External</span>; this
+                    entry stores authentication credentials only.
+                  </p>
                   <label className="block space-y-1">
                     <span className="text-muted-foreground">Description (optional)</span>
                     <input
-                      placeholder="What this agent handles (for Supervisor routing)"
+                      placeholder="Short note for this agent credential"
                       value={description}
                       onChange={(e) => setDescription(e.target.value)}
                       className="w-full rounded-md border border-input bg-background px-3 py-1.5 text-xs outline-none"

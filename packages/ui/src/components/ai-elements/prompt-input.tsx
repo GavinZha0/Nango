@@ -95,6 +95,7 @@ export interface PromptInputProps {
   onStop?: () => void;
   strategy: TaskStrategy;
   onStrategyChange: (strategy: TaskStrategy) => void;
+  hideStrategy?: boolean;
   approvalMode: ApprovalMode;
   defaultApprovalMode?: ApprovalMode;
   onApprovalModeChange: (mode: ApprovalMode) => void;
@@ -112,6 +113,7 @@ export function PromptInput({
   onStop,
   strategy,
   onStrategyChange,
+  hideStrategy = false,
   approvalMode,
   defaultApprovalMode = "auto",
   onApprovalModeChange,
@@ -388,52 +390,54 @@ export function PromptInput({
               <Paperclip className="h-3.5 w-3.5" />
             </button>
 
-            {/* Orchestration strategy pill */}
-            <div className="relative" data-composer-menu>
-              <button
-                type="button"
-                onClick={() => setOpenMenu((m) => (m === "strategy" ? null : "strategy"))}
-                title="Orchestration mode"
-                className="inline-flex h-7 items-center gap-1 rounded-full px-2 text-xs font-medium text-muted-foreground transition hover:bg-accent hover:text-foreground"
-              >
-                <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                <span>{activeStrategy.label}</span>
-                <ChevronDown className="h-3 w-3 opacity-70" />
-              </button>
-              {openMenu === "strategy" && (
-                <div className="absolute bottom-9 left-0 z-40 w-56 rounded-lg border border-border bg-card p-1 shadow-xl">
-                  {STRATEGIES.map((item) => {
-                    const selected = item.id === strategy;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          onStrategyChange(item.id);
-                          setOpenMenu(null);
-                        }}
-                        className={cn(
-                          "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent",
-                          selected && "bg-accent/60",
-                        )}
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className={cn("font-medium", selected && "font-semibold")}>
-                            {item.label}
+            {/* Orchestration strategy pill (built-in agents only) */}
+            {!hideStrategy && (
+              <div className="relative" data-composer-menu>
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu((m) => (m === "strategy" ? null : "strategy"))}
+                  title="Orchestration mode"
+                  className="inline-flex h-7 items-center gap-1 rounded-full px-2 text-xs font-medium text-muted-foreground transition hover:bg-accent hover:text-foreground"
+                >
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                  <span>{activeStrategy.label}</span>
+                  <ChevronDown className="h-3 w-3 opacity-70" />
+                </button>
+                {openMenu === "strategy" && (
+                  <div className="absolute bottom-9 left-0 z-40 w-56 rounded-lg border border-border bg-card p-1 shadow-xl">
+                    {STRATEGIES.map((item) => {
+                      const selected = item.id === strategy;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            onStrategyChange(item.id);
+                            setOpenMenu(null);
+                          }}
+                          className={cn(
+                            "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent",
+                            selected && "bg-accent/60",
+                          )}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className={cn("font-medium", selected && "font-semibold")}>
+                              {item.label}
+                            </div>
+                            <div className="text-[11px] text-muted-foreground">
+                              {item.description}
+                            </div>
                           </div>
-                          <div className="text-[11px] text-muted-foreground">
-                            {item.description}
-                          </div>
-                        </div>
-                        {selected && (
-                          <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-400" />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+                          {selected && (
+                            <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-400" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Approval mode pill (Auto / Never) */}
             <div className="relative" data-composer-menu>

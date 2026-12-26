@@ -5,6 +5,9 @@ import type {
   ConfigKey,
   ConfigValues,
   CreateCredentialRequest,
+  DiscoveredExternalAgent,
+  ExternalEndpointConfig,
+  ExternalEndpointHealth,
   InteractionRecord,
   LlmApiProtocol,
   McpServerConfig,
@@ -159,6 +162,7 @@ export interface WorkspaceDto {
   skills: SkillDefinition[];
   mcpServers: McpServerConfig[];
   toolGroups: ToolGroupConfig[];
+  externalEndpoints: ExternalEndpointConfig[];
   errors: WorkspaceLoadError[];
 }
 
@@ -252,6 +256,34 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(data),
     }),
+  deleteAgent: (id: string) =>
+    request<{ ok: boolean }>(`/api/workspace/agents/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  saveExternalEndpoint: (id: string, data: Record<string, unknown>) =>
+    request<{ item: ExternalEndpointConfig }>(
+      `/api/workspace/external-endpoints/${encodeURIComponent(id)}`,
+      {
+        method: "PUT",
+        body: JSON.stringify(data),
+      },
+    ),
+  deleteExternalEndpoint: (id: string) =>
+    request<{ ok: boolean }>(`/api/workspace/external-endpoints/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  getExternalAgents: () =>
+    request<{ agents: DiscoveredExternalAgent[]; health: ExternalEndpointHealth[] }>(
+      "/api/external-agents",
+    ),
+  discoverExternalAgents: (endpointId?: string) =>
+    request<{ agents: DiscoveredExternalAgent[]; health: ExternalEndpointHealth[] }>(
+      "/api/external-agents/discover",
+      {
+        method: "POST",
+        body: JSON.stringify(endpointId ? { endpointId } : {}),
+      },
+    ),
   saveSkill: (id: string, data: Record<string, unknown>) =>
     request<{ item: SkillDefinition }>(`/api/workspace/skills/${encodeURIComponent(id)}`, {
       method: "PUT",
@@ -431,10 +463,16 @@ export const api = {
     ),
   listSessions: (limit = 50) => request<{ items: SessionRecord[] }>(`/api/sessions?limit=${limit}`),
   getSessionEvents: (sessionId: string) =>
-    request<{ session: SessionRecord; events: Array<RunEventRecord & { taskId: string }> }>(
-      `/api/sessions/${encodeURIComponent(sessionId)}/events`,
-    ),
-  updateSession: (sessionId: string, patch: { title?: string | null; pinned?: boolean }) =>
+    request<{
+      session: SessionRecord;
+      events: Array<RunEventRecord & { taskId: string }>;
+      activeTaskId?: string | null;
+      pendingInteractions?: InteractionRecord[];
+    }>(`/api/sessions/${encodeURIComponent(sessionId)}/events`),
+  updateSession: (
+    sessionId: string,
+    patch: { title?: string | null; pinned?: boolean; activeAgentId?: string },
+  ) =>
     request<{ session: SessionRecord }>(`/api/sessions/${encodeURIComponent(sessionId)}`, {
       method: "PATCH",
       body: JSON.stringify(patch),

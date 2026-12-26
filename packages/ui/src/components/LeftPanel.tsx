@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Download, Plus, RefreshCw } from "lucide-react";
 import { api } from "../lib/api";
 import { useWorkbenchStore } from "../store/workbench";
+import { AgentPanel } from "./agents/AgentPanel";
 import { McpServerList } from "./mcp/McpServerList";
 import { SkillImportDialog } from "./skills/SkillImportDialog";
 import { SkillList } from "./skills/SkillList";
@@ -23,12 +24,13 @@ export function LeftPanel({ width }: { width: number }) {
     selectItem,
     workspace,
     board,
+    externalAgents,
+    externalHealth,
     refreshWorkspace,
     refreshBoard,
     discoverAllMcp,
+    discoverExternalAgents,
   } = useWorkbenchStore();
-  const [creatingId, setCreatingId] = useState("");
-  const [showCreate, setShowCreate] = useState(false);
   const [showMcpAddDialog, setShowMcpAddDialog] = useState(false);
   const [showSkillImportDialog, setShowSkillImportDialog] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -37,8 +39,7 @@ export function LeftPanel({ width }: { width: number }) {
     return null;
   }
 
-  const canCreate =
-    activeSection === "agents" || activeSection === "skills" || activeSection === "mcp";
+  const canCreate = activeSection === "skills" || activeSection === "mcp";
 
   async function handleRefresh() {
     setRefreshing(true);
@@ -58,12 +59,29 @@ export function LeftPanel({ width }: { width: number }) {
     }
   }
 
-  function handleCreateConfirm() {
-    const id = creatingId.trim();
-    if (!id) return;
-    selectItem(id);
-    setCreatingId("");
-    setShowCreate(false);
+  if (activeSection === "agents") {
+    return (
+      <aside
+        style={{ width }}
+        className="flex flex-shrink-0 flex-col border-r border-border bg-panel"
+      >
+        <AgentPanel
+          agents={workspace?.agents ?? []}
+          endpoints={workspace?.externalEndpoints ?? []}
+          externalAgents={externalAgents}
+          externalHealth={externalHealth}
+          selectedId={selectedId}
+          refreshing={refreshing}
+          onSelect={(id) => selectItem(id)}
+          onRefreshBuiltin={() => void handleRefresh()}
+          onDiscoverExternal={(endpointId) => discoverExternalAgents(endpointId)}
+          onEndpointsChanged={async (savedId) => {
+            await refreshWorkspace();
+            await discoverExternalAgents(savedId);
+          }}
+        />
+      </aside>
+    );
   }
 
   return (
@@ -92,7 +110,6 @@ export function LeftPanel({ width }: { width: number }) {
               onClick={() => {
                 if (activeSection === "mcp") setShowMcpAddDialog(true);
                 else if (activeSection === "skills") selectItem("__new__");
-                else setShowCreate((v) => !v);
               }}
               title={
                 activeSection === "mcp" ? "Add MCP Server" : `New ${activeSection.slice(0, -1)}`
@@ -113,26 +130,6 @@ export function LeftPanel({ width }: { width: number }) {
           </button>
         </div>
       </div>
-
-      {showCreate && activeSection === "agents" && (
-        <div className="flex items-center gap-1.5 border-b border-border p-2">
-          <input
-            autoFocus
-            value={creatingId}
-            onChange={(e) => setCreatingId(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleCreateConfirm()}
-            placeholder={`New ${activeSection.slice(0, -1)} id…`}
-            className="min-w-0 flex-1 rounded border border-input bg-background px-2 py-1 font-mono text-xs outline-none"
-          />
-          <button
-            type="button"
-            onClick={handleCreateConfirm}
-            className="rounded bg-indigo-600 px-2 py-1 text-xs font-medium text-white hover:bg-indigo-500"
-          >
-            Add
-          </button>
-        </div>
-      )}
 
       <div className="flex-1 overflow-y-auto p-2 space-y-1">
         {activeSection === "tasks" &&
@@ -166,29 +163,6 @@ export function LeftPanel({ width }: { width: number }) {
                 </div>
               </button>
             ))
-          ))}
-
-        {activeSection === "agents" &&
-          (workspace?.agents.length ? (
-            workspace.agents.map((a) => (
-              <button
-                key={a.id}
-                type="button"
-                onClick={() => selectItem(a.id)}
-                className={`w-full rounded-lg px-2.5 py-2 text-left text-xs transition ${
-                  selectedId === a.id ? "bg-accent" : "hover:bg-accent/50"
-                }`}
-              >
-                <div className="font-medium">{a.name}</div>
-                <div className="truncate text-[11px] text-muted-foreground">
-                  {a.strategy} · {a.id}
-                </div>
-              </button>
-            ))
-          ) : (
-            <p className="px-2 py-6 text-center text-xs text-muted-foreground">
-              No agents in ~/Nango/space/agents/
-            </p>
           ))}
 
         {activeSection === "teams" &&

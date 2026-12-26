@@ -1,5 +1,6 @@
 // Local development entry for the Nango Runtime Daemon (HTTP + WebSocket on 127.0.0.1:9310).
 import { join } from "node:path";
+import { ExternalAgentHub } from "@nango/domain-executors";
 import { LocalFsToolProvider } from "@nango/domain-local-fs";
 import { MCP_MARKET_CATALOG, McpHubToolProvider } from "@nango/domain-mcp-hub";
 import { NangoKernel } from "@nango/kernel";
@@ -35,12 +36,45 @@ const dataDir = readCliArg("--data-dir") ?? join(homeDir, DEFAULT_DATA_SUBDIR);
 const spaceDir = readCliArg("--space-dir") ?? join(homeDir, DEFAULT_SPACE_SUBDIR);
 const RUNTIME_PORT = 9310;
 
-const kernel = new NangoKernel({ dataDir });
 const workspace = new WorkspaceManager(spaceDir);
 const config = new ConfigStore(spaceDir);
 const vault = new CredentialVault(dataDir);
 const authResolver = new AuthResolver(vault);
 const auth = new LocalAuthManager(dataDir);
+
+const externalHubRef: { current: ExternalAgentHub | null } = { current: null };
+const kernel = new NangoKernel({
+  dataDir,
+  resolveExecutorKind: (agentId) => externalHubRef.current?.resolveExecutorKind(agentId) ?? null,
+});
+
+const externalHub = new ExternalAgentHub({
+  getEndpoints: () => [...workspace.getSnapshot().externalEndpoints.values()],
+  resolveHeaders: async (ref, userId) => {
+    if (!ref) return {};
+    const resolved = await authResolver.resolve(ref, {
+      allowedServiceTypes: ["agent"],
+      userId,
+    });
+    return resolved?.headers ?? {};
+  },
+  getSessionMessages: (sessionId) => {
+    const events = kernel.store.listSessionEvents(sessionId);
+    const msgs: Array<{ role: string; content: string }> = [];
+    for (const ev of events) {
+      if (ev.eventType === "text.message" && ev.payload && typeof ev.payload === "object") {
+        const p = ev.payload as { role?: string; text?: string };
+        if ((p.role === "user" || p.role === "assistant") && typeof p.text === "string") {
+          msgs.push({ role: p.role, content: p.text });
+        }
+      }
+    }
+    return msgs;
+  },
+  getLastExternalRef: (taskId) => kernel.store.getLastRunExternalRef(taskId) ?? null,
+  redact: (text) => String(sanitizeExternalOutput(text, vault.getActiveSecrets())),
+});
+externalHubRef.current = externalHub;
 
 workspace.syncSecurity(kernel.security, config.getAuthorizedPaths());
 workspace.startWatching();
@@ -198,6 +232,10 @@ const deps = {
       .filter((s): s is NonNullable<typeof s> => Boolean(s));
     const skillsPrompt = formatAvailableSkillsPrompt(boundSkills);
     if (skillsPrompt) parts.push(skillsPrompt);
+    if (agent?.role === "supervisor" || agentId === "supervisor") {
+      const extCatalog = externalHub.formatCatalogPrompt();
+      if (extCatalog) parts.push(extCatalog);
+    }
     const userName = auth.getDisplayName(ctx.userId);
     if (userName) parts.push(`User's preferred name: ${userName}`);
     const wsCtx = gatewayRef.current?.getWorkspaceContext(ctx.sessionId);
@@ -213,6 +251,9 @@ exec.registerStrategy(createReactStrategy(deps));
 exec.registerStrategy(createSupervisorStrategy(deps));
 exec.registerStrategy(createPlanExecuteStrategy(deps));
 kernel.registerExecutor(exec);
+for (const extExec of externalHub.getExecutors()) {
+  kernel.registerExecutor(extExec);
+}
 kernel.boot();
 
 const gateway = new RuntimeGateway({
@@ -222,14 +263,16 @@ const gateway = new RuntimeGateway({
   config,
   vault,
   mcpHub,
+  externalHub,
   marketCatalog: MCP_MARKET_CATALOG,
 });
 gatewayRef.current = gateway;
 const info = await gateway.start(RUNTIME_PORT);
 console.log(`Nango Runtime listening on ${info.url} (workspace: ${spaceDir}, data: ${dataDir})`);
 
-// Non-blocking startup warm-up: connect enabled MCP servers in background and push health to UI.
+// Non-blocking startup warm-up: discover enabled MCP servers & external endpoints in background.
 void mcpHub.discoverAll().then((servers) => gateway.broadcastMcpHealth(servers));
+void externalHub.discoverAll();
 
 const shutdown = async () => {
   await gateway.close();

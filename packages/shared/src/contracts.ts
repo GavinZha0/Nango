@@ -99,6 +99,15 @@ export interface TaskRecord {
   completedAt: string | null;
 }
 
+export interface ExternalRunRef {
+  readonly kind: string;
+  readonly remoteTaskId: string;
+  readonly endpoint: string;
+  readonly contextId?: string;
+  readonly cursor?: string;
+  readonly meta?: Record<string, unknown>;
+}
+
 export interface RunRecord {
   id: string;
   taskId: string;
@@ -107,6 +116,7 @@ export interface RunRecord {
   attemptNo: number;
   stepCursor: number;
   usage: TokenUsage | null;
+  externalRef?: ExternalRunRef | null;
   status: RunStatus;
   startedAt: string;
   finishedAt: string | null;

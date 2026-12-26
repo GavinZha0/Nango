@@ -1,5 +1,6 @@
-import type { ComponentProps } from "react";
-import { Check, ShieldAlert, X } from "lucide-react";
+import { useState, type ComponentProps, type FormEvent } from "react";
+import { Check, HelpCircle, Send, ShieldAlert, X } from "lucide-react";
+import type { InteractionDecisionPayload } from "../../hooks/useNangoChat";
 import { cn } from "../../lib/cn";
 
 export interface ConfirmationProps extends ComponentProps<"div"> {
@@ -7,8 +8,16 @@ export interface ConfirmationProps extends ComponentProps<"div"> {
   kind?: string;
   payload?: unknown;
   resolved?: boolean;
-  onApprove: () => void;
-  onReject: () => void;
+  onResolve: (decision: InteractionDecisionPayload) => void;
+}
+
+function extractQuestionPrompt(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object") return null;
+  const p = payload as Record<string, unknown>;
+  if (typeof p.prompt === "string" && p.prompt.trim()) return p.prompt.trim();
+  if (typeof p.question === "string" && p.question.trim()) return p.question.trim();
+  if (typeof p.message === "string" && p.message.trim()) return p.message.trim();
+  return null;
 }
 
 export function Confirmation({
@@ -16,53 +25,121 @@ export function Confirmation({
   kind,
   payload,
   resolved = false,
-  onApprove,
-  onReject,
+  onResolve,
   className,
   ...props
 }: ConfirmationProps) {
+  const [reply, setReply] = useState("");
+  const isQuestion = kind === "question";
+  const isPlanConfirm = kind === "plan_confirm";
+  const questionPrompt = isQuestion ? extractQuestionPrompt(payload) : null;
+
+  function handleQuestionSubmit(e: FormEvent) {
+    e.preventDefault();
+    const trimmed = reply.trim();
+    if (!trimmed) return;
+    onResolve({ approved: true, answer: trimmed });
+  }
+
   return (
     <div
       className={cn(
-        "w-full max-w-[90%] rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs",
+        "w-full max-w-[90%] rounded-lg border p-3 text-xs",
+        isQuestion ? "border-sky-500/40 bg-sky-500/10" : "border-amber-500/40 bg-amber-500/10",
         className,
       )}
       {...props}
     >
-      <div className="flex items-center gap-1.5 font-medium text-amber-500 dark:text-amber-400">
-        <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+      <div
+        className={cn(
+          "flex items-center gap-1.5 font-medium",
+          isQuestion ? "text-sky-500 dark:text-sky-400" : "text-amber-500 dark:text-amber-400",
+        )}
+      >
+        {isQuestion ? (
+          <HelpCircle className="h-3.5 w-3.5 shrink-0" />
+        ) : (
+          <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+        )}
         <span className="truncate">{title}</span>
         {kind && (
-          <span className="ml-auto rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px]">
+          <span
+            className={cn(
+              "ml-auto rounded px-1.5 py-0.5 font-mono text-[10px]",
+              isQuestion ? "bg-sky-500/15" : "bg-amber-500/15",
+            )}
+          >
             {kind}
           </span>
         )}
       </div>
 
-      {payload !== undefined && (
-        <pre className="mt-2 max-h-36 overflow-auto rounded border border-amber-500/20 bg-background/70 p-2 font-mono text-[11px] text-foreground/90">
-          {JSON.stringify(payload, null, 2)}
-        </pre>
+      {questionPrompt ? (
+        <p className="mt-2 whitespace-pre-wrap text-xs text-foreground/90">{questionPrompt}</p>
+      ) : (
+        payload !== undefined && (
+          <pre className="mt-2 max-h-36 overflow-auto rounded border border-border/40 bg-background/70 p-2 font-mono text-[11px] text-foreground/90">
+            {JSON.stringify(payload, null, 2)}
+          </pre>
+        )
       )}
 
       {resolved ? (
-        <p className="mt-2 text-[11px] text-muted-foreground">Decision submitted.</p>
+        <p className="mt-2 text-[11px] text-muted-foreground">Response submitted.</p>
+      ) : isQuestion ? (
+        <form onSubmit={handleQuestionSubmit} className="mt-2.5 flex items-center gap-1.5">
+          <input
+            value={reply}
+            onChange={(e) => setReply(e.target.value)}
+            placeholder="Type your response…"
+            className="h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-xs outline-none focus:border-sky-500"
+          />
+          <button
+            type="submit"
+            disabled={!reply.trim()}
+            className="flex h-7 items-center gap-1 rounded-md bg-sky-600 px-2.5 font-medium text-white transition hover:bg-sky-500 disabled:opacity-40"
+          >
+            <Send className="h-3 w-3" /> Send
+          </button>
+          <button
+            type="button"
+            onClick={() => onResolve({ approved: false })}
+            className="flex h-7 items-center gap-1 rounded-md border border-border px-2 text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            Cancel
+          </button>
+        </form>
       ) : (
-        <div className="mt-2.5 flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onApprove}
-            className="flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 font-medium text-white transition hover:bg-emerald-500"
-          >
-            <Check className="h-3 w-3" /> Approve
-          </button>
-          <button
-            type="button"
-            onClick={onReject}
-            className="flex items-center gap-1 rounded-md bg-red-600/85 px-2.5 py-1 font-medium text-white transition hover:bg-red-500"
-          >
-            <X className="h-3 w-3" /> Reject
-          </button>
+        <div className="mt-2.5 space-y-2">
+          {isPlanConfirm && (
+            <input
+              value={reply}
+              onChange={(e) => setReply(e.target.value)}
+              placeholder="Optional feedback if rejecting or adjusting plan…"
+              className="h-7 w-full rounded-md border border-input bg-background px-2 text-xs outline-none"
+            />
+          )}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onResolve({ approved: true })}
+              className="flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 font-medium text-white transition hover:bg-emerald-500"
+            >
+              <Check className="h-3 w-3" /> Approve
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onResolve({
+                  approved: false,
+                  ...(reply.trim() ? { feedback: reply.trim() } : {}),
+                })
+              }
+              className="flex items-center gap-1 rounded-md bg-red-600/85 px-2.5 py-1 font-medium text-white transition hover:bg-red-500"
+            >
+              <X className="h-3 w-3" /> Reject
+            </button>
+          </div>
         </div>
       )}
     </div>

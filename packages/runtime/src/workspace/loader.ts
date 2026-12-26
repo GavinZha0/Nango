@@ -7,12 +7,14 @@ import {
   DEFAULT_DATA_SUBDIR,
   DEFAULT_NANGO_HOME_DIR_NAME,
   DEFAULT_SPACE_SUBDIR,
+  ExternalEndpointConfigSchema,
   McpServerConfigSchema,
   PolicyConfigSchema,
   SkillDefinitionSchema,
   TeamDefinitionSchema,
   ToolGroupConfigSchema,
   type AgentDefinition,
+  type ExternalEndpointConfig,
   type McpServerConfig,
   type PolicyConfig,
   type SkillDefinition,
@@ -97,6 +99,7 @@ export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
   const skills = new Map<string, SkillDefinition>();
   const mcpServers = new Map<string, McpServerConfig>();
   const toolGroups = new Map<string, ToolGroupConfig>();
+  const externalEndpoints = new Map<string, ExternalEndpointConfig>();
   const errors: WorkspaceLoadError[] = [];
   let policies: PolicyConfig = {
     defaultAllowWrites: false,
@@ -241,7 +244,32 @@ export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
     }
   }
 
-  // 5. config/policies.yaml
+  // 5. config/external-agents.yaml
+  const externalPath = join(rootDir, "config", "external-agents.yaml");
+  if (existsSync(externalPath)) {
+    try {
+      const raw = parseYaml(readFileSync(externalPath, "utf8")) as { endpoints?: unknown[] } | null;
+      const list = Array.isArray(raw?.endpoints) ? raw.endpoints : [];
+      for (const item of list) {
+        try {
+          const parsed = ExternalEndpointConfigSchema.parse(item);
+          externalEndpoints.set(parsed.id, parsed);
+        } catch (err) {
+          errors.push({
+            path: externalPath,
+            message: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    } catch (err) {
+      errors.push({
+        path: externalPath,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  // 6. config/policies.yaml
   const policyPath = join(rootDir, "config", "policies.yaml");
   if (existsSync(policyPath)) {
     try {
@@ -260,6 +288,7 @@ export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
     skills,
     mcpServers,
     toolGroups,
+    externalEndpoints,
     policies,
     errors,
   };

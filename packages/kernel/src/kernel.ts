@@ -31,6 +31,7 @@ export interface KernelOptions {
   defaultAgentId?: string;
   defaultNotifyChannels?: string[];
   blobThresholdBytes?: number;
+  resolveExecutorKind?: (agentId: string) => string | null;
 }
 
 interface ActiveRunHandle {
@@ -52,6 +53,7 @@ export class NangoKernel extends EventEmitter {
 
   private readonly executors = new Map<string, Executor>();
   private readonly activeRuns = new Map<string, ActiveRunHandle>();
+  private readonly resolveExecutorKindFn?: (agentId: string) => string | null;
   private timeoutTimer: ReturnType<typeof setInterval> | null = null;
   private booted = false;
 
@@ -70,6 +72,7 @@ export class NangoKernel extends EventEmitter {
       opts.defaultNotifyChannels && opts.defaultNotifyChannels.length > 0
         ? [...opts.defaultNotifyChannels]
         : ["desktop"];
+    this.resolveExecutorKindFn = opts.resolveExecutorKind;
   }
 
   registerExecutor(executor: Executor): void {
@@ -255,8 +258,9 @@ export class NangoKernel extends EventEmitter {
       if (handle.task.id === taskId) {
         wasActive = true;
         handle.controller.abort(new NangoError("ABORTED", "cancelled"));
-        const exec = this.executors.get(this.store.getRun(runId)?.executorKind ?? "builtin");
-        void exec?.cancel(runId);
+        const runRec = this.store.getRun(runId);
+        const exec = this.executors.get(runRec?.executorKind ?? "builtin");
+        void exec?.cancel(runId, runRec?.externalRef);
       }
     }
     if (!wasActive) {
@@ -316,8 +320,10 @@ export class NangoKernel extends EventEmitter {
     if (!task || task.status !== "queued") return;
 
     const session = this.store.getSessionOrThrow(task.sessionId);
+    const effectiveAgentId = task.agentId ?? session.activeAgentId;
     const executorKind =
       task.executorKind ??
+      this.resolveExecutorKindFn?.(effectiveAgentId) ??
       (task.strategy === "external"
         ? "external"
         : task.strategy === "workflow"
@@ -327,7 +333,6 @@ export class NangoKernel extends EventEmitter {
     if (!executor)
       throw new NangoError("NOT_FOUND", `No executor registered for '${executorKind}'`);
 
-    const effectiveAgentId = task.agentId ?? session.activeAgentId;
     const run = this.store.createRun({
       taskId: task.id,
       executorKind: executor.kind,
@@ -389,6 +394,7 @@ export class NangoKernel extends EventEmitter {
       primitives,
       security: this.security,
       emit: emitCanonical,
+      setExternalRef: (ref) => this.store.setRunExternalRef(run.id, ref),
     };
 
     try {

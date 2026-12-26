@@ -78,6 +78,16 @@ export interface McpHubGatewayBridge {
   syncServers?(): Promise<void>;
 }
 
+export interface ExternalAgentsGatewayBridge {
+  getAgents(): unknown[];
+  getHealth(): unknown[];
+  discoverAll(opts?: { userId?: string }): Promise<{ agents: unknown[]; health: unknown[] }>;
+  discoverEndpoint(
+    endpointId: string,
+    opts?: { userId?: string },
+  ): Promise<{ agents: unknown[]; health: unknown }>;
+}
+
 export interface GatewayRouteContext {
   kernel: NangoKernel;
   workspace: WorkspaceManager;
@@ -85,6 +95,7 @@ export interface GatewayRouteContext {
   config?: ConfigStore;
   vault?: CredentialVault;
   mcpHub?: McpHubGatewayBridge;
+  externalHub?: ExternalAgentsGatewayBridge;
   marketCatalog: readonly unknown[];
   getRequestUserId(c: Context): string;
   redactExternal(value: unknown): unknown;
@@ -97,6 +108,7 @@ export interface RuntimeGatewayOptions {
   config?: ConfigStore;
   vault?: CredentialVault;
   mcpHub?: McpHubGatewayBridge;
+  externalHub?: ExternalAgentsGatewayBridge;
   marketCatalog?: readonly unknown[];
 }
 
@@ -114,6 +126,7 @@ export class RuntimeGateway {
   private readonly config?: ConfigStore;
   private readonly vault?: CredentialVault;
   private readonly mcpHub?: McpHubGatewayBridge;
+  private readonly externalHub?: ExternalAgentsGatewayBridge;
   private readonly marketCatalog: readonly unknown[];
   private readonly sockets = new Set<WSContext>();
   private readonly socketUsers = new Map<WSContext, string>();
@@ -134,6 +147,7 @@ export class RuntimeGateway {
     this.config = opts.config;
     this.vault = opts.vault;
     this.mcpHub = opts.mcpHub;
+    this.externalHub = opts.externalHub;
     this.marketCatalog = opts.marketCatalog ?? [];
     this.app = new Hono();
 
@@ -366,6 +380,7 @@ export class RuntimeGateway {
       config: this.config,
       vault: this.vault,
       mcpHub: this.mcpHub,
+      externalHub: this.externalHub,
       marketCatalog: this.marketCatalog,
       getRequestUserId: (c) => this.getRequestUserId(c),
       redactExternal: (v) => this.redactExternal(v),

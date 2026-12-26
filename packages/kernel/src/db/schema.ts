@@ -2,6 +2,7 @@
 import {
   DEFAULT_USER_ID,
   type DeliveryMode,
+  type ExternalRunRef,
   type InboxRecord,
   type InboxSource,
   type InboxStatus,
@@ -183,6 +184,12 @@ ALTER TABLE session ADD COLUMN title TEXT;
 ALTER TABLE session ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
 `,
   },
+  {
+    version: 6,
+    sql: `
+ALTER TABLE run ADD COLUMN external_ref_json TEXT;
+`,
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;
@@ -245,6 +252,7 @@ export function mapRun(r: Row): RunRecord {
     attemptNo: Number(r.attempt_no),
     stepCursor: Number(r.step_cursor),
     usage: parseJson<TokenUsage>(r.usage_json),
+    externalRef: parseJson<ExternalRunRef>(r.external_ref_json),
     status: r.status as RunStatus,
     startedAt: r.started_at as string,
     finishedAt: (r.finished_at as string | null) ?? null,

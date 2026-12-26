@@ -5,6 +5,7 @@ import { SecurityGateway } from "@nango/kernel";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   WorkspaceManager,
+  deleteAgentFile,
   resolveDefaultDataDir,
   resolveDefaultHomeDir,
   resolveDefaultWorkspaceDir,
@@ -86,13 +87,21 @@ describe("WorkspaceManager (~/Nango/space & ~/Nango/data)", () => {
     const wm = new WorkspaceManager(root);
     saveAgentFile(root, "auto-agent", {
       name: "Auto Agent",
+      group: "Ops",
       strategy: "react",
       allowWrites: true,
       approvalMode: "never",
+      toolGroups: ["web-research"],
+      toolDiscoveryMode: "smart",
       systemPrompt: "Run autonomously.",
     });
     wm.reload();
-    expect(wm.getSnapshot().agents.get("auto-agent")?.approvalMode).toBe("never");
+    const loaded = wm.getSnapshot().agents.get("auto-agent");
+    expect(loaded?.approvalMode).toBe("never");
+    expect(loaded?.group).toBe("Ops");
+    expect(loaded?.toolGroups).toEqual(["web-research"]);
+    expect(loaded?.toolDiscoveryMode).toBe("smart");
+    expect(() => deleteAgentFile(root, "supervisor")).toThrow(/supervisor/i);
 
     const sec = new SecurityGateway();
     wm.syncSecurity(sec);
@@ -117,8 +126,9 @@ describe("WorkspaceManager (~/Nango/space & ~/Nango/data)", () => {
       }).action,
     ).toBe("deny");
 
-    rmSync(join(root, "agents", "auto-agent.md"));
+    deleteAgentFile(root, "auto-agent");
     wm.reload();
+    expect(wm.getSnapshot().agents.has("auto-agent")).toBe(false);
     wm.syncSecurity(sec);
     expect(
       sec.evaluateToolCall({

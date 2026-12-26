@@ -414,6 +414,23 @@ export class KernelStore {
     return r;
   }
 
+  setRunExternalRef(runId: string, ref: RunRecord["externalRef"]): void {
+    this.db.sqlite
+      .prepare(`UPDATE run SET external_ref_json = ? WHERE id = ?`)
+      .run(ref ? JSON.stringify(ref) : null, runId);
+  }
+
+  getLastRunExternalRef(taskId: string): RunRecord["externalRef"] {
+    const row = this.db.sqlite
+      .prepare(
+        `SELECT external_ref_json FROM run WHERE task_id = ? AND external_ref_json IS NOT NULL ORDER BY attempt_no DESC LIMIT 1`,
+      )
+      .get(taskId) as { external_ref_json?: string } | undefined;
+    return row?.external_ref_json
+      ? (JSON.parse(row.external_ref_json) as NonNullable<RunRecord["externalRef"]>)
+      : null;
+  }
+
   listRuns(filter?: { taskId?: string; status?: RunStatus }): RunRecord[] {
     const conds: string[] = [];
     const args: string[] = [];

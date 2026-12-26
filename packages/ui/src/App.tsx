@@ -32,8 +32,18 @@ export function App() {
   const [leftWidth, setLeftWidth] = useState(LEFT_DEFAULT_PX);
   const [rightWidth, setRightWidth] = useState(RIGHT_DEFAULT_PX);
 
-  const { activeSection, leftOpen, rightOpen, workspace, board, refreshWorkspace, refreshBoard } =
-    useWorkbenchStore();
+  const {
+    activeSection,
+    leftOpen,
+    rightOpen,
+    workspace,
+    board,
+    externalAgents,
+    toggleRight,
+    refreshWorkspace,
+    refreshBoard,
+    refreshExternalAgents,
+  } = useWorkbenchStore();
 
   const showLeftPanel = leftOpen && activeSection !== "credentials" && activeSection !== "settings";
 
@@ -100,7 +110,8 @@ export function App() {
     if (!authState.authenticated) return;
     void refreshWorkspace();
     void refreshBoard();
-  }, [authState.authenticated, refreshWorkspace, refreshBoard]);
+    void refreshExternalAgents();
+  }, [authState.authenticated, refreshWorkspace, refreshBoard, refreshExternalAgents]);
 
   const chat = useNangoChat({
     enabled: authState.authenticated,
@@ -166,9 +177,13 @@ export function App() {
           </>
         )}
         <CenterPanel
-          onApprove={(id, approved) => void chat.resolveInteraction(id, approved)}
+          onApprove={(id, approved) => void chat.resolveInteraction(id, { approved })}
           onCancelTask={(id) => void chat.cancelTask(id)}
           onRetryTask={(id) => void chat.retryTask(id)}
+          onStartChat={(agentId) => {
+            if (!rightOpen) toggleRight();
+            void chat.switchAgent(agentId);
+          }}
         />
         {rightOpen && (
           <>
@@ -182,6 +197,7 @@ export function App() {
               width={rightWidth}
               connected={chat.connected}
               agents={workspace?.agents ?? []}
+              externalAgents={externalAgents}
               sessions={chat.sessions}
               sessionId={chat.sessionId}
               activeAgentId={chat.activeAgentId}
@@ -192,8 +208,9 @@ export function App() {
                 void chat.sendMessage(text, strategy, approvalMode)
               }
               onStop={() => void chat.stopActiveRun()}
-              onResolveInteraction={(id, approved) => void chat.resolveInteraction(id, approved)}
-              onSelectAgent={(agentId) => void chat.newSession(agentId)}
+              onRetryTask={(taskId) => void chat.retryTask(taskId)}
+              onResolveInteraction={(id, decision) => void chat.resolveInteraction(id, decision)}
+              onSelectAgent={(agentId) => void chat.switchAgent(agentId)}
               onSelectSession={(id) => void chat.selectSession(id)}
               onNewSession={() => void chat.newSession(chat.activeAgentId)}
               onRefreshSessions={() => chat.refreshSessions()}
