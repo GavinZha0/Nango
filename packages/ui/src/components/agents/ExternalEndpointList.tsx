@@ -10,18 +10,16 @@ import {
   ChevronDown,
   ChevronRight,
   Globe,
-  MessageSquare,
+  MessageCircleMore,
   Pencil,
   RefreshCw,
 } from "lucide-react";
 
 const KIND_BADGE: Record<string, string> = {
   a2a: "bg-sky-500/15 text-sky-400",
-  agui: "bg-teal-500/15 text-teal-400",
-  rest: "bg-emerald-500/15 text-emerald-400",
-  cli: "bg-amber-500/15 text-amber-400",
-  acp: "bg-purple-500/15 text-purple-400",
+  agui: "bg-emerald-500/15 text-emerald-400",
 };
+const OTHER_KIND_BADGE = "bg-violet-500/15 text-violet-400";
 
 interface ExternalEndpointListProps {
   endpoints: ExternalEndpointConfig[];
@@ -108,7 +106,7 @@ export function ExternalEndpointList({
                   {ep.name ?? ep.id}
                 </span>
                 <span
-                  className={`shrink-0 rounded px-1 py-0.5 font-mono text-[9px] uppercase ${KIND_BADGE[ep.kind] ?? "bg-muted text-muted-foreground"}`}
+                  className={`shrink-0 rounded px-1 py-0.5 font-mono text-[9px] uppercase ${KIND_BADGE[ep.kind] ?? OTHER_KIND_BADGE}`}
                 >
                   {ep.kind === "rest" && ep.preset ? ep.preset : ep.kind}
                 </span>
@@ -188,11 +186,11 @@ export function ExternalEndpointList({
                           <button
                             type="button"
                             onClick={() => onStartChat(agent.key)}
-                            title={`Chat with ${agent.name}`}
+                            title="Chat"
                             aria-label={`Chat with ${agent.name}`}
                             className="shrink-0 rounded-md p-1 text-muted-foreground transition hover:bg-background/80 hover:text-foreground"
                           >
-                            <MessageSquare className="h-3.5 w-3.5" />
+                            <MessageCircleMore className="h-3.5 w-3.5" />
                           </button>
                         </div>
                       );

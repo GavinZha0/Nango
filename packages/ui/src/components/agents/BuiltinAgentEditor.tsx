@@ -366,17 +366,6 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          {canDelete && (
-            <button
-              type="button"
-              disabled={deleting}
-              onClick={() => setDeleteOpen(true)}
-              title="Delete agent"
-              className="flex items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground hover:border-destructive/50 hover:bg-destructive/10 hover:text-destructive disabled:opacity-40"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
-          )}
           {dirty && (
             <button
               type="button"
@@ -403,6 +392,17 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
             <Save className="h-3.5 w-3.5" />
             <span>{saving ? "Saving…" : "Save"}</span>
           </button>
+          {canDelete && (
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={() => setDeleteOpen(true)}
+              title="Delete agent"
+              className="flex items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground hover:border-destructive/50 hover:bg-destructive/10 hover:text-destructive disabled:opacity-40"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </div>
 

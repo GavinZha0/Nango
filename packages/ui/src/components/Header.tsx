@@ -81,7 +81,7 @@ export function Header({ connected, displayName, pendingApprovals, onLogout }: H
         <button
           type="button"
           onClick={toggleRight}
-          title="Toggle chat panel"
+          title="Chat panel"
           className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
         >
           <BotMessageSquare className="h-4 w-4" />
@@ -89,7 +89,7 @@ export function Header({ connected, displayName, pendingApprovals, onLogout }: H
         <button
           type="button"
           onClick={toggleTheme}
-          title="Toggle theme"
+          title="Theme"
           className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
         >
           {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}

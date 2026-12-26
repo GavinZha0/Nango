@@ -39,6 +39,7 @@ export function App() {
     workspace,
     board,
     externalAgents,
+    externalHealth,
     toggleRight,
     refreshWorkspace,
     refreshBoard,
@@ -154,6 +155,13 @@ export function App() {
   }
 
   const pendingApprovals = board.reduce((sum, item) => sum + item.pendingInteractions.length, 0);
+  const enabledEndpointIds = new Set(
+    (workspace?.externalEndpoints ?? []).filter((e) => e.enabled).map((e) => e.id),
+  );
+  const availableExternalAgents = externalAgents.filter(
+    (a) =>
+      enabledEndpointIds.has(a.endpointId) && externalHealth[a.endpointId]?.status === "connected",
+  );
 
   return (
     <div className="flex h-screen w-full flex-col overflow-hidden bg-background text-foreground">
@@ -199,7 +207,7 @@ export function App() {
               width={rightWidth}
               connected={chat.connected}
               agents={workspace?.agents ?? []}
-              externalAgents={externalAgents}
+              externalAgents={availableExternalAgents}
               sessions={chat.sessions}
               sessionId={chat.sessionId}
               activeAgentId={chat.activeAgentId}

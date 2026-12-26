@@ -205,22 +205,16 @@ export function ChatPanel({
               </span>
             </button>
           ) : (
-            <>
-              <span
-                className={`h-2 w-2 shrink-0 rounded-full ${connected ? "bg-emerald-500" : "bg-muted-foreground/40"}`}
-                title={connected ? "Connected" : "Reconnecting…"}
-              />
-              <AgentSelector
-                agents={agents}
-                externalAgents={externalAgents}
-                activeAgentId={activeAgentId}
-                onSelect={(agentId) => {
-                  setStrategyOverride(null);
-                  setApprovalOverride(null);
-                  onSelectAgent(agentId);
-                }}
-              />
-            </>
+            <AgentSelector
+              agents={agents}
+              externalAgents={externalAgents}
+              activeAgentId={activeAgentId}
+              onSelect={(agentId) => {
+                setStrategyOverride(null);
+                setApprovalOverride(null);
+                onSelectAgent(agentId);
+              }}
+            />
           )}
         </div>
 
@@ -228,8 +222,8 @@ export function ChatPanel({
           <button
             type="button"
             onClick={handleToggleHistory}
-            title={view === "history" ? "Back to chat" : "Conversation history"}
-            aria-label="Conversation history"
+            title={view === "history" ? "Back to chat" : "Chat history"}
+            aria-label="Chat history"
             className={`flex h-7 w-7 items-center justify-center rounded-md transition ${
               view === "history"
                 ? "bg-accent text-foreground"
@@ -244,7 +238,7 @@ export function ChatPanel({
               setView("chat");
               onNewSession();
             }}
-            title="New conversation"
+            title="New chat"
             className="flex h-7 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition hover:bg-accent hover:text-foreground"
           >
             <Plus className="h-3.5 w-3.5" />

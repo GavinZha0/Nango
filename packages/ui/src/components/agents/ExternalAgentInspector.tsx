@@ -164,7 +164,7 @@ export function ExternalAgentInspector({ agent }: ExternalAgentInspectorProps) {
             <div className="flex flex-col lg:sticky lg:top-0 lg:h-[calc(100vh-8rem)]">
               <div className="flex items-center justify-between border-b border-border/60 bg-muted/25 px-4 py-2">
                 <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  {agent.executorKind === "a2a" ? "Agent Card (JSON)" : "Metadata (JSON)"}
+                  {agent.executorKind === "a2a" ? "Agent Card" : "Metadata"}
                 </span>
                 <button
                   type="button"

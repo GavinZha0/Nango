@@ -138,7 +138,7 @@ export function ChatHistoryView({
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search conversations…"
+            placeholder="Search chats…"
             className="w-full rounded-md border border-border bg-background py-1.5 pr-2.5 pl-8 text-xs outline-none focus:border-ring/60"
           />
         </div>
@@ -147,7 +147,7 @@ export function ChatHistoryView({
       <div className="flex-1 space-y-2 overflow-y-auto p-2">
         {!hasAny ? (
           <div className="py-12 text-center text-xs text-muted-foreground">
-            {query.trim() ? "No matching conversations." : "No conversation history yet."}
+            {query.trim() ? "No matching chats." : "No chat history yet."}
           </div>
         ) : (
           TIME_GROUPS.map((group) => {

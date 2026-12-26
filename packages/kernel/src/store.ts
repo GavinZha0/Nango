@@ -533,7 +533,7 @@ export class KernelStore {
     return rows.map((r) => ({ ...mapRunEvent(r), taskId: r.task_id as string }));
   }
 
-  // Main-thread conversation history: only top-level tasks, optionally bounded by compaction watermark.
+  // Main-thread chat history: only top-level tasks, optionally bounded by compaction watermark.
   listMainSessionEvents(sessionId: string, afterEventId?: string | null): RunEventRecord[] {
     const rows = afterEventId
       ? (this.db.sqlite

@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { alphabeticCompare, type AgentDefinition } from "@nango/shared";
-import { MessageSquare } from "lucide-react";
+import { MessageCircleMore } from "lucide-react";
 import { AgentRoleIcon } from "../chat/AgentSelector";
 
 interface BuiltinAgentListProps {
@@ -74,11 +74,11 @@ export function BuiltinAgentList({
             <button
               type="button"
               onClick={() => onStartChat(agent.id)}
-              title={`Chat with ${agent.name}`}
+              title="Chat"
               aria-label={`Chat with ${agent.name}`}
               className="shrink-0 rounded-md p-1.5 text-muted-foreground transition hover:bg-background/80 hover:text-foreground"
             >
-              <MessageSquare className="h-3.5 w-3.5" />
+              <MessageCircleMore className="h-3.5 w-3.5" />
             </button>
           </div>
         );
