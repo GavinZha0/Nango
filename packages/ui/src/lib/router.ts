@@ -6,6 +6,7 @@ const VALID_SECTIONS: ReadonlySet<string> = new Set<NavSection>([
   "agents",
   "teams",
   "skills",
+  "kb",
   "mcp",
   "credentials",
   "settings",

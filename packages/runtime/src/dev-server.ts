@@ -13,6 +13,7 @@ import {
   BuiltinExecutor,
   ConfigStore,
   CredentialVault,
+  KbToolProvider,
   LocalAuthManager,
   RuntimeGateway,
   SkillToolProvider,
@@ -21,6 +22,7 @@ import {
   createPlanExecuteStrategy,
   createReactStrategy,
   createSupervisorStrategy,
+  formatAvailableKbsPrompt,
   formatAvailableSkillsPrompt,
   resolveDefaultHomeDir,
   resolveLanguageModel,
@@ -118,6 +120,13 @@ tools.register(
     getSkills: () => workspace.getSnapshot().skills,
   }),
 );
+tools.register(
+  new KbToolProvider({
+    rootDir: spaceDir,
+    getKbs: () => workspace.getSnapshot().kbs,
+    onChanged: () => workspace.reload(),
+  }),
+);
 
 const gatewayRef: { current: RuntimeGateway | null } = { current: null };
 
@@ -160,6 +169,7 @@ const deps = {
         toolGroups: agent?.toolGroups,
         toolDiscoveryMode: agent?.toolDiscoveryMode ?? "direct",
         skills: agent?.skills,
+        kbs: agent?.kbs,
         allowWrites: agent?.allowWrites ?? false,
         approvalMode:
           gatewayRef.current?.getApprovalModeOverride(ctx.sessionId) ??
@@ -184,7 +194,7 @@ const deps = {
         description:
           "Propose a draft edit to the currently open editor on the left panel. Never persists automatically; the user reviews the diff and clicks Save.",
         inputSchema: z.object({
-          resourceType: z.enum(["agent", "skill", "mcp"]),
+          resourceType: z.enum(["agent", "skill", "mcp", "kb"]),
           draftData: z.record(z.string(), z.unknown()),
         }),
         execute: async ({ resourceType, draftData }) => {
@@ -201,7 +211,7 @@ const deps = {
       discard_page_edit: tool({
         description: "Discard uncommitted AI draft edits on the active editor.",
         inputSchema: z.object({
-          resourceType: z.enum(["agent", "skill", "mcp"]),
+          resourceType: z.enum(["agent", "skill", "mcp", "kb"]),
         }),
         execute: async ({ resourceType }) => {
           const gw = gatewayRef.current;
@@ -236,6 +246,11 @@ const deps = {
       .filter((s): s is NonNullable<typeof s> => Boolean(s));
     const skillsPrompt = formatAvailableSkillsPrompt(boundSkills);
     if (skillsPrompt) parts.push(skillsPrompt);
+    const boundKbs = (agent?.kbs ?? [])
+      .map((ref) => snap.kbs.get(ref) ?? [...snap.kbs.values()].find((k) => k.name === ref))
+      .filter((k): k is NonNullable<typeof k> => Boolean(k));
+    const kbsPrompt = formatAvailableKbsPrompt(boundKbs);
+    if (kbsPrompt) parts.push(kbsPrompt);
     if (agent?.role === "supervisor" || agentId === "supervisor") {
       const extCatalog = externalHub.formatCatalogPrompt();
       if (extCatalog) parts.push(extCatalog);

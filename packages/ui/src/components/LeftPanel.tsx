@@ -3,6 +3,7 @@ import { Download, Plus, RefreshCw } from "lucide-react";
 import { api } from "../lib/api";
 import { useWorkbenchStore } from "../store/workbench";
 import { AgentPanel } from "./agents/AgentPanel";
+import { KbList } from "./kb/KbList";
 import { McpServerList } from "./mcp/McpServerList";
 import { SkillImportDialog } from "./skills/SkillImportDialog";
 import { SkillList } from "./skills/SkillList";
@@ -45,7 +46,7 @@ export function LeftPanel({
     return null;
   }
 
-  const canCreate = activeSection === "skills" || activeSection === "mcp";
+  const canCreate = activeSection === "skills" || activeSection === "kb" || activeSection === "mcp";
 
   async function handleRefresh() {
     setRefreshing(true);
@@ -116,10 +117,15 @@ export function LeftPanel({
               type="button"
               onClick={() => {
                 if (activeSection === "mcp") setShowMcpAddDialog(true);
-                else if (activeSection === "skills") selectItem("__new__");
+                else if (activeSection === "skills" || activeSection === "kb")
+                  selectItem("__new__");
               }}
               title={
-                activeSection === "mcp" ? "Add MCP Server" : `New ${activeSection.slice(0, -1)}`
+                activeSection === "mcp"
+                  ? "Add MCP Server"
+                  : activeSection === "kb"
+                    ? "New Knowledge Base"
+                    : `New ${activeSection.slice(0, -1)}`
               }
               className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
             >
@@ -198,6 +204,14 @@ export function LeftPanel({
         {activeSection === "skills" && (
           <SkillList
             skills={workspace?.skills ?? []}
+            selectedId={selectedId}
+            onSelect={(id) => selectItem(id)}
+          />
+        )}
+
+        {activeSection === "kb" && (
+          <KbList
+            kbs={workspace?.kbs ?? []}
             selectedId={selectedId}
             onSelect={(id) => selectItem(id)}
           />

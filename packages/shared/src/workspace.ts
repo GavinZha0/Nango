@@ -40,6 +40,7 @@ export const AgentDefinitionSchema = z.object({
   toolGroups: z.array(z.string()).default([]),
   toolDiscoveryMode: z.enum(["direct", "smart"]).default("direct"),
   skills: z.array(z.string()).default([]),
+  kbs: z.array(z.string()).default([]),
   systemPrompt: z.string().default(""),
   sourcePath: z.string(),
 });
@@ -78,6 +79,27 @@ export const SkillDefinitionSchema = z.object({
   files: z.array(z.string()).default([]),
 });
 export type SkillDefinition = z.infer<typeof SkillDefinitionSchema>;
+
+export const KbFolderSummarySchema = z.object({
+  folder: z.string(),
+  pageCount: z.number().int().nonnegative(),
+});
+export type KbFolderSummary = z.infer<typeof KbFolderSummarySchema>;
+
+export const KbDefinitionSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  description: z.string().default(""),
+  version: z.string().default("1.0.0"),
+  enabled: z.boolean().default(true),
+  indexFile: z.string().default("INDEX.md"),
+  dirPath: z.string(),
+  pages: z.array(z.string()).default([]),
+  assets: z.array(z.string()).default([]),
+  folders: z.array(KbFolderSummarySchema).default([]),
+  pageCount: z.number().int().nonnegative().default(0),
+});
+export type KbDefinition = z.infer<typeof KbDefinitionSchema>;
 
 export const McpServerConfigSchema = z.object({
   id: z.string().min(1),
@@ -258,6 +280,7 @@ export interface WorkspaceSnapshot {
   readonly agents: ReadonlyMap<string, AgentDefinition>;
   readonly teams: ReadonlyMap<string, TeamDefinition>;
   readonly skills: ReadonlyMap<string, SkillDefinition>;
+  readonly kbs: ReadonlyMap<string, KbDefinition>;
   readonly mcpServers: ReadonlyMap<string, McpServerConfig>;
   readonly toolGroups: ReadonlyMap<string, ToolGroupConfig>;
   readonly externalEndpoints: ReadonlyMap<string, ExternalEndpointConfig>;

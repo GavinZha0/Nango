@@ -14,6 +14,7 @@ import { useWorkbenchStore } from "../store/workbench";
 import { BuiltinAgentEditor } from "./agents/BuiltinAgentEditor";
 import { ExternalAgentInspector } from "./agents/ExternalAgentInspector";
 import { CredentialsView } from "./CredentialsView";
+import { KbEditor } from "./kb/KbEditor";
 import { McpInspector } from "./mcp/McpInspector";
 import { SettingsView } from "./SettingsView";
 import { SkillEditor } from "./skills/SkillEditor";
@@ -168,10 +169,13 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
     }
   }
 
-  // Co-editable Agent / Skill / MCP editor
+  // Co-editable Agent / Skill / KB / MCP editor
   if (
     selectedId &&
-    (activeSection === "agents" || activeSection === "skills" || activeSection === "mcp")
+    (activeSection === "agents" ||
+      activeSection === "skills" ||
+      activeSection === "kb" ||
+      activeSection === "mcp")
   ) {
     if (activeSection === "agents") {
       if (selectedId.startsWith("ext:")) {
@@ -219,6 +223,13 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
       }
       const existing = workspace?.skills.find((s) => s.id === selectedId);
       return <SkillEditor key={`skill:${selectedId}`} skillId={selectedId} skill={existing} />;
+    }
+    if (activeSection === "kb") {
+      if (selectedId === "__new__") {
+        return <KbEditor key="kb:__new__" />;
+      }
+      const existing = workspace?.kbs.find((k) => k.id === selectedId);
+      return <KbEditor key={`kb:${selectedId}`} kbId={selectedId} kb={existing} />;
     }
     if (selectedId.startsWith("group:")) {
       const groupId = selectedId.slice("group:".length);

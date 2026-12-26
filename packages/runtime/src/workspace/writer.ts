@@ -77,6 +77,7 @@ export function saveAgentFile(
     frontmatter.toolDiscoveryMode = parsed.toolDiscoveryMode;
   }
   if (parsed.skills.length) frontmatter.skills = parsed.skills;
+  if (parsed.kbs.length) frontmatter.kbs = parsed.kbs;
 
   const content = `---\n${stringifyYaml(frontmatter).trim()}\n---\n\n${parsed.systemPrompt.trim()}\n`;
   writeAtomic(filePath, content);

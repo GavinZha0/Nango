@@ -36,6 +36,7 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
       agents: [...snap.agents.values()],
       teams: [...snap.teams.values()],
       skills: [...snap.skills.values()],
+      kbs: [...snap.kbs.values()],
       mcpServers: [...snap.mcpServers.values()],
       toolGroups: [...snap.toolGroups.values()],
       externalEndpoints: [...snap.externalEndpoints.values()],

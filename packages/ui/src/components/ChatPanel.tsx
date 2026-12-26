@@ -6,7 +6,7 @@ import type {
   SessionRecord,
   TaskStrategy,
 } from "@nango/shared";
-import { AlertCircle, ArrowLeft, History, Loader2, Plus, RotateCcw, WifiOff } from "lucide-react";
+import { AlertCircle, ArrowLeft, History, Loader2, Plus, RotateCcw } from "lucide-react";
 import type { ChatItem, InteractionDecisionPayload } from "../hooks/useNangoChat";
 import {
   CollapsibleUserMessage,
@@ -243,13 +243,6 @@ export function ChatPanel({
           </button>
         </div>
       </div>
-
-      {!connected && (
-        <div className="flex shrink-0 items-center gap-1.5 border-b border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-500">
-          <WifiOff className="h-3.5 w-3.5 shrink-0" />
-          <span>Disconnected from server — reconnecting…</span>
-        </div>
-      )}
 
       {view === "history" ? (
         <ChatHistoryView

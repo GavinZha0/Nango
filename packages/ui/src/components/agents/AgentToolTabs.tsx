@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   alphabeticCompare,
+  type KbDefinition,
   type McpServerConfig,
   type SkillDefinition,
   type ToolGroupConfig,
@@ -32,10 +33,13 @@ interface AgentToolTabsProps {
   selectedToolGroups: string[];
   skills: SkillDefinition[];
   selectedSkills: string[];
+  kbs: KbDefinition[];
+  selectedKbs: string[];
   onToggleBuiltinTool: (item: BuiltinCapabilityItem) => void;
   onToggleMcp: (id: string) => void;
   onToggleToolGroup: (id: string) => void;
   onToggleSkill: (id: string) => void;
+  onToggleKb: (id: string) => void;
 }
 
 export function AgentToolTabs({
@@ -47,10 +51,13 @@ export function AgentToolTabs({
   selectedToolGroups,
   skills,
   selectedSkills,
+  kbs,
+  selectedKbs,
   onToggleBuiltinTool,
   onToggleMcp,
   onToggleToolGroup,
   onToggleSkill,
+  onToggleKb,
 }: AgentToolTabsProps) {
   const [activeTab, setActiveTab] = useState<CapabilityTab>("tool");
   const tabListRef = useRef<HTMLDivElement>(null);
@@ -102,6 +109,10 @@ export function AgentToolTabs({
     () => [...skills].sort((a, b) => alphabeticCompare(a.name, b.name)),
     [skills],
   );
+  const sortedKbs = useMemo(
+    () => [...kbs].sort((a, b) => alphabeticCompare(a.name, b.name)),
+    [kbs],
+  );
 
   const isBuiltinChecked = (item: BuiltinCapabilityItem): boolean => {
     if (item.id === "write_file") return allowWrites || allowedTools.includes("write_file");
@@ -129,7 +140,7 @@ export function AgentToolTabs({
       total: mcpServers.length + toolGroups.length,
     },
     { id: "skills", label: "Skills", selected: selectedSkills.length, total: skills.length },
-    { id: "kb", label: "KB", selected: 0, total: 0 },
+    { id: "kb", label: "KB", selected: selectedKbs.length, total: kbs.length },
     { id: "ssh", label: "SSH", selected: 0, total: 0 },
     { id: "datasource", label: "Datasource", selected: 0, total: 0 },
   ];
@@ -274,9 +285,32 @@ export function AgentToolTabs({
             </div>
           ))}
 
-        {activeTab === "kb" && (
-          <p className="text-xs text-muted-foreground">Knowledge Base bindings coming soon.</p>
-        )}
+        {activeTab === "kb" &&
+          (sortedKbs.length === 0 ? (
+            <p className="text-xs text-muted-foreground">No knowledge bases configured yet.</p>
+          ) : (
+            <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 xl:grid-cols-3">
+              {sortedKbs.map((kb) => (
+                <label
+                  key={kb.id}
+                  title={kb.description || kb.name}
+                  className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-xs hover:bg-accent/40"
+                >
+                  <input
+                    type="checkbox"
+                    className="shrink-0"
+                    checked={selectedKbs.includes(kb.id)}
+                    onChange={() => onToggleKb(kb.id)}
+                  />
+                  <span
+                    className={`truncate font-medium ${!kb.enabled ? "text-muted-foreground line-through" : ""}`}
+                  >
+                    {kb.name}
+                  </span>
+                </label>
+              ))}
+            </div>
+          ))}
         {activeTab === "ssh" && (
           <p className="text-xs text-muted-foreground">SSH host bindings coming soon.</p>
         )}

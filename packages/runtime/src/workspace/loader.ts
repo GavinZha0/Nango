@@ -8,13 +8,17 @@ import {
   DEFAULT_NANGO_HOME_DIR_NAME,
   DEFAULT_SPACE_SUBDIR,
   ExternalEndpointConfigSchema,
+  KbDefinitionSchema,
   McpServerConfigSchema,
   PolicyConfigSchema,
   SkillDefinitionSchema,
   TeamDefinitionSchema,
   ToolGroupConfigSchema,
+  alphabeticCompare,
   type AgentDefinition,
   type ExternalEndpointConfig,
+  type KbDefinition,
+  type KbFolderSummary,
   type McpServerConfig,
   type PolicyConfig,
   type SkillDefinition,
@@ -93,10 +97,53 @@ export function resolveSkillVersion(meta: Record<string, unknown>): string | und
   return undefined;
 }
 
+const KB_IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"]);
+const KB_TEXT_EXTS = new Set([
+  ".md",
+  ".markdown",
+  ".txt",
+  ".csv",
+  ".yaml",
+  ".yml",
+  ".json",
+  ".xml",
+]);
+
+export function extractFirstProseParagraph(markdown: string, maxChars = 240): string {
+  for (const block of markdown.split(/\r?\n\s*\r?\n/)) {
+    const trimmed = block.trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith("#") || trimmed.startsWith("```") || trimmed.startsWith("![")) continue;
+    const flat = trimmed.replace(/\s+/g, " ");
+    if (flat) return flat.slice(0, maxChars);
+  }
+  return "";
+}
+
+function deriveKbFolders(pages: readonly string[]): KbFolderSummary[] {
+  const counts = new Map<string, number>();
+  for (const page of pages) {
+    const slash = page.lastIndexOf("/");
+    if (slash === -1) continue;
+    const folder = page.slice(0, slash);
+    // Ensure intermediate ancestor folders appear even if they only hold subfolders.
+    const segs = folder.split("/");
+    for (let i = 1; i < segs.length; i++) {
+      const ancestor = segs.slice(0, i).join("/");
+      if (!counts.has(ancestor)) counts.set(ancestor, 0);
+    }
+    counts.set(folder, (counts.get(folder) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .sort(([a], [b]) => alphabeticCompare(a, b))
+    .map(([folder, pageCount]) => ({ folder, pageCount }));
+}
+
 export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
   const agents = new Map<string, AgentDefinition>();
   const teams = new Map<string, TeamDefinition>();
   const skills = new Map<string, SkillDefinition>();
+  const kbs = new Map<string, KbDefinition>();
   const mcpServers = new Map<string, McpServerConfig>();
   const toolGroups = new Map<string, ToolGroupConfig>();
   const externalEndpoints = new Map<string, ExternalEndpointConfig>();
@@ -206,6 +253,67 @@ export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
     }
   }
 
+  // 3b. kb/<id>/ (INDEX.md or README.md + hierarchical Markdown/text pages + assets/)
+  const kbRootDir = join(rootDir, "kb");
+  if (existsSync(kbRootDir)) {
+    for (const entry of readdirSync(kbRootDir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+      const kbDir = join(kbRootDir, entry.name);
+      try {
+        const indexPath = join(kbDir, "INDEX.md");
+        const readmePath = join(kbDir, "README.md");
+        const indexFile = existsSync(indexPath)
+          ? "INDEX.md"
+          : existsSync(readmePath)
+            ? "README.md"
+            : "INDEX.md";
+        const activeIndexPath = join(kbDir, indexFile);
+        let meta: Record<string, unknown> = {};
+        let indexBody = "";
+        if (existsSync(activeIndexPath)) {
+          const parsedMd = parseMarkdownFrontmatter(readFileSync(activeIndexPath, "utf8"));
+          meta = parsedMd.meta;
+          indexBody = parsedMd.body;
+        }
+        const allFiles = listRelativeFiles(kbDir);
+        const pages: string[] = [];
+        const assets: string[] = [];
+        for (const f of allFiles) {
+          if (f === indexFile || f.startsWith("_sources/") || f.startsWith(".")) continue;
+          const ext = extname(f).toLowerCase();
+          if (f.startsWith("assets/") || KB_IMAGE_EXTS.has(ext)) {
+            assets.push(f);
+          } else if (KB_TEXT_EXTS.has(ext)) {
+            pages.push(f);
+          }
+        }
+        pages.sort(alphabeticCompare);
+        assets.sort(alphabeticCompare);
+        const rawDesc =
+          typeof meta.description === "string" && meta.description.trim()
+            ? meta.description.trim()
+            : extractFirstProseParagraph(indexBody);
+        const version = resolveSkillVersion(meta);
+        const parsed = KbDefinitionSchema.parse({
+          id: entry.name,
+          name: typeof meta.name === "string" && meta.name.trim() ? meta.name.trim() : entry.name,
+          description: rawDesc,
+          ...(version ? { version } : {}),
+          enabled: typeof meta.enabled === "boolean" ? meta.enabled : true,
+          indexFile,
+          dirPath: kbDir,
+          pages,
+          assets,
+          folders: deriveKbFolders(pages),
+          pageCount: pages.length,
+        });
+        kbs.set(parsed.id, parsed);
+      } catch (err) {
+        errors.push({ path: kbDir, message: err instanceof Error ? err.message : String(err) });
+      }
+    }
+  }
+
   // 4. config/mcp.json (servers + optional virtual tool groups)
   const mcpPath = join(rootDir, "config", "mcp.json");
   if (existsSync(mcpPath)) {
@@ -286,6 +394,7 @@ export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
     agents,
     teams,
     skills,
+    kbs,
     mcpServers,
     toolGroups,
     externalEndpoints,

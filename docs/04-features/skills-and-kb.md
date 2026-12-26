@@ -34,8 +34,10 @@ Both **Skills** and **KB** live as plain, Git-friendly, IDE-editable files under
 │       │   └── reports/sales.sql     # Declared in scripts-on-db: DataSource SQL
 │       └── assets/                   # Optional: templates, static helpers
 └── kb/
-    └── <collection-slug>/
-        ├── _collection.yaml          # Required when mounted: description (Level-1 routing signal)
+    └── <kb-id>/
+        ├── INDEX.md                  # Frontmatter (name, description, version, enabled) + overview (README.md fallback)
+        ├── _sources/                 # Optional: immutable raw materials (read-only for agents)
+        ├── assets/                   # Optional: images/diagrams rendered inline in Markdown
         ├── architecture/
         │   ├── auth-flow.md          # Optional YAML frontmatter `description` (Level-3 hint)
         │   └── storage.md
@@ -133,8 +135,8 @@ Provenance is persisted in an optional `.nango-source.json` sidecar (or frontmat
 ### 4.1 Three-Level Progressive Navigation
 Knowledge is organized like a developer's personal wiki (compatible with VS Code, Obsidian, and Git), with **zero vector database overhead**:
 
-1. **Level 1 — Collection & Folder Outline (Resident Prompt)**:
-   For each KB collection bound to the agent (`agents/*.md` → `kbCollections: [...]`), the system prompt injects only its `description` and a compact derived folder tree with direct page counts:
+1. **Level 1 — Knowledge Base & Folder Outline (Resident Prompt)**:
+   For each knowledge base bound to the agent (`agents/*.md` → `kbs: [...]`), the system prompt injects only its `description` (from `INDEX.md` / `README.md`) and a compact derived folder tree with direct page counts:
    ```text
    ## Knowledge Bases
    - project-arch: Core design decisions, API contracts, and deployment runbooks

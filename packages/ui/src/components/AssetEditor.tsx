@@ -23,6 +23,7 @@ const ALLOWED_FIELDS: Record<EditableResourceType, readonly string[]> = {
     "systemPrompt",
   ],
   skill: ["name", "description", "version", "body"],
+  kb: ["name", "description", "version", "content"],
   mcp: ["transport", "command", "args", "url", "group", "credentialRef", "enabled"],
 };
 

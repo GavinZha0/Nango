@@ -4,7 +4,7 @@ import type { WorkspaceContext } from "@nango/shared";
 import { create } from "zustand";
 import { useWorkbenchStore } from "./workbench";
 
-export type EditableResourceType = "agent" | "skill" | "mcp";
+export type EditableResourceType = "agent" | "skill" | "mcp" | "kb";
 
 export interface EditorRegistration {
   instanceId: string;

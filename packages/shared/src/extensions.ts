@@ -112,6 +112,7 @@ export interface CapabilityGrant {
   toolGroups?: string[];
   toolDiscoveryMode?: "direct" | "smart";
   skills?: string[];
+  kbs?: string[];
   allowWrites: boolean;
   approvalMode?: ApprovalMode;
 }

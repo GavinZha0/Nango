@@ -249,11 +249,13 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
   const selectedMcp = Array.isArray(draft.mcpServers) ? (draft.mcpServers as string[]) : [];
   const selectedGroups = Array.isArray(draft.toolGroups) ? (draft.toolGroups as string[]) : [];
   const selectedSkills = Array.isArray(draft.skills) ? (draft.skills as string[]) : [];
+  const selectedKbs = Array.isArray(draft.kbs) ? (draft.kbs as string[]) : [];
   const mcpList = workspace?.mcpServers ?? [];
   const toolGroupList = workspace?.toolGroups ?? [];
   const skillList = workspace?.skills ?? [];
+  const kbList = workspace?.kbs ?? [];
 
-  function toggleArrayField(field: "mcpServers" | "toolGroups" | "skills", id: string) {
+  function toggleArrayField(field: "mcpServers" | "toolGroups" | "skills" | "kbs", id: string) {
     const current = Array.isArray(draft[field]) ? (draft[field] as string[]) : [];
     const next = current.includes(id) ? current.filter((x) => x !== id) : [...current, id];
     setDraft({ ...draft, [field]: next });
@@ -653,10 +655,13 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
             selectedToolGroups={selectedGroups}
             skills={skillList}
             selectedSkills={selectedSkills}
+            kbs={kbList}
+            selectedKbs={selectedKbs}
             onToggleBuiltinTool={toggleBuiltinTool}
             onToggleMcp={(id) => toggleArrayField("mcpServers", id)}
             onToggleToolGroup={(id) => toggleArrayField("toolGroups", id)}
             onToggleSkill={(id) => toggleArrayField("skills", id)}
+            onToggleKb={(id) => toggleArrayField("kbs", id)}
           />
         </div>
 

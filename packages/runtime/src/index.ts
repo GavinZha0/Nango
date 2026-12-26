@@ -12,6 +12,8 @@ export * from "./llm/provider.js";
 export * from "./tools/registry.js";
 export * from "./skills/provider.js";
 export * from "./skills/importer.js";
+export * from "./kb/writer.js";
+export * from "./kb/provider.js";
 export * from "./gateway/auth.js";
 export * from "./gateway/server.js";
 export * from "./triggers/async-poller.js";

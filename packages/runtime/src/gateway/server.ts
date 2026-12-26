@@ -29,6 +29,7 @@ import type { CredentialVault } from "../credentials/vault.js";
 import type { WorkspaceManager } from "../workspace/watcher.js";
 import type { LocalAuthManager } from "./auth.js";
 import { registerCredentialRoutes } from "./routes/credentials.js";
+import { registerKbRoutes } from "./routes/kb.js";
 import { registerMcpRoutes } from "./routes/mcp.js";
 import { registerWorkspaceRoutes } from "./routes/workspace.js";
 
@@ -386,6 +387,7 @@ export class RuntimeGateway {
       redactExternal: (v) => this.redactExternal(v),
     };
     registerWorkspaceRoutes(this.app, routeCtx);
+    registerKbRoutes(this.app, routeCtx);
     registerCredentialRoutes(this.app, routeCtx);
     registerMcpRoutes(this.app, routeCtx);
 

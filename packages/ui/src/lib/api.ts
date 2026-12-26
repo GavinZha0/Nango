@@ -9,6 +9,7 @@ import type {
   ExternalEndpointConfig,
   ExternalEndpointHealth,
   InteractionRecord,
+  KbDefinition,
   LlmApiProtocol,
   McpServerConfig,
   PublicCredentialRecord,
@@ -160,10 +161,19 @@ export interface WorkspaceDto {
   agents: AgentDefinition[];
   teams: TeamDefinition[];
   skills: SkillDefinition[];
+  kbs: KbDefinition[];
   mcpServers: McpServerConfig[];
   toolGroups: ToolGroupConfig[];
   externalEndpoints: ExternalEndpointConfig[];
   errors: WorkspaceLoadError[];
+}
+
+export interface KbFileDto {
+  path: string;
+  encoding: "utf8" | "base64";
+  content: string;
+  mimeType: string;
+  size: number;
 }
 
 export interface TaskBoardItem {
@@ -341,6 +351,63 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ stagingId, resolution }),
     }),
+  saveKb: (
+    id: string,
+    data: {
+      name?: string;
+      description?: string;
+      version?: string;
+      enabled?: boolean;
+      body?: string;
+    },
+  ) =>
+    request<{ item: KbDefinition | null }>(`/api/workspace/kb/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(data),
+    }),
+  deleteKb: (id: string) =>
+    request<{ ok: boolean }>(`/api/workspace/kb/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  readKbFile: (id: string, path: string) =>
+    request<{ file: KbFileDto }>(
+      `/api/workspace/kb/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}`,
+    ),
+  writeKbFile: (id: string, path: string, content: string, encoding: "utf8" | "base64" = "utf8") =>
+    request<{ ok: boolean; path: string; size: number }>(
+      `/api/workspace/kb/${encodeURIComponent(id)}/file`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ path, content, encoding }),
+      },
+    ),
+  renameKbFile: (id: string, fromPath: string, toPath: string) =>
+    request<{ ok: boolean }>(`/api/workspace/kb/${encodeURIComponent(id)}/file/rename`, {
+      method: "POST",
+      body: JSON.stringify({ fromPath, toPath }),
+    }),
+  deleteKbFile: (id: string, path: string) =>
+    request<{ ok: boolean }>(
+      `/api/workspace/kb/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}`,
+      { method: "DELETE" },
+    ),
+  importKbFiles: (
+    id: string,
+    files: Array<{ path: string; content: string; encoding?: "utf8" | "base64" }>,
+  ) =>
+    request<{ ok: boolean; imported: number; item: KbDefinition | null }>(
+      `/api/workspace/kb/${encodeURIComponent(id)}/import`,
+      {
+        method: "POST",
+        body: JSON.stringify({ files }),
+      },
+    ),
+  getKbRawUrl: (id: string, path: string) => {
+    const token = getStoredToken();
+    const qs = new URLSearchParams({ path });
+    if (token) qs.set("token", token);
+    return `/api/workspace/kb/${encodeURIComponent(id)}/raw?${qs.toString()}`;
+  },
   deleteMcpServer: (id: string) =>
     request<{ ok: boolean }>(`/api/workspace/mcp/${encodeURIComponent(id)}`, {
       method: "DELETE",

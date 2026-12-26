@@ -8,6 +8,7 @@ export type NavSection =
   | "agents"
   | "teams"
   | "skills"
+  | "kb"
   | "mcp"
   | "credentials"
   | "settings";
