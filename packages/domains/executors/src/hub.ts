@@ -11,6 +11,7 @@ import {
 import { discoverA2aEndpoint } from "./a2a/discovery.js";
 import { A2aExecutor } from "./a2a/executor.js";
 import { AguiExecutor } from "./agui/executor.js";
+import { CliExecutor } from "./cli/executor.js";
 import { RestExecutor, discoverRestEndpoint } from "./rest/executor.js";
 import { assertSafeOutboundUrl, resolveTemplateUrl } from "./shared/url.js";
 
@@ -25,6 +26,7 @@ export interface ExternalAgentHubOptions {
   getSessionMessages?: (sessionId: string) => Array<{ role: string; content: string }>;
   getLastExternalRef?: (taskId: string) => ExternalRunRef | null;
   getLastSessionExternalRef?: (sessionId: string, agentId: string) => ExternalRunRef | null;
+  defaultWorkingDir?: string;
   redact?: (text: string) => string;
   fetchImpl?: typeof fetch;
 }
@@ -36,6 +38,7 @@ export class ExternalAgentHub {
   readonly a2a: A2aExecutor;
   readonly agui: AguiExecutor;
   readonly rest: RestExecutor;
+  readonly cli: CliExecutor;
 
   constructor(opts: ExternalAgentHubOptions) {
     this.opts = opts;
@@ -66,10 +69,16 @@ export class ExternalAgentHub {
       redact: opts.redact,
       fetchImpl: opts.fetchImpl,
     });
+    this.cli = new CliExecutor({
+      getEndpoint,
+      getLastSessionExternalRef: opts.getLastSessionExternalRef,
+      defaultWorkingDir: opts.defaultWorkingDir,
+      redact: opts.redact,
+    });
   }
 
   getExecutors(): Executor[] {
-    return [this.a2a, this.agui, this.rest];
+    return [this.a2a, this.agui, this.rest, this.cli];
   }
 
   resolveExecutorKind(agentId: string): string | null {
@@ -188,6 +197,25 @@ export class ExternalAgentHub {
           { resolveHeaders: this.opts.resolveHeaders, fetchImpl: this.opts.fetchImpl },
           discoverOpts,
         );
+      } else if (ep.kind === "cli") {
+        const ids = ep.agentIds.length > 0 ? ep.agentIds : [ep.id];
+        const cliPreset = ep.cliPreset ?? "generic";
+        discovered = ids.map((agentId) => ({
+          key: makeExternalAgentKey(ep.id, agentId),
+          endpointId: ep.id,
+          endpointName: ep.name ?? ep.id,
+          id: agentId,
+          executorKind: "cli" as const,
+          name: ids.length === 1 && ep.name ? ep.name : agentId,
+          ...(ep.description ? { description: ep.description } : {}),
+          endpoint: `cli://${ep.command ?? ""}`,
+          capabilities: {
+            streaming: true,
+            asyncTasks: false,
+            hitl: false,
+            resume: cliPreset !== "generic",
+          },
+        }));
       } else {
         discovered = [];
       }

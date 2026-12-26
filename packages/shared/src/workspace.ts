@@ -132,6 +132,9 @@ export type ExternalExecutorKind = z.infer<typeof ExternalExecutorKindSchema>;
 export const RestPresetSchema = z.enum(["agno", "mastra", "dify", "generic"]);
 export type RestPreset = z.infer<typeof RestPresetSchema>;
 
+export const CliPresetSchema = z.enum(["generic", "antigravity", "claude", "codex", "kimi"]);
+export type CliPreset = z.infer<typeof CliPresetSchema>;
+
 const EXTERNAL_AGENT_SLUG = /^[A-Za-z0-9._-]{1,128}$/;
 
 export const ExternalEndpointConfigSchema = z
@@ -143,6 +146,7 @@ export const ExternalEndpointConfigSchema = z
     urlTemplate: z.string().min(1).optional(),
     agentIds: z.array(z.string().regex(EXTERNAL_AGENT_SLUG)).default([]),
     preset: RestPresetSchema.optional(),
+    cliPreset: CliPresetSchema.optional(),
     // SECURITY: Never store raw secrets in external-agents.yaml — reference OS Keychain by logical name.
     credentialRef: z.string().min(1).optional(),
     syncTimeoutSec: z.number().int().positive().max(3600).default(300),
@@ -173,6 +177,14 @@ export const ExternalEndpointConfigSchema = z
           code: "custom",
           path: ["urlTemplate"],
           message: "urlTemplate (base URL or endpoint URL) is required for rest endpoints",
+        });
+      }
+    } else if (val.kind === "cli") {
+      if (!val.command?.trim()) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["command"],
+          message: "command is required for cli endpoints",
         });
       }
     }

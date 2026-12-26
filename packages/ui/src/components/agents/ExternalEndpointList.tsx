@@ -108,7 +108,11 @@ export function ExternalEndpointList({
                 <span
                   className={`shrink-0 rounded px-1 py-0.5 font-mono text-[9px] uppercase ${KIND_BADGE[ep.kind] ?? OTHER_KIND_BADGE}`}
                 >
-                  {ep.kind === "rest" && ep.preset ? ep.preset : ep.kind}
+                  {ep.kind === "rest" && ep.preset
+                    ? ep.preset
+                    : ep.kind === "cli" && ep.cliPreset && ep.cliPreset !== "generic"
+                      ? ep.cliPreset
+                      : ep.kind}
                 </span>
                 <span className="ml-auto font-mono text-[10px] text-muted-foreground">
                   {epAgents.length}

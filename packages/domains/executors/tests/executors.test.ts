@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   ExternalAgentHub,
   assertSafeOutboundUrl,
+  buildSafeCliEnv,
   parseSseStream,
   resolveTemplateUrl,
 } from "../src/index.js";
@@ -312,5 +313,141 @@ describe("packages/domains/executors", () => {
       // consume
     }
     expect(difyBodies[1]?.conversation_id).toBe("conv_42");
+  });
+
+  it("runs CliExecutor generic streaming, Claude JSONL resume, and strips secret env vars", async () => {
+    const safeEnv = buildSafeCliEnv({
+      PATH: "/usr/bin",
+      ANTHROPIC_API_KEY: "sk-secret",
+      CLAUDECODE: "1",
+      NANGO_MASTER_KEY: "top-secret",
+    });
+    expect(safeEnv.PATH).toBe("/usr/bin");
+    expect(safeEnv.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(safeEnv.CLAUDECODE).toBeUndefined();
+    expect(safeEnv.NANGO_MASTER_KEY).toBeUndefined();
+
+    const claudeMockScript = [
+      `const args = process.argv.slice(2);`,
+      `const resumed = args.includes("--resume") ? args[args.indexOf("--resume") + 1] : null;`,
+      `console.log(JSON.stringify({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: resumed ? "resumed:" + resumed : "fresh-reply" } } }));`,
+      `console.log(JSON.stringify({ type: "result", session_id: "cls_99", is_error: false, usage: { input_tokens: 12, output_tokens: 8 } }));`,
+    ].join(" ");
+
+    const agyMockScript = [
+      `const args = process.argv.slice(2);`,
+      `const conv = args.includes("--conversation") ? args[args.indexOf("--conversation") + 1] : null;`,
+      `console.log(JSON.stringify({ type: "init", conversation_id: "agy_conv_7" }));`,
+      `console.log(JSON.stringify({ type: "message", role: "assistant", content: conv ? "agy:" + conv : "agy-fresh" }));`,
+      `console.log(JSON.stringify({ type: "result", status: "success", stats: { input_tokens: 5, output_tokens: 3, total_tokens: 8 } }));`,
+    ].join(" ");
+
+    const endpoints: ExternalEndpointConfig[] = [
+      {
+        id: "local-echo",
+        kind: "cli",
+        cliPreset: "generic",
+        enabled: true,
+        command: process.execPath,
+        args: ["-e", 'process.stdout.write("echo:" + process.argv[1])', "{{goal}}"],
+        agentIds: [],
+        syncTimeoutSec: 15,
+        sendFullHistory: true,
+      },
+      {
+        id: "local-claude",
+        kind: "cli",
+        cliPreset: "claude",
+        enabled: true,
+        command: process.execPath,
+        args: ["-e", claudeMockScript, "{{goal}}"],
+        agentIds: [],
+        syncTimeoutSec: 15,
+        sendFullHistory: true,
+      },
+      {
+        id: "local-agy",
+        kind: "cli",
+        cliPreset: "antigravity",
+        enabled: true,
+        command: process.execPath,
+        args: ["-e", agyMockScript, "{{goal}}"],
+        agentIds: [],
+        syncTimeoutSec: 15,
+        sendFullHistory: true,
+      },
+    ];
+
+    let savedRef: {
+      kind: string;
+      remoteTaskId: string;
+      endpoint: string;
+      contextId?: string;
+    } | null = null;
+    const hub = new ExternalAgentHub({
+      getEndpoints: () => endpoints,
+      resolveHeaders: async () => ({}),
+      getLastSessionExternalRef: () => savedRef,
+    });
+
+    const { agents } = await hub.discoverAll();
+    expect(agents.map((a) => a.key)).toEqual([
+      "ext:local-echo:local-echo",
+      "ext:local-claude:local-claude",
+      "ext:local-agy:local-agy",
+    ]);
+
+    const genericEvents = [];
+    for await (const ev of hub.cli.start(
+      makeRunCtx("ext:local-echo:local-echo", "hello cli"),
+      new AbortController().signal,
+    )) {
+      genericEvents.push(ev);
+    }
+    expect(
+      genericEvents.some((e) => e.type === "text.message" && e.payload.text === "echo:hello cli"),
+    ).toBe(true);
+
+    // Turn 1: captures session_id and usage from JSONL stream
+    const c1 = makeRunCtx("ext:local-claude:local-claude", "first");
+    c1.setExternalRef = (ref) => {
+      savedRef = ref;
+    };
+    const ev1 = [];
+    for await (const ev of hub.cli.start(c1, new AbortController().signal)) ev1.push(ev);
+    expect(ev1.some((e) => e.type === "text.message" && e.payload.text === "fresh-reply")).toBe(
+      true,
+    );
+    expect(savedRef?.contextId).toBe("cls_99");
+
+    // Turn 2: automatically injects --resume cls_99
+    const c2 = makeRunCtx("ext:local-claude:local-claude", "second");
+    c2.task.id = "tsk_2";
+    const ev2 = [];
+    for await (const ev of hub.cli.start(c2, new AbortController().signal)) ev2.push(ev);
+    expect(ev2.some((e) => e.type === "text.message" && e.payload.text === "resumed:cls_99")).toBe(
+      true,
+    );
+
+    // Antigravity CLI (agy): captures conversation_id and injects --conversation on turn 2
+    savedRef = null;
+    const a1 = makeRunCtx("ext:local-agy:local-agy", "first");
+    a1.setExternalRef = (ref) => {
+      savedRef = ref;
+    };
+    const aev1 = [];
+    for await (const ev of hub.cli.start(a1, new AbortController().signal)) aev1.push(ev);
+    expect(aev1.some((e) => e.type === "text.message" && e.payload.text === "agy-fresh")).toBe(
+      true,
+    );
+    expect(savedRef?.contextId).toBe("agy_conv_7");
+
+    const a2 = makeRunCtx("ext:local-agy:local-agy", "second");
+    a2.task.id = "tsk_3";
+    const aev2 = [];
+    for await (const ev of hub.cli.start(a2, new AbortController().signal)) aev2.push(ev);
+    expect(aev2.some((e) => e.type === "text.message" && e.payload.text === "agy:agy_conv_7")).toBe(
+      true,
+    );
   });
 });

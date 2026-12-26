@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type {
+  CliPreset,
   ExternalEndpointConfig,
   ExternalExecutorKind,
   PublicCredentialRecord,
@@ -26,6 +27,28 @@ const URL_PLACEHOLDERS: Record<string, string> = {
   generic: "https://api.example.com/v1/agents/{agentId}",
 };
 
+const CLI_DEFAULT_COMMANDS: Record<CliPreset, string> = {
+  generic: "",
+  antigravity: "agy",
+  claude: "claude",
+  codex: "codex",
+  kimi: "kimi",
+};
+
+function parseArgsText(raw: string): string[] {
+  const out: string[] = [];
+  const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(raw)) !== null) {
+    out.push(m[1] ?? m[2] ?? m[3] ?? "");
+  }
+  return out;
+}
+
+function formatArgsText(args?: readonly string[]): string {
+  if (!args?.length) return "";
+  return args.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(" ");
+}
 function generateUniqueEndpointId(name: string, existingIds: ReadonlySet<string>): string {
   const slug = name
     .toLowerCase()
@@ -57,7 +80,10 @@ export function ExternalEndpointDialog({
   const [name, setName] = useState(initial?.name ?? initial?.id ?? "");
   const [kind, setKind] = useState<ExternalExecutorKind>(initial?.kind ?? "a2a");
   const [preset, setPreset] = useState<RestPreset>(initial?.preset ?? "agno");
+  const [cliPreset, setCliPreset] = useState<CliPreset>(initial?.cliPreset ?? "generic");
   const [urlTemplate, setUrlTemplate] = useState(initial?.urlTemplate ?? "");
+  const [command, setCommand] = useState(initial?.command ?? "");
+  const [argsText, setArgsText] = useState(formatArgsText(initial?.args));
   const [agentIdsText, setAgentIdsText] = useState(initial?.agentIds.join(", ") ?? "");
   const [credentialRef, setCredentialRef] = useState(initial?.credentialRef ?? "");
   const [syncTimeoutSec, setSyncTimeoutSec] = useState(initial?.syncTimeoutSec ?? 300);
@@ -73,6 +99,7 @@ export function ExternalEndpointDialog({
 
   const nameRef = useRef<HTMLInputElement>(null);
   const urlRef = useRef<HTMLInputElement>(null);
+  const commandRef = useRef<HTMLInputElement>(null);
   const agentIdsRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -118,6 +145,8 @@ export function ExternalEndpointDialog({
 
     const cleanName = name.trim();
     const cleanUrl = urlTemplate.trim();
+    const cleanCommand = command.trim();
+    const parsedArgs = parseArgsText(argsText);
     const agentIds = agentIdsText
       .split(/[\s,]+/)
       .map((s) => s.trim())
@@ -125,12 +154,17 @@ export function ExternalEndpointDialog({
 
     const missing = new Set<string>();
     if (!cleanName) missing.add("name");
-    if (!cleanUrl) missing.add("url");
-    if (needsAgentIds && agentIds.length === 0) missing.add("agentIds");
+    if (kind === "cli") {
+      if (!cleanCommand) missing.add("command");
+    } else {
+      if (!cleanUrl) missing.add("url");
+      if (needsAgentIds && agentIds.length === 0) missing.add("agentIds");
+    }
 
     if (missing.size > 0) {
       setMissingFields(missing);
       if (missing.has("name")) nameRef.current?.focus();
+      else if (missing.has("command")) commandRef.current?.focus();
       else if (missing.has("url")) urlRef.current?.focus();
       else if (missing.has("agentIds")) agentIdsRef.current?.focus();
       return;
@@ -153,9 +187,17 @@ export function ExternalEndpointDialog({
         name: cleanName,
         kind,
         ...(kind === "rest" ? { preset } : {}),
-        urlTemplate: cleanUrl,
+        ...(kind === "cli"
+          ? {
+              cliPreset,
+              command: cleanCommand,
+              ...(parsedArgs.length > 0 ? { args: parsedArgs } : {}),
+            }
+          : {
+              urlTemplate: cleanUrl,
+              credentialRef: credentialRef.trim() || undefined,
+            }),
         agentIds,
-        credentialRef: credentialRef.trim() || undefined,
         syncTimeoutSec: Number.isFinite(syncTimeoutSec) ? syncTimeoutSec : 300,
         enabled,
         description: description.trim() || undefined,
@@ -245,6 +287,7 @@ export function ExternalEndpointDialog({
                   <option value="a2a">A2A (v1.0+)</option>
                   <option value="agui">AG-UI (SSE)</option>
                   <option value="rest">REST Platform</option>
+                  <option value="cli">CLI (Local)</option>
                 </select>
               </label>
               {kind === "rest" ? (
@@ -259,6 +302,31 @@ export function ExternalEndpointDialog({
                     <option value="mastra">Mastra</option>
                     <option value="dify">Dify</option>
                     <option value="generic">Generic REST</option>
+                  </select>
+                </label>
+              ) : kind === "cli" ? (
+                <label className="space-y-1">
+                  <span className="text-muted-foreground">CLI Preset</span>
+                  <select
+                    value={cliPreset}
+                    onChange={(e) => {
+                      const next = e.target.value as CliPreset;
+                      setCliPreset(next);
+                      if (
+                        !command.trim() ||
+                        Object.values(CLI_DEFAULT_COMMANDS).includes(command.trim())
+                      ) {
+                        setCommand(CLI_DEFAULT_COMMANDS[next]);
+                      }
+                      clearMissing("command");
+                    }}
+                    className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none"
+                  >
+                    <option value="generic">Generic CLI</option>
+                    <option value="antigravity">Antigravity CLI</option>
+                    <option value="claude">Claude Code</option>
+                    <option value="codex">Codex CLI</option>
+                    <option value="kimi">Kimi CLI</option>
                   </select>
                 </label>
               ) : (
@@ -276,65 +344,108 @@ export function ExternalEndpointDialog({
               )}
             </div>
 
-            <label className="block space-y-1">
-              <span className="text-muted-foreground">
-                {kind === "a2a"
-                  ? "Discovery Endpoint (must include {agentId})"
-                  : kind === "agui"
-                    ? "Agent Endpoint (must include {agentId})"
-                    : "Base / Endpoint URL"}
-                <RequiredStar />
-              </span>
-              <input
-                ref={urlRef}
-                value={urlTemplate}
-                onChange={(e) => {
-                  setUrlTemplate(e.target.value);
-                  clearMissing("url");
-                }}
-                placeholder={urlPlaceholder}
-                className={inputClass("url", "font-mono")}
-              />
-            </label>
-
-            <label className="block space-y-1">
-              <span className="text-muted-foreground">
-                {needsAgentIds ? (
-                  <>
-                    Agent IDs (comma-separated)
+            {kind === "cli" ? (
+              <>
+                <label className="block space-y-1">
+                  <span className="text-muted-foreground">
+                    Command
                     <RequiredStar />
-                  </>
-                ) : (
-                  "Agent IDs (leave blank to auto-discover for Agno/Mastra)"
-                )}
-              </span>
-              <input
-                ref={agentIdsRef}
-                value={agentIdsText}
-                onChange={(e) => {
-                  setAgentIdsText(e.target.value);
-                  clearMissing("agentIds");
-                }}
-                placeholder="test_agent, code_agent"
-                className={inputClass("agentIds", "font-mono")}
-              />
-            </label>
+                  </span>
+                  <input
+                    ref={commandRef}
+                    value={command}
+                    onChange={(e) => {
+                      setCommand(e.target.value);
+                      clearMissing("command");
+                    }}
+                    placeholder={
+                      cliPreset === "generic"
+                        ? "e.g. python or claude"
+                        : CLI_DEFAULT_COMMANDS[cliPreset]
+                    }
+                    className={inputClass("command", "font-mono")}
+                  />
+                </label>
 
-            <label className="block space-y-1">
-              <span className="text-muted-foreground">Agent Credential</span>
-              <select
-                value={credentialRef}
-                onChange={(e) => setCredentialRef(e.target.value)}
-                className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none"
-              >
-                <option value="">None (anonymous / local endpoint)</option>
-                {agentCreds.map((c) => (
-                  <option key={c.id} value={c.name}>
-                    {c.name} ({c.authType})
-                  </option>
-                ))}
-              </select>
-            </label>
+                <label className="block space-y-1">
+                  <span className="text-muted-foreground">
+                    {cliPreset === "generic"
+                      ? "Arguments (supports {{goal}}, {{sessionId}}, {{workingDir}})"
+                      : "Custom Arguments (leave blank for preset defaults)"}
+                  </span>
+                  <input
+                    value={argsText}
+                    onChange={(e) => setArgsText(e.target.value)}
+                    placeholder={
+                      cliPreset === "generic" ? 'agent.py --prompt "{{goal}}"' : "Preset defaults"
+                    }
+                    className="h-8 w-full rounded-md border border-input bg-background px-2.5 font-mono text-xs outline-none focus:border-indigo-400"
+                  />
+                </label>
+              </>
+            ) : (
+              <>
+                <label className="block space-y-1">
+                  <span className="text-muted-foreground">
+                    {kind === "a2a"
+                      ? "Discovery Endpoint (must include {agentId})"
+                      : kind === "agui"
+                        ? "Agent Endpoint (must include {agentId})"
+                        : "Base / Endpoint URL"}
+                    <RequiredStar />
+                  </span>
+                  <input
+                    ref={urlRef}
+                    value={urlTemplate}
+                    onChange={(e) => {
+                      setUrlTemplate(e.target.value);
+                      clearMissing("url");
+                    }}
+                    placeholder={urlPlaceholder}
+                    className={inputClass("url", "font-mono")}
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-muted-foreground">
+                    {needsAgentIds ? (
+                      <>
+                        Agent IDs (comma-separated)
+                        <RequiredStar />
+                      </>
+                    ) : (
+                      "Agent IDs (leave blank to auto-discover for Agno/Mastra)"
+                    )}
+                  </span>
+                  <input
+                    ref={agentIdsRef}
+                    value={agentIdsText}
+                    onChange={(e) => {
+                      setAgentIdsText(e.target.value);
+                      clearMissing("agentIds");
+                    }}
+                    placeholder="test_agent, code_agent"
+                    className={inputClass("agentIds", "font-mono")}
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-muted-foreground">Agent Credential</span>
+                  <select
+                    value={credentialRef}
+                    onChange={(e) => setCredentialRef(e.target.value)}
+                    className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none"
+                  >
+                    <option value="">None (anonymous / local endpoint)</option>
+                    {agentCreds.map((c) => (
+                      <option key={c.id} value={c.name}>
+                        {c.name} ({c.authType})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </>
+            )}
 
             <label className="block space-y-1">
               <span className="text-muted-foreground">Description</span>
