@@ -5,6 +5,7 @@ import type { KernelStore } from "./store.js";
 export interface RecoveryReport {
   recoveredRuns: string[];
   crashedTasks: string[];
+  resumedExternalTasks: string[];
   backfilledToolCalls: number;
   preservedInteractions: number;
   orphanInteractionsCancelled: number;
@@ -35,9 +36,35 @@ export function recoverOnBoot(store: KernelStore): RecoveryReport {
     const staleRuns = store.listRuns({ status: "running" });
     const recoveredRuns: string[] = [];
     const crashedTasks: string[] = [];
+    const resumedExternalTasks: string[] = [];
     let backfilledToolCalls = 0;
 
     for (const run of staleRuns) {
+      const ref = run.externalRef;
+      const canResumeRemote = Boolean(
+        ref?.remoteTaskId && (ref.kind === "a2a" || ref.kind === "rest"),
+      );
+
+      if (canResumeRemote && ref) {
+        store.db.sqlite
+          .prepare(`UPDATE run SET status = 'sleeping', finished_at = ? WHERE id = ?`)
+          .run(now, run.id);
+        recoveredRuns.push(run.id);
+        const task = store.getTask(run.taskId);
+        if (task && task.status === "running") {
+          const eventType = ref.kind === "a2a" ? "a2a.task.updated" : "rest.job.completed";
+          store.updateTask(task.id, {
+            status: "sleeping",
+            waitFor: {
+              eventTypes: [eventType],
+              meta: { kind: ref.kind, remoteTaskId: ref.remoteTaskId },
+            },
+          });
+          resumedExternalTasks.push(task.id);
+        }
+        continue;
+      }
+
       const events = store.listRunEvents(run.id);
       const completed = new Set<string>();
       for (const e of events) {
@@ -82,9 +109,18 @@ export function recoverOnBoot(store: KernelStore): RecoveryReport {
       crashedTasks.push(task.id);
     }
 
-    // Reset any session stuck in 'busy'.
+    // Reset any session stuck in 'busy' (preserving 'sleeping' if it has sleeping tasks).
     store.db.sqlite
-      .prepare(`UPDATE session SET state = 'idle', updated_at = ? WHERE state = 'busy'`)
+      .prepare(
+        `UPDATE session
+         SET state = CASE
+           WHEN EXISTS (SELECT 1 FROM task WHERE task.session_id = session.id AND task.status = 'sleeping')
+           THEN 'sleeping'
+           ELSE 'idle'
+         END,
+         updated_at = ?
+         WHERE state = 'busy'`,
+      )
       .run(now);
 
     // Cancel orphan pending interactions whose task is already terminal.
@@ -130,6 +166,7 @@ export function recoverOnBoot(store: KernelStore): RecoveryReport {
     return {
       recoveredRuns,
       crashedTasks,
+      resumedExternalTasks,
       backfilledToolCalls,
       preservedInteractions,
       orphanInteractionsCancelled,
@@ -147,6 +184,30 @@ export function markGracefulShutdown(
   store.db.tx(() => {
     const now = new Date().toISOString();
     for (const item of active) {
+      const runRec = store.getRun(item.runId);
+      const ref = runRec?.externalRef;
+      const canSleepRemote = Boolean(
+        ref?.remoteTaskId && (ref.kind === "a2a" || ref.kind === "rest"),
+      );
+      if (canSleepRemote && ref) {
+        store.db.sqlite
+          .prepare(
+            `UPDATE run SET status = 'sleeping', finished_at = ? WHERE id = ? AND status = 'running'`,
+          )
+          .run(now, item.runId);
+        const current = store.getTask(item.task.id);
+        if (current && current.status === "running") {
+          const eventType = ref.kind === "a2a" ? "a2a.task.updated" : "rest.job.completed";
+          store.updateTask(current.id, {
+            status: "sleeping",
+            waitFor: {
+              eventTypes: [eventType],
+              meta: { kind: ref.kind, remoteTaskId: ref.remoteTaskId },
+            },
+          });
+        }
+        continue;
+      }
       store.db.sqlite
         .prepare(
           `UPDATE run SET status = 'interrupted', finished_at = ?, error = 'graceful_shutdown' WHERE id = ? AND status = 'running'`,

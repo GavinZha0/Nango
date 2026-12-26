@@ -8,6 +8,7 @@ import { DEFAULT_DATA_SUBDIR, DEFAULT_SPACE_SUBDIR } from "@nango/shared";
 import { tool, type ToolSet } from "ai";
 import { z } from "zod";
 import {
+  AsyncJobPoller,
   AuthResolver,
   BuiltinExecutor,
   ConfigStore,
@@ -258,6 +259,13 @@ for (const extExec of externalHub.getExecutors()) {
 }
 kernel.boot();
 
+const asyncPoller = new AsyncJobPoller({ kernel });
+asyncPoller.register("a2a", async (_task, ref, signal) => {
+  const res = await externalHub.a2a.pollTask(ref, signal);
+  return { state: res.state, eventType: "a2a.task.updated" };
+});
+asyncPoller.start();
+
 const gateway = new RuntimeGateway({
   kernel,
   workspace,
@@ -277,6 +285,7 @@ void mcpHub.discoverAll().then((servers) => gateway.broadcastMcpHealth(servers))
 void externalHub.discoverAll();
 
 const shutdown = async () => {
+  asyncPoller.stop();
   await gateway.close();
   await mcpHub.closeAll();
   workspace.stop();

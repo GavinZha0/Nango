@@ -26,6 +26,13 @@ export interface A2aExecutorDeps {
   fetchImpl?: typeof fetch;
 }
 
+export interface A2aPollResult {
+  state: "running" | "input_required" | "auth_required" | "completed" | "failed";
+  text?: string;
+  usage?: { inputTokens: number; outputTokens: number; totalTokens: number };
+  raw?: unknown;
+}
+
 interface A2aPart {
   kind?: string;
   type?: string;
@@ -188,6 +195,44 @@ export class A2aExecutor implements Executor {
     const timeoutSignal = AbortSignal.timeout(endpointCfg.syncTimeoutSec * 1000);
     const combinedSignal = AbortSignal.any([signal, timeoutSignal]);
 
+    // Woken from sleeping/crash recovery: inspect remote task via tasks/get instead of resending message.
+    if (prevTaskRef?.remoteTaskId && !resumeText) {
+      const polled = await this.pollTask(prevTaskRef, combinedSignal);
+      if (polled.state === "running") {
+        throw new Error("Remote A2A task timed out while still working");
+      }
+      if (polled.state === "input_required" || polled.state === "auth_required") {
+        await ctx.primitives.ask({
+          kind: "question",
+          title:
+            polled.state === "auth_required" ? "Authentication required" : "Agent requests input",
+          payload: {
+            remoteTaskId: prevTaskRef.remoteTaskId,
+            state: polled.state === "auth_required" ? "auth-required" : "input-required",
+            prompt: polled.text || "The remote agent requested additional input to continue.",
+          },
+        });
+        yield makeEvent("run.finished", {
+          status: "waiting",
+          ...(polled.usage ? { usage: polled.usage } : {}),
+        });
+        return;
+      }
+      if (polled.state === "failed") {
+        throw new Error(polled.text || "Remote A2A task failed");
+      }
+      if (polled.text) {
+        yield makeEvent("text.delta", { delta: polled.text }, polled.raw);
+        yield makeEvent("text.message", { role: "assistant", text: polled.text });
+      }
+      yield makeEvent("run.finished", {
+        status: "completed",
+        ...(polled.text ? { summary: polled.text.slice(0, 400) } : {}),
+        ...(polled.usage ? { usage: polled.usage } : {}),
+      });
+      return;
+    }
+
     const res = await fetchImpl(activeUrl, {
       method: "POST",
       headers: {
@@ -210,6 +255,7 @@ export class A2aExecutor implements Executor {
     let trackedTaskId: string | undefined = remoteTaskId;
     let trackedContextId: string | undefined = contextId;
     let awaitingInput = false;
+    let lastRemoteState = "";
 
     const processResult = async (result: A2aResultEnvelope): Promise<CanonicalEvent[]> => {
       const emitted: CanonicalEvent[] = [];
@@ -245,6 +291,7 @@ export class A2aExecutor implements Executor {
       const text = redact(extractPartsText(directParts));
 
       const state = normalizeTaskState(result.status?.state);
+      if (state) lastRemoteState = state;
       if (state === "input-required" || state === "auth-required") {
         awaitingInput = true;
         await ctx.primitives.ask({
@@ -337,6 +384,24 @@ export class A2aExecutor implements Executor {
     if (reasoningText) {
       yield makeEvent("reasoning.message", { text: reasoningText });
     }
+
+    // Remote task still running after response/stream closed: sleep and hand off to AsyncJobPoller.
+    if (
+      !awaitingInput &&
+      trackedTaskId &&
+      (lastRemoteState === "working" || lastRemoteState === "submitted")
+    ) {
+      const timeoutAt = new Date(
+        Date.now() + Math.max(endpointCfg.syncTimeoutSec, 1800) * 1000,
+      ).toISOString();
+      await ctx.primitives.waitFor({
+        eventTypes: ["a2a.task.updated"],
+        meta: { kind: "a2a", remoteTaskId: trackedTaskId },
+        timeoutAt,
+      });
+      return;
+    }
+
     if (accumulated) {
       yield makeEvent("text.message", { role: "assistant", text: accumulated });
     }
@@ -345,6 +410,76 @@ export class A2aExecutor implements Executor {
       ...(accumulated ? { summary: accumulated.slice(0, 400) } : {}),
       ...(usage ? { usage } : {}),
     });
+  }
+
+  async pollTask(ref: ExternalRunRef, signal?: AbortSignal): Promise<A2aPollResult> {
+    assertSafeOutboundUrl(ref.endpoint);
+    const fetchImpl = this.deps.fetchImpl ?? fetch;
+    const redact = this.deps.redact ?? ((s: string) => s);
+    const endpointId = typeof ref.meta?.endpointId === "string" ? ref.meta.endpointId : undefined;
+    const userId = typeof ref.meta?.userId === "string" ? ref.meta.userId : undefined;
+    const endpointCfg = endpointId ? this.deps.getEndpoint(endpointId) : undefined;
+    const authHeaders = endpointCfg?.credentialRef
+      ? await this.deps.resolveHeaders(endpointCfg.credentialRef, userId)
+      : {};
+
+    const res = await fetchImpl(ref.endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json", ...authHeaders },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: createId("poll"),
+        method: "tasks/get",
+        params: { id: ref.remoteTaskId },
+      }),
+      signal: signal ?? AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) {
+      throw new Error(`A2A tasks/get failed (${res.status})`);
+    }
+    const json = (await res.json()) as {
+      result?: A2aResultEnvelope;
+      error?: { message?: string };
+    };
+    if (json.error) {
+      return { state: "failed", text: json.error.message ?? "A2A tasks/get error", raw: json };
+    }
+    const result = json.result ?? {};
+    const state = normalizeTaskState(result.status?.state);
+    const parts =
+      result.artifacts?.flatMap((a) => a.parts ?? []) ??
+      result.artifact?.parts ??
+      result.status?.message?.parts ??
+      result.parts;
+    const text = redact(extractPartsText(parts));
+    const m = result.metadata?.metrics;
+    const usage =
+      m && typeof m.total_tokens === "number" && m.total_tokens > 0
+        ? {
+            inputTokens: Math.round(m.input_tokens ?? 0),
+            outputTokens: Math.round(m.output_tokens ?? 0),
+            totalTokens: Math.round(m.total_tokens),
+          }
+        : undefined;
+
+    if (state === "working" || state === "submitted" || !state) {
+      return { state: "running", raw: result };
+    }
+    if (state === "input-required") {
+      return { state: "input_required", text, usage, raw: result };
+    }
+    if (state === "auth-required") {
+      return { state: "auth_required", text, usage, raw: result };
+    }
+    if (
+      state === "failed" ||
+      state === "rejected" ||
+      state === "canceled" ||
+      state === "cancelled"
+    ) {
+      return { state: "failed", text: text || `Remote A2A task ${state}`, usage, raw: result };
+    }
+    return { state: "completed", text, usage, raw: result };
   }
 
   async cancel(_runId: string, ref?: ExternalRunRef | null): Promise<void> {

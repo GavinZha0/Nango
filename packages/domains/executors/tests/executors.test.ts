@@ -156,7 +156,7 @@ describe("packages/domains/executors", () => {
         const body = JSON.parse(String(init?.body ?? "{}")) as { method?: string };
         if (body.method === "tasks/cancel") return Response.json({ jsonrpc: "2.0", result: {} });
         return sseResponse([
-          `data: ${JSON.stringify({ jsonrpc: "2.0", result: { kind: "task", id: "rt_1", status: { state: "TASK_STATE_WORKING", message: { parts: [{ kind: "text", text: "Hello A2A" }] } } } })}\n\n`,
+          `data: ${JSON.stringify({ jsonrpc: "2.0", result: { kind: "task", id: "rt_1", status: { state: "TASK_STATE_COMPLETED", message: { parts: [{ kind: "text", text: "Hello A2A" }] } } } })}\n\n`,
         ]);
       }
       if (url.endsWith("/agents/test_agent/agui")) {
