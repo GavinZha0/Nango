@@ -96,6 +96,7 @@ export const KbDefinitionSchema = z.object({
   dirPath: z.string(),
   pages: z.array(z.string()).default([]),
   assets: z.array(z.string()).default([]),
+  sources: z.array(z.string()).default([]),
   folders: z.array(KbFolderSummarySchema).default([]),
   pageCount: z.number().int().nonnegative().default(0),
 });

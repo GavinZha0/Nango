@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { alphabeticCompare } from "@nango/shared";
 import {
+  Archive,
   BookOpen,
   ChevronDown,
   ChevronRight,
@@ -72,8 +73,9 @@ function buildTree(paths: string[], indexFile: string): TreeNode[] {
     nodes.sort((a, b) => {
       if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
       if (isTopLevel && a.isDir && b.isDir) {
-        if (a.path === "assets") return 1;
-        if (b.path === "assets") return -1;
+        const rank = (p: string) => (p === "assets" ? 1 : p === "_sources" ? 2 : 0);
+        const diff = rank(a.path) - rank(b.path);
+        if (diff !== 0) return diff;
       }
       return alphabeticCompare(a.name, b.name);
     });
@@ -116,7 +118,14 @@ export function KbFileTree({
     if (node.isDir) {
       const isExpanded = expanded.has(node.path);
       const isAssetsDir = node.path === "assets";
-      const DirIcon = isAssetsDir ? Images : isExpanded ? FolderOpen : Folder;
+      const isSourcesDir = node.path === "_sources";
+      const DirIcon = isAssetsDir
+        ? Images
+        : isSourcesDir
+          ? Archive
+          : isExpanded
+            ? FolderOpen
+            : Folder;
       return (
         <div key={node.path}>
           <div
@@ -135,7 +144,11 @@ export function KbFileTree({
               )}
               <DirIcon
                 className={`h-3.5 w-3.5 flex-shrink-0 ${
-                  isAssetsDir ? "text-emerald-400" : "text-muted-foreground"
+                  isAssetsDir
+                    ? "text-emerald-400"
+                    : isSourcesDir
+                      ? "text-amber-400"
+                      : "text-muted-foreground"
                 }`}
               />
               <span className="truncate font-medium">{node.name}</span>
@@ -143,7 +156,7 @@ export function KbFileTree({
                 {node.fileCount}
               </span>
             </button>
-            {!readOnly && onAdd && !isAssetsDir && (
+            {!readOnly && onAdd && !isAssetsDir && !isSourcesDir && (
               <button
                 type="button"
                 onClick={(e) => {

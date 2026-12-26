@@ -180,6 +180,40 @@ export class KbToolProvider implements ToolProvider {
         riskLevel: "low",
       },
       {
+        name: "list_kb_sources",
+        description:
+          "List immutable raw source files under _sources/ in a bound knowledge base (read-only).",
+        inputSchema: {
+          type: "object",
+          properties: {
+            kb_name: { type: "string", description: "Knowledge base id" },
+          },
+          required: ["kb_name"],
+        },
+        isWrite: false,
+        riskLevel: "low",
+      },
+      {
+        name: "read_kb_source",
+        description:
+          "Read a text/Markdown raw source file under _sources/ in a bound knowledge base (64 KB line window).",
+        inputSchema: {
+          type: "object",
+          properties: {
+            kb_name: { type: "string", description: "Knowledge base id" },
+            source_path: {
+              type: "string",
+              description: "Relative path under _sources/ (e.g. _sources/meeting-notes.md)",
+            },
+            offset: { type: "number", description: "1-based start line (default 1)" },
+            limit: { type: "number", description: "Max lines to read" },
+          },
+          required: ["kb_name", "source_path"],
+        },
+        isWrite: false,
+        riskLevel: "low",
+      },
+      {
         name: "write_kb_page",
         description:
           "Create or update a Markdown/text page inside a bound knowledge base. Cannot modify _sources/ or delete pages.",
@@ -303,6 +337,38 @@ export class KbToolProvider implements ToolProvider {
         }
       }
       return { ok: true, kbName: kb.id, query, totalHits: hits.length, hits };
+    }
+
+    if (toolName === "list_kb_sources") {
+      return { ok: true, kbName: kb.id, sources: kb.sources };
+    }
+
+    if (toolName === "read_kb_source") {
+      const rawPath = typeof input.source_path === "string" ? input.source_path.trim() : "";
+      if (!rawPath) throw new NangoError("INVALID_STATE", "read_kb_source requires 'source_path'");
+      const normalized = rawPath.replace(/\\/g, "/").replace(/^\/+/, "");
+      const targetPath = normalized.startsWith("_sources/") ? normalized : `_sources/${normalized}`;
+      let file;
+      try {
+        file = readKbFile(this.opts.rootDir, kb.id, targetPath);
+      } catch {
+        return { ok: false, code: "NO_SUCH_PAGE", message: `Source not found: ${targetPath}` };
+      }
+      if (file.encoding === "base64") {
+        return {
+          ok: false,
+          code: "BINARY_ASSET",
+          message: `'${targetPath}' is binary (${file.mimeType}, ${file.size} bytes) and cannot be read as text`,
+        };
+      }
+      const offset = typeof input.offset === "number" ? input.offset : 1;
+      const limit = typeof input.limit === "number" ? input.limit : undefined;
+      return {
+        ok: true,
+        kbName: kb.id,
+        sourcePath: file.path,
+        ...windowByLine(file.content, offset, limit),
+      };
     }
 
     if (toolName === "write_kb_page") {

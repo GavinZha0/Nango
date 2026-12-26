@@ -176,6 +176,17 @@ export interface KbFileDto {
   size: number;
 }
 
+export interface KbImportResultDto {
+  imported: { id: string; name: string; fileCount: number } | null;
+  conflict?: {
+    id: string;
+    name: string;
+    existingVersion?: string;
+    incomingVersion?: string;
+  };
+  stagingId?: string;
+}
+
 export interface TaskBoardItem {
   task: TaskRecord;
   runs: RunRecord[];
@@ -391,6 +402,24 @@ export const api = {
       `/api/workspace/kb/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}`,
       { method: "DELETE" },
     ),
+  importKbLocal: (
+    files: Array<{ path: string; content: string; encoding?: "utf8" | "base64" }>,
+    conflictResolution: "ask" | "overwrite" | "rename" = "ask",
+  ) =>
+    request<KbImportResultDto>("/api/workspace/kb/import/local", {
+      method: "POST",
+      body: JSON.stringify({ files, conflictResolution }),
+    }),
+  importKbGitHub: (url: string, conflictResolution: "ask" | "overwrite" | "rename" = "ask") =>
+    request<KbImportResultDto>("/api/workspace/kb/import/github", {
+      method: "POST",
+      body: JSON.stringify({ url, conflictResolution }),
+    }),
+  commitKbImport: (stagingId: string, resolution: "overwrite" | "rename") =>
+    request<KbImportResultDto>("/api/workspace/kb/import/commit", {
+      method: "POST",
+      body: JSON.stringify({ stagingId, resolution }),
+    }),
   importKbFiles: (
     id: string,
     files: Array<{ path: string; content: string; encoding?: "utf8" | "base64" }>,

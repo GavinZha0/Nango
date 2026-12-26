@@ -3,6 +3,7 @@ import { Download, Plus, RefreshCw } from "lucide-react";
 import { api } from "../lib/api";
 import { useWorkbenchStore } from "../store/workbench";
 import { AgentPanel } from "./agents/AgentPanel";
+import { KbImportDialog } from "./kb/KbImportDialog";
 import { KbList } from "./kb/KbList";
 import { McpServerList } from "./mcp/McpServerList";
 import { SkillImportDialog } from "./skills/SkillImportDialog";
@@ -40,6 +41,7 @@ export function LeftPanel({
   } = useWorkbenchStore();
   const [showMcpAddDialog, setShowMcpAddDialog] = useState(false);
   const [showSkillImportDialog, setShowSkillImportDialog] = useState(false);
+  const [showKbImportDialog, setShowKbImportDialog] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   if (activeSection === "credentials" || activeSection === "settings") {
@@ -102,11 +104,14 @@ export function LeftPanel({
           {activeSection}
         </span>
         <div className="flex items-center gap-1">
-          {activeSection === "skills" && (
+          {(activeSection === "skills" || activeSection === "kb") && (
             <button
               type="button"
-              onClick={() => setShowSkillImportDialog(true)}
-              title="Import Skills"
+              onClick={() => {
+                if (activeSection === "skills") setShowSkillImportDialog(true);
+                else setShowKbImportDialog(true);
+              }}
+              title={activeSection === "skills" ? "Import Skill" : "Import Knowledge Base"}
               className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
             >
               <Download className="h-3.5 w-3.5" />
@@ -235,6 +240,15 @@ export function LeftPanel({
           onImported={async (firstId) => {
             await refreshWorkspace();
             if (firstId) selectItem(firstId);
+          }}
+        />
+      )}
+      {showKbImportDialog && (
+        <KbImportDialog
+          onClose={() => setShowKbImportDialog(false)}
+          onImported={async (kbId) => {
+            await refreshWorkspace();
+            if (kbId) selectItem(kbId);
           }}
         />
       )}

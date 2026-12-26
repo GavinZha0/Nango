@@ -1,5 +1,13 @@
 import type { Hono } from "hono";
 import {
+  commitKbByStagingId,
+  commitStagedKb,
+  stageGitHubKbUrl,
+  stageLocalKbFiles,
+  type KbConflictResolution,
+  type KbUploadFile,
+} from "../../kb/importer.js";
+import {
   deleteKbDir,
   deleteKbPath,
   readKbFile,
@@ -12,6 +20,62 @@ import {
 import type { GatewayRouteContext } from "../server.js";
 
 export function registerKbRoutes(app: Hono, ctx: GatewayRouteContext): void {
+  app.post("/api/workspace/kb/import/local", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as {
+      files?: KbUploadFile[];
+      conflictResolution?: KbConflictResolution;
+    } | null;
+    if (!body?.files) {
+      return c.json({ code: "INVALID_STATE", error: "files array is required" }, 400);
+    }
+    const staged = stageLocalKbFiles(body.files);
+    const result = commitStagedKb(
+      ctx.workspace.rootDir,
+      staged,
+      ctx.workspace.getSnapshot().kbs,
+      body.conflictResolution ?? "ask",
+    );
+    if (result.imported) ctx.workspace.reload();
+    return c.json(result);
+  });
+
+  app.post("/api/workspace/kb/import/github", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as {
+      url?: string;
+      conflictResolution?: KbConflictResolution;
+    } | null;
+    if (!body?.url) {
+      return c.json({ code: "INVALID_STATE", error: "url is required" }, 400);
+    }
+    const staged = await stageGitHubKbUrl(body.url);
+    const result = commitStagedKb(
+      ctx.workspace.rootDir,
+      staged,
+      ctx.workspace.getSnapshot().kbs,
+      body.conflictResolution ?? "ask",
+    );
+    if (result.imported) ctx.workspace.reload();
+    return c.json(result);
+  });
+
+  app.post("/api/workspace/kb/import/commit", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as {
+      stagingId?: string;
+      resolution?: Exclude<KbConflictResolution, "ask">;
+    } | null;
+    if (!body?.stagingId || !body.resolution) {
+      return c.json({ code: "INVALID_STATE", error: "stagingId and resolution are required" }, 400);
+    }
+    const result = commitKbByStagingId(
+      ctx.workspace.rootDir,
+      body.stagingId,
+      ctx.workspace.getSnapshot().kbs,
+      body.resolution,
+    );
+    if (result.imported) ctx.workspace.reload();
+    return c.json(result);
+  });
+
   app.put("/api/workspace/kb/:id", async (c) => {
     const body = (await c.req.json().catch(() => null)) as {
       name?: string;

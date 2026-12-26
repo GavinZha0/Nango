@@ -255,10 +255,10 @@ describe("Skill importer (local, GitHub, npx)", () => {
     expect(second.conflicts).toHaveLength(1);
     expect(second.stagingId).toBeDefined();
 
-    // Resolve with rename -> alpha-skill-2
+    // Resolve with rename -> alpha-skill-2 (both directory id and frontmatter name updated)
     const resolved = commitByStagingId(rootDir, second.stagingId!, snap1.skills, "rename");
     expect(resolved.imported[0]?.id).toBe("alpha-skill-2");
-    expect(loader.reload().skills.has("alpha-skill-2")).toBe(true);
+    expect(loader.reload().skills.get("alpha-skill-2")?.name).toBe("Alpha Skill-2");
   });
 
   it("parses and downloads skills from GitHub URLs without local git", async () => {

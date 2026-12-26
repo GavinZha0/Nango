@@ -93,7 +93,7 @@ export function SkillImportDialog({ onClose, onImported }: SkillImportDialogProp
         await handleResult(await api.importSkillsLocal(localFiles, "ask"));
       } else if (tab === "github") {
         if (!githubUrl.trim()) {
-          setError("Enter a GitHub repository or subfolder URL.");
+          setError("Enter a GitHub URL.");
           return;
         }
         await handleResult(await api.importSkillsGitHub(githubUrl.trim(), "ask"));
@@ -159,9 +159,6 @@ export function SkillImportDialog({ onClose, onImported }: SkillImportDialogProp
                   <div className="font-medium">
                     {pendingConflict.conflicts.length} skill(s) already exist locally
                   </div>
-                  <p className="mt-0.5 text-[11px] text-muted-foreground">
-                    Choose how to handle existing skills before finishing the import.
-                  </p>
                 </div>
               </div>
 
@@ -180,10 +177,10 @@ export function SkillImportDialog({ onClose, onImported }: SkillImportDialogProp
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void handleResolveConflict("skip")}
+                  onClick={onClose}
                   className="rounded-md border border-border px-3 py-1.5 hover:bg-accent disabled:opacity-40"
                 >
-                  Skip Conflicts
+                  Cancel
                 </button>
                 <button
                   type="button"
@@ -253,10 +250,10 @@ export function SkillImportDialog({ onClose, onImported }: SkillImportDialogProp
                     <span className="font-medium text-foreground">
                       {localFiles.length > 0
                         ? `${localFiles.length} files selected (${detectedSkillCount} skill${detectedSkillCount === 1 ? "" : "s"} found)`
-                        : "Choose a skill folder (or parent folder containing multiple skills)"}
+                        : "Choose a skill folder"}
                     </span>
                     <span className="text-[11px] text-muted-foreground">
-                      Must contain SKILL.md; .git and node_modules are skipped automatically
+                      Must contain SKILL.md; .git and node_modules are skipped automatically.
                     </span>
                   </button>
                 </div>
@@ -264,7 +261,7 @@ export function SkillImportDialog({ onClose, onImported }: SkillImportDialogProp
 
               {tab === "github" && (
                 <label className="block space-y-1.5">
-                  <span className="text-muted-foreground">GitHub URL or owner/repo</span>
+                  <span className="text-muted-foreground">GitHub URL</span>
                   <input
                     autoFocus
                     value={githubUrl}
@@ -276,7 +273,7 @@ export function SkillImportDialog({ onClose, onImported }: SkillImportDialogProp
                     className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs outline-none focus:border-primary/60"
                   />
                   <p className="text-[11px] text-muted-foreground">
-                    Downloads directly via GitHub API without requiring local Git.
+                    Target root must contain <span className="font-mono">SKILL.md</span>.
                   </p>
                 </label>
               )}
@@ -294,10 +291,6 @@ export function SkillImportDialog({ onClose, onImported }: SkillImportDialogProp
                     placeholder="npx skills add vercel-labs/agent-skills --skill vercel-react-best-practices"
                     className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs outline-none focus:border-primary/60"
                   />
-                  <p className="text-[11px] text-muted-foreground">
-                    Runs inside an isolated temporary directory and copies discovered skills into
-                    ~/Nango/space/skills/.
-                  </p>
                 </label>
               )}
 

@@ -213,7 +213,22 @@ function groupFilesIntoSkills(
   return out;
 }
 
-function writeStagedSkill(rootDir: string, skill: StagedSkill, targetId: string): void {
+function renameFrontmatterName(rawMd: string, suffix: string): string {
+  return rawMd.replace(
+    /^(---\r?\n[\s\S]*?^name:\s*)(['"]?)(.+?)\2(\s*$)/m,
+    (_m, pre, q, val, post) => {
+      const base = String(val).trim();
+      return `${pre}${q}${base}${suffix}${q}${post}`;
+    },
+  );
+}
+
+function writeStagedSkill(
+  rootDir: string,
+  skill: StagedSkill,
+  targetId: string,
+  renameSuffix?: string,
+): void {
   if (!SAFE_ID.test(targetId)) {
     throw new NangoError("INVALID_STATE", `Invalid skill id: '${targetId}'`);
   }
@@ -232,7 +247,12 @@ function writeStagedSkill(rootDir: string, skill: StagedSkill, targetId: string)
       throw new NangoError("POLICY_DENIED", `Path escapes skill directory: '${file.path}'`);
     }
     mkdirSync(dirname(dest), { recursive: true });
-    writeFileSync(dest, file.content);
+    if (renameSuffix && clean === "SKILL.md") {
+      const updated = renameFrontmatterName(file.content.toString("utf8"), renameSuffix);
+      writeFileSync(dest, updated, "utf8");
+    } else {
+      writeFileSync(dest, file.content);
+    }
   }
   writeFileSync(
     join(skillDir, SKILL_SOURCE_FILENAME),
@@ -241,12 +261,14 @@ function writeStagedSkill(rootDir: string, skill: StagedSkill, targetId: string)
   );
 }
 
-function nextUniqueId(rootDir: string, baseId: string): string {
+function nextUniqueId(rootDir: string, baseId: string): { id: string; suffix: string } {
   for (let i = 2; i < 100; i++) {
-    const candidate = `${baseId.slice(0, 58)}-${i}`;
-    if (!existsSync(join(rootDir, "skills", candidate))) return candidate;
+    const suffix = `-${i}`;
+    const candidate = `${baseId.slice(0, 58)}${suffix}`;
+    if (!existsSync(join(rootDir, "skills", candidate))) return { id: candidate, suffix };
   }
-  return `${baseId.slice(0, 54)}-${createId().slice(0, 6)}`;
+  const suffix = `-${createId().slice(0, 6)}`;
+  return { id: `${baseId.slice(0, 54)}${suffix}`, suffix };
 }
 
 export function commitStagedSkills(
@@ -285,9 +307,14 @@ export function commitStagedSkills(
         skipped.push(s.id);
         continue;
       }
-      const targetId = resolution === "rename" ? nextUniqueId(rootDir, s.id) : s.id;
-      writeStagedSkill(rootDir, s, targetId);
-      imported.push({ id: targetId, name: s.name, fileCount: s.files.length });
+      if (resolution === "rename") {
+        const next = nextUniqueId(rootDir, s.id);
+        writeStagedSkill(rootDir, s, next.id, next.suffix);
+        imported.push({ id: next.id, name: `${s.name}${next.suffix}`, fileCount: s.files.length });
+      } else {
+        writeStagedSkill(rootDir, s, s.id);
+        imported.push({ id: s.id, name: s.name, fileCount: s.files.length });
+      }
     } else {
       writeStagedSkill(rootDir, s, s.id);
       imported.push({ id: s.id, name: s.name, fileCount: s.files.length });
@@ -369,7 +396,7 @@ export function parseGitHubUrl(raw: string): ParsedGitHubTarget {
   if (!/^https?:\/\//i.test(trimmed)) {
     const parts = trimmed.split("/").filter(Boolean);
     if (parts.length < 2) {
-      throw new NangoError("INVALID_STATE", "Invalid GitHub URL or owner/repo shorthand");
+      throw new NangoError("INVALID_STATE", "Invalid GitHub URL or repo");
     }
     return {
       owner: parts[0]!,

@@ -5,11 +5,15 @@ import type { ToolExecContext } from "@nango/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   KbToolProvider,
+  commitKbByStagingId,
+  commitStagedKb,
   ensureWorkspaceScaffold,
   formatAvailableKbsPrompt,
   loadWorkspaceSnapshot,
   readKbFileRaw,
   saveKbIndex,
+  stageGitHubKbUrl,
+  stageLocalKbFiles,
   writeKbAssetFile,
   writeKbTextFile,
 } from "../src/index.js";
@@ -109,6 +113,8 @@ describe("File-first Knowledge Base (INDEX.md, progressive disclosure, assets, w
       "list_kb_pages",
       "read_kb_page",
       "search_kb",
+      "list_kb_sources",
+      "read_kb_source",
       "write_kb_page",
     ]);
 
@@ -171,5 +177,90 @@ describe("File-first Knowledge Base (INDEX.md, progressive disclosure, assets, w
         ctx,
       ),
     ).rejects.toThrow(/Invalid KB path/);
+
+    // _sources/ read-only tools work while write_kb_page stays blocked
+    writeKbTextFile(rootDir, "project-arch", "_sources/meeting.md", "# Meeting\n\nKey decision.", {
+      allowSourcesWrite: true,
+    });
+    snap = loadWorkspaceSnapshot(rootDir);
+    const srcList = (await provider.invoke(
+      "list_kb_sources",
+      { kb_name: "project-arch" },
+      ctx,
+    )) as { ok: boolean; sources: string[] };
+    expect(srcList.sources).toEqual(["_sources/meeting.md"]);
+    const srcRead = (await provider.invoke(
+      "read_kb_source",
+      { kb_name: "project-arch", source_path: "_sources/meeting.md" },
+      ctx,
+    )) as { ok: boolean; content: string };
+    expect(srcRead.content).toContain("Key decision.");
+  });
+
+  it("imports single KB from Local Folder and GitHub URL with xxx-2 rename on conflict", async () => {
+    const rootDir = makeTemp();
+    ensureWorkspaceScaffold(rootDir);
+
+    // Missing INDEX.md is rejected
+    expect(() =>
+      stageLocalKbFiles([{ path: "docs/guide.md", content: "# Guide", encoding: "utf8" }]),
+    ).toThrow(/INDEX\.md/);
+
+    const staged = stageLocalKbFiles([
+      {
+        path: "team-wiki/INDEX.md",
+        content:
+          "---\nname: Team Wiki\ndescription: Shared engineering wiki\nversion: 1.0.0\n---\n\n# Team Wiki\n",
+        encoding: "utf8",
+      },
+      {
+        path: "team-wiki/guides/setup.md",
+        content: "# Setup\n\nInstall pnpm.",
+        encoding: "utf8",
+      },
+    ]);
+
+    let snap = loadWorkspaceSnapshot(rootDir);
+    const first = commitStagedKb(rootDir, staged, snap.kbs, "ask");
+    expect(first.imported?.id).toBe("team-wiki");
+
+    // Re-importing triggers conflict -> Keep Both (Rename) produces team-wiki-2 & updates frontmatter name
+    snap = loadWorkspaceSnapshot(rootDir);
+    const conflictRes = commitStagedKb(rootDir, staged, snap.kbs, "ask");
+    expect(conflictRes.conflict?.id).toBe("team-wiki");
+    expect(conflictRes.stagingId).toBeTruthy();
+
+    const renamed = commitKbByStagingId(rootDir, conflictRes.stagingId!, snap.kbs, "rename");
+    expect(renamed.imported?.id).toBe("team-wiki-2");
+    expect(renamed.imported?.name).toBe("Team Wiki-2");
+
+    snap = loadWorkspaceSnapshot(rootDir);
+    expect(snap.kbs.get("team-wiki-2")?.name).toBe("Team Wiki-2");
+
+    // GitHub URL single-KB import
+    const mockFetch = (async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/git/trees/")) {
+        return Response.json({
+          tree: [
+            { path: "kb/ops/INDEX.md", type: "blob", size: 60 },
+            { path: "kb/ops/runbooks/oncall.md", type: "blob", size: 40 },
+          ],
+        });
+      }
+      if (url.endsWith("/INDEX.md")) {
+        return new Response("---\nname: Ops KB\ndescription: Ops runbooks\n---\n\n# Ops\n");
+      }
+      return new Response("# On-call\n\nCheck alerts.");
+    }) as typeof fetch;
+
+    const ghStaged = await stageGitHubKbUrl(
+      "https://github.com/acme/repo/tree/main/kb/ops",
+      mockFetch,
+    );
+    const ghRes = commitStagedKb(rootDir, ghStaged, snap.kbs, "overwrite");
+    expect(ghRes.imported?.id).toBe("ops-kb");
+    snap = loadWorkspaceSnapshot(rootDir);
+    expect(snap.kbs.get("ops-kb")?.pages).toEqual(["runbooks/oncall.md"]);
   });
 });

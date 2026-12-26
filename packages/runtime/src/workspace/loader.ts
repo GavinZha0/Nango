@@ -278,8 +278,13 @@ export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
         const allFiles = listRelativeFiles(kbDir);
         const pages: string[] = [];
         const assets: string[] = [];
+        const sources: string[] = [];
         for (const f of allFiles) {
-          if (f === indexFile || f.startsWith("_sources/") || f.startsWith(".")) continue;
+          if (f === indexFile || f.startsWith(".")) continue;
+          if (f.startsWith("_sources/")) {
+            sources.push(f);
+            continue;
+          }
           const ext = extname(f).toLowerCase();
           if (f.startsWith("assets/") || KB_IMAGE_EXTS.has(ext)) {
             assets.push(f);
@@ -289,6 +294,7 @@ export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
         }
         pages.sort(alphabeticCompare);
         assets.sort(alphabeticCompare);
+        sources.sort(alphabeticCompare);
         const rawDesc =
           typeof meta.description === "string" && meta.description.trim()
             ? meta.description.trim()
@@ -304,6 +310,7 @@ export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
           dirPath: kbDir,
           pages,
           assets,
+          sources,
           folders: deriveKbFolders(pages),
           pageCount: pages.length,
         });

@@ -231,8 +231,8 @@ export function KbEditor({ kbId, kb }: KbEditorProps) {
   }, [editorKey, selectedPath, draftContent, setWorkspaceContext]);
 
   const allFiles = useMemo(
-    () => [...(kb?.pages ?? []), ...(kb?.assets ?? [])],
-    [kb?.pages, kb?.assets],
+    () => [...(kb?.pages ?? []), ...(kb?.assets ?? []), ...(kb?.sources ?? [])],
+    [kb?.pages, kb?.assets, kb?.sources],
   );
 
   function handleSelectFile(nextPath: string) {
