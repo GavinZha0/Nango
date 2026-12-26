@@ -46,7 +46,7 @@ interface ChatPanelProps {
   onSelectAgent: (agentId: string) => void;
   onSelectSession: (id: string) => void;
   onNewSession: () => void;
-  onRefreshSessions: () => Promise<void>;
+  onRefreshSessions: (agentId?: string) => Promise<void>;
   onUpdateSession: (
     id: string,
     patch: { title?: string | null; pinned?: boolean },
@@ -164,7 +164,7 @@ export function ChatPanel({
       setView("chat");
     } else {
       setView("history");
-      void onRefreshSessions();
+      void onRefreshSessions(activeAgentId);
     }
   }
 
@@ -200,9 +200,6 @@ export function ChatPanel({
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               <span>History</span>
-              <span className="font-mono text-[10px] text-muted-foreground">
-                ({sessions.length})
-              </span>
             </button>
           ) : (
             <AgentSelector
@@ -258,7 +255,11 @@ export function ChatPanel({
         <ChatHistoryView
           sessions={sessions}
           activeSessionId={sessionId}
+          activeAgentId={activeAgentId}
+          activeAgentName={activeAgentName}
           agents={agents}
+          externalAgents={externalAgents}
+          onRefreshSessions={onRefreshSessions}
           onSelectSession={(id) => {
             onSelectSession(id);
             setView("chat");

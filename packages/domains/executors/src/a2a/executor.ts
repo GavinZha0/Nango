@@ -11,8 +11,7 @@ import {
   type RunContext,
 } from "@nango/shared";
 import { parseSseStream } from "../shared/sse.js";
-import { assertSafeOutboundUrl } from "../shared/ssrf.js";
-import { resolveTemplateUrl } from "../shared/template.js";
+import { assertSafeOutboundUrl, resolveTemplateUrl } from "../shared/url.js";
 
 export interface A2aExecutorDeps {
   getEndpoint: (endpointId: string) => ExternalEndpointConfig | undefined;
@@ -22,6 +21,7 @@ export interface A2aExecutorDeps {
     userId?: string,
   ) => Promise<Record<string, string>>;
   getLastExternalRef?: (taskId: string) => ExternalRunRef | null;
+  getLastSessionExternalRef?: (sessionId: string, agentId: string) => ExternalRunRef | null;
   redact?: (text: string) => string;
   fetchImpl?: typeof fetch;
 }
@@ -122,19 +122,25 @@ export class A2aExecutor implements Executor {
     const discovered = this.deps.getDiscoveredAgent(ctx.agentId);
     const activeUrl =
       discovered?.endpoint ?? resolveTemplateUrl(endpointCfg.urlTemplate ?? "", parsedKey.agentId);
-    assertSafeOutboundUrl(activeUrl, endpointCfg.allowPrivateNetwork);
+    assertSafeOutboundUrl(activeUrl);
 
     const fetchImpl = this.deps.fetchImpl ?? fetch;
     const authHeaders = await this.deps.resolveHeaders(endpointCfg.credentialRef, ctx.userId);
     const redact = this.deps.redact ?? ((s: string) => s);
 
-    const prevRef = this.deps.getLastExternalRef?.(ctx.task.id) ?? null;
+    const prevTaskRef = this.deps.getLastExternalRef?.(ctx.task.id) ?? null;
+    const prevSessionRef =
+      ctx.task.parentTaskId === null
+        ? (this.deps.getLastSessionExternalRef?.(ctx.sessionId, ctx.agentId) ?? null)
+        : null;
     const resumeText = extractResumeText(ctx);
     const messageText = resumeText ?? ctx.task.goal;
     // Direct 1:1 chat keeps session affinity; delegated subtasks run isolated.
     const contextId =
-      prevRef?.contextId ?? (ctx.task.parentTaskId === null ? ctx.sessionId : undefined);
-    const remoteTaskId = resumeText ? prevRef?.remoteTaskId : undefined;
+      prevTaskRef?.contextId ??
+      prevSessionRef?.contextId ??
+      (ctx.task.parentTaskId === null ? ctx.sessionId : undefined);
+    const remoteTaskId = resumeText ? prevTaskRef?.remoteTaskId : undefined;
 
     const streaming = discovered ? discovered.capabilities.streaming : true;
     const method = streaming ? "message/stream" : "message/send";
@@ -217,6 +223,7 @@ export class A2aExecutor implements Executor {
           remoteTaskId: trackedTaskId,
           endpoint: activeUrl,
           ...(trackedContextId ? { contextId: trackedContextId } : {}),
+          meta: { endpointId: parsedKey.endpointId, userId: ctx.userId },
         });
       }
 
@@ -273,8 +280,11 @@ export class A2aExecutor implements Executor {
           return emitted;
         }
 
-        // Per A2A spec, artifact-update with append=false replaces the artifact content.
-        if (result.kind === "artifact-update" && result.append === false) {
+        // Per A2A spec, artifact-update append=true is an incremental delta; append=false or snapshots replace/extend.
+        if (result.kind === "artifact-update" && result.append === true) {
+          accumulated += text;
+          emitted.push(makeEvent("text.delta", { delta: text }, result));
+        } else if (result.kind === "artifact-update" && result.append === false) {
           if (text === accumulated) return emitted;
           const delta = text.startsWith(accumulated) ? text.slice(accumulated.length) : text;
           accumulated = text;
@@ -341,9 +351,16 @@ export class A2aExecutor implements Executor {
     if (!ref?.remoteTaskId || !ref.endpoint) return;
     const fetchImpl = this.deps.fetchImpl ?? fetch;
     try {
+      assertSafeOutboundUrl(ref.endpoint);
+      const endpointId = typeof ref.meta?.endpointId === "string" ? ref.meta.endpointId : undefined;
+      const userId = typeof ref.meta?.userId === "string" ? ref.meta.userId : undefined;
+      const endpointCfg = endpointId ? this.deps.getEndpoint(endpointId) : undefined;
+      const authHeaders = endpointCfg?.credentialRef
+        ? await this.deps.resolveHeaders(endpointCfg.credentialRef, userId)
+        : {};
       await fetchImpl(ref.endpoint, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders },
         body: JSON.stringify({
           jsonrpc: "2.0",
           id: createId("cancel"),

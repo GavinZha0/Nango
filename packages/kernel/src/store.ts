@@ -171,7 +171,10 @@ export class KernelStore {
     return item;
   }
 
-  listSessions(limit = 50, filter?: { kind?: SessionKind; userId?: string }): SessionRecord[] {
+  listSessions(
+    limit = 50,
+    filter?: { kind?: SessionKind; userId?: string; agentId?: string },
+  ): SessionRecord[] {
     const conds: string[] = [];
     const args: Array<string | number> = [];
     if (filter?.kind) {
@@ -181,6 +184,10 @@ export class KernelStore {
     if (filter?.userId) {
       conds.push("user_id = ?");
       args.push(filter.userId);
+    }
+    if (filter?.agentId) {
+      conds.push("active_agent_id = ?");
+      args.push(filter.agentId);
     }
     const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
     args.push(limit);
@@ -426,6 +433,20 @@ export class KernelStore {
         `SELECT external_ref_json FROM run WHERE task_id = ? AND external_ref_json IS NOT NULL ORDER BY attempt_no DESC LIMIT 1`,
       )
       .get(taskId) as { external_ref_json?: string } | undefined;
+    return row?.external_ref_json
+      ? (JSON.parse(row.external_ref_json) as NonNullable<RunRecord["externalRef"]>)
+      : null;
+  }
+
+  getLastSessionExternalRef(sessionId: string, agentId: string): RunRecord["externalRef"] {
+    const row = this.db.sqlite
+      .prepare(
+        `SELECT r.external_ref_json FROM run r
+         JOIN task t ON t.id = r.task_id
+         WHERE t.session_id = ? AND r.agent_id = ? AND r.external_ref_json IS NOT NULL
+         ORDER BY r.started_at DESC, r.rowid DESC LIMIT 1`,
+      )
+      .get(sessionId, agentId) as { external_ref_json?: string } | undefined;
     return row?.external_ref_json
       ? (JSON.parse(row.external_ref_json) as NonNullable<RunRecord["externalRef"]>)
       : null;

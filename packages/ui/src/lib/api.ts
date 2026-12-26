@@ -461,7 +461,11 @@ export const api = {
     request<{ items: TaskBoardItem[] }>(
       sessionId ? `/api/board?sessionId=${encodeURIComponent(sessionId)}` : "/api/board",
     ),
-  listSessions: (limit = 50) => request<{ items: SessionRecord[] }>(`/api/sessions?limit=${limit}`),
+  listSessions: (limit = 50, agentId?: string) => {
+    const qs = new URLSearchParams({ limit: String(limit) });
+    if (agentId) qs.set("agentId", agentId);
+    return request<{ items: SessionRecord[] }>(`/api/sessions?${qs.toString()}`);
+  },
   getSessionEvents: (sessionId: string) =>
     request<{
       session: SessionRecord;

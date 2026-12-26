@@ -81,7 +81,6 @@ export function CredentialsView() {
   const [payloadFields, setPayloadFields] = useState<Record<string, string>>({});
   const [baseUrl, setBaseUrl] = useState("");
   const [envName, setEnvName] = useState("");
-  const [agentIdsText, setAgentIdsText] = useState("");
   const [description, setDescription] = useState("");
   const [probing, setProbing] = useState(false);
   const [probeStatus, setProbeStatus] = useState<{ ok: boolean; text: string } | null>(null);
@@ -172,7 +171,6 @@ export function CredentialsView() {
     setFetchedModels([]);
     setPayloadFields({});
     setEnvName("");
-    setAgentIdsText("");
     setDescription("");
     if (activeService === "llm") {
       applyLlmPreset(LLM_PROVIDER_PRESETS[0]!);
@@ -203,7 +201,6 @@ export function CredentialsView() {
     );
     setBaseUrl(item.metadata.baseUrl ?? "");
     setEnvName(item.metadata.envName ?? "");
-    setAgentIdsText(item.metadata.agentIds?.join(", ") ?? "");
     setDescription(item.metadata.description ?? "");
 
     const decrypted = unlockedSecrets[item.id];
@@ -282,15 +279,10 @@ export function CredentialsView() {
     }
 
     const modalSvc = editingItem?.serviceType ?? activeService;
-    const parsedAgentIds = agentIdsText
-      .split(/[\s,]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
     const metadata = {
       ...(modalSvc === "llm" ? { apiProtocol } : {}),
       ...(baseUrl.trim() ? { baseUrl: baseUrl.trim() } : {}),
       ...(envName.trim() ? { envName: envName.trim() } : {}),
-      ...(modalSvc === "agent" && parsedAgentIds.length > 0 ? { agentIds: parsedAgentIds } : {}),
       ...(modalSvc === "agent" && description.trim() ? { description: description.trim() } : {}),
     };
 

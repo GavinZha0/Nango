@@ -72,6 +72,8 @@ const externalHub = new ExternalAgentHub({
     return msgs;
   },
   getLastExternalRef: (taskId) => kernel.store.getLastRunExternalRef(taskId) ?? null,
+  getLastSessionExternalRef: (sessionId, agentId) =>
+    kernel.store.getLastSessionExternalRef(sessionId, agentId) ?? null,
   redact: (text) => String(sanitizeExternalOutput(text, vault.getActiveSecrets())),
 });
 externalHubRef.current = externalHub;

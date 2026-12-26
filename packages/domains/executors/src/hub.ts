@@ -12,8 +12,9 @@ import { discoverA2aEndpoint } from "./a2a/discovery.js";
 import { A2aExecutor } from "./a2a/executor.js";
 import { AguiExecutor } from "./agui/executor.js";
 import { RestExecutor, discoverRestEndpoint } from "./rest/executor.js";
-import { assertSafeOutboundUrl } from "./shared/ssrf.js";
-import { resolveTemplateUrl } from "./shared/template.js";
+import { assertSafeOutboundUrl, resolveTemplateUrl } from "./shared/url.js";
+
+const DISCOVERY_TIMEOUT_MS = 15_000;
 
 export interface ExternalAgentHubOptions {
   getEndpoints: () => ExternalEndpointConfig[];
@@ -23,6 +24,7 @@ export interface ExternalAgentHubOptions {
   ) => Promise<Record<string, string>>;
   getSessionMessages?: (sessionId: string) => Array<{ role: string; content: string }>;
   getLastExternalRef?: (taskId: string) => ExternalRunRef | null;
+  getLastSessionExternalRef?: (sessionId: string, agentId: string) => ExternalRunRef | null;
   redact?: (text: string) => string;
   fetchImpl?: typeof fetch;
 }
@@ -45,6 +47,7 @@ export class ExternalAgentHub {
       getDiscoveredAgent,
       resolveHeaders: opts.resolveHeaders,
       getLastExternalRef: opts.getLastExternalRef,
+      getLastSessionExternalRef: opts.getLastSessionExternalRef,
       redact: opts.redact,
       fetchImpl: opts.fetchImpl,
     });
@@ -59,6 +62,7 @@ export class ExternalAgentHub {
       getEndpoint,
       resolveHeaders: opts.resolveHeaders,
       getLastExternalRef: opts.getLastExternalRef,
+      getLastSessionExternalRef: opts.getLastSessionExternalRef,
       redact: opts.redact,
       fetchImpl: opts.fetchImpl,
     });
@@ -148,18 +152,24 @@ export class ExternalAgentHub {
       return { agents: [], health };
     }
 
+    const timeoutSignal = AbortSignal.timeout(DISCOVERY_TIMEOUT_MS);
+    const discoverySignal = opts?.signal
+      ? AbortSignal.any([opts.signal, timeoutSignal])
+      : timeoutSignal;
+    const discoverOpts = { userId: opts?.userId, signal: discoverySignal };
+
     try {
       let discovered: DiscoveredExternalAgent[];
       if (ep.kind === "a2a") {
         discovered = await discoverA2aEndpoint(
           ep,
           { resolveHeaders: this.opts.resolveHeaders, fetchImpl: this.opts.fetchImpl },
-          opts,
+          discoverOpts,
         );
       } else if (ep.kind === "agui") {
         discovered = ep.agentIds.map((agentId) => {
           const url = resolveTemplateUrl(ep.urlTemplate ?? "", agentId);
-          assertSafeOutboundUrl(url, ep.allowPrivateNetwork);
+          assertSafeOutboundUrl(url);
           return {
             key: makeExternalAgentKey(ep.id, agentId),
             endpointId: ep.id,
@@ -176,7 +186,7 @@ export class ExternalAgentHub {
         discovered = await discoverRestEndpoint(
           ep,
           { resolveHeaders: this.opts.resolveHeaders, fetchImpl: this.opts.fetchImpl },
-          opts,
+          discoverOpts,
         );
       } else {
         discovered = [];

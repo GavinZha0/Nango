@@ -5,8 +5,7 @@ import {
   type DiscoveredExternalAgentSkill,
   type ExternalEndpointConfig,
 } from "@nango/shared";
-import { assertSafeOutboundUrl } from "../shared/ssrf.js";
-import { resolveTemplateUrl, stripTrailingSlash } from "../shared/template.js";
+import { assertSafeOutboundUrl, resolveTemplateUrl, stripTrailingSlash } from "../shared/url.js";
 
 export interface A2aDiscoveryDeps {
   fetchImpl?: typeof fetch;
@@ -142,11 +141,11 @@ export async function discoverA2aEndpoint(
   for (const agentId of config.agentIds) {
     try {
       const baseUrl = resolveTemplateUrl(config.urlTemplate, agentId);
-      assertSafeOutboundUrl(baseUrl, config.allowPrivateNetwork);
+      assertSafeOutboundUrl(baseUrl);
 
       let card = await fetchPublicCard(baseUrl, authHeaders, fetchImpl, opts?.signal);
       let resolved = resolveCardInterface(card, baseUrl);
-      assertSafeOutboundUrl(resolved.endpoint, config.allowPrivateNetwork);
+      assertSafeOutboundUrl(resolved.endpoint);
 
       if (card.capabilities?.extendedAgentCard && hasAuth) {
         const ext = await tryFetchExtendedCard(
@@ -158,7 +157,7 @@ export async function discoverA2aEndpoint(
         if (ext) {
           card = ext;
           resolved = resolveCardInterface(card, resolved.endpoint);
-          assertSafeOutboundUrl(resolved.endpoint, config.allowPrivateNetwork);
+          assertSafeOutboundUrl(resolved.endpoint);
         }
       }
 

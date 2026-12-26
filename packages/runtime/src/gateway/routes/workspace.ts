@@ -342,10 +342,12 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
   app.get("/api/sessions", (c) => {
     const limit = Number(c.req.query("limit") ?? 50);
     const includeInternal = c.req.query("includeInternal") === "true";
+    const agentId = c.req.query("agentId")?.trim() || undefined;
     const userId = ctx.getRequestUserId(c);
     return c.json({
       items: ctx.kernel.store.listSessions(Number.isFinite(limit) ? limit : 50, {
         ...(includeInternal ? {} : { kind: "chat" }),
+        ...(agentId ? { agentId } : {}),
         userId,
       }),
     });

@@ -146,7 +146,6 @@ export const ExternalEndpointConfigSchema = z
     // SECURITY: Never store raw secrets in external-agents.yaml — reference OS Keychain by logical name.
     credentialRef: z.string().min(1).optional(),
     syncTimeoutSec: z.number().int().positive().max(3600).default(300),
-    allowPrivateNetwork: z.boolean().default(true),
     sendFullHistory: z.boolean().default(true),
     command: z.string().min(1).optional(),
     args: z.array(z.string()).optional(),

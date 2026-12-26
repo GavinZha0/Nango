@@ -86,12 +86,15 @@ describe("packages/domains/executors", () => {
     expect(resolveTemplateUrl("http://127.0.0.1:7777/a2a/agents/{agentId}/", "test_agent")).toBe(
       "http://127.0.0.1:7777/a2a/agents/test_agent",
     );
-    expect(() => assertSafeOutboundUrl("http://169.254.169.254/latest/meta-data", true)).toThrow(
+    expect(() => assertSafeOutboundUrl("http://169.254.169.254/latest/meta-data")).toThrow(
       /metadata/i,
     );
-    expect(() => assertSafeOutboundUrl("file:///etc/passwd", true)).toThrow(/protocol/i);
-    expect(() => assertSafeOutboundUrl("http://127.0.0.1:7777", false)).toThrow(/private/i);
-    expect(assertSafeOutboundUrl("http://127.0.0.1:7777", true).hostname).toBe("127.0.0.1");
+    expect(() => assertSafeOutboundUrl("file:///etc/passwd")).toThrow(/protocol/i);
+    expect(assertSafeOutboundUrl("http://127.0.0.1:7777").hostname).toBe("127.0.0.1");
+    expect(assertSafeOutboundUrl("http://192.168.1.50:8000/a2a").hostname).toBe("192.168.1.50");
+    expect(assertSafeOutboundUrl("https://fcm.googleapis.com/v1").hostname).toBe(
+      "fcm.googleapis.com",
+    );
   });
 
   it("parses SSE frames cleanly", async () => {
@@ -115,7 +118,6 @@ describe("packages/domains/executors", () => {
         urlTemplate: "http://127.0.0.1:7777/a2a/agents/{agentId}",
         agentIds: ["test_agent"],
         syncTimeoutSec: 30,
-        allowPrivateNetwork: true,
         sendFullHistory: true,
       },
       {
@@ -125,7 +127,6 @@ describe("packages/domains/executors", () => {
         urlTemplate: "http://127.0.0.1:7777/agents/{agentId}/agui",
         agentIds: ["test_agent"],
         syncTimeoutSec: 30,
-        allowPrivateNetwork: true,
         sendFullHistory: true,
       },
       {
@@ -136,7 +137,6 @@ describe("packages/domains/executors", () => {
         urlTemplate: "http://127.0.0.1:7777",
         agentIds: [],
         syncTimeoutSec: 30,
-        allowPrivateNetwork: true,
         sendFullHistory: true,
       },
     ];
@@ -220,5 +220,97 @@ describe("packages/domains/executors", () => {
     expect(
       restEvents.some((e) => e.type === "text.message" && e.payload.text === "Hello Agno"),
     ).toBe(true);
+  });
+
+  it("handles A2A append deltas, authenticated cancel, and Dify session conversation_id", async () => {
+    const endpoints: ExternalEndpointConfig[] = [
+      {
+        id: "auth-a2a",
+        kind: "a2a",
+        enabled: true,
+        urlTemplate: "http://127.0.0.1:7777/a2a/agents/{agentId}",
+        agentIds: ["bot"],
+        credentialRef: "my-a2a-cred",
+        syncTimeoutSec: 30,
+        sendFullHistory: true,
+      },
+      {
+        id: "my-dify",
+        kind: "rest",
+        preset: "dify",
+        enabled: true,
+        urlTemplate: "http://127.0.0.1:7778/v1/chat-messages",
+        agentIds: ["helper"],
+        syncTimeoutSec: 30,
+        sendFullHistory: true,
+      },
+    ];
+
+    const cancelHeaders: Record<string, string>[] = [];
+    const difyBodies: Array<Record<string, unknown>> = [];
+    const mockFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/a2a/agents/bot")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { method?: string };
+        if (body.method === "tasks/cancel") {
+          cancelHeaders.push((init?.headers ?? {}) as Record<string, string>);
+          return Response.json({ jsonrpc: "2.0", result: {} });
+        }
+        return sseResponse([
+          `data: ${JSON.stringify({ jsonrpc: "2.0", result: { kind: "artifact-update", taskId: "rt_9", append: true, artifact: { parts: [{ kind: "text", text: "a" }] } } })}\n\n`,
+          `data: ${JSON.stringify({ jsonrpc: "2.0", result: { kind: "artifact-update", taskId: "rt_9", append: true, artifact: { parts: [{ kind: "text", text: "a" }] } } })}\n\n`,
+          `data: ${JSON.stringify({ jsonrpc: "2.0", result: { kind: "artifact-update", taskId: "rt_9", append: true, artifact: { parts: [{ kind: "text", text: "!" }] } } })}\n\n`,
+        ]);
+      }
+      if (url.endsWith("/v1/chat-messages")) {
+        difyBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+        return sseResponse([
+          `data: ${JSON.stringify({ event: "message", conversation_id: "conv_42", task_id: "dt_1", answer: "ok" })}\n\n`,
+        ]);
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as unknown as typeof fetch;
+
+    let savedRef: {
+      kind: string;
+      remoteTaskId: string;
+      endpoint: string;
+      contextId?: string;
+      meta?: Record<string, unknown>;
+    } | null = null;
+    const hub = new ExternalAgentHub({
+      getEndpoints: () => endpoints,
+      resolveHeaders: async (ref) => (ref ? { Authorization: "Bearer secret-tok" } : {}),
+      getLastSessionExternalRef: () => savedRef,
+      fetchImpl: mockFetch,
+    });
+
+    const a2aCtx = makeRunCtx("ext:auth-a2a:bot", "repeat");
+    a2aCtx.setExternalRef = (ref) => {
+      savedRef = ref;
+    };
+    const a2aEvents = [];
+    for await (const ev of hub.a2a.start(a2aCtx, new AbortController().signal)) a2aEvents.push(ev);
+    expect(a2aEvents.some((e) => e.type === "text.message" && e.payload.text === "aa!")).toBe(true);
+
+    await hub.a2a.cancel("run_1", savedRef);
+    expect(cancelHeaders[0]?.Authorization).toBe("Bearer secret-tok");
+
+    savedRef = null;
+    const difyTurn1 = makeRunCtx("ext:my-dify:helper", "turn 1");
+    difyTurn1.setExternalRef = (ref) => {
+      savedRef = ref;
+    };
+    for await (const _ of hub.rest.start(difyTurn1, new AbortController().signal)) {
+      // consume
+    }
+    expect(savedRef?.contextId).toBe("conv_42");
+
+    const difyTurn2 = makeRunCtx("ext:my-dify:helper", "turn 2");
+    difyTurn2.task.id = "tsk_2";
+    for await (const _ of hub.rest.start(difyTurn2, new AbortController().signal)) {
+      // consume
+    }
+    expect(difyBodies[1]?.conversation_id).toBe("conv_42");
   });
 });

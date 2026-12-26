@@ -12,8 +12,7 @@ import {
   type RunContext,
 } from "@nango/shared";
 import { parseSseStream } from "../shared/sse.js";
-import { assertSafeOutboundUrl } from "../shared/ssrf.js";
-import { resolveTemplateUrl, stripTrailingSlash } from "../shared/template.js";
+import { assertSafeOutboundUrl, resolveTemplateUrl, stripTrailingSlash } from "../shared/url.js";
 
 export interface RestExecutorDeps {
   getEndpoint: (endpointId: string) => ExternalEndpointConfig | undefined;
@@ -22,6 +21,7 @@ export interface RestExecutorDeps {
     userId?: string,
   ) => Promise<Record<string, string>>;
   getLastExternalRef?: (taskId: string) => ExternalRunRef | null;
+  getLastSessionExternalRef?: (sessionId: string, agentId: string) => ExternalRunRef | null;
   redact?: (text: string) => string;
   fetchImpl?: typeof fetch;
 }
@@ -32,7 +32,7 @@ export async function discoverRestEndpoint(
   opts?: { userId?: string; signal?: AbortSignal },
 ): Promise<DiscoveredExternalAgent[]> {
   const baseUrl = stripTrailingSlash(config.urlTemplate ?? "");
-  assertSafeOutboundUrl(baseUrl, config.allowPrivateNetwork);
+  assertSafeOutboundUrl(baseUrl);
   const fetchImpl = deps.fetchImpl ?? fetch;
   const authHeaders = await deps.resolveHeaders(config.credentialRef, opts?.userId);
   const preset = config.preset ?? "generic";
@@ -132,7 +132,7 @@ export class RestExecutor implements Executor {
     }
 
     const baseUrl = stripTrailingSlash(endpointCfg.urlTemplate ?? "");
-    assertSafeOutboundUrl(baseUrl, endpointCfg.allowPrivateNetwork);
+    assertSafeOutboundUrl(baseUrl);
     const preset = endpointCfg.preset ?? "generic";
     const fetchImpl = this.deps.fetchImpl ?? fetch;
     const authHeaders = await this.deps.resolveHeaders(endpointCfg.credentialRef, ctx.userId);
@@ -191,7 +191,11 @@ export class RestExecutor implements Executor {
         signal: combinedSignal,
       });
     } else if (preset === "dify") {
-      const prevRef = this.deps.getLastExternalRef?.(ctx.task.id);
+      const prevRef =
+        this.deps.getLastExternalRef?.(ctx.task.id) ??
+        (ctx.task.parentTaskId === null
+          ? (this.deps.getLastSessionExternalRef?.(ctx.sessionId, ctx.agentId) ?? null)
+          : null);
       const runUrl = baseUrl.endsWith("/chat-messages") ? baseUrl : `${baseUrl}/chat-messages`;
       res = await fetchImpl(runUrl, {
         method: "POST",

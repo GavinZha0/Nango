@@ -6,6 +6,7 @@ import {
   BlobStore,
   InboxManager,
   KernelStore,
+  NangoKernel,
   SecurityGateway,
   createPrimitives,
   openKernelDb,
@@ -314,5 +315,76 @@ describe("7 primitives & SecurityGateway", () => {
         isWrite: true,
       }).action,
     ).toBe("deny");
+  });
+
+  it("persists external executor events, usage, outcomeSummary, and session externalRef", async () => {
+    const dir = makeTemp();
+    const kernel = new NangoKernel({
+      dataDir: dir,
+      resolveExecutorKind: (agentId) => (agentId.startsWith("ext:ep:") ? "a2a" : null),
+    });
+
+    kernel.registerExecutor({
+      kind: "a2a",
+      async *start(ctx) {
+        const make = (type: string, payload: unknown, seq: number) =>
+          ({
+            type,
+            runId: ctx.run.id,
+            taskId: ctx.task.id,
+            sessionId: ctx.sessionId,
+            userId: ctx.userId,
+            stepNo: 1,
+            seq,
+            timestamp: new Date().toISOString(),
+            payload,
+          }) as never;
+        ctx.setExternalRef?.({
+          kind: "a2a",
+          remoteTaskId: "rt_1",
+          endpoint: "http://127.0.0.1:7777/rpc",
+          contextId: "ctx_remote_1",
+        });
+        yield make("text.delta", { delta: "Hi!" }, 1);
+        yield make("tool.call", { toolCallId: "tc_1", toolName: "search", args: { q: "x" } }, 2);
+        yield make("tool.result", { toolCallId: "tc_1", toolName: "search", result: "ok" }, 3);
+        yield make("text.message", { role: "assistant", text: "Hi!" }, 4);
+        yield make(
+          "run.finished",
+          {
+            status: "completed",
+            summary: "Hi!",
+            usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+          },
+          5,
+        );
+      },
+      async cancel() {},
+    });
+
+    kernel.boot();
+    const session = kernel.createSession({ activeAgentId: "ext:ep:bot" });
+    const task = kernel.submitTask({ sessionId: session.id, title: "Greet", goal: "Hello" });
+    await kernel.waitForIdle();
+
+    const finishedTask = kernel.store.getTaskOrThrow(task.id);
+    expect(finishedTask.status).toBe("completed");
+    expect(finishedTask.outcomeSummary).toBe("Hi!");
+
+    const events = kernel.store.listSessionEvents(session.id);
+    expect(events.map((e) => e.eventType)).toEqual([
+      "text.message",
+      "tool.call",
+      "tool.result",
+      "text.message",
+      "run.finished",
+    ]);
+    expect((events[0]!.payload as { role: string; text: string }).role).toBe("user");
+    expect(kernel.store.listRuns({ taskId: task.id })[0]?.usage?.totalTokens).toBe(15);
+    expect(kernel.store.getLastSessionExternalRef(session.id, "ext:ep:bot")?.contextId).toBe(
+      "ctx_remote_1",
+    );
+
+    await kernel.shutdown();
   });
 });

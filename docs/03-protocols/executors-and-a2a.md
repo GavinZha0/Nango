@@ -127,7 +127,6 @@ endpoints:
     credentialRef: "team-a2a-token"    # Optional logical name; omit or use authType="none" for anonymous endpoints
     syncTimeoutSec: 300
     asyncTimeoutSec: 1800
-    allowPrivateNetwork: true          # Opt-in for LAN / corporate intranet endpoints
 
   - id: mastra-agui
     kind: agui
@@ -306,7 +305,7 @@ sequenceDiagram
 
 ### 6.2 Security Invariants
 1. **Late-Bound Auth Only**: `AuthResolver` injects headers only inside the executor's `fetch` call (`serviceType: "agent"`). Plaintext tokens never enter `run_event`, `external_ref_json`, logs, or LLM context.
-2. **SSRF Protection**: Every resolved URL (including dynamically switched A2A `GetExtendedAgentCard` endpoints and redirect targets) passes `shared/ssrf.ts`; private/loopback IPs are rejected unless the endpoint explicitly sets `allowPrivateNetwork: true`.
+2. **SSRF Protection**: Every resolved URL (including dynamically switched A2A `GetExtendedAgentCard` endpoints) passes `shared/url.ts`, blocking non-HTTP(S) schemes and cloud metadata endpoints (`169.254.169.254`, `metadata.google.internal`, `100.100.100.200`, `fd00:ec2::*`) while allowing localhost and private LAN services.
 3. **Output Redaction & Untrusted Framing**: All external executor outputs run through `SecretRedactor` before persistence or streaming. When an external subtask wakes a parent Supervisor via `inbox`, its summary is wrapped by `formatInboxAsData()` as untrusted data.
 
 ---

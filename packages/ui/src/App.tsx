@@ -223,7 +223,7 @@ export function App() {
               onSelectAgent={(agentId) => void chat.switchAgent(agentId)}
               onSelectSession={(id) => void chat.selectSession(id)}
               onNewSession={() => void chat.newSession(chat.activeAgentId)}
-              onRefreshSessions={() => chat.refreshSessions()}
+              onRefreshSessions={(agentId) => chat.refreshSessions(agentId)}
               onUpdateSession={(id, patch) => chat.updateSessionMeta(id, patch)}
               onDeleteSession={(id) => chat.deleteSession(id)}
             />

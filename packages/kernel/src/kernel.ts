@@ -12,6 +12,7 @@ import type {
   SessionRecord,
   TaskRecord,
   TaskStrategy,
+  TokenUsage,
 } from "@nango/shared";
 import { DEFAULT_USER_ID, NangoError, createId, isTerminalTaskStatus } from "@nango/shared";
 import { BlobStore } from "./db/blobs.js";
@@ -397,22 +398,79 @@ export class NangoKernel extends EventEmitter {
       setExternalRef: (ref) => this.store.setRunExternalRef(run.id, ref),
     };
 
+    const isExternalExec = executor.kind !== "builtin";
+    const PERSISTED_EXTERNAL_EVENTS = new Set<CanonicalEvent["type"]>([
+      "text.message",
+      "reasoning.message",
+      "tool.call",
+      "tool.result",
+      "run.finished",
+    ]);
+    let finishedSummary: string | undefined;
+    let finishedUsage: TokenUsage | undefined;
+
     try {
+      if (isExternalExec) {
+        const hasUserTurn = this.store
+          .listTaskEvents(task.id)
+          .some(
+            (e) =>
+              e.eventType === "text.message" && (e.payload as { role?: string }).role === "user",
+          );
+        if (!hasUserTurn) {
+          this.store.appendRunEvent(run.id, 0, "text.message", { role: "user", text: task.goal });
+        }
+        for (const r of resumeInteractions) {
+          this.store.appendRunEvent(run.id, currentStep, "interaction.resolved", {
+            interactionId: r.id,
+            approved: (r.decision as { approved?: boolean } | null)?.approved === true,
+            decision: r.decision,
+          });
+        }
+      }
+
       for await (const event of executor.start(ctx, controller.signal)) {
-        ctx.emit(event);
+        if (isExternalExec && PERSISTED_EXTERNAL_EVENTS.has(event.type)) {
+          const persisted = this.store.appendRunEvent(
+            run.id,
+            event.stepNo,
+            event.type,
+            event.payload,
+            event.raw,
+          );
+          if (event.type === "text.message" && event.payload.role === "assistant") {
+            finishedSummary = event.payload.text.slice(0, 400);
+          } else if (event.type === "run.finished") {
+            if (event.payload.summary) finishedSummary = event.payload.summary;
+            if (event.payload.usage) finishedUsage = event.payload.usage;
+          }
+          ctx.emit({
+            ...event,
+            seq: persisted.seq,
+            payload: persisted.payload,
+          } as CanonicalEvent);
+        } else {
+          ctx.emit(event);
+        }
       }
       if (!controller.signal.aborted) {
         const latestTask = this.store.getTaskOrThrow(task.id);
+        const now = new Date().toISOString();
         if (latestTask.status === "running") {
           this.store.updateTask(task.id, {
             status: "completed",
-            completedAt: new Date().toISOString(),
+            completedAt: now,
+            ...(finishedSummary !== undefined ? { outcomeSummary: finishedSummary } : {}),
           });
           this.store.db.sqlite
             .prepare(
-              `UPDATE run SET status = 'completed', finished_at = ? WHERE id = ? AND status = 'running'`,
+              `UPDATE run SET status = 'completed', finished_at = ?, usage_json = COALESCE(?, usage_json) WHERE id = ? AND status = 'running'`,
             )
-            .run(new Date().toISOString(), run.id);
+            .run(now, finishedUsage ? JSON.stringify(finishedUsage) : null, run.id);
+        } else if (finishedUsage) {
+          this.store.db.sqlite
+            .prepare(`UPDATE run SET usage_json = COALESCE(?, usage_json) WHERE id = ?`)
+            .run(JSON.stringify(finishedUsage), run.id);
         }
       }
     } catch (err) {

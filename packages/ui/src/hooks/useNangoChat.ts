@@ -689,8 +689,8 @@ export function useNangoChat(opts: UseNangoChatOptions) {
     [sessionId, items.length, running, newSession],
   );
 
-  const refreshSessions = useCallback(async () => {
-    const listed = await api.listSessions(50);
+  const refreshSessions = useCallback(async (agentId?: string) => {
+    const listed = await api.listSessions(50, agentId);
     setSessions(listed.items);
   }, []);
 

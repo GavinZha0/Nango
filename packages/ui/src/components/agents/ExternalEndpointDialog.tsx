@@ -61,9 +61,6 @@ export function ExternalEndpointDialog({
   const [agentIdsText, setAgentIdsText] = useState(initial?.agentIds.join(", ") ?? "");
   const [credentialRef, setCredentialRef] = useState(initial?.credentialRef ?? "");
   const [syncTimeoutSec, setSyncTimeoutSec] = useState(initial?.syncTimeoutSec ?? 300);
-  const [allowPrivateNetwork, setAllowPrivateNetwork] = useState(
-    initial?.allowPrivateNetwork ?? true,
-  );
   const [enabled, setEnabled] = useState(initial?.enabled ?? true);
   const [description, setDescription] = useState(initial?.description ?? "");
 
@@ -160,7 +157,6 @@ export function ExternalEndpointDialog({
         agentIds,
         credentialRef: credentialRef.trim() || undefined,
         syncTimeoutSec: Number.isFinite(syncTimeoutSec) ? syncTimeoutSec : 300,
-        allowPrivateNetwork,
         enabled,
         description: description.trim() || undefined,
       });
@@ -358,14 +354,6 @@ export function ExternalEndpointDialog({
                   onChange={(e) => setEnabled(e.target.checked)}
                 />
                 <span>Enabled</span>
-              </label>
-              <label className="inline-flex cursor-pointer items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={allowPrivateNetwork}
-                  onChange={(e) => setAllowPrivateNetwork(e.target.checked)}
-                />
-                <span>Allow localhost / private LAN</span>
               </label>
             </div>
 
