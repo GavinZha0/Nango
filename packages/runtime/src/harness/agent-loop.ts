@@ -411,12 +411,13 @@ export async function runAgentLoop(
             if (opts?.toolCallId) {
               toolStartTimes.set(opts.toolCallId, Date.now());
               if (!persistedToolCallIds.has(opts.toolCallId)) {
-                store.appendRunEvent(ctx.run.id, stepCounter + 1, "tool.call", {
+                const tcEvt = store.appendRunEvent(ctx.run.id, stepCounter + 1, "tool.call", {
                   toolCallId: opts.toolCallId,
                   toolName: name,
                   args: input,
                 });
                 persistedToolCallIds.add(opts.toolCallId);
+                emitPersisted("tool.call", tcEvt.stepNo, tcEvt.seq, tcEvt.payload, tcEvt.createdAt);
               }
             }
             const rawOut = await origExecute(input, opts);
@@ -502,6 +503,9 @@ export async function runAgentLoop(
     .join("\n\n");
 
   let finalText = "";
+  let stepReasoningText = "";
+  let stepReasoningStartMs: number | null = null;
+  let stepReasoningEndMs: number | null = null;
   const pendingApprovals: Array<{
     toolCallId: string;
     toolName: string;
@@ -551,6 +555,22 @@ export async function runAgentLoop(
       stepCounter += 1;
       lastStepHadToolCalls = step.toolCalls.length > 0;
       const events: Array<{ eventType: CanonicalEvent["type"]; payload: unknown }> = [];
+      if (stepReasoningText.trim()) {
+        const endMs = stepReasoningEndMs ?? Date.now();
+        const durationMs = stepReasoningStartMs
+          ? Math.max(0, endMs - stepReasoningStartMs)
+          : undefined;
+        events.push({
+          eventType: "reasoning.message",
+          payload: {
+            text: stepReasoningText,
+            ...(durationMs !== undefined ? { durationMs } : {}),
+          },
+        });
+      }
+      stepReasoningText = "";
+      stepReasoningStartMs = null;
+      stepReasoningEndMs = null;
       if (step.text) {
         finalText = step.text;
         events.push({ eventType: "text.message", payload: { role: "assistant", text: step.text } });
@@ -616,7 +636,19 @@ export async function runAgentLoop(
   });
 
   for await (const part of result.fullStream) {
-    if (part.type === "text-delta") {
+    if (part.type === "reasoning-delta") {
+      if (stepReasoningStartMs === null) stepReasoningStartMs = Date.now();
+      stepReasoningEndMs = null;
+      stepReasoningText += part.text;
+      emitPersisted("reasoning.delta", stepCounter, 0, { delta: part.text });
+    } else if (part.type === "reasoning-end") {
+      if (stepReasoningStartMs !== null && stepReasoningEndMs === null) {
+        stepReasoningEndMs = Date.now();
+      }
+    } else if (part.type === "text-delta") {
+      if (stepReasoningStartMs !== null && stepReasoningEndMs === null) {
+        stepReasoningEndMs = Date.now();
+      }
       emitPersisted("text.delta", stepCounter, 0, { delta: part.text });
     } else if (part.type === "tool-approval-request" && !part.isAutomatic) {
       // QUIRK: AI SDK v7 also emits tool-approval-request with isAutomatic: true for auto-approved calls.

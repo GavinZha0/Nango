@@ -64,6 +64,8 @@ export interface SessionRecord {
   userId: string;
   kind: SessionKind;
   activeAgentId: string;
+  title: string | null;
+  pinned: boolean;
   state: SessionState;
   workingDir: string | null;
   handoffSummary: string | null;

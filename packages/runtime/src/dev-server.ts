@@ -123,7 +123,10 @@ const deps = {
         toolDiscoveryMode: agent?.toolDiscoveryMode ?? "direct",
         skills: agent?.skills,
         allowWrites: agent?.allowWrites ?? false,
-        approvalMode: agent?.approvalMode ?? "auto",
+        approvalMode:
+          gatewayRef.current?.getApprovalModeOverride(ctx.sessionId) ??
+          agent?.approvalMode ??
+          "auto",
       },
       {
         sessionId: ctx.sessionId,

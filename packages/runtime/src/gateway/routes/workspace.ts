@@ -1,4 +1,4 @@
-import { isNangoError } from "@nango/shared";
+import { NangoError, isNangoError } from "@nango/shared";
 import type { Hono } from "hono";
 import {
   commitByStagingId,
@@ -313,5 +313,48 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
         : 500;
       return c.json({ error: err instanceof Error ? err.message : String(err) }, status);
     }
+  });
+
+  app.patch("/api/sessions/:id", async (c) => {
+    const session = ctx.kernel.store.assertSessionOwner(c.req.param("id"), ctx.getRequestUserId(c));
+    const body = (await c.req.json().catch(() => null)) as {
+      title?: string | null;
+      pinned?: boolean;
+    } | null;
+    if (!body || typeof body !== "object") {
+      return c.json({ code: "INVALID_STATE", error: "JSON object required" }, 400);
+    }
+    const patch: { title?: string | null; pinned?: boolean } = {};
+    if (body.title !== undefined) {
+      patch.title = body.title === null ? null : String(body.title).trim().slice(0, 120) || null;
+    }
+    if (typeof body.pinned === "boolean") {
+      patch.pinned = body.pinned;
+    }
+    ctx.kernel.store.updateSession(session.id, patch);
+    return c.json({ session: ctx.kernel.store.getSessionOrThrow(session.id) });
+  });
+
+  app.delete("/api/sessions/:id", (c) => {
+    const session = ctx.kernel.store.assertSessionOwner(c.req.param("id"), ctx.getRequestUserId(c));
+    ctx.kernel.store.deleteSession(session.id);
+    return c.json({ ok: true });
+  });
+
+  app.get("/api/blobs", (c) => {
+    const relPath = (c.req.query("path") ?? "").replace(/\\/g, "/");
+    // SECURITY: Strict content-addressed path format prevents directory traversal.
+    if (!/^\d{4}-\d{2}\/[a-f0-9]{64}$/.test(relPath)) {
+      throw new NangoError("INVALID_STATE", "Invalid blob path");
+    }
+    const content = ctx.kernel.store.blobs.readText({
+      blobId: "",
+      path: relPath,
+      sha256: "",
+      sizeBytes: 0,
+      preview: "",
+      contentType: "text/plain",
+    });
+    return c.json({ content: ctx.redactExternal(content) });
   });
 }

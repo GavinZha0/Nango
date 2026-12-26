@@ -1,10 +1,14 @@
 // Self-owned WebSocket chat hook replacing CopilotKit (CanonicalEvent + Steering + HITL + client_tool).
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
+  ApprovalMode,
+  BlobRef,
   CanonicalEvent,
   RunEventRecord,
   SessionRecord,
+  TaskRecord,
   TaskStrategy,
+  TokenUsage,
   WorkspaceContext,
   WsClientMessage,
   WsServerMessage,
@@ -19,6 +23,15 @@ export type ChatItem =
       role: "user" | "assistant" | "system";
       text: string;
       streaming?: boolean;
+      usage?: TokenUsage;
+    }
+  | {
+      id: string;
+      kind: "reasoning";
+      text: string;
+      streaming?: boolean;
+      startedAt?: number;
+      durationMs?: number;
     }
   | {
       id: string;
@@ -27,6 +40,7 @@ export type ChatItem =
       toolName: string;
       args: unknown;
       result?: unknown;
+      blobRef?: BlobRef;
       isError?: boolean;
       durationMs?: number;
     }
@@ -49,12 +63,60 @@ export interface UseNangoChatOptions {
   onClientTool?: (name: string, args: unknown) => Promise<unknown>;
 }
 
+function finalizeStreamingReasoning(items: ChatItem[]): ChatItem[] {
+  const now = Date.now();
+  let changed = false;
+  const next = items.map((it) => {
+    if (it.kind === "reasoning" && it.streaming) {
+      changed = true;
+      return {
+        ...it,
+        streaming: false,
+        durationMs: it.durationMs ?? (it.startedAt ? Math.max(0, now - it.startedAt) : undefined),
+      };
+    }
+    return it;
+  });
+  return changed ? next : items;
+}
+
+function finalizeAllStreaming(items: ChatItem[]): ChatItem[] {
+  const now = Date.now();
+  let changed = false;
+  const next = items.map((it) => {
+    if (it.kind === "reasoning" && it.streaming) {
+      changed = true;
+      return {
+        ...it,
+        streaming: false,
+        durationMs: it.durationMs ?? (it.startedAt ? Math.max(0, now - it.startedAt) : undefined),
+      };
+    }
+    if (it.kind === "message" && it.streaming) {
+      changed = true;
+      return { ...it, streaming: false };
+    }
+    return it;
+  });
+  return changed ? next : items;
+}
+
 function eventsToChatItems(events: Array<RunEventRecord & { taskId: string }>): ChatItem[] {
   const out: ChatItem[] = [];
   const seenToolCalls = new Set<string>();
   for (const ev of events) {
     const p = (ev.payload ?? {}) as Record<string, unknown>;
-    if (ev.eventType === "text.message") {
+    if (ev.eventType === "reasoning.message") {
+      const text = String(p.text ?? "");
+      if (text.trim()) {
+        out.push({
+          id: `hist_rs_${ev.id}`,
+          kind: "reasoning",
+          text,
+          durationMs: typeof p.durationMs === "number" ? p.durationMs : undefined,
+        });
+      }
+    } else if (ev.eventType === "text.message") {
       const role = p.role as "user" | "assistant" | "system";
       if (role === "user" || role === "assistant") {
         out.push({ id: `hist_${ev.id}`, kind: "message", role, text: String(p.text ?? "") });
@@ -75,8 +137,20 @@ function eventsToChatItems(events: Array<RunEventRecord & { taskId: string }>): 
       const target = out.find((it) => it.kind === "tool" && it.toolCallId === callId);
       if (target && target.kind === "tool") {
         target.result = p.result;
+        if (p.blobRef && typeof p.blobRef === "object") target.blobRef = p.blobRef as BlobRef;
         target.isError = Boolean(p.isError);
         if (typeof p.durationMs === "number") target.durationMs = p.durationMs;
+      }
+    } else if (ev.eventType === "run.finished") {
+      const usage = p.usage as TokenUsage | undefined;
+      if (usage && typeof usage.totalTokens === "number") {
+        for (let i = out.length - 1; i >= 0; i--) {
+          const it = out[i];
+          if (it && it.kind === "message" && it.role === "assistant") {
+            it.usage = usage;
+            break;
+          }
+        }
       }
     } else if (ev.eventType === "handoff.completed") {
       out.push({
@@ -95,6 +169,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [activeAgentId, setActiveAgentId] = useState("supervisor");
   const [running, setRunning] = useState(false);
+  const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const [items, setItems] = useState<ChatItem[]>([]);
 
   const wsRef = useRef<WebSocket | null>(null);
@@ -138,14 +213,71 @@ export function useNangoChat(opts: UseNangoChatOptions) {
       }
       return;
     }
-    if (ev.type === "text.delta") {
+    if (ev.type === "run.started") {
+      setActiveTaskId(ev.taskId);
+      setRunning(true);
+    } else if (ev.type === "reasoning.delta") {
       setItems((prev) => {
         const last = prev[prev.length - 1];
-        if (last && last.kind === "message" && last.role === "assistant" && last.streaming) {
+        if (last && last.kind === "reasoning" && last.streaming) {
           return [...prev.slice(0, -1), { ...last, text: last.text + ev.payload.delta }];
         }
         return [
           ...prev,
+          {
+            id: `rs_${ev.runId}_${ev.stepNo}`,
+            kind: "reasoning",
+            text: ev.payload.delta,
+            streaming: true,
+            startedAt: Date.now(),
+          },
+        ];
+      });
+    } else if (ev.type === "reasoning.message") {
+      setItems((prev) => {
+        // Match the live reasoning item for this step (even if text.delta or tool.call came after it).
+        const streamKeyPrefix = `rs_${ev.runId}_`;
+        for (let i = prev.length - 1; i >= 0; i--) {
+          const it = prev[i];
+          if (
+            it &&
+            it.kind === "reasoning" &&
+            (it.streaming || it.id.startsWith(streamKeyPrefix))
+          ) {
+            const next = [...prev];
+            next[i] = {
+              ...it,
+              id: `rs_done_${ev.runId}_${ev.seq}`,
+              text: ev.payload.text,
+              streaming: false,
+              durationMs:
+                ev.payload.durationMs ??
+                it.durationMs ??
+                (it.startedAt ? Math.max(0, Date.now() - it.startedAt) : undefined),
+            };
+            return next;
+          }
+        }
+        return [
+          ...prev,
+          {
+            id: `rs_${ev.runId}_${ev.seq}`,
+            kind: "reasoning",
+            text: ev.payload.text,
+            streaming: false,
+            durationMs: ev.payload.durationMs,
+          },
+        ];
+      });
+    } else if (ev.type === "text.delta") {
+      setItems((prev) => {
+        const base = finalizeStreamingReasoning(prev);
+        const last = base[base.length - 1];
+        if (last && last.kind === "message" && last.role === "assistant" && last.streaming) {
+          return [...base.slice(0, -1), { ...last, text: last.text + ev.payload.delta }];
+        }
+        return [
+          ...base,
           {
             id: `stream_${ev.runId}_${ev.stepNo}`,
             kind: "message",
@@ -158,12 +290,17 @@ export function useNangoChat(opts: UseNangoChatOptions) {
     } else if (ev.type === "text.message") {
       if (ev.payload.role === "assistant") {
         setItems((prev) => {
-          const last = prev[prev.length - 1];
-          if (last && last.kind === "message" && last.role === "assistant" && last.streaming) {
-            return [...prev.slice(0, -1), { ...last, text: ev.payload.text, streaming: false }];
+          const base = finalizeStreamingReasoning(prev);
+          for (let i = base.length - 1; i >= 0; i--) {
+            const it = base[i];
+            if (it && it.kind === "message" && it.role === "assistant" && it.streaming) {
+              const next = [...base];
+              next[i] = { ...it, text: ev.payload.text, streaming: false };
+              return next;
+            }
           }
           return [
-            ...prev,
+            ...base,
             {
               id: `msg_${ev.runId}_${ev.seq}`,
               kind: "message",
@@ -174,37 +311,60 @@ export function useNangoChat(opts: UseNangoChatOptions) {
         });
       }
     } else if (ev.type === "tool.call") {
-      setItems((prev) =>
-        prev.some((it) => it.kind === "tool" && it.toolCallId === ev.payload.toolCallId)
-          ? prev
-          : [
-              ...prev,
-              {
-                id: `tc_${ev.payload.toolCallId}`,
-                kind: "tool",
-                toolCallId: ev.payload.toolCallId,
-                toolName: ev.payload.toolName,
-                args: ev.payload.args,
-              },
-            ],
-      );
+      setItems((prev) => {
+        const base = finalizeStreamingReasoning(prev);
+        if (base.some((it) => it.kind === "tool" && it.toolCallId === ev.payload.toolCallId)) {
+          return base;
+        }
+        return [
+          ...base,
+          {
+            id: `tc_${ev.payload.toolCallId}`,
+            kind: "tool",
+            toolCallId: ev.payload.toolCallId,
+            toolName: ev.payload.toolName,
+            args: ev.payload.args,
+          },
+        ];
+      });
     } else if (ev.type === "tool.result") {
-      setItems((prev) =>
-        prev.map((it) =>
+      setItems((prev) => {
+        const base = finalizeStreamingReasoning(prev);
+        const exists = base.some(
+          (it) => it.kind === "tool" && it.toolCallId === ev.payload.toolCallId,
+        );
+        if (!exists) {
+          return [
+            ...base,
+            {
+              id: `tc_${ev.payload.toolCallId}`,
+              kind: "tool",
+              toolCallId: ev.payload.toolCallId,
+              toolName: ev.payload.toolName,
+              args: undefined,
+              result: ev.payload.result,
+              blobRef: ev.payload.blobRef,
+              isError: ev.payload.isError,
+              durationMs: ev.payload.durationMs,
+            },
+          ];
+        }
+        return base.map((it) =>
           it.kind === "tool" && it.toolCallId === ev.payload.toolCallId
             ? {
                 ...it,
                 result: ev.payload.result,
+                blobRef: ev.payload.blobRef ?? it.blobRef,
                 isError: ev.payload.isError,
                 durationMs: ev.payload.durationMs,
               }
             : it,
-        ),
-      );
+        );
+      });
     } else if (ev.type === "interaction.requested") {
       setRunning(false);
       setItems((prev) => [
-        ...prev,
+        ...finalizeAllStreaming(prev),
         {
           id: `int_${ev.payload.interactionId}`,
           kind: "interaction",
@@ -218,7 +378,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
     } else if (ev.type === "handoff.completed") {
       setActiveAgentId(ev.payload.toAgentId);
       setItems((prev) => [
-        ...prev,
+        ...finalizeAllStreaming(prev),
         {
           id: `ho_${ev.seq}`,
           kind: "notice",
@@ -227,6 +387,21 @@ export function useNangoChat(opts: UseNangoChatOptions) {
       ]);
     } else if (ev.type === "run.finished" || ev.type === "run.failed") {
       setRunning(false);
+      setActiveTaskId(null);
+      const usage = ev.type === "run.finished" ? ev.payload.usage : undefined;
+      setItems((prev) => {
+        const finalized = finalizeAllStreaming(prev);
+        if (!usage || usage.totalTokens <= 0) return finalized;
+        const next = [...finalized];
+        for (let i = next.length - 1; i >= 0; i--) {
+          const it = next[i];
+          if (it && it.kind === "message" && it.role === "assistant") {
+            next[i] = { ...it, usage };
+            break;
+          }
+        }
+        return next;
+      });
       optsRef.current.onBoardChange?.();
     }
   }, []);
@@ -247,7 +422,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
       ws.onopen = async () => {
         setConnected(true);
         try {
-          const listed = await api.listSessions(20);
+          const listed = await api.listSessions(50);
           setSessions(listed.items);
           const latest = listed.items[0];
           if (latest) {
@@ -328,7 +503,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
   }, [opts.enabled, rpc, sendRaw, handleCanonicalEvent]);
 
   const sendMessage = useCallback(
-    async (text: string, strategy: TaskStrategy = "react") => {
+    async (text: string, strategy: TaskStrategy = "react", approvalMode?: ApprovalMode) => {
       const trimmed = text.trim();
       if (!trimmed || !sessionId) return;
       setItems((prev) => [
@@ -339,14 +514,27 @@ export function useNangoChat(opts: UseNangoChatOptions) {
         await rpc({ type: "steering.send", sessionId, text: trimmed });
       } else {
         setRunning(true);
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === sessionId
+              ? {
+                  ...s,
+                  title: s.title ?? trimmed.slice(0, 80),
+                  updatedAt: new Date().toISOString(),
+                }
+              : s,
+          ),
+        );
         const workspaceContext = optsRef.current.getWorkspaceContext?.() ?? undefined;
-        await rpc({
+        const res = await rpc<{ task?: TaskRecord }>({
           type: "run.start",
           sessionId,
           goal: trimmed,
           strategy,
+          ...(approvalMode ? { approvalMode } : {}),
           ...(workspaceContext ? { workspaceContext } : {}),
         });
+        if (res?.task?.id) setActiveTaskId(res.task.id);
         optsRef.current.onBoardChange?.();
       }
     },
@@ -373,10 +561,16 @@ export function useNangoChat(opts: UseNangoChatOptions) {
     async (taskId: string) => {
       await rpc({ type: "task.cancel", taskId });
       setRunning(false);
+      setActiveTaskId(null);
       optsRef.current.onBoardChange?.();
     },
     [rpc],
   );
+
+  const stopActiveRun = useCallback(async () => {
+    if (!activeTaskId) return;
+    await cancelTask(activeTaskId);
+  }, [activeTaskId, cancelTask]);
 
   const retryTask = useCallback(
     async (taskId: string) => {
@@ -395,6 +589,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
       setActiveAgentId(hist.session.activeAgentId);
       setItems(eventsToChatItems(hist.events));
       setRunning(false);
+      setActiveTaskId(null);
     },
     [sendRaw],
   );
@@ -412,9 +607,44 @@ export function useNangoChat(opts: UseNangoChatOptions) {
         setSessions((prev) => [res.session, ...prev]);
         setItems([]);
         setRunning(false);
+        setActiveTaskId(null);
       }
     },
     [rpc],
+  );
+
+  const refreshSessions = useCallback(async () => {
+    const listed = await api.listSessions(50);
+    setSessions(listed.items);
+  }, []);
+
+  const updateSessionMeta = useCallback(
+    async (id: string, patch: { title?: string | null; pinned?: boolean }) => {
+      const { session } = await api.updateSession(id, patch);
+      setSessions((prev) => {
+        const next = prev.map((s) => (s.id === id ? session : s));
+        return next.sort(
+          (a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt.localeCompare(a.updatedAt),
+        );
+      });
+    },
+    [],
+  );
+
+  const deleteSession = useCallback(
+    async (id: string) => {
+      await api.deleteSession(id);
+      const remaining = sessions.filter((s) => s.id !== id);
+      setSessions(remaining);
+      if (sessionIdRef.current === id) {
+        if (remaining[0]) {
+          await selectSession(remaining[0].id);
+        } else {
+          await newSession(activeAgentId);
+        }
+      }
+    },
+    [sessions, selectSession, newSession, activeAgentId],
   );
 
   return {
@@ -423,12 +653,17 @@ export function useNangoChat(opts: UseNangoChatOptions) {
     sessionId,
     activeAgentId,
     running,
+    activeTaskId,
     items,
     sendMessage,
     resolveInteraction,
     cancelTask,
+    stopActiveRun,
     retryTask,
     selectSession,
     newSession,
+    refreshSessions,
+    updateSessionMeta,
+    deleteSession,
   };
 }

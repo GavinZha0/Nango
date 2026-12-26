@@ -17,6 +17,7 @@ export type AgentRole = z.infer<typeof AgentRoleSchema>;
 export const AgentDefinitionSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
+  group: z.string().optional(),
   role: AgentRoleSchema.default("specialist"),
   description: z.string().optional(),
   model: z.string().min(1).optional(),

@@ -185,7 +185,7 @@ export class KernelStore {
     const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
     args.push(limit);
     const rows = this.db.sqlite
-      .prepare(`SELECT * FROM session ${where} ORDER BY updated_at DESC LIMIT ?`)
+      .prepare(`SELECT * FROM session ${where} ORDER BY pinned DESC, updated_at DESC LIMIT ?`)
       .all(...args) as Array<Record<string, unknown>>;
     return rows.map(mapSession);
   }
@@ -194,6 +194,8 @@ export class KernelStore {
     id: string,
     patch: {
       activeAgentId?: string;
+      title?: string | null;
+      pinned?: boolean;
       state?: SessionState;
       handoffSummary?: string | null;
       compactionSummary?: string | null;
@@ -202,10 +204,18 @@ export class KernelStore {
     },
   ): void {
     const sets: string[] = ["updated_at = ?"];
-    const args: Array<string | null> = [nowIso()];
+    const args: Array<string | number | null> = [nowIso()];
     if (patch.activeAgentId !== undefined) {
       sets.push("active_agent_id = ?");
       args.push(patch.activeAgentId);
+    }
+    if (patch.title !== undefined) {
+      sets.push("title = ?");
+      args.push(patch.title);
+    }
+    if (patch.pinned !== undefined) {
+      sets.push("pinned = ?");
+      args.push(patch.pinned ? 1 : 0);
     }
     if (patch.state !== undefined) {
       sets.push("state = ?");
@@ -229,6 +239,11 @@ export class KernelStore {
     }
     args.push(id);
     this.db.sqlite.prepare(`UPDATE session SET ${sets.join(", ")} WHERE id = ?`).run(...args);
+  }
+
+  deleteSession(id: string): void {
+    const res = this.db.sqlite.prepare(`DELETE FROM session WHERE id = ?`).run(id);
+    if (res.changes === 0) throw new NangoError("NOT_FOUND", `Session not found: ${id}`);
   }
 
   // --- Task ---

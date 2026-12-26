@@ -11,6 +11,7 @@ import {
   WsClientMessageSchema,
   createId,
   isNangoError,
+  type ApprovalMode,
   type CanonicalEvent,
   type ToolExecContext,
   type WorkspaceContext,
@@ -120,6 +121,7 @@ export class RuntimeGateway {
   private readonly sessionOwners = new Map<string, WSContext>();
   private readonly pendingClientTools = new Map<string, PendingClientTool>();
   private readonly sessionContexts = new Map<string, WorkspaceContext>();
+  private readonly sessionApprovalModes = new Map<string, ApprovalMode>();
   private readonly injectWebSocket: ReturnType<typeof createNodeWebSocket>["injectWebSocket"];
   private server: ServerType | null = null;
   private onKernelEvent: ((event: CanonicalEvent) => void) | null = null;
@@ -144,6 +146,10 @@ export class RuntimeGateway {
 
   getWorkspaceContext(sessionId: string): WorkspaceContext | undefined {
     return this.sessionContexts.get(sessionId);
+  }
+
+  getApprovalModeOverride(sessionId: string): ApprovalMode | undefined {
+    return this.sessionApprovalModes.get(sessionId);
   }
 
   broadcastMcpHealth(servers?: unknown[]): void {
@@ -534,10 +540,19 @@ export class RuntimeGateway {
         this.bindSessionToSocket(ws, msg.sessionId, true);
         ackOk({ sessionId: msg.sessionId });
       } else if (msg.type === "run.start") {
-        this.kernel.store.assertSessionOwner(msg.sessionId, userId);
+        const session = this.kernel.store.assertSessionOwner(msg.sessionId, userId);
         this.bindSessionToSocket(ws, msg.sessionId);
         if (msg.workspaceContext) {
           this.setSessionContext(msg.sessionId, msg.workspaceContext);
+        }
+        if (msg.approvalMode) {
+          this.sessionApprovalModes.set(msg.sessionId, msg.approvalMode);
+        } else {
+          this.sessionApprovalModes.delete(msg.sessionId);
+        }
+        if (!session.title) {
+          const autoTitle = (msg.title ?? msg.goal).trim().slice(0, 80);
+          if (autoTitle) this.kernel.store.updateSession(msg.sessionId, { title: autoTitle });
         }
         const task = this.kernel.submitTask({
           sessionId: msg.sessionId,

@@ -340,6 +340,29 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
       });
       expect(forbiddenEvents.status).toBe(403);
 
+      // Session favorite/rename/delete (owner-scoped)
+      const patchRes = await fetch(`${url}/api/sessions/${sessionId}`, {
+        method: "PATCH",
+        headers: { authorization: `Bearer ${token2}`, "content-type": "application/json" },
+        body: JSON.stringify({ title: "Pinned Debug Chat", pinned: true }),
+      });
+      expect(patchRes.status).toBe(200);
+      const patched = (await patchRes.json()) as { session: { title: string; pinned: boolean } };
+      expect(patched.session.title).toBe("Pinned Debug Chat");
+      expect(patched.session.pinned).toBe(true);
+
+      const forbiddenDelete = await fetch(`${url}/api/sessions/${bobSes.id}`, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${token2}` },
+      });
+      expect(forbiddenDelete.status).toBe(403);
+
+      const delRes = await fetch(`${url}/api/sessions/${sessionId}`, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${token2}` },
+      });
+      expect(delRes.status).toBe(200);
+
       a.s.send(
         JSON.stringify({ type: "session.subscribe", requestId: "sub_bob", sessionId: bobSes.id }),
       );

@@ -16,6 +16,8 @@ export interface EventEnvelope<T extends string = string, P = unknown> {
 export type CanonicalEvent =
   | EventEnvelope<"run.started", { executorKind: string; agentId: string; attemptNo: number }>
   | EventEnvelope<"step.started", { stepNo: number }>
+  | EventEnvelope<"reasoning.delta", { delta: string }>
+  | EventEnvelope<"reasoning.message", { text: string; durationMs?: number }>
   | EventEnvelope<"text.delta", { delta: string }>
   | EventEnvelope<"text.message", { role: "user" | "assistant" | "system"; text: string }>
   | EventEnvelope<

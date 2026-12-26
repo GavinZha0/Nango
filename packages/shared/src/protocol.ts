@@ -38,6 +38,7 @@ export const WsClientMessageSchema = z.discriminatedUnion("type", [
     strategy: z
       .enum(["react", "plan_execute", "router", "supervisor", "workflow", "external"])
       .optional(),
+    approvalMode: z.enum(["auto", "never"]).optional(),
     workingDir: z.string().nullable().optional(),
     workspaceContext: WorkspaceContextSchema.optional(),
   }),

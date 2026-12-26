@@ -1,35 +1,26 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { AgentDefinition, SessionRecord, TaskStrategy } from "@nango/shared";
-import { BookMarked, Bot, Check, ChevronDown, Plus, Scale, Star, Webhook } from "lucide-react";
+import { useMemo, useState } from "react";
+import type { AgentDefinition, ApprovalMode, SessionRecord, TaskStrategy } from "@nango/shared";
+import { ArrowLeft, History, Plus } from "lucide-react";
 import type { ChatItem } from "../hooks/useNangoChat";
 import {
+  CollapsibleUserMessage,
   Confirmation,
   Conversation,
   ConversationContent,
   ConversationEmptyState,
   ConversationScrollButton,
   Message,
+  MessageActions,
   MessageContent,
-  MessageCopyButton,
   MessageResponse,
   PromptInput,
-  Tool,
+  Reasoning,
+  ToolCallGroup,
+  type ChatAttachment,
+  type ToolCallEntry,
 } from "./ai-elements";
-
-function AgentRoleIcon({ role }: { role?: string }) {
-  switch (role) {
-    case "supervisor":
-      return <Star className="h-3.5 w-3.5 shrink-0 fill-amber-400 text-amber-500" />;
-    case "tester":
-      return <Webhook className="h-3.5 w-3.5 shrink-0 text-emerald-500" />;
-    case "evaluator":
-      return <Scale className="h-3.5 w-3.5 shrink-0 text-purple-500" />;
-    case "secretary":
-      return <BookMarked className="h-3.5 w-3.5 shrink-0 text-sky-500" />;
-    default:
-      return <Bot className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />;
-  }
-}
+import { AgentSelector } from "./chat/AgentSelector";
+import { ChatHistoryView } from "./chat/ChatHistoryView";
 
 interface ChatPanelProps {
   width: number;
@@ -39,12 +30,50 @@ interface ChatPanelProps {
   sessionId: string | null;
   activeAgentId: string;
   running: boolean;
+  canStop: boolean;
   items: ChatItem[];
-  onSend: (text: string, strategy: TaskStrategy) => void;
+  onSend: (text: string, strategy: TaskStrategy, approvalMode: ApprovalMode) => void;
+  onStop: () => void;
   onResolveInteraction: (interactionId: string, approved: boolean) => void;
   onSelectAgent: (agentId: string) => void;
   onSelectSession: (id: string) => void;
   onNewSession: () => void;
+  onRefreshSessions: () => Promise<void>;
+  onUpdateSession: (
+    id: string,
+    patch: { title?: string | null; pinned?: boolean },
+  ) => Promise<void>;
+  onDeleteSession: (id: string) => Promise<void>;
+}
+
+type RenderBlock =
+  | { kind: "item"; item: Exclude<ChatItem, { kind: "tool" }> }
+  | { kind: "tool_group"; key: string; items: ToolCallEntry[] };
+
+function groupConsecutiveTools(items: readonly ChatItem[]): RenderBlock[] {
+  const blocks: RenderBlock[] = [];
+  for (const item of items) {
+    if (item.kind === "tool") {
+      const entry: ToolCallEntry = {
+        id: item.id,
+        name: item.toolName,
+        state: item.result === undefined ? "running" : item.isError ? "error" : "completed",
+        input: item.args,
+        output: item.result,
+        blobRef: item.blobRef,
+        durationMs: item.durationMs,
+      };
+      const last = blocks[blocks.length - 1];
+      if (last && last.kind === "tool_group") {
+        last.items.push(entry);
+      } else {
+        blocks.push({ kind: "tool_group", key: item.id, items: [entry] });
+      }
+    } else {
+      blocks.push({ kind: "item", item });
+    }
+  }
+  return blocks;
 }
 
 export function ChatPanel({
@@ -55,55 +84,80 @@ export function ChatPanel({
   sessionId,
   activeAgentId,
   running,
+  canStop,
   items,
   onSend,
+  onStop,
   onResolveInteraction,
   onSelectAgent,
   onSelectSession,
   onNewSession,
+  onRefreshSessions,
+  onUpdateSession,
+  onDeleteSession,
 }: ChatPanelProps) {
   const [input, setInput] = useState("");
-  const [strategy, setStrategy] = useState<TaskStrategy>("react");
-  const [agentMenuOpen, setAgentMenuOpen] = useState(false);
-  const agentMenuRef = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState<"chat" | "history">("chat");
+  const [strategyOverride, setStrategyOverride] = useState<TaskStrategy | null>(null);
+  const [approvalOverride, setApprovalOverride] = useState<ApprovalMode | null>(null);
 
-  const sortedAgents = useMemo(
-    () => [...agents].sort((a, b) => a.name.localeCompare(b.name)),
-    [agents],
-  );
   const activeAgent = useMemo(
     () => agents.find((a) => a.id === activeAgentId),
     [agents, activeAgentId],
   );
+  const defaultStrategy: TaskStrategy = activeAgent?.strategy ?? "react";
+  const defaultApprovalMode: ApprovalMode = activeAgent?.approvalMode ?? "auto";
+  const strategy = strategyOverride ?? defaultStrategy;
+  const approvalMode = approvalOverride ?? defaultApprovalMode;
 
-  useEffect(() => {
-    if (!agentMenuOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (agentMenuRef.current && !agentMenuRef.current.contains(e.target as Node)) {
-        setAgentMenuOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setAgentMenuOpen(false);
-    };
-    window.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [agentMenuOpen]);
+  const renderBlocks = useMemo(() => groupConsecutiveTools(items), [items]);
 
-  function handleSubmit() {
-    if (!input.trim()) return;
-    onSend(input, strategy);
+  const lastAssistantId = useMemo(() => {
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it && it.kind === "message" && it.role === "assistant") return it.id;
+    }
+    return null;
+  }, [items]);
+
+  const lastUserPrompt = useMemo(() => {
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it && it.kind === "message" && it.role === "user") return it.text;
+    }
+    return null;
+  }, [items]);
+
+  function handleSubmit(attachments: ChatAttachment[]) {
+    const trimmed = input.trim();
+    if (!trimmed && attachments.length === 0) return;
+    const attachBlocks = attachments
+      .map((a) => `<attachment name="${a.name}">\n${a.content}\n</attachment>`)
+      .join("\n\n");
+    const fullText = [attachBlocks, trimmed].filter(Boolean).join("\n\n");
+    onSend(fullText, strategy, approvalMode);
     setInput("");
   }
 
+  function handleRegenerate() {
+    if (running || !lastUserPrompt) return;
+    onSend(lastUserPrompt, strategy, approvalMode);
+  }
+
+  function handleToggleHistory() {
+    if (view === "history") {
+      setView("chat");
+    } else {
+      setView("history");
+      void onRefreshSessions();
+    }
+  }
+
   // Trigger auto-scroll on new items or streaming delta updates.
+  const lastItem = items[items.length - 1];
   const lastTextLen =
-    items.length > 0 && items[items.length - 1]?.kind === "message"
-      ? (items[items.length - 1] as { text: string }).text.length
+    lastItem && (lastItem.kind === "message" || lastItem.kind === "reasoning")
+      ? lastItem.text.length
       : 0;
   const scrollKey = items.length * 100_000 + lastTextLen;
 
@@ -112,181 +166,180 @@ export function ChatPanel({
       style={{ width }}
       className="flex flex-shrink-0 flex-col border-l border-border bg-panel"
     >
-      {/* Chat header */}
-      <div className="flex h-10 items-center justify-between gap-2 border-b border-border px-3">
+      {/* Minimal Top Bar: Agent Selector + History Toggle + New */}
+      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
         <div className="flex min-w-0 items-center gap-2 text-xs">
-          <span
-            className={`h-2 w-2 shrink-0 rounded-full ${connected ? "bg-emerald-500" : "bg-muted-foreground/40"}`}
-            title={connected ? "Connected" : "Reconnecting…"}
-          />
-          <div ref={agentMenuRef} className="relative min-w-0">
+          {view === "history" ? (
             <button
               type="button"
-              onClick={() => setAgentMenuOpen((v) => !v)}
-              aria-label="Select agent"
-              className="flex max-w-44 items-center gap-1.5 rounded-md border border-border/80 bg-background px-2 py-1 text-xs font-medium hover:bg-accent"
+              onClick={() => setView("chat")}
+              className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-foreground hover:bg-accent"
             >
-              <AgentRoleIcon role={activeAgent?.role} />
-              <span className="truncate">{activeAgent?.name ?? activeAgentId}</span>
-              <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>History</span>
+              <span className="font-mono text-[10px] text-muted-foreground">
+                ({sessions.length})
+              </span>
             </button>
-
-            {agentMenuOpen && (
-              <div className="absolute left-0 top-8 z-30 w-64 rounded-md border border-border bg-card py-1 shadow-lg">
-                <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Agents ({sortedAgents.length})
-                </div>
-                {sortedAgents.length === 0 ? (
-                  <div className="px-2.5 py-2 text-xs text-muted-foreground">
-                    No agents configured yet.
-                  </div>
-                ) : (
-                  <div className="max-h-64 overflow-y-auto">
-                    {sortedAgents.map((agent) => {
-                      const selected = agent.id === activeAgentId;
-                      return (
-                        <button
-                          key={agent.id}
-                          type="button"
-                          onClick={() => {
-                            onSelectAgent(agent.id);
-                            setStrategy(agent.strategy);
-                            setAgentMenuOpen(false);
-                          }}
-                          className={`flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-xs hover:bg-accent ${
-                            selected ? "bg-accent/60" : ""
-                          }`}
-                        >
-                          <AgentRoleIcon role={agent.role} />
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate font-medium">{agent.name}</div>
-                            {agent.model && (
-                              <div className="truncate font-mono text-[10px] text-muted-foreground">
-                                {agent.model}
-                              </div>
-                            )}
-                          </div>
-                          {selected && <Check className="h-3.5 w-3.5 shrink-0 text-indigo-400" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-          <select
-            value={strategy}
-            onChange={(e) => setStrategy(e.target.value as TaskStrategy)}
-            className="rounded border border-border bg-background px-1.5 py-0.5 text-[11px] text-muted-foreground outline-none"
-          >
-            <option value="react">react</option>
-            <option value="plan_execute">plan_execute</option>
-            <option value="supervisor">supervisor</option>
-            <option value="router">router</option>
-          </select>
-          {sessions.length > 1 && (
-            <select
-              aria-label="Switch session"
-              value={sessionId ?? ""}
-              onChange={(e) => onSelectSession(e.target.value)}
-              className="max-w-28 truncate rounded border border-border bg-background px-1.5 py-0.5 text-[11px] text-muted-foreground outline-none"
-            >
-              {sessions.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.activeAgentId} · {s.id.slice(-4)}
-                </option>
-              ))}
-            </select>
+          ) : (
+            <>
+              <span
+                className={`h-2 w-2 shrink-0 rounded-full ${connected ? "bg-emerald-500" : "bg-muted-foreground/40"}`}
+                title={connected ? "Connected" : "Reconnecting…"}
+              />
+              <AgentSelector
+                agents={agents}
+                activeAgentId={activeAgentId}
+                onSelect={(agent) => {
+                  setStrategyOverride(null);
+                  setApprovalOverride(null);
+                  onSelectAgent(agent.id);
+                }}
+              />
+            </>
           )}
         </div>
-        <button
-          type="button"
-          onClick={onNewSession}
-          title="New session"
-          className="flex items-center gap-1 rounded px-2 py-1 text-xs text-muted-foreground transition hover:bg-accent hover:text-foreground"
-        >
-          <Plus className="h-3.5 w-3.5" /> New
-        </button>
+
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={handleToggleHistory}
+            title={view === "history" ? "Back to chat" : "Conversation history"}
+            aria-label="Conversation history"
+            className={`flex h-7 w-7 items-center justify-center rounded-md transition ${
+              view === "history"
+                ? "bg-accent text-foreground"
+                : "text-muted-foreground hover:bg-accent hover:text-foreground"
+            }`}
+          >
+            <History className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setView("chat");
+              onNewSession();
+            }}
+            title="New conversation"
+            className="flex h-7 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition hover:bg-accent hover:text-foreground"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>New</span>
+          </button>
+        </div>
       </div>
 
-      {/* Message stream (Vercel AI Elements) */}
-      <Conversation>
-        {items.length === 0 ? (
-          <ConversationEmptyState
-            icon={<img src="/logo.png" alt="Nango" className="h-10 w-10 rounded-full opacity-85" />}
-            title="Ask Nango anything."
-            description="Messages sent while running automatically steer the next step."
+      {view === "history" ? (
+        <ChatHistoryView
+          sessions={sessions}
+          activeSessionId={sessionId}
+          agents={agents}
+          onSelectSession={(id) => {
+            onSelectSession(id);
+            setView("chat");
+          }}
+          onUpdateSession={onUpdateSession}
+          onDeleteSession={onDeleteSession}
+        />
+      ) : (
+        <>
+          <Conversation>
+            {items.length === 0 ? (
+              <ConversationEmptyState
+                icon={
+                  <img src="/logo.png" alt="Nango" className="h-10 w-10 rounded-full opacity-85" />
+                }
+                title="Ask Nango anything."
+                description="Messages sent while running automatically steer the next step."
+              />
+            ) : (
+              <ConversationContent autoScrollKey={scrollKey}>
+                {renderBlocks.map((block) => {
+                  if (block.kind === "tool_group") {
+                    return <ToolCallGroup key={block.key} items={block.items} />;
+                  }
+                  const item = block.item;
+                  if (item.kind === "reasoning") {
+                    return (
+                      <Reasoning
+                        key={item.id}
+                        isStreaming={item.streaming}
+                        startedAt={item.startedAt}
+                        durationMs={item.durationMs}
+                      >
+                        {item.text}
+                      </Reasoning>
+                    );
+                  }
+                  if (item.kind === "message") {
+                    return (
+                      <Message key={item.id} from={item.role}>
+                        <MessageContent from={item.role}>
+                          {item.role === "assistant" ? (
+                            <MessageResponse isStreaming={item.streaming}>
+                              {item.text}
+                            </MessageResponse>
+                          ) : (
+                            <CollapsibleUserMessage text={item.text} />
+                          )}
+                        </MessageContent>
+                        {item.role === "assistant" && !item.streaming && item.text && (
+                          <MessageActions
+                            text={item.text}
+                            usage={item.usage}
+                            onRegenerate={
+                              !running && item.id === lastAssistantId && lastUserPrompt
+                                ? handleRegenerate
+                                : undefined
+                            }
+                          />
+                        )}
+                      </Message>
+                    );
+                  }
+                  if (item.kind === "interaction") {
+                    return (
+                      <Confirmation
+                        key={item.id}
+                        title={item.title}
+                        kind={item.interactionKind}
+                        payload={item.payload}
+                        resolved={item.resolved}
+                        onApprove={() => onResolveInteraction(item.interactionId, true)}
+                        onReject={() => onResolveInteraction(item.interactionId, false)}
+                      />
+                    );
+                  }
+                  return (
+                    <div key={item.id} className="text-center text-[11px] text-muted-foreground">
+                      {item.text}
+                    </div>
+                  );
+                })}
+              </ConversationContent>
+            )}
+            <ConversationScrollButton />
+          </Conversation>
+
+          <PromptInput
+            value={input}
+            onChange={setInput}
+            onSubmit={handleSubmit}
+            onStop={onStop}
+            strategy={strategy}
+            onStrategyChange={(next) => setStrategyOverride(next === defaultStrategy ? null : next)}
+            approvalMode={approvalMode}
+            defaultApprovalMode={defaultApprovalMode}
+            onApprovalModeChange={(next) =>
+              setApprovalOverride(next === defaultApprovalMode ? null : next)
+            }
+            disabled={!connected}
+            running={running}
+            canStop={canStop}
+            placeholder={running ? "Steer active run…" : "Message Nango…"}
           />
-        ) : (
-          <ConversationContent autoScrollKey={scrollKey}>
-            {items.map((item) => {
-              if (item.kind === "message") {
-                return (
-                  <Message key={item.id} from={item.role}>
-                    <MessageContent from={item.role}>
-                      {item.role === "assistant" ? (
-                        <MessageResponse isStreaming={item.streaming}>{item.text}</MessageResponse>
-                      ) : (
-                        item.text
-                      )}
-                    </MessageContent>
-                    {item.role === "assistant" && !item.streaming && item.text && (
-                      <MessageCopyButton text={item.text} />
-                    )}
-                  </Message>
-                );
-              }
-
-              if (item.kind === "tool") {
-                const state =
-                  item.result === undefined ? "running" : item.isError ? "error" : "completed";
-                return (
-                  <Tool
-                    key={item.id}
-                    name={item.toolName}
-                    state={state}
-                    input={item.args}
-                    output={item.result}
-                    durationMs={item.durationMs}
-                  />
-                );
-              }
-
-              if (item.kind === "interaction") {
-                return (
-                  <Confirmation
-                    key={item.id}
-                    title={item.title}
-                    kind={item.interactionKind}
-                    payload={item.payload}
-                    resolved={item.resolved}
-                    onApprove={() => onResolveInteraction(item.interactionId, true)}
-                    onReject={() => onResolveInteraction(item.interactionId, false)}
-                  />
-                );
-              }
-
-              return (
-                <div key={item.id} className="text-center text-[11px] text-muted-foreground">
-                  {item.text}
-                </div>
-              );
-            })}
-          </ConversationContent>
-        )}
-        <ConversationScrollButton />
-      </Conversation>
-
-      {/* Multiline PromptInput */}
-      <PromptInput
-        value={input}
-        onChange={setInput}
-        onSubmit={handleSubmit}
-        disabled={!connected}
-        running={running}
-        placeholder={running ? "Steer active run…" : "Message Nango…"}
-      />
+        </>
+      )}
     </aside>
   );
 }

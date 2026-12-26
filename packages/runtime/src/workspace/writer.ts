@@ -61,6 +61,7 @@ export function saveAgentFile(
     allowWrites: parsed.allowWrites,
     approvalMode: parsed.approvalMode,
   };
+  if (parsed.group) frontmatter.group = parsed.group;
   if (parsed.description) frontmatter.description = parsed.description;
   if (parsed.model) frontmatter.model = parsed.model;
   if (parsed.provider) frontmatter.provider = parsed.provider;

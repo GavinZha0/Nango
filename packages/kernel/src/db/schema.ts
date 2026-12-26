@@ -176,6 +176,13 @@ CREATE INDEX IF NOT EXISTS idx_mcp_history_lookup
   ON mcp_tool_history(user_id, server_id, tool_name, pinned DESC, created_at DESC);
 `,
   },
+  {
+    version: 5,
+    sql: `
+ALTER TABLE session ADD COLUMN title TEXT;
+ALTER TABLE session ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+`,
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;
@@ -191,6 +198,8 @@ export function mapSession(r: Row): SessionRecord {
     userId: (r.user_id as string | undefined) ?? DEFAULT_USER_ID,
     kind: (r.kind as SessionKind) ?? "chat",
     activeAgentId: r.active_agent_id as string,
+    title: (r.title as string | null) ?? null,
+    pinned: Boolean(r.pinned),
     state: r.state as SessionState,
     workingDir: (r.working_dir as string | null) ?? null,
     handoffSummary: (r.handoff_summary as string | null) ?? null,

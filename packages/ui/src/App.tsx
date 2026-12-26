@@ -186,12 +186,19 @@ export function App() {
               sessionId={chat.sessionId}
               activeAgentId={chat.activeAgentId}
               running={chat.running}
+              canStop={Boolean(chat.activeTaskId)}
               items={chat.items}
-              onSend={(text, strategy) => void chat.sendMessage(text, strategy)}
+              onSend={(text, strategy, approvalMode) =>
+                void chat.sendMessage(text, strategy, approvalMode)
+              }
+              onStop={() => void chat.stopActiveRun()}
               onResolveInteraction={(id, approved) => void chat.resolveInteraction(id, approved)}
               onSelectAgent={(agentId) => void chat.newSession(agentId)}
               onSelectSession={(id) => void chat.selectSession(id)}
               onNewSession={() => void chat.newSession(chat.activeAgentId)}
+              onRefreshSessions={() => chat.refreshSessions()}
+              onUpdateSession={(id, patch) => chat.updateSessionMeta(id, patch)}
+              onDeleteSession={(id) => chat.deleteSession(id)}
             />
           </>
         )}

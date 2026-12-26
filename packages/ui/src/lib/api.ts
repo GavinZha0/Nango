@@ -429,11 +429,22 @@ export const api = {
     request<{ items: TaskBoardItem[] }>(
       sessionId ? `/api/board?sessionId=${encodeURIComponent(sessionId)}` : "/api/board",
     ),
-  listSessions: (limit = 30) => request<{ items: SessionRecord[] }>(`/api/sessions?limit=${limit}`),
+  listSessions: (limit = 50) => request<{ items: SessionRecord[] }>(`/api/sessions?limit=${limit}`),
   getSessionEvents: (sessionId: string) =>
     request<{ session: SessionRecord; events: Array<RunEventRecord & { taskId: string }> }>(
       `/api/sessions/${encodeURIComponent(sessionId)}/events`,
     ),
+  updateSession: (sessionId: string, patch: { title?: string | null; pinned?: boolean }) =>
+    request<{ session: SessionRecord }>(`/api/sessions/${encodeURIComponent(sessionId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  deleteSession: (sessionId: string) =>
+    request<{ ok: boolean }>(`/api/sessions/${encodeURIComponent(sessionId)}`, {
+      method: "DELETE",
+    }),
+  getBlobText: (path: string) =>
+    request<{ content: string }>(`/api/blobs?path=${encodeURIComponent(path)}`),
   getConfig: () =>
     request<{
       values: ConfigValues;
