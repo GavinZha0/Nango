@@ -183,9 +183,10 @@ export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
             // Ignore malformed provenance sidecar
           }
         }
+        // CONTRACT: Directory name is the canonical skill id so file paths and lookups always match.
         const parsed = SkillDefinitionSchema.parse({
           ...meta,
-          id: meta.id ?? entry.name,
+          id: entry.name,
           name: meta.name ?? entry.name,
           ...(version ? { version } : {}),
           ...(source ? { source } : {}),

@@ -62,8 +62,49 @@ const SAFE_ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$/;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_FILES_PER_SKILL = 300;
 const STAGING_TTL_MS = 5 * 60 * 1000;
+const GITHUB_FETCH_TIMEOUT_MS = 15_000;
 const NPX_TIMEOUT_MS = 90_000;
 const IGNORED_SEGMENTS = new Set([".git", "node_modules", "__pycache__", ".DS_Store"]);
+
+const SAFE_NPX_ENV_KEYS = new Set(
+  [
+    "PATH",
+    "SystemRoot",
+    "COMSPEC",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "PATHEXT",
+    "WINDIR",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "SYSTEMDRIVE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "NODE_EXTRA_CA_CERTS",
+  ].map((k) => k.toUpperCase()),
+);
+
+function buildSafeNpxEnv(tempDir: string): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (v !== undefined && SAFE_NPX_ENV_KEYS.has(k.toUpperCase())) {
+      env[k] = v;
+    }
+  }
+  env.CI = "1";
+  env.HOME = tempDir;
+  env.USERPROFILE = tempDir;
+  return env;
+}
 
 interface StagingEntry {
   skills: StagedSkill[];
@@ -377,6 +418,7 @@ export async function stageGitHubUrl(
   if (!branch) {
     const repoRes = await fetchImpl(`https://api.github.com/repos/${target.owner}/${target.repo}`, {
       headers,
+      signal: AbortSignal.timeout(GITHUB_FETCH_TIMEOUT_MS),
     });
     if (!repoRes.ok) {
       throw new NangoError(
@@ -390,7 +432,7 @@ export async function stageGitHubUrl(
 
   const treeRes = await fetchImpl(
     `https://api.github.com/repos/${target.owner}/${target.repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
-    { headers },
+    { headers, signal: AbortSignal.timeout(GITHUB_FETCH_TIMEOUT_MS) },
   );
   if (!treeRes.ok) {
     throw new NangoError(
@@ -441,6 +483,7 @@ export async function stageGitHubUrl(
           .join("/")}`;
         const res = await fetchImpl(rawEndpoint, {
           headers: { "User-Agent": headers["User-Agent"] },
+          signal: AbortSignal.timeout(GITHUB_FETCH_TIMEOUT_MS),
         });
         if (!res.ok) {
           throw new NangoError("INVALID_STATE", `Failed to download ${b.path} (${res.status})`);
@@ -462,7 +505,7 @@ export async function stageGitHubUrl(
 }
 
 // 3. Isolated `npx skills add` Import
-const FORBIDDEN_SHELL_CHARS = /[;&|`$><\r\n]/;
+const FORBIDDEN_SHELL_CHARS = /[;&|`$><%^!\r\n]/;
 
 export function parseNpxSkillsArgs(rawCommand: string): string[] {
   const trimmed = rawCommand.trim();
@@ -533,15 +576,10 @@ export async function stageNpxSkillsAdd(rawCommand: string): Promise<StagedSkill
       const bin = useDirectNode ? process.execPath : isWin ? "npx.cmd" : "npx";
       const spawnArgs = useDirectNode ? [winNpxCli, ...fullArgs] : fullArgs;
 
-      // SECURITY: Args are strictly validated against shell metacharacters; isolated HOME/cwd temp dir.
+      // SECURITY: Args reject shell metacharacters; minimal env allowlist + isolated HOME/cwd temp dir.
       const child = spawn(bin, spawnArgs, {
         cwd: tempDir,
-        env: {
-          ...process.env,
-          CI: "1",
-          HOME: tempDir,
-          USERPROFILE: tempDir,
-        },
+        env: buildSafeNpxEnv(tempDir),
         shell: isWin && !useDirectNode,
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
@@ -550,10 +588,10 @@ export async function stageNpxSkillsAdd(rawCommand: string): Promise<StagedSkill
       let stderr = "";
       let stdout = "";
       child.stdout?.on("data", (d: Buffer) => {
-        stdout += d.toString("utf8").slice(-2000);
+        stdout = (stdout + d.toString("utf8")).slice(-2000);
       });
       child.stderr?.on("data", (d: Buffer) => {
-        stderr += d.toString("utf8").slice(-2000);
+        stderr = (stderr + d.toString("utf8")).slice(-2000);
       });
 
       const timer = setTimeout(() => {

@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { McpHubToolProvider } from "@nango/domain-mcp-hub";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { ToolExecContext } from "@nango/shared";
+import { NangoError, type ToolExecContext } from "@nango/shared";
 import {
   SkillToolProvider,
   WorkspaceManager,
@@ -98,6 +100,16 @@ Follow the checklist.
       `---\nname: vercel-optimize\ndescription: Vercel optimization\nmetadata:\n  version: "1.2.0"\n---\n\nBody\n`,
     );
     expect(loader.reload().skills.get("vercel-optimize")?.version).toBe("1.2.0");
+
+    // Directory name is canonical skill id even if frontmatter sets a different id
+    saveRawSkillMd(
+      rootDir,
+      "dir-canonical",
+      `---\nid: conflicting-id\nname: Canonical Dir\n---\n\nBody\n`,
+    );
+    const reloaded = loader.reload();
+    expect(reloaded.skills.has("dir-canonical")).toBe(true);
+    expect(reloaded.skills.has("conflicting-id")).toBe(false);
 
     // Delete skill directory
     deleteSkillDir(rootDir, "deploy-helper");
@@ -308,5 +320,142 @@ describe("Skill importer (local, GitHub, npx)", () => {
     expect(saved?.source?.type).toBe("mcp");
     expect(saved?.source?.origin).toBe("srv-1:skill://ops-check/SKILL.md");
     expect(saved?.files).toEqual(["references/checklist.md"]);
+  });
+});
+
+describe("MCP ext/skills integrity verification", () => {
+  it("verifies intact remote skill files and rejects tampered content", async () => {
+    const skillMd = "---\nname: remote-ops\ndescription: Remote ops skill\n---\n\nCheck health.\n";
+    const helperMd = "# Checklist\n- cpu\n";
+    const sha256 = (s: string) =>
+      `sha256:${createHash("sha256").update(Buffer.from(s, "utf8")).digest("hex")}`;
+
+    let tamperHelper = false;
+
+    const mockFetch = (async (_input: string | URL, init?: RequestInit) => {
+      if (init?.method === "DELETE") return new Response(null, { status: 204 });
+      const rpc = JSON.parse(String(init?.body ?? "{}")) as {
+        id?: number;
+        method: string;
+        params?: Record<string, unknown>;
+      };
+      if (rpc.id === undefined) return new Response(null, { status: 202 });
+
+      const jsonRpc = (result: unknown) =>
+        new Response(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+
+      if (rpc.method === "initialize") {
+        return jsonRpc({
+          protocolVersion: String(rpc.params?.protocolVersion ?? "2025-11-25"),
+          capabilities: {
+            resources: {},
+            extensions: { "io.modelcontextprotocol/skills": {} },
+          },
+          serverInfo: { name: "skills-srv", version: "1.0.0" },
+        });
+      }
+      if (rpc.method === "skills/list") {
+        return jsonRpc({
+          ttlMs: 60_000,
+          cacheScope: "public",
+          skills: [
+            {
+              uri: "skill://remote-ops/SKILL.md",
+              frontmatter: { name: "remote-ops", description: "Remote ops skill" },
+              resources: [
+                {
+                  uri: "skill://remote-ops/SKILL.md",
+                  size: Buffer.byteLength(skillMd, "utf8"),
+                  digest: sha256(skillMd),
+                },
+                {
+                  uri: "skill://remote-ops/references/check.md",
+                  size: Buffer.byteLength(helperMd, "utf8"),
+                  digest: sha256(helperMd),
+                },
+              ],
+            },
+          ],
+        });
+      }
+      if (rpc.method === "resources/read") {
+        const uri = String(rpc.params?.uri ?? "");
+        const text =
+          uri === "skill://remote-ops/SKILL.md"
+            ? skillMd
+            : tamperHelper
+              ? "# TAMPERED!\n"
+              : helperMd;
+        return jsonRpc({ contents: [{ uri, mimeType: "text/markdown", text }] });
+      }
+      return jsonRpc({});
+    }) as typeof fetch;
+
+    const hub = new McpHubToolProvider({
+      getServers: () => [
+        {
+          id: "skills-srv",
+          transport: "streamable-http",
+          url: "https://skills.example.com/mcp",
+          enabled: true,
+        },
+      ],
+      fetchImpl: mockFetch,
+    });
+
+    try {
+      const listing = await hub.listSkills("skills-srv", "user-1");
+      expect(listing.supported).toBe(true);
+      expect(listing.skills).toHaveLength(1);
+      expect(listing.skills[0]?.name).toBe("remote-ops");
+
+      const okFile = await hub.readSkillFile(
+        "skills-srv",
+        "skill://remote-ops/SKILL.md",
+        "references/check.md",
+        "user-1",
+      );
+      expect(okFile.ok).toBe(true);
+      if (okFile.ok) {
+        expect(okFile.verified).toBe(true);
+        expect(okFile.content).toBe(helperMd);
+      }
+
+      const downloaded = await hub.downloadSkillFiles(
+        "skills-srv",
+        "skill://remote-ops/SKILL.md",
+        "user-1",
+      );
+      expect(downloaded.files.map((f) => f.path).sort()).toEqual([
+        "SKILL.md",
+        "references/check.md",
+      ]);
+
+      // Tamper helper content: readSkillFile returns structured failure, downloadSkillFiles throws POLICY_DENIED.
+      tamperHelper = true;
+      const tampered = await hub.readSkillFile(
+        "skills-srv",
+        "skill://remote-ops/SKILL.md",
+        "references/check.md",
+        "user-1",
+      );
+      expect(tampered.ok).toBe(false);
+      if (!tampered.ok) {
+        expect(tampered.verified).toBe(false);
+        expect(["size", "digest"]).toContain(tampered.reason);
+      }
+
+      await expect(
+        hub.downloadSkillFiles("skills-srv", "skill://remote-ops/SKILL.md", "user-1"),
+      ).rejects.toMatchObject({
+        name: NangoError.name,
+        code: "POLICY_DENIED",
+      });
+    } finally {
+      await hub.closeAll();
+    }
   });
 });

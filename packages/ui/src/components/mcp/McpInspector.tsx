@@ -1,4 +1,4 @@
-// Capability-driven multi-tab MCP Inspector (Tools, Resources, Prompts, Tasks).
+// Capability-driven multi-tab MCP Inspector (Tools, Resources, Prompts, Tasks, Skills).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { McpServerConfig, ToolGroupConfig } from "@nango/shared";
 import {
@@ -14,9 +14,7 @@ import {
   MessageSquareCode,
   Pin,
   Play,
-  RefreshCw,
   Search,
-  Square,
   Trash2,
   Wrench,
 } from "lucide-react";
@@ -29,7 +27,10 @@ import {
 } from "../../lib/api";
 import { useCoeditingStore } from "../../store/coediting";
 import { useWorkbenchStore } from "../../store/workbench";
+import { McpPromptsTab } from "./McpPromptsTab";
+import { McpResourcesTab } from "./McpResourcesTab";
 import { McpSkillsTab } from "./McpSkillsTab";
+import { McpTasksTab, TASK_STATUS_COLOR } from "./McpTasksTab";
 import { SchemaForm } from "./SchemaForm";
 
 type InspectorTab = "tools" | "resources" | "prompts" | "tasks" | "skills";
@@ -40,33 +41,12 @@ interface McpInspectorProps {
   onHealthUpdated?: (health: McpServerHealthDto) => void;
 }
 
-const TASK_STATUS_COLOR: Record<string, string> = {
-  working: "bg-blue-500/20 text-blue-400",
-  input_required: "bg-amber-500/20 text-amber-400",
-  completed: "bg-emerald-500/20 text-emerald-400",
-  failed: "bg-red-500/20 text-red-400",
-  cancelled: "bg-zinc-500/20 text-zinc-400",
-};
-
 function isTerminalTaskStatus(status?: string): boolean {
   return status === "completed" || status === "failed" || status === "cancelled";
 }
 
 function formatDuration(ms: number): string {
   return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`;
-}
-
-function isSnapshotError(snap: unknown): boolean {
-  if (!snap || typeof snap !== "object") return false;
-  const o = snap as {
-    status?: unknown;
-    isError?: unknown;
-    error?: unknown;
-    result?: { isError?: unknown };
-  };
-  return (
-    o.status === "failed" || o.isError === true || Boolean(o.error) || o.result?.isError === true
-  );
 }
 
 export function McpInspector({ server, group, onHealthUpdated }: McpInspectorProps) {
@@ -105,26 +85,10 @@ export function McpInspector({ server, group, onHealthUpdated }: McpInspectorPro
   const [recentOpen, setRecentOpen] = useState(false);
   const recentRef = useRef<HTMLDivElement>(null);
 
-  // Resources tab state
-  const [selectedResourceUri, setSelectedResourceUri] = useState<string>("");
-  const [resourceOutput, setResourceOutput] = useState<unknown>(null);
-  const [resourceLoading, setResourceLoading] = useState(false);
-  const [resourceError, setResourceError] = useState<string | null>(null);
-
-  // Prompts tab state
-  const [selectedPromptName, setSelectedPromptName] = useState<string | null>(null);
-  const [promptArgs, setPromptArgs] = useState<Record<string, unknown>>({});
-  const [promptOutput, setPromptOutput] = useState<unknown>(null);
-  const [promptLoading, setPromptLoading] = useState(false);
-  const [promptError, setPromptError] = useState<string | null>(null);
-
-  // Tasks tab state
+  // Shared tasks state (Tools tab creates/polls tasks; Tasks tab inspects/updates/cancels them)
   const [tasks, setTasks] = useState<McpTaskDto[]>([]);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
-  const [taskStage, setTaskStage] = useState<"initial" | "firstStatus" | "final">("final");
-  const [lookupTaskId, setLookupTaskId] = useState("");
   const [tasksLoading, setTasksLoading] = useState(false);
-  const [taskInputJson, setTaskInputJson] = useState("{}");
   const [taskActionError, setTaskActionError] = useState<string | null>(null);
 
   const stopPolling = useCallback(() => {
@@ -188,9 +152,6 @@ export function McpInspector({ server, group, onHealthUpdated }: McpInspectorPro
         setSelectedToolName((prev) =>
           prev && snap.tools.some((t) => t.name === prev) ? prev : (snap.tools[0]?.name ?? null),
         );
-        if (snap.health.prompts?.[0]) {
-          setSelectedPromptName((prev) => prev ?? snap.health.prompts?.[0]?.name ?? null);
-        }
         setLoading(false);
       })
       .catch((err) => {
@@ -231,29 +192,6 @@ export function McpInspector({ server, group, onHealthUpdated }: McpInspectorPro
   const selectedTool = useMemo(
     () => tools.find((t) => t.name === selectedToolName) ?? null,
     [tools, selectedToolName],
-  );
-
-  const selectedPrompt = useMemo(
-    () => health?.prompts?.find((p) => p.name === selectedPromptName) ?? null,
-    [health?.prompts, selectedPromptName],
-  );
-
-  const selectedPromptSchema = useMemo(() => {
-    const properties: Record<string, unknown> = {};
-    const required: string[] = [];
-    for (const arg of selectedPrompt?.arguments ?? []) {
-      properties[arg.name] = {
-        type: "string",
-        ...(arg.description ? { description: arg.description } : {}),
-      };
-      if (arg.required) required.push(arg.name);
-    }
-    return { type: "object", properties, ...(required.length ? { required } : {}) };
-  }, [selectedPrompt]);
-
-  const selectedTask = useMemo(
-    () => tasks.find((t) => t.taskId === selectedTaskId) ?? null,
-    [tasks, selectedTaskId],
   );
 
   const hasResources =
@@ -435,84 +373,6 @@ export function McpInspector({ server, group, onHealthUpdated }: McpInspectorPro
       });
     } finally {
       setRunning(false);
-    }
-  }
-
-  async function handleReadResource(uri: string) {
-    if (!server || !uri.trim()) return;
-    setSelectedResourceUri(uri);
-    setResourceLoading(true);
-    setResourceError(null);
-    try {
-      const res = await api.readMcpResource(server.id, uri.trim());
-      setResourceOutput(res.result);
-    } catch (err) {
-      setResourceError(err instanceof Error ? err.message : "Failed to read resource");
-      setResourceOutput(null);
-    } finally {
-      setResourceLoading(false);
-    }
-  }
-
-  async function handleGetPrompt() {
-    if (!server || !selectedPrompt) return;
-    setPromptLoading(true);
-    setPromptError(null);
-    try {
-      const stringArgs: Record<string, string> = {};
-      for (const [k, v] of Object.entries(promptArgs)) {
-        if (v !== undefined && v !== "") stringArgs[k] = String(v);
-      }
-      const res = await api.getMcpPrompt(server.id, selectedPrompt.name, stringArgs);
-      setPromptOutput(res.result);
-    } catch (err) {
-      setPromptError(err instanceof Error ? err.message : "Failed to render prompt");
-      setPromptOutput(null);
-    } finally {
-      setPromptLoading(false);
-    }
-  }
-
-  async function handleLookupTask() {
-    const tid = lookupTaskId.trim();
-    if (!server || !tid) return;
-    setTaskActionError(null);
-    try {
-      const { task } = await api.getMcpTask(server.id, tid);
-      setTasks((prev) => [task, ...prev.filter((t) => t.taskId !== task.taskId)]);
-      setSelectedTaskId(task.taskId);
-      setLookupTaskId("");
-    } catch (err) {
-      setTaskActionError(err instanceof Error ? err.message : "Task lookup failed");
-    }
-  }
-
-  async function handleUpdateTask(taskId: string) {
-    if (!server) return;
-    setTaskActionError(null);
-    let parsed: Record<string, unknown>;
-    try {
-      parsed = JSON.parse(taskInputJson || "{}") as Record<string, unknown>;
-    } catch (err) {
-      setTaskActionError(err instanceof Error ? err.message : "Invalid input JSON");
-      return;
-    }
-    try {
-      const { task } = await api.updateMcpTask(server.id, taskId, parsed);
-      setTasks((prev) => prev.map((t) => (t.taskId === taskId ? task : t)));
-    } catch (err) {
-      setTaskActionError(err instanceof Error ? err.message : "Task update failed");
-    }
-  }
-
-  async function handleCancelTask(taskId: string) {
-    if (!server) return;
-    setTaskActionError(null);
-    try {
-      const { task } = await api.cancelMcpTask(server.id, taskId);
-      setTasks((prev) => prev.map((t) => (t.taskId === taskId ? task : t)));
-    } catch (err) {
-      setTaskActionError(err instanceof Error ? err.message : "Task cancel failed");
     }
   }
 
@@ -953,7 +813,6 @@ export function McpInspector({ server, group, onHealthUpdated }: McpInspectorPro
                         type="button"
                         onClick={() => {
                           setSelectedTaskId(output.taskId!);
-                          setTaskStage("final");
                           setActiveTab("tasks");
                           void refreshTasks();
                         }}
@@ -998,374 +857,28 @@ export function McpInspector({ server, group, onHealthUpdated }: McpInspectorPro
         </div>
       )}
 
-      {/* Tab 2: Resources (4 : 6) */}
-      {activeTab === "resources" && (
-        <div className="grid min-h-0 flex-1 grid-cols-10 divide-x divide-border">
-          <section className="col-span-4 flex min-h-0 flex-col">
-            <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-border px-2">
-              <input
-                value={selectedResourceUri}
-                onChange={(e) => setSelectedResourceUri(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && void handleReadResource(selectedResourceUri)}
-                placeholder="Resource URI (click item or type URI)"
-                className="min-w-0 flex-1 rounded-md border border-border bg-card px-2 py-1 font-mono text-xs"
-              />
-              <button
-                type="button"
-                disabled={resourceLoading || !selectedResourceUri.trim()}
-                onClick={() => void handleReadResource(selectedResourceUri)}
-                className="rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-              >
-                Read
-              </button>
-            </div>
-            <div className="flex-1 space-y-2 overflow-y-auto p-2 text-xs">
-              {(health?.resources ?? []).map((r) => (
-                <button
-                  key={r.uri}
-                  type="button"
-                  onClick={() => void handleReadResource(r.uri)}
-                  className={`w-full rounded-md px-2.5 py-2 text-left transition ${
-                    selectedResourceUri === r.uri ? "bg-accent" : "hover:bg-accent/50"
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate font-medium">{r.name || r.uri}</span>
-                    {r.mimeType && (
-                      <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
-                        {r.mimeType}
-                      </span>
-                    )}
-                  </div>
-                  <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
-                    {r.uri}
-                  </div>
-                </button>
-              ))}
-              {(health?.resourceTemplates ?? []).length > 0 && (
-                <div className="pt-2">
-                  <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                    URI Templates
-                  </div>
-                  {(health?.resourceTemplates ?? []).map((t) => (
-                    <button
-                      key={t.uriTemplate}
-                      type="button"
-                      onClick={() => setSelectedResourceUri(t.uriTemplate)}
-                      className="w-full rounded-md px-2.5 py-2 text-left hover:bg-accent/50"
-                    >
-                      <div className="truncate font-medium">{t.name || t.uriTemplate}</div>
-                      <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
-                        {t.uriTemplate}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </section>
-
-          <section className="col-span-6 flex min-h-0 flex-col">
-            <div className="flex h-9 shrink-0 items-center justify-between border-b border-border px-3 text-xs font-medium">
-              <span>Resource Content</span>
-              {resourceLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            </div>
-            <div className="flex-1 overflow-auto p-3">
-              {resourceError ? (
-                <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
-                  {resourceError}
-                </div>
-              ) : !resourceOutput ? (
-                <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-                  Select a resource or enter a URI to read
-                </div>
-              ) : (
-                <pre className="whitespace-pre-wrap break-words rounded-lg border border-border bg-card p-3 font-mono text-[11px] leading-relaxed">
-                  {JSON.stringify(resourceOutput, null, 2)}
-                </pre>
-              )}
-            </div>
-          </section>
-        </div>
+      {activeTab === "resources" && server && (
+        <McpResourcesTab
+          serverId={server.id}
+          resources={health?.resources}
+          resourceTemplates={health?.resourceTemplates}
+        />
       )}
-
-      {/* Tab 3: Prompts (3 : 3 : 4) */}
-      {activeTab === "prompts" && (
-        <div className="grid min-h-0 flex-1 grid-cols-10 divide-x divide-border">
-          <section className="col-span-3 flex min-h-0 flex-col overflow-y-auto p-2 space-y-1">
-            {(health?.prompts ?? []).map((p) => (
-              <button
-                key={p.name}
-                type="button"
-                onClick={() => {
-                  setSelectedPromptName(p.name);
-                  setPromptArgs({});
-                  setPromptOutput(null);
-                  setPromptError(null);
-                }}
-                className={`w-full rounded-md px-2.5 py-2 text-left text-xs transition ${
-                  selectedPromptName === p.name ? "bg-accent" : "hover:bg-accent/50"
-                }`}
-              >
-                <div className="truncate font-mono font-medium">{p.name}</div>
-                {p.description && (
-                  <p className="mt-0.5 line-clamp-2 text-[11px] text-muted-foreground">
-                    {p.description}
-                  </p>
-                )}
-              </button>
-            ))}
-          </section>
-
-          <section className="col-span-3 flex min-h-0 flex-col">
-            <div className="flex h-9 shrink-0 items-center justify-between border-b border-border px-3 text-xs font-medium">
-              <span>Arguments</span>
-              <button
-                type="button"
-                disabled={!selectedPrompt || promptLoading}
-                onClick={() => void handleGetPrompt()}
-                className="flex items-center gap-1 rounded-md bg-primary px-2.5 py-0.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-              >
-                {promptLoading ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                ) : (
-                  <Play className="h-3 w-3" />
-                )}
-                <span>Render</span>
-              </button>
-            </div>
-            <div className="flex-1 overflow-y-auto p-3">
-              {selectedPrompt ? (
-                <SchemaForm
-                  key={selectedPrompt.name}
-                  schema={selectedPromptSchema}
-                  value={promptArgs}
-                  onChange={setPromptArgs}
-                />
-              ) : (
-                <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-                  Select a prompt
-                </div>
-              )}
-            </div>
-          </section>
-
-          <section className="col-span-4 flex min-h-0 flex-col">
-            <div className="flex h-9 shrink-0 items-center border-b border-border px-3 text-xs font-medium">
-              Rendered Messages
-            </div>
-            <div className="flex-1 overflow-auto p-3">
-              {promptError ? (
-                <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
-                  {promptError}
-                </div>
-              ) : !promptOutput ? (
-                <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-                  Click Render to inspect prompt messages
-                </div>
-              ) : (
-                <pre className="whitespace-pre-wrap break-words rounded-lg border border-border bg-card p-3 font-mono text-[11px] leading-relaxed">
-                  {JSON.stringify(promptOutput, null, 2)}
-                </pre>
-              )}
-            </div>
-          </section>
-        </div>
+      {activeTab === "prompts" && server && (
+        <McpPromptsTab serverId={server.id} prompts={health?.prompts} />
       )}
-
-      {/* Tab 4: Tasks (ext/tasks, 4 : 6) */}
-      {activeTab === "tasks" && (
-        <div className="grid min-h-0 flex-1 grid-cols-10 divide-x divide-border">
-          <section className="col-span-4 flex min-h-0 flex-col">
-            <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-border px-2">
-              <input
-                value={lookupTaskId}
-                onChange={(e) => setLookupTaskId(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && void handleLookupTask()}
-                placeholder="Lookup taskId…"
-                className="min-w-0 flex-1 rounded-md border border-border bg-card px-2 py-1 font-mono text-xs"
-              />
-              <button
-                type="button"
-                onClick={() => void handleLookupTask()}
-                disabled={!lookupTaskId.trim()}
-                className="rounded-md border border-border px-2 py-1 text-xs hover:bg-accent disabled:opacity-40"
-              >
-                Get
-              </button>
-              <button
-                type="button"
-                title="Refresh tasks"
-                onClick={() => void refreshTasks()}
-                className="rounded-md border border-border p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${tasksLoading ? "animate-spin" : ""}`} />
-              </button>
-            </div>
-            <div className="flex-1 space-y-1 overflow-y-auto p-2 text-xs">
-              {tasks.length === 0 ? (
-                <p className="px-2 py-6 text-center text-muted-foreground">
-                  No MCP tasks tracked yet. Run an async tool or lookup a taskId.
-                </p>
-              ) : (
-                tasks.map((t) => (
-                  <button
-                    key={t.taskId}
-                    type="button"
-                    title={t.taskId}
-                    onClick={() => {
-                      setSelectedTaskId(t.taskId);
-                      setTaskStage("final");
-                    }}
-                    className={`w-full rounded-md px-2.5 py-2 text-left transition ${
-                      selectedTaskId === t.taskId ? "bg-accent" : "hover:bg-accent/50"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate font-mono font-medium">
-                        {t.toolName ? `${t.toolName} · ` : ""}
-                        {t.taskId.slice(0, 12)}
-                      </span>
-                      <span
-                        className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
-                          TASK_STATUS_COLOR[t.status] ?? "bg-secondary text-foreground"
-                        }`}
-                      >
-                        {t.status}
-                      </span>
-                    </div>
-                    {t.statusMessage && (
-                      <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                        {t.statusMessage}
-                      </p>
-                    )}
-                  </button>
-                ))
-              )}
-            </div>
-          </section>
-
-          <section className="col-span-6 flex min-h-0 flex-col">
-            <div className="flex h-9 shrink-0 items-center justify-between border-b border-border px-3 text-xs">
-              <div className="flex items-center gap-1">
-                {selectedTask?.snapshots ? (
-                  (
-                    [
-                      {
-                        id: "initial",
-                        label: "1. Initial",
-                        exists: selectedTask.snapshots.initial !== undefined,
-                      },
-                      {
-                        id: "firstStatus",
-                        label: "2. First Status",
-                        exists: selectedTask.snapshots.firstStatus !== undefined,
-                      },
-                      {
-                        id: "final",
-                        label: "3. Final",
-                        exists: selectedTask.snapshots.final !== undefined,
-                      },
-                    ] as const
-                  )
-                    .filter((s) => s.exists)
-                    .map((s) => {
-                      const effectiveStage =
-                        selectedTask.snapshots?.[taskStage] !== undefined
-                          ? taskStage
-                          : selectedTask.snapshots?.final !== undefined
-                            ? "final"
-                            : selectedTask.snapshots?.firstStatus !== undefined
-                              ? "firstStatus"
-                              : "initial";
-                      const isErr = isSnapshotError(selectedTask.snapshots?.[s.id]);
-                      const isActive = effectiveStage === s.id;
-                      return (
-                        <button
-                          key={s.id}
-                          type="button"
-                          onClick={() => setTaskStage(s.id)}
-                          className={`rounded px-2 py-0.5 text-[11px] transition ${
-                            isErr
-                              ? isActive
-                                ? "bg-destructive/15 font-medium text-destructive"
-                                : "text-destructive hover:bg-destructive/10"
-                              : isActive
-                                ? "bg-accent font-medium text-foreground"
-                                : "text-muted-foreground hover:text-foreground"
-                          }`}
-                        >
-                          {s.label}
-                        </button>
-                      );
-                    })
-                ) : (
-                  <span className="text-muted-foreground">
-                    1. Initial · 2. First Status · 3. Final
-                  </span>
-                )}
-              </div>
-              {selectedTask &&
-                (selectedTask.status === "working" || selectedTask.status === "input_required") && (
-                  <button
-                    type="button"
-                    onClick={() => void handleCancelTask(selectedTask.taskId)}
-                    className="flex items-center gap-1 rounded border border-destructive/40 px-2 py-0.5 text-[11px] text-destructive hover:bg-destructive/10"
-                  >
-                    <Square className="h-3 w-3" />
-                    <span>Cancel</span>
-                  </button>
-                )}
-            </div>
-            <div className="flex-1 space-y-3 overflow-auto p-3 text-xs">
-              {taskActionError && (
-                <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-destructive">
-                  {taskActionError}
-                </div>
-              )}
-              {!selectedTask ? (
-                <div className="flex h-full items-center justify-center text-muted-foreground">
-                  Select a task to inspect state or submit input
-                </div>
-              ) : (
-                <>
-                  {selectedTask.status === "input_required" && (
-                    <div className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3">
-                      <div className="font-medium text-amber-400">
-                        Input Required (tasks/update)
-                      </div>
-                      <textarea
-                        rows={5}
-                        value={taskInputJson}
-                        onChange={(e) => setTaskInputJson(e.target.value)}
-                        className="w-full rounded-md border border-border bg-background p-2 font-mono text-xs"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => void handleUpdateTask(selectedTask.taskId)}
-                        className="rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground hover:opacity-90"
-                      >
-                        Submit Input
-                      </button>
-                    </div>
-                  )}
-                  <pre className="whitespace-pre-wrap break-words rounded-lg border border-border bg-card p-3 font-mono text-[11px] leading-relaxed">
-                    {JSON.stringify(
-                      taskStage === "initial" && selectedTask.snapshots?.initial !== undefined
-                        ? selectedTask.snapshots.initial
-                        : taskStage === "firstStatus" &&
-                            selectedTask.snapshots?.firstStatus !== undefined
-                          ? selectedTask.snapshots.firstStatus
-                          : (selectedTask.snapshots?.final ?? selectedTask.latest ?? selectedTask),
-                      null,
-                      2,
-                    )}
-                  </pre>
-                </>
-              )}
-            </div>
-          </section>
-        </div>
+      {activeTab === "tasks" && server && (
+        <McpTasksTab
+          serverId={server.id}
+          tasks={tasks}
+          selectedTaskId={selectedTaskId}
+          loading={tasksLoading}
+          error={taskActionError}
+          onSelectTask={setSelectedTaskId}
+          onTasksChange={setTasks}
+          onErrorChange={setTaskActionError}
+          onRefresh={refreshTasks}
+        />
       )}
       {activeTab === "skills" && server && <McpSkillsTab serverId={server.id} />}
     </main>

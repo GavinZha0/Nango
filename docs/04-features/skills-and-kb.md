@@ -66,20 +66,22 @@ scripts-on-db:
 ---
 ```
 
-- **`name`**: Kebab-case slug (`[a-z0-9][a-z0-9_-]{0,63}`), defaults to folder name.
+- **Canonical ID**: The directory name under `~/Nango/space/skills/<id>/` is the canonical skill `id` so file paths, lookups, and conflict-renamed imports never diverge.
+- **`name`**: Display name or kebab-case slug, defaults to folder name.
+- **`version`**: Top-level `version` or nested `metadata.version` (Agent Skills spec), defaults to `1.0.0`.
 - **`description`**: Level-1 routing signal injected into `## Available Skills` (≤ 2048 chars).
 - **`scripts-on-ssh`**: Relative paths under `scripts/` (`.sh` or `.py`) explicitly authorized to run on a bound SSH host.
 - **`scripts-on-db`**: Relative paths under `scripts/` (`.sql`) explicitly authorized to run against a bound DataSource.
-- **Validation**: Every declared script path must exist under `scripts/`, stay within the skill directory (symlink-safe path jail), and contain valid UTF-8 with zero NUL bytes.
+- **Validation**: Every helper file read/write is confined to the skill directory via symlink-safe path jail; binary files are detected via NUL-byte heuristic and refused as text in `get_skill_file`.
 
 ### 3.2 Progressive Disclosure Tools
-When an agent binds skills (`agents/*.md` → `skills: [...]`), only `name: description` lines are injected into the system prompt:
+When an agent binds skills (`agents/*.md` → `skills: [...]`), only `id: description` lines are injected into the system prompt:
 
 | Tool | Disclosure Level | Behavior |
 |---|---|---|
-| `get_skill(name)` | Level 2 | Returns full `SKILL.md` body + top-level folder summary (`[{ folder, count }]`) + declared script targets |
-| `list_skill_files(name, folder)` | Level 3 (index) | Lists relative file paths and byte sizes under `folder` (no contents) |
-| `get_skill_file(name, filename)` | Level 3 (body) | Reads a helper file (strictly jailed to the skill dir; capped at `max_file_bytes`, default 512 KB) |
+| `get_skill(name)` | Level 2 | Returns full `SKILL.md` + top-level folder summary (`[{ folder, count }]`) + inline `files` list when total files ≤ 20 + declared script targets |
+| `list_skill_files(name, folder?, query?)` | Level 3 (index) | Lists relative file paths (optional folder prefix and substring filter, capped at 200 results) |
+| `get_skill_file(name, path)` | Level 3 (body) | Reads a UTF-8 helper file (strictly jailed to the skill dir; capped at `max_file_bytes`, default 512 KB) |
 
 **Clean Failure Envelopes (V1 Invariant Preserved)**: Errors state only the reason (`No skill named "..." is available`, `File not found: ...`)—never leaking unbound skills or directory listings.
 
@@ -115,8 +117,14 @@ Remote skills discovered via MCP 2026-07-28 (`skills/list`, `skills/get` + SHA-2
 - They appear seamlessly in `## Available Skills`, `get_skill`, `list_skill_files`, and `get_skill_file`.
 - **Trust Boundary**: Remote MCP skills default to **read-only / sandbox-only**—they can **never** auto-declare `scripts-on-ssh` or `scripts-on-db` without explicit local human import and review.
 
-### 3.5 Source-Agnostic Skill Provenance & Updates (No Git Assumption)
-Local skills under `~/NangoSpace/skills/<name>/` do **not** assume a Git repository. A skill may be authored locally, copied from another local directory, installed via `npx`/package command, fetched from a URL, or cloned via `git`. An optional sidecar or frontmatter `source` block (`{ type: "local" | "git" | "npx" | "url", origin, command?, updatedAt? }`) lets Nango check for updates using the matching mechanism (e.g., `git pull` for git sources, file diff for local directory copies, or re-running the install command for `npx` sources).
+### 3.5 Source-Agnostic Skill Import & Provenance (No Git Assumption)
+Local skills under `~/Nango/space/skills/<id>/` do **not** assume a Git repository. Nango supports four import paths with interactive conflict resolution (`ask` → `overwrite` / `rename` / `skip`) via staged imports:
+1. **Local Folder**: Browser directory upload (filtering `.git`, `node_modules`, `.DS_Store`).
+2. **GitHub URL**: REST Git Trees + Raw download (no local `git` binary required).
+3. **Isolated `npx skills add`**: Runs in a temporary `HOME`/`cwd` directory with minimal env allowlist and strict shell-metacharacter rejection.
+4. **MCP Server (`ext/skills`)**: Installed from `McpInspector` → `Skills` tab only after `SkillsClient` SHA-256, size, and frontmatter integrity verification passes.
+
+Provenance is persisted in an optional `.nango-source.json` sidecar (or frontmatter `source` block): `{ type: "local" | "github" | "npx" | "url" | "mcp", origin, command?, updatedAt? }`.
 
 ---
 

@@ -1,0 +1,323 @@
+import { NangoError, type ToolExecContext } from "@nango/shared";
+import type { Hono } from "hono";
+import {
+  commitStagedSkills,
+  stageMcpSkillFiles,
+  type ConflictResolution,
+} from "../../skills/importer.js";
+import type { GatewayRouteContext } from "../server.js";
+
+export function registerMcpRoutes(app: Hono, ctx: GatewayRouteContext): void {
+  app.get("/api/mcp/health", (c) => {
+    return c.json({ servers: ctx.mcpHub?.getServerHealth() ?? [] });
+  });
+
+  app.post("/api/mcp/servers/:id/discover", async (c) => {
+    if (!ctx.mcpHub) return c.json({ code: "NOT_FOUND", error: "MCP Hub not mounted" }, 503);
+    const snapshot = await ctx.mcpHub.discoverServer(c.req.param("id"), ctx.getRequestUserId(c));
+    return c.json(snapshot);
+  });
+
+  app.post("/api/mcp/discover-all", async (c) => {
+    if (!ctx.mcpHub?.discoverAll) {
+      return c.json({ code: "NOT_FOUND", error: "MCP Hub not mounted" }, 503);
+    }
+    const servers = await ctx.mcpHub.discoverAll(ctx.getRequestUserId(c));
+    return c.json({ servers });
+  });
+
+  app.post("/api/mcp/groups/:id/discover", async (c) => {
+    if (!ctx.mcpHub) return c.json({ code: "NOT_FOUND", error: "MCP Hub not mounted" }, 503);
+    const groupId = c.req.param("id");
+    const group = ctx.workspace.getSnapshot().toolGroups.get(groupId);
+    if (!group) {
+      throw new NangoError("NOT_FOUND", `Tool group not found: ${groupId}`);
+    }
+    const userId = ctx.getRequestUserId(c);
+    const settled = await Promise.all(
+      group.members.map(async (member) => {
+        try {
+          const snap = (await ctx.mcpHub!.discoverServer(member.serverId, userId)) as {
+            health: { status: string; lastError?: string };
+            tools: Array<Record<string, unknown> & { name: string; rawName: string }>;
+          };
+          const allowed = member.tools?.length ? new Set(member.tools) : null;
+          const filtered = snap.tools
+            .filter((t) => !allowed || allowed.has(t.rawName) || allowed.has(t.name))
+            .map((t) => ({ ...t, serverId: member.serverId }));
+          return {
+            tools: filtered,
+            error:
+              snap.health.status === "error"
+                ? {
+                    serverId: member.serverId,
+                    error: snap.health.lastError ?? "Connection failed",
+                  }
+                : null,
+          };
+        } catch (err) {
+          return {
+            tools: [],
+            error: {
+              serverId: member.serverId,
+              error: err instanceof Error ? err.message : String(err),
+            },
+          };
+        }
+      }),
+    );
+    const tools = settled.flatMap((s) => s.tools);
+    const errors = settled
+      .map((s) => s.error)
+      .filter((e): e is NonNullable<typeof e> => e !== null);
+    return c.json({ group, tools, errors });
+  });
+
+  app.get("/api/mcp/market", (c) => {
+    return c.json({ presets: ctx.marketCatalog });
+  });
+
+  app.post("/api/mcp/invoke", async (c) => {
+    if (!ctx.mcpHub) return c.json({ code: "NOT_FOUND", error: "MCP Hub not mounted" }, 503);
+    const userId = ctx.getRequestUserId(c);
+    const body = (await c.req.json().catch(() => ({}))) as {
+      serverId?: string;
+      toolName?: string;
+      args?: unknown;
+    };
+    if (!body.toolName) {
+      return c.json({ code: "INVALID_STATE", error: "toolName is required" }, 400);
+    }
+    const controller = new AbortController();
+    const started = Date.now();
+    let kind: "result" | "task" = "result";
+    let result: unknown;
+    let task: unknown;
+    let isError = false;
+    const execCtx: ToolExecContext = {
+      sessionId: "inspector",
+      userId,
+      taskId: "inspector",
+      runId: "inspector",
+      agentId: "inspector",
+      workingDir: null,
+      unattended: false,
+      signal: controller.signal,
+    };
+    try {
+      if (body.serverId && ctx.mcpHub.callTool) {
+        const outcome = await ctx.mcpHub.callTool(
+          body.serverId,
+          body.toolName,
+          body.args ?? {},
+          execCtx,
+        );
+        if (outcome.kind === "task") {
+          kind = "task";
+          task = outcome.task;
+          result = outcome.task;
+        } else {
+          result = outcome.result;
+        }
+      } else {
+        result = await ctx.mcpHub.invokeDirect(body.toolName, body.args ?? {}, execCtx);
+      }
+      if (result && typeof result === "object" && (result as { isError?: boolean }).isError) {
+        isError = true;
+      }
+    } catch (err) {
+      isError = true;
+      result = { isError: true, message: err instanceof Error ? err.message : String(err) };
+    }
+    // SECURITY: Redact vault secrets before returning or persisting to SQLite, while keeping raw tags for debugging.
+    result = ctx.redactExternal(result);
+    if (task) task = ctx.redactExternal(task);
+    const durationMs = Date.now() - started;
+    const historyItem = body.serverId
+      ? ctx.kernel.store.saveMcpToolHistory({
+          userId,
+          serverId: body.serverId,
+          toolName: body.toolName,
+          args: body.args ?? {},
+          result,
+          isError,
+          durationMs,
+        })
+      : undefined;
+    return c.json({ ok: !isError, kind, result, task, isError, durationMs, historyItem });
+  });
+
+  app.post("/api/mcp/servers/:id/resources/read", async (c) => {
+    if (!ctx.mcpHub?.readResource) {
+      return c.json({ code: "NOT_FOUND", error: "MCP Hub not mounted" }, 503);
+    }
+    const body = (await c.req.json().catch(() => ({}))) as { uri?: string };
+    if (!body.uri) return c.json({ code: "INVALID_STATE", error: "uri is required" }, 400);
+    const result = ctx.redactExternal(
+      await ctx.mcpHub.readResource(c.req.param("id"), body.uri, ctx.getRequestUserId(c)),
+    );
+    return c.json({ result });
+  });
+
+  app.post("/api/mcp/servers/:id/prompts/get", async (c) => {
+    if (!ctx.mcpHub?.getPrompt) {
+      return c.json({ code: "NOT_FOUND", error: "MCP Hub not mounted" }, 503);
+    }
+    const body = (await c.req.json().catch(() => ({}))) as {
+      name?: string;
+      args?: Record<string, string>;
+    };
+    if (!body.name) return c.json({ code: "INVALID_STATE", error: "name is required" }, 400);
+    const result = ctx.redactExternal(
+      await ctx.mcpHub.getPrompt(c.req.param("id"), body.name, body.args, ctx.getRequestUserId(c)),
+    );
+    return c.json({ result });
+  });
+
+  app.get("/api/mcp/servers/:id/tasks", async (c) => {
+    if (!ctx.mcpHub?.listServerTasks) {
+      return c.json({ code: "NOT_FOUND", error: "MCP Hub not mounted" }, 503);
+    }
+    const tasks = ctx.redactExternal(
+      await ctx.mcpHub.listServerTasks(c.req.param("id"), ctx.getRequestUserId(c)),
+    );
+    return c.json({ tasks });
+  });
+
+  app.get("/api/mcp/servers/:id/tasks/:taskId", async (c) => {
+    if (!ctx.mcpHub?.getTask) {
+      return c.json({ code: "NOT_FOUND", error: "MCP Hub not mounted" }, 503);
+    }
+    const task = ctx.redactExternal(
+      await ctx.mcpHub.getTask(c.req.param("id"), c.req.param("taskId"), ctx.getRequestUserId(c)),
+    );
+    return c.json({ task });
+  });
+
+  app.post("/api/mcp/servers/:id/tasks/:taskId/update", async (c) => {
+    if (!ctx.mcpHub?.updateTask) {
+      return c.json({ code: "NOT_FOUND", error: "MCP Hub not mounted" }, 503);
+    }
+    const body = (await c.req.json().catch(() => ({}))) as {
+      inputResponses?: Record<string, unknown>;
+    };
+    const task = ctx.redactExternal(
+      await ctx.mcpHub.updateTask(
+        c.req.param("id"),
+        c.req.param("taskId"),
+        body.inputResponses ?? {},
+        ctx.getRequestUserId(c),
+      ),
+    );
+    return c.json({ task });
+  });
+
+  app.post("/api/mcp/servers/:id/tasks/:taskId/cancel", async (c) => {
+    if (!ctx.mcpHub?.cancelTask) {
+      return c.json({ code: "NOT_FOUND", error: "MCP Hub not mounted" }, 503);
+    }
+    const task = ctx.redactExternal(
+      await ctx.mcpHub.cancelTask(
+        c.req.param("id"),
+        c.req.param("taskId"),
+        ctx.getRequestUserId(c),
+      ),
+    );
+    return c.json({ task });
+  });
+
+  app.get("/api/mcp/servers/:id/skills", async (c) => {
+    if (!ctx.mcpHub?.listSkills) {
+      return c.json({ code: "NOT_FOUND", error: "MCP Hub not mounted" }, 503);
+    }
+    const listing = await ctx.mcpHub.listSkills(c.req.param("id"), ctx.getRequestUserId(c));
+    return c.json(listing);
+  });
+
+  app.post("/api/mcp/servers/:id/skills/read", async (c) => {
+    if (!ctx.mcpHub?.readSkillFile) {
+      return c.json({ code: "NOT_FOUND", error: "MCP Hub not mounted" }, 503);
+    }
+    const body = (await c.req.json().catch(() => ({}))) as {
+      skillUri?: string;
+      path?: string;
+    };
+    if (!body.skillUri) {
+      return c.json({ code: "INVALID_STATE", error: "skillUri is required" }, 400);
+    }
+    const result = await ctx.mcpHub.readSkillFile(
+      c.req.param("id"),
+      body.skillUri,
+      body.path,
+      ctx.getRequestUserId(c),
+    );
+    return c.json(result);
+  });
+
+  app.post("/api/mcp/servers/:id/skills/install", async (c) => {
+    if (!ctx.mcpHub?.downloadSkillFiles) {
+      return c.json({ code: "NOT_FOUND", error: "MCP Hub not mounted" }, 503);
+    }
+    const serverId = c.req.param("id");
+    const body = (await c.req.json().catch(() => ({}))) as {
+      skillUri?: string;
+      conflictResolution?: ConflictResolution;
+    };
+    if (!body.skillUri) {
+      return c.json({ code: "INVALID_STATE", error: "skillUri is required" }, 400);
+    }
+    const downloaded = await ctx.mcpHub.downloadSkillFiles(
+      serverId,
+      body.skillUri,
+      ctx.getRequestUserId(c),
+    );
+    const staged = stageMcpSkillFiles(serverId, body.skillUri, downloaded.files);
+    const result = commitStagedSkills(
+      ctx.workspace.rootDir,
+      staged,
+      ctx.workspace.getSnapshot().skills,
+      body.conflictResolution ?? "ask",
+    );
+    if (result.imported.length > 0) ctx.workspace.reload();
+    return c.json(result);
+  });
+
+  app.get("/api/mcp/history", (c) => {
+    const userId = ctx.getRequestUserId(c);
+    const serverId = c.req.query("serverId");
+    const toolName = c.req.query("toolName");
+    if (!serverId || !toolName) {
+      return c.json({ code: "INVALID_STATE", error: "serverId and toolName are required" }, 400);
+    }
+    return c.json({
+      items: ctx.kernel.store.listMcpToolHistory({ userId, serverId, toolName }),
+    });
+  });
+
+  app.patch("/api/mcp/history/:id/pin", (c) => {
+    const userId = ctx.getRequestUserId(c);
+    return c.json(ctx.kernel.store.toggleMcpToolHistoryPin(c.req.param("id"), userId));
+  });
+
+  app.patch("/api/mcp/history/:id", async (c) => {
+    const userId = ctx.getRequestUserId(c);
+    const body = (await c.req.json().catch(() => ({}))) as {
+      result?: unknown;
+      isError?: boolean;
+      durationMs?: number;
+    };
+    const result = ctx.redactExternal(body.result);
+    ctx.kernel.store.updateMcpToolHistoryResult(c.req.param("id"), userId, {
+      result,
+      isError: Boolean(body.isError),
+      durationMs: Number(body.durationMs ?? 0),
+    });
+    return c.json({ ok: true });
+  });
+
+  app.delete("/api/mcp/history/:id", (c) => {
+    const userId = ctx.getRequestUserId(c);
+    ctx.kernel.store.deleteMcpToolHistory(c.req.param("id"), userId);
+    return c.json({ ok: true });
+  });
+}

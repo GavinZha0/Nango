@@ -1,0 +1,317 @@
+import { isNangoError } from "@nango/shared";
+import type { Hono } from "hono";
+import {
+  commitByStagingId,
+  commitStagedSkills,
+  stageGitHubUrl,
+  stageLocalFiles,
+  stageNpxSkillsAdd,
+  type ConflictResolution,
+  type LocalUploadFile,
+} from "../../skills/importer.js";
+import {
+  deleteMcpServerConfig,
+  deleteSkillDir,
+  deleteSkillHelperPath,
+  deleteToolGroupConfig,
+  readSkillHelperFile,
+  renameSkillHelperPath,
+  saveAgentFile,
+  saveMcpServerConfig,
+  saveSkillFile,
+  saveToolGroupConfig,
+  writeSkillHelperFile,
+} from "../../workspace/writer.js";
+import type { GatewayRouteContext } from "../server.js";
+
+export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): void {
+  app.get("/api/workspace", (c) => {
+    const snap = ctx.workspace.getSnapshot();
+    return c.json({
+      rootDir: snap.rootDir,
+      loadedAt: snap.loadedAt,
+      agents: [...snap.agents.values()],
+      teams: [...snap.teams.values()],
+      skills: [...snap.skills.values()],
+      mcpServers: [...snap.mcpServers.values()],
+      toolGroups: [...snap.toolGroups.values()],
+      policies: snap.policies,
+      errors: snap.errors,
+    });
+  });
+
+  app.post("/api/workspace/reload", (c) => {
+    const snap = ctx.workspace.reload();
+    ctx.workspace.syncSecurity(ctx.kernel.security, ctx.config?.getAuthorizedPaths());
+    return c.json({ ok: true, loadedAt: snap.loadedAt, errors: snap.errors });
+  });
+
+  app.put("/api/workspace/agents/:id", async (c) => {
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return c.json({ code: "INVALID_STATE", error: "JSON object required" }, 400);
+    }
+    try {
+      const saved = saveAgentFile(
+        ctx.workspace.rootDir,
+        c.req.param("id"),
+        body as Record<string, unknown>,
+      );
+      ctx.workspace.reload();
+      ctx.workspace.syncSecurity(ctx.kernel.security, ctx.config?.getAuthorizedPaths());
+      return c.json({ item: saved });
+    } catch (err) {
+      return c.json(
+        { code: "INVALID_STATE", error: err instanceof Error ? err.message : String(err) },
+        400,
+      );
+    }
+  });
+
+  app.put("/api/workspace/skills/:id", async (c) => {
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return c.json({ code: "INVALID_STATE", error: "JSON object required" }, 400);
+    }
+    try {
+      const saved = saveSkillFile(
+        ctx.workspace.rootDir,
+        c.req.param("id"),
+        body as Record<string, unknown>,
+      );
+      ctx.workspace.reload();
+      return c.json({ item: saved });
+    } catch (err) {
+      return c.json(
+        { code: "INVALID_STATE", error: err instanceof Error ? err.message : String(err) },
+        400,
+      );
+    }
+  });
+
+  app.delete("/api/workspace/skills/:id", (c) => {
+    deleteSkillDir(ctx.workspace.rootDir, c.req.param("id"));
+    ctx.workspace.reload();
+    return c.json({ ok: true });
+  });
+
+  app.get("/api/workspace/skills/:id/file", (c) => {
+    const relPath = c.req.query("path") ?? "SKILL.md";
+    const file = readSkillHelperFile(ctx.workspace.rootDir, c.req.param("id"), relPath);
+    return c.json({ file });
+  });
+
+  app.put("/api/workspace/skills/:id/file", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as { path?: string; content?: string };
+    if (!body.path || typeof body.content !== "string") {
+      return c.json({ code: "INVALID_STATE", error: "path and content are required" }, 400);
+    }
+    writeSkillHelperFile(ctx.workspace.rootDir, c.req.param("id"), body.path, body.content);
+    ctx.workspace.reload();
+    return c.json({ ok: true });
+  });
+
+  app.post("/api/workspace/skills/:id/file/rename", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      fromPath?: string;
+      toPath?: string;
+    };
+    if (!body.fromPath || !body.toPath) {
+      return c.json({ code: "INVALID_STATE", error: "fromPath and toPath are required" }, 400);
+    }
+    renameSkillHelperPath(ctx.workspace.rootDir, c.req.param("id"), body.fromPath, body.toPath);
+    ctx.workspace.reload();
+    return c.json({ ok: true });
+  });
+
+  app.delete("/api/workspace/skills/:id/file", (c) => {
+    const relPath = c.req.query("path");
+    if (!relPath) return c.json({ code: "INVALID_STATE", error: "path is required" }, 400);
+    deleteSkillHelperPath(ctx.workspace.rootDir, c.req.param("id"), relPath);
+    ctx.workspace.reload();
+    return c.json({ ok: true });
+  });
+
+  app.post("/api/workspace/skills/import/local", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as {
+      files?: LocalUploadFile[];
+      conflictResolution?: ConflictResolution;
+    } | null;
+    if (!body?.files) {
+      return c.json({ code: "INVALID_STATE", error: "files array is required" }, 400);
+    }
+    const staged = stageLocalFiles(body.files);
+    const result = commitStagedSkills(
+      ctx.workspace.rootDir,
+      staged,
+      ctx.workspace.getSnapshot().skills,
+      body.conflictResolution ?? "ask",
+    );
+    if (result.imported.length > 0) ctx.workspace.reload();
+    return c.json(result);
+  });
+
+  app.post("/api/workspace/skills/import/github", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as {
+      url?: string;
+      conflictResolution?: ConflictResolution;
+    } | null;
+    if (!body?.url) {
+      return c.json({ code: "INVALID_STATE", error: "url is required" }, 400);
+    }
+    const staged = await stageGitHubUrl(body.url);
+    const result = commitStagedSkills(
+      ctx.workspace.rootDir,
+      staged,
+      ctx.workspace.getSnapshot().skills,
+      body.conflictResolution ?? "ask",
+    );
+    if (result.imported.length > 0) ctx.workspace.reload();
+    return c.json(result);
+  });
+
+  app.post("/api/workspace/skills/import/npx", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as {
+      command?: string;
+      conflictResolution?: ConflictResolution;
+    } | null;
+    if (!body?.command) {
+      return c.json({ code: "INVALID_STATE", error: "command is required" }, 400);
+    }
+    const staged = await stageNpxSkillsAdd(body.command);
+    const result = commitStagedSkills(
+      ctx.workspace.rootDir,
+      staged,
+      ctx.workspace.getSnapshot().skills,
+      body.conflictResolution ?? "ask",
+    );
+    if (result.imported.length > 0) ctx.workspace.reload();
+    return c.json(result);
+  });
+
+  app.post("/api/workspace/skills/import/commit", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as {
+      stagingId?: string;
+      resolution?: Exclude<ConflictResolution, "ask">;
+    } | null;
+    if (!body?.stagingId || !body.resolution) {
+      return c.json({ code: "INVALID_STATE", error: "stagingId and resolution are required" }, 400);
+    }
+    const result = commitByStagingId(
+      ctx.workspace.rootDir,
+      body.stagingId,
+      ctx.workspace.getSnapshot().skills,
+      body.resolution,
+    );
+    if (result.imported.length > 0) ctx.workspace.reload();
+    return c.json(result);
+  });
+
+  app.put("/api/workspace/mcp/:id", async (c) => {
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return c.json({ code: "INVALID_STATE", error: "JSON object required" }, 400);
+    }
+    try {
+      const saved = saveMcpServerConfig(
+        ctx.workspace.rootDir,
+        c.req.param("id"),
+        body as Record<string, unknown>,
+      );
+      ctx.workspace.reload();
+      return c.json({ item: saved });
+    } catch (err) {
+      return c.json(
+        { code: "INVALID_STATE", error: err instanceof Error ? err.message : String(err) },
+        400,
+      );
+    }
+  });
+
+  app.delete("/api/workspace/mcp/:id", async (c) => {
+    const id = c.req.param("id");
+    deleteMcpServerConfig(ctx.workspace.rootDir, id);
+    ctx.workspace.reload();
+    await ctx.mcpHub?.disconnectServer?.(id);
+    return c.json({ ok: true });
+  });
+
+  app.put("/api/workspace/mcp-groups/:id", async (c) => {
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return c.json({ code: "INVALID_STATE", error: "JSON object required" }, 400);
+    }
+    const saved = saveToolGroupConfig(
+      ctx.workspace.rootDir,
+      c.req.param("id"),
+      body as Record<string, unknown>,
+    );
+    ctx.workspace.reload();
+    return c.json({ item: saved });
+  });
+
+  app.delete("/api/workspace/mcp-groups/:id", (c) => {
+    deleteToolGroupConfig(ctx.workspace.rootDir, c.req.param("id"));
+    ctx.workspace.reload();
+    return c.json({ ok: true });
+  });
+
+  app.get("/api/board", (c) => {
+    const sessionId = c.req.query("sessionId") ?? undefined;
+    return c.json({
+      items: ctx.kernel.getTaskBoard({ sessionId, userId: ctx.getRequestUserId(c) }),
+    });
+  });
+
+  app.get("/api/sessions", (c) => {
+    const limit = Number(c.req.query("limit") ?? 50);
+    const includeInternal = c.req.query("includeInternal") === "true";
+    const userId = ctx.getRequestUserId(c);
+    return c.json({
+      items: ctx.kernel.store.listSessions(Number.isFinite(limit) ? limit : 50, {
+        ...(includeInternal ? {} : { kind: "chat" }),
+        userId,
+      }),
+    });
+  });
+
+  app.get("/api/sessions/:id/events", (c) => {
+    try {
+      const session = ctx.kernel.store.assertSessionOwner(
+        c.req.param("id"),
+        ctx.getRequestUserId(c),
+      );
+      const events = ctx.kernel.store.listSessionEvents(session.id);
+      return c.json({ session, events });
+    } catch (err) {
+      const status = isNangoError(err)
+        ? err.code === "NOT_FOUND"
+          ? 404
+          : err.code === "POLICY_DENIED"
+            ? 403
+            : 500
+        : 500;
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, status);
+    }
+  });
+
+  app.get("/api/sessions/:id/export", (c) => {
+    try {
+      const session = ctx.kernel.store.assertSessionOwner(
+        c.req.param("id"),
+        ctx.getRequestUserId(c),
+      );
+      const md = ctx.kernel.store.exportSessionMarkdown(session.id);
+      return c.text(md, 200, { "content-type": "text/markdown; charset=utf-8" });
+    } catch (err) {
+      const status = isNangoError(err)
+        ? err.code === "NOT_FOUND"
+          ? 404
+          : err.code === "POLICY_DENIED"
+            ? 403
+            : 500
+        : 500;
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, status);
+    }
+  });
+}
