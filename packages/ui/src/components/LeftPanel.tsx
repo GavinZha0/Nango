@@ -49,7 +49,11 @@ export function LeftPanel({
   const [showKbImportDialog, setShowKbImportDialog] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
-  if (activeSection === "credentials" || activeSection === "settings") {
+  if (
+    activeSection === "credentials" ||
+    activeSection === "settings" ||
+    activeSection === "memory"
+  ) {
     return null;
   }
 

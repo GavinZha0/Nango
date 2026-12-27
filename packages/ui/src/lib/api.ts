@@ -28,6 +28,15 @@ import type {
   WorkspaceLoadError,
 } from "@nango/shared";
 
+export interface MemoryFileDto {
+  target: "user" | "memory";
+  relPath: string;
+  content: string;
+  chars: number;
+  budget: number;
+  entries: string[];
+}
+
 export interface McpPromptArgDto {
   name: string;
   description?: string;
@@ -656,6 +665,12 @@ export const api = {
     }
     return { attachment: data.attachment };
   },
+  getMemory: () => request<{ user: MemoryFileDto; shared: MemoryFileDto }>("/api/memory"),
+  saveMemory: (target: "user" | "memory", content: string) =>
+    request<{ ok: boolean; item: MemoryFileDto }>("/api/memory", {
+      method: "PUT",
+      body: JSON.stringify({ target, content }),
+    }),
   getConfig: () =>
     request<{
       values: ConfigValues;

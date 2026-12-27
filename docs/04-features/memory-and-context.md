@@ -1,6 +1,6 @@
 # Cross-Session Memory & Two-Tier Context Compaction
 
-> **Scope**: File-first cross-session Memory (`~/NangoSpace/users/<userId>/USER.md` for per-user preferences + shared `~/NangoSpace/memory/MEMORY.md`, frozen session snapshots, character-budgeted `memory` tool, injection/secret defense) and Two-Tier Context Compaction (`BlobStore` externalization + watermark-based rolling semantic summaries decoupled from Handoff summaries).  
+> **Scope**: File-first cross-session Memory (`~/Nango/space/users/<userId>/USER.md` for per-user preferences + shared `~/Nango/space/memory/MEMORY.md`, frozen session snapshots, character-budgeted `memory` tool, injection/secret defense) and Two-Tier Context Compaction (`BlobStore` externalization + watermark-based rolling semantic summaries decoupled from Handoff summaries).  
 > **Related Specs**: [Agent Loop & Context](../02-kernel/agent-loop-and-context.md) · [Agents, Prompts & Orchestration](./agents-orchestration-teams.md) · [Safety Guardrails](../01-architecture/security-and-guardrails.md)
 
 ---
@@ -78,15 +78,16 @@ Fixes two structural gaps from the P0 prototype (overwriting `session.summary` u
 
 ---
 
-## 4. Implementation & Verification Checklist (P2)
+## 4. Implementation & Verification Status
 
-1. **Memory (`packages/domains/memory/` + `PromptComposer`)**:
-   - Add `~/NangoSpace/users/<userId>/USER.md` (gitignored) and `~/NangoSpace/memory/MEMORY.md` initialization in `WorkspaceManager`.
-   - Implement `MemoryToolProvider` (`memory` tool with substring matching, hard char budgets, secret/injection rejection, atomic file writes).
-   - Wire frozen snapshot loading into `PromptComposer` at session start.
-2. **Compaction (`packages/kernel` + `packages/runtime`)**:
-   - Add `handoff_summary`, `compaction_summary`, `compacted_before_event_id` to `session` schema and update `reconstructHistory()` to start after the watermark.
-   - Upgrade [packages/runtime/src/compaction.ts](../../packages/runtime/src/compaction.ts) to invoke `resolveFastModel()` for Tier-2 rolling summaries with deterministic fallback.
+### Implemented (Phase 1)
+- `MemoryStore` (`packages/runtime/src/memory/store.ts`) & `MemoryToolProvider` (`packages/runtime/src/memory/provider.ts`): file-first `users/<userId>/USER.md`, shared `memory/MEMORY.md`, and optional `memory/agents/<agentId>.md` (`memoryScope: "per_agent"`), hard char budgets (`2,000` / `4,000`), secret & control-tag rejection, atomic writes, and per-session frozen snapshot caching wired into `resolveSystem`.
+- REST endpoints (`GET /api/memory`, `PUT /api/memory`) and full-width UI `Memory` editor (`packages/ui/src/components/MemoryView.tsx`).
+- Watermark-based `handoff_summary`, `compaction_summary`, `compacted_before_event_id` columns and tool-boundary-safe `compactMessages` (with fixed image-part weighting).
+
+### Follow-Up (Phase 2)
+- SQLite `FTS5` cross-session episodic recall tool (`search_sessions`) over `run_event` `text.message` rows (scoped by `user_id`, excluding tool errors).
+- Optional fast-model semantic summarization for Tier-2 compaction.
 
 ### Verification Gate
 - **Memory Budget & Security tests**: Adding past char limit returns `MEMORY_BUDGET_EXCEEDED` without mutating file; pasting an API key or `<system-reminder>` into `memory(add)` is rejected; mid-session write leaves active session system prompt unchanged.

@@ -47,7 +47,11 @@ export function App() {
     refreshExternalAgents,
   } = useWorkbenchStore();
 
-  const showLeftPanel = leftOpen && activeSection !== "credentials" && activeSection !== "settings";
+  const showLeftPanel =
+    leftOpen &&
+    activeSection !== "credentials" &&
+    activeSection !== "settings" &&
+    activeSection !== "memory";
 
   function startResize(side: "left" | "right", startX: number) {
     const startW = side === "left" ? leftWidth : rightWidth;

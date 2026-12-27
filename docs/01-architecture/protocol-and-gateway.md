@@ -2,8 +2,8 @@
 
 ## CanonicalEvent Envelope
 Every executor normalizes upstream events into `CanonicalEvent` while preserving optional `raw`:
-- Lifecycle: `run.started`, `step.started`, `run.finished`, `run.failed`
-- Stream & tools: `text.delta`, `text.message`, `tool.call`, `tool.result`
+- Lifecycle: `run.started`, `step.started`, `run.finished`, `run.failed` (carries optional structured `code`, `title`, `hint`, `statusCode`, `retryable`, `details`)
+- Stream & tools: `reasoning.delta`, `reasoning.message`, `text.delta`, `text.message` (carries optional `attachments?: MessageAttachment[]`), `tool.call`, `tool.result`, `policy.denied`
 - Coordination: `interaction.requested`, `interaction.resolved`, `plan.updated`, `handoff.completed`, `inbox.injected`, `custom`
 
 ## Error Contract
@@ -17,10 +17,11 @@ Typed `NangoError(code, message, details?)` with codes: `INVALID_STATE`, `NOT_FO
 - Core authenticated REST endpoints:
   - Workspace & board: `GET /api/workspace`, `POST /api/workspace/reload`, `GET /api/board`
   - Session history & export: `GET /api/sessions`, `GET /api/sessions/:id/events`, `GET /api/sessions/:id/export`
-  - Configuration & credentials: `GET/PATCH /api/config` (`~/NangoSpace/config/settings.yaml`), `GET/POST/PATCH/DELETE /api/credentials` (AES-256-GCM at rest, `keyPreview` only over REST)
+  - Blobs & attachments: `POST /api/blobs` (multipart image upload, PNG/JPEG/WebP/GIF ≤ 10 MB, stored content-addressed under `~/Nango/data/blobs/`), `GET /api/blobs/raw` (sandboxed binary download with `nosniff` + `CSP: default-src 'none'; sandbox`), `GET /api/blobs` (redacted text read)
+  - Configuration & credentials: `GET/PATCH /api/config` (`~/Nango/space/config/settings.yaml`), `GET/POST/PATCH/DELETE /api/credentials` (AES-256-GCM at rest, `keyPreview` only over REST)
 
 ## WebSocket RPC Protocol (`RuntimeGateway` over Hono + `@hono/node-ws`)
-- **Client → Server (`WsClientMessageSchema`)**: `ping`, `session.create`, `session.subscribe`, `run.start` (carries optional read-only `workspaceContext`, LRU-bounded), `steering.send`, `followup.send`, `interaction.resolve`, `task.cancel`, `task.retry`, `board.get`, `client_tool.result`.
+- **Client → Server (`WsClientMessageSchema`)**: `ping`, `session.create`, `session.subscribe`, `run.start` (carries optional `attachments?: MessageAttachment[]`, `workingDir`, `approvalMode`, and read-only `workspaceContext`), `steering.send`, `followup.send`, `interaction.resolve`, `task.cancel`, `task.retry`, `board.get`, `client_tool.result`.
 - **Server → Client (`WsServerMessage`)**: `pong`, `rpc.ack`, `event` (`CanonicalEvent`, scoped to sockets subscribed to `event.sessionId`), `workspace.updated`, `client_tool.request` (targeted strictly to the owning session's socket for frontend co-editing tools like `propose_page_edit`), `error`.
 
 ## Four-Layer Local Capability Security (`SecurityGateway`)

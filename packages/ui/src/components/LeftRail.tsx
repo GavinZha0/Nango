@@ -3,6 +3,7 @@ import {
   BicepsFlexed,
   BookOpen,
   Bot,
+  Brain,
   CalendarClock,
   Database,
   KeyRound,
@@ -22,6 +23,7 @@ const TOP_ITEMS: Array<{ id: NavSection; label: string; icon: NavIcon }> = [
   { id: "teams", label: "Teams", icon: Users },
   { id: "skills", label: "Skills", icon: BicepsFlexed },
   { id: "kb", label: "Knowledge", icon: BookOpen },
+  { id: "memory", label: "Memory", icon: Brain },
   { id: "schedules", label: "Schedules", icon: CalendarClock },
   { id: "ssh", label: "SSH Hosts", icon: Terminal },
   { id: "datasources", label: "Data Sources", icon: Database },
@@ -37,7 +39,7 @@ export function LeftRail({ pendingApprovals }: { pendingApprovals: number }) {
   const { activeSection, leftOpen, setSection } = useWorkbenchStore();
 
   const renderItem = ({ id, label, icon: Icon }: (typeof TOP_ITEMS)[number]) => {
-    const isFullView = id === "credentials" || id === "settings";
+    const isFullView = id === "credentials" || id === "settings" || id === "memory";
     const active = isFullView ? activeSection === id : leftOpen && activeSection === id;
     return (
       <button

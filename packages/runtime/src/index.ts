@@ -15,6 +15,8 @@ export * from "./skills/importer.js";
 export * from "./kb/writer.js";
 export * from "./kb/provider.js";
 export * from "./kb/importer.js";
+export * from "./memory/store.js";
+export * from "./memory/provider.js";
 export * from "./gateway/auth.js";
 export * from "./gateway/server.js";
 export * from "./gateway/routes/ssh.js";

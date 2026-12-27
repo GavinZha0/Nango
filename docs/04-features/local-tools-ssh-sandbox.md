@@ -113,17 +113,17 @@ Selected explicitly in `settings.yaml` (no silent fallback; fails closed with `B
    - Runs **Pyodide WebAssembly** (Python) inside a fresh ephemeral **Node 26** child process launched with `--permission --allow-fs-read=<runtimeDir> --allow-fs-read=<workerDir>` and minimal env (`NODE_ENV=production` only).
    - **Verified On-Demand Packages**: Host downloads core runtime and allowlisted scientific wheels (`numpy`, `pandas`, `pyarrow`, `polars`, `duckdb`, `matplotlib`, `scikit-learn`, `scipy`, etc.) into `~/.nango/runtime/pyodide/<version>/` with SHA-256 verification against `pyodide-lock.json`.
    - **Hard Isolation**: Zero host write access; Python `js` / `pyodide_js` / `_pyodide_core` bridge modules disabled (`sys.modules[...] = None` + static scan); JS network globals neutered; parent-polled RSS ceiling (`sandbox.wasm.max_rss_mb`, default `1024`, exit `137` / `OOM`) and wall-clock timeout (exit `124` / `TIMEOUT`) with full process-tree kill.
-   - **Python Only**: Requests for `bash` or `node` fail closed and direct the user to `container` mode.
-2. **`container` (Optional — Strict Kernel Network Isolation / Multi-Language)**:
-   - Connects to an `opensandbox/server` control plane (see `docker/opensandbox/docker-compose.yaml`) running `opensandbox/code-interpreter` for Python & JavaScript with per-session container reuse and dynamic `pip install`.
-   - **Mandatory Offline Invariant**: Enforces **`enable_network: false`** (`--network=none`) so sandboxed code can never exfiltrate mounted datasets.
-   - Supports Python, Node.js, and Bash scripts with cgroup CPU/memory limits.
+   - **Python Only**: Requests for `javascript` fail closed and direct the user to `opensandbox` mode.
+2. **`opensandbox` (Optional — Containerized Python & JavaScript with Dynamic Packages)**:
+   - Connects to an `opensandbox/server` control plane (see `docker/opensandbox/docker-compose.yaml`, configured with `runtime.execd_image` and `docker.host_ip`) running `opensandbox/code-interpreter` (`entrypoint: ["/opt/code-interpreter/code-interpreter.sh"]`).
+   - **Per-Session Container Reuse**: Each chat session reuses a warm container with separate Python and JavaScript `CodeContext`s and idle TTL renewal (`sandbox.opensandbox.ttl_sec`).
+   - **Dynamic Package Installation**: Supports `packages[]` with per-session deduplication, preferring `uv pip install --system --break-system-packages -q` (falling back to `pip install --break-system-packages -q`) over bridge networking; static Python scan (`sandbox-hard`) is bypassed in `opensandbox` mode since container isolation enforces the boundary.
 
 ### 4.2 Uniform Contract (`ISandboxAdapter`) & Path Masking
 - `command: string[]` (argv array, never a raw shell string); optional `stdin`, `datasets: string[]`, `inputFiles`, `timeoutMs`.
 - **CWD-Relative Data Contract**: Declared Parquet datasets are always exposed read-only at `./tmp/data/<name>/`:
   - In `wasm` mode: host reads `.parquet` files (capped at 128 MB) and transfers buffers over IPC into Pyodide's in-memory MEMFS (`/work/tmp/data/<name>/`)—worker has zero read access to `~/.nango/cache/datasource/`.
-  - In `container` mode: bind-mounted `:ro`.
+  - In `opensandbox` mode: uploaded to `/work/tmp/data/<name>/` via the OpenSandbox files API with metadata-signature deduplication.
 - **Output Masking**: `maskOutput()` rewrites any leaked host or container paths back to `./tmp/data/<name>/...` before returning; outputs > 8 KB spill automatically to `BlobStore`.
 
 ### 4.3 Async Long-Running Sandbox Jobs (Integration with Kernel)
@@ -135,16 +135,16 @@ Selected explicitly in `settings.yaml` (no silent fallback; fails closed with `B
 
 ## 5. Implementation & Verification Checklist
 
-### Already Implemented (P1.3)
-- Basic `LocalFsToolProvider` (`read_file`, `list_dir`, `write_file`, `run_cmd`) in [packages/domains/local-fs/src/index.ts](../../packages/domains/local-fs/src/index.ts).
+### Already Implemented
+- `LocalFsToolProvider` (`read_file`, `list_dir`, `write_file`, `run_cmd`) in [packages/domains/local-fs/src/index.ts](../../packages/domains/local-fs/src/index.ts).
+- `SshToolProvider` (`list_ssh_hosts`, `run_ssh_command`, `ssh_pull_file`, `ssh_push_file`, `run_skill_script_on_ssh`) with strict host-key pinning, connection pooling, agent host/skill isolation, and shared shell guardrails in `packages/domains/ssh/`.
+- `SandboxToolProvider` (`run_code_in_sandbox`, `run_skill_script`) with both `PyodideSandboxAdapter` (`wasm` default), `QuickJsSandboxAdapter`, and `OpenSandboxAdapter` (`opensandbox` mode) in `packages/domains/sandbox/`.
 
-### Follow-Up Work (P1.4 – P3)
-1. **P1.4 (Local FS & Binary Approval Hardening)**:
-   - Deduplicate `resolveRealPath`/`isWithinRoot` by importing from `@nango/kernel`; add `find_files`, `grep_files`, `edit_file`; strip `process.env` and add cross-platform process-tree kill in `run_cmd`; register `run_cmd` read-only/sensitive-path PreCheck hook.
-   - Simplify `SecurityGateway` & `ToolDefinition` to binary `requiresApproval: boolean`.
-2. **P2–P3 (SSH & Sandbox Domains)**:
-   - Implement `packages/domains/ssh/` (`ssh.yaml` loader, `ssh2`/`node-ssh` pool, strict host-key pinning, `verifyConnection` API, `run_ssh_command`, `list_ssh_hosts`, SFTP tools, `run_skill_script_on_ssh` hook).
-   - Implement `packages/domains/sandbox/` (`ISandboxAdapter`, `WasmSandboxAdapter` with Node 26 `--permission` + Pyodide wheel cache + MEMFS IPC, optional offline `ContainerSandboxAdapter`, static scan PreCheck, async job handle + dead-PID recovery).
+### Follow-Up Work
+1. **Local FS & Binary Approval Hardening**:
+   - Add `find_files`, `grep_files`, `edit_file`; strip `process.env` and add cross-platform process-tree kill in `run_cmd`.
+2. **Async Long-Running Sandbox Jobs**:
+   - Wire `AsyncToolPendingHandle` (`__asyncPending`) for long-running sandbox executions into `agent-loop.ts` and `AsyncJobPoller` with dead-PID recovery.
 
 ### Verification Gate
 - **Path Jail & CLI tests**: Symlink escape and `~/.nango/.master.key` access blocked; `edit_file` preserves CRLF/LF; `run_cmd` auto-allows `git status`, requires approval for `rm`, strips env secrets, and kills child process tree on timeout.

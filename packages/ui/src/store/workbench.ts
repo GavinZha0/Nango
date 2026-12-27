@@ -15,6 +15,7 @@ export type NavSection =
   | "teams"
   | "skills"
   | "kb"
+  | "memory"
   | "schedules"
   | "ssh"
   | "datasources"

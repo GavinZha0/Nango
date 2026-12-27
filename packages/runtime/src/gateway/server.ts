@@ -28,6 +28,7 @@ import { ZodError } from "zod";
 import type { ConfigStore } from "../config/store.js";
 import { sanitizeExternalOutput } from "../credentials/auth-resolver.js";
 import type { CredentialVault } from "../credentials/vault.js";
+import type { MemoryStore } from "../memory/store.js";
 import type { WorkspaceManager } from "../workspace/watcher.js";
 import type { LocalAuthManager } from "./auth.js";
 import { registerCredentialRoutes } from "./routes/credentials.js";
@@ -107,6 +108,7 @@ export interface GatewayRouteContext {
   mcpHub?: McpHubGatewayBridge;
   externalHub?: ExternalAgentsGatewayBridge;
   scheduleTrigger?: ScheduleTriggerGatewayBridge;
+  memory?: MemoryStore;
   marketCatalog: readonly unknown[];
   getRequestUserId(c: Context): string;
   redactExternal(value: unknown): unknown;
@@ -121,6 +123,7 @@ export interface RuntimeGatewayOptions {
   mcpHub?: McpHubGatewayBridge;
   externalHub?: ExternalAgentsGatewayBridge;
   scheduleTrigger?: ScheduleTriggerGatewayBridge;
+  memory?: MemoryStore;
   sshPool?: SshConnectionPool;
   sandboxRuntime?: PyodideRuntimeManager;
   openSandbox?: OpenSandboxAdapter;
@@ -143,6 +146,7 @@ export class RuntimeGateway {
   private readonly mcpHub?: McpHubGatewayBridge;
   private readonly externalHub?: ExternalAgentsGatewayBridge;
   private readonly scheduleTrigger?: ScheduleTriggerGatewayBridge;
+  private readonly memory?: MemoryStore;
   private readonly sshPool?: SshConnectionPool;
   private readonly sandboxRuntime?: PyodideRuntimeManager;
   private readonly openSandbox?: OpenSandboxAdapter;
@@ -168,6 +172,7 @@ export class RuntimeGateway {
     this.mcpHub = opts.mcpHub;
     this.externalHub = opts.externalHub;
     this.scheduleTrigger = opts.scheduleTrigger;
+    this.memory = opts.memory;
     this.sshPool = opts.sshPool;
     this.sandboxRuntime = opts.sandboxRuntime;
     this.openSandbox = opts.openSandbox;
@@ -405,6 +410,7 @@ export class RuntimeGateway {
       mcpHub: this.mcpHub,
       externalHub: this.externalHub,
       scheduleTrigger: this.scheduleTrigger,
+      memory: this.memory,
       marketCatalog: this.marketCatalog,
       getRequestUserId: (c) => this.getRequestUserId(c),
       redactExternal: (v) => this.redactExternal(v),

@@ -31,6 +31,8 @@ import {
   CredentialVault,
   KbToolProvider,
   LocalAuthManager,
+  MemoryStore,
+  MemoryToolProvider,
   RuntimeGateway,
   ScheduleToolProvider,
   ScheduleTrigger,
@@ -233,6 +235,14 @@ tools.register(
   }),
 );
 
+const memoryStore = new MemoryStore(spaceDir, () => vault.getActiveSecrets());
+tools.register(
+  new MemoryToolProvider({
+    store: memoryStore,
+    getAgentMemoryScope: (agentId) => workspace.getSnapshot().agents.get(agentId)?.memoryScope,
+  }),
+);
+
 const gatewayRef: { current: RuntimeGateway | null } = { current: null };
 
 const deps = {
@@ -348,6 +358,12 @@ const deps = {
     const snap = workspace.getSnapshot();
     const agent = snap.agents.get(agentId);
     if (agent?.systemPrompt) parts.push(agent.systemPrompt);
+    const memSnapshot = memoryStore.getFrozenSnapshot(ctx.sessionId, {
+      userId: ctx.userId,
+      agentId,
+      scope: agent?.memoryScope,
+    });
+    if (memSnapshot) parts.push(memSnapshot);
     const boundSkills = (agent?.skills ?? [])
       .map((ref) => snap.skills.get(ref) ?? [...snap.skills.values()].find((s) => s.name === ref))
       .filter((s): s is NonNullable<typeof s> => Boolean(s));
@@ -421,6 +437,7 @@ const gateway = new RuntimeGateway({
   mcpHub,
   externalHub,
   scheduleTrigger,
+  memory: memoryStore,
   sshPool,
   sandboxRuntime,
   openSandbox: openSandboxAdapter,

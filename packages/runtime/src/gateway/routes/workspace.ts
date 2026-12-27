@@ -524,6 +524,34 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
     });
   });
 
+  app.get("/api/memory", (c) => {
+    if (!ctx.memory) {
+      throw new NangoError("INVALID_STATE", "Memory store is not configured.");
+    }
+    const userId = ctx.getRequestUserId(c);
+    return c.json({
+      user: ctx.memory.read("user", { userId }),
+      shared: ctx.memory.read("memory", { userId }),
+    });
+  });
+
+  app.put("/api/memory", async (c) => {
+    if (!ctx.memory) {
+      throw new NangoError("INVALID_STATE", "Memory store is not configured.");
+    }
+    const userId = ctx.getRequestUserId(c);
+    const body = (await c.req.json()) as { target?: unknown; content?: unknown };
+    const target = body.target === "user" ? "user" : body.target === "memory" ? "memory" : null;
+    if (!target || typeof body.content !== "string") {
+      throw new NangoError(
+        "INVALID_STATE",
+        "Expected { target: 'user'|'memory', content: string }",
+      );
+    }
+    const saved = ctx.memory.saveRaw(target, body.content, { userId });
+    return c.json({ ok: true, item: saved });
+  });
+
   app.get("/api/blobs", (c) => {
     const relPath = (c.req.query("path") ?? "").replace(/\\/g, "/");
     // SECURITY: Strict content-addressed path format prevents directory traversal.

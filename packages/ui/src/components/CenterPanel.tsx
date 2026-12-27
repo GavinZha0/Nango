@@ -17,6 +17,7 @@ import { CredentialsView } from "./CredentialsView";
 import { DataSourceEditor } from "./datasource/DataSourceEditor";
 import { KbEditor } from "./kb/KbEditor";
 import { McpInspector } from "./mcp/McpInspector";
+import { MemoryView } from "./MemoryView";
 import { ScheduleEditor } from "./schedules/ScheduleEditor";
 import { SettingsView } from "./SettingsView";
 import { SkillEditor } from "./skills/SkillEditor";
@@ -41,6 +42,7 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
 
   if (activeSection === "credentials") return <CredentialsView />;
   if (activeSection === "settings") return <SettingsView />;
+  if (activeSection === "memory") return <MemoryView />;
 
   // Task detail view
   if (activeSection === "tasks" && selectedId) {
