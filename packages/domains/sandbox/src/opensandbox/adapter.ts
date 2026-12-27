@@ -300,7 +300,8 @@ export class OpenSandboxAdapter implements ISandboxAdapter {
     if (toInstall.length === 0) return;
 
     const quoted = toInstall.map((p) => `'${p}'`).join(" ");
-    const res = await session.handle.runCommand(`pip install -q ${quoted}`, signal);
+    const installCmd = `if command -v uv >/dev/null 2>&1; then uv pip install --system --break-system-packages -q ${quoted}; else pip install --break-system-packages -q ${quoted}; fi`;
+    const res = await session.handle.runCommand(installCmd, signal);
     if (res.exitCode !== 0) {
       throw new NangoError(
         "UPSTREAM_ERROR",

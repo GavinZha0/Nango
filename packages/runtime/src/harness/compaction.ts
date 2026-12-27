@@ -11,8 +11,41 @@ const DEFAULT_MAX_CHARS = 32_000;
 const DEFAULT_KEEP_RECENT = 8;
 const DEFAULT_TOOL_MAX_CHARS = 2_000;
 
+function estimateContentChars(content: ModelMessage["content"]): number {
+  if (typeof content === "string") return content.length;
+  if (!Array.isArray(content)) return JSON.stringify(content).length;
+  let total = 0;
+  for (const part of content) {
+    if (
+      part &&
+      typeof part === "object" &&
+      "type" in part &&
+      (part.type === "file" || part.type === "image")
+    ) {
+      total += 1_000;
+    } else {
+      total += JSON.stringify(part).length;
+    }
+  }
+  return total;
+}
+
+function summarizeContentForDigest(content: ModelMessage["content"]): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return JSON.stringify(content);
+  return content
+    .map((part) => {
+      if (part && typeof part === "object" && "type" in part) {
+        if (part.type === "file" || part.type === "image") return "[image]";
+        if (part.type === "text" && "text" in part) return String(part.text);
+      }
+      return JSON.stringify(part);
+    })
+    .join(" ");
+}
+
 export function estimateChars(messages: ModelMessage[]): number {
-  return messages.reduce((sum, m) => sum + JSON.stringify(m.content).length, 0);
+  return messages.reduce((sum, m) => sum + estimateContentChars(m.content), 0);
 }
 
 export function compactMessages(
@@ -58,7 +91,7 @@ export function compactMessages(
   const recent = trimmed.slice(splitIdx);
   const digest = older
     .map((m) => {
-      const text = typeof m.content === "string" ? m.content : JSON.stringify(m.content);
+      const text = summarizeContentForDigest(m.content);
       return `- [${m.role}] ${text.slice(0, 160)}`;
     })
     .join("\n");

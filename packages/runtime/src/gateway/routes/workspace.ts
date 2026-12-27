@@ -454,10 +454,80 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
     return c.json({ ok: true });
   });
 
+  const ALLOWED_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+  const MAX_IMAGE_UPLOAD_BYTES = 10 * 1024 * 1024;
+  const BLOB_PATH_RE = /^\d{4}-\d{2}\/[a-f0-9]{64}$/;
+
+  app.post("/api/blobs", async (c) => {
+    const body = await c.req.parseBody();
+    const file = body.file;
+    if (!(file instanceof File)) {
+      throw new NangoError("INVALID_STATE", "Multipart field 'file' is required");
+    }
+    const mimeType = (file.type || "").toLowerCase();
+    if (!ALLOWED_IMAGE_MIMES.has(mimeType)) {
+      throw new NangoError(
+        "INVALID_STATE",
+        `Unsupported image type '${mimeType || "unknown"}'. Allowed: png, jpeg, webp, gif.`,
+      );
+    }
+    if (file.size === 0 || file.size > MAX_IMAGE_UPLOAD_BYTES) {
+      throw new NangoError("INVALID_STATE", "Image must be between 1 B and 10 MB");
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const { blobRef } = ctx.kernel.store.blobs.maybeExternalize(bytes, mimeType);
+    if (!blobRef) {
+      throw new NangoError("INTERNAL", "Failed to store image blob");
+    }
+    return c.json(
+      {
+        attachment: {
+          name: (file.name || "image").slice(0, 255),
+          mimeType,
+          sizeBytes: bytes.byteLength,
+          blobPath: blobRef.path.replace(/\\/g, "/"),
+        },
+      },
+      201,
+    );
+  });
+
+  app.get("/api/blobs/raw", (c) => {
+    const relPath = (c.req.query("path") ?? "").replace(/\\/g, "/");
+    // SECURITY: Strict content-addressed path format prevents directory traversal.
+    if (!BLOB_PATH_RE.test(relPath)) {
+      throw new NangoError("INVALID_STATE", "Invalid blob path");
+    }
+    const reqMime = (c.req.query("mime") ?? "application/octet-stream").toLowerCase();
+    const mimeType = ALLOWED_IMAGE_MIMES.has(reqMime) ? reqMime : "application/octet-stream";
+    let bytes: Buffer;
+    try {
+      bytes = ctx.kernel.store.blobs.readBytes({
+        blobId: "",
+        path: relPath,
+        sha256: "",
+        sizeBytes: 0,
+        preview: "",
+        contentType: mimeType,
+      });
+    } catch {
+      throw new NangoError("NOT_FOUND", "Blob not found");
+    }
+    return new Response(new Uint8Array(bytes), {
+      status: 200,
+      headers: {
+        "Content-Type": mimeType,
+        "Cache-Control": "private, max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+      },
+    });
+  });
+
   app.get("/api/blobs", (c) => {
     const relPath = (c.req.query("path") ?? "").replace(/\\/g, "/");
     // SECURITY: Strict content-addressed path format prevents directory traversal.
-    if (!/^\d{4}-\d{2}\/[a-f0-9]{64}$/.test(relPath)) {
+    if (!BLOB_PATH_RE.test(relPath)) {
       throw new NangoError("INVALID_STATE", "Invalid blob path");
     }
     const content = ctx.kernel.store.blobs.readText({

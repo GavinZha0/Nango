@@ -16,26 +16,37 @@ export interface ToolProps extends ComponentProps<"div"> {
   defaultOpen?: boolean;
 }
 
-function formatJson(value: unknown): string {
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    if (
-      (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
-      (trimmed.startsWith("[") && trimmed.endsWith("]"))
-    ) {
-      try {
-        return JSON.stringify(JSON.parse(trimmed), null, 2);
-      } catch {
-        return value;
-      }
+function parseIfJson(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  const trimmed = value.trim();
+  if (
+    (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+    (trimmed.startsWith("[") && trimmed.endsWith("]"))
+  ) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return value;
     }
-    return value;
   }
+  return value;
+}
+
+function formatJson(value: unknown): string {
+  const normalized = parseIfJson(value);
+  if (typeof normalized === "string") return normalized;
   try {
-    return JSON.stringify(value, null, 2);
+    return JSON.stringify(normalized, null, 2);
   } catch {
     return String(value);
   }
+}
+
+function buildCombinedPayload(input: unknown, output: unknown): Record<string, unknown> {
+  const combined: Record<string, unknown> = {};
+  if (input !== undefined) combined.input = parseIfJson(input);
+  if (output !== undefined) combined.result = parseIfJson(output);
+  return combined;
 }
 
 function getOutputBytes(value: unknown): number | undefined {
@@ -67,17 +78,18 @@ export function Tool({
   const [copying, setCopying] = useState(false);
   const outputBytes = blobRef?.sizeBytes ?? getOutputBytes(output);
 
-  async function handleCopyResult() {
-    if (output === undefined && !blobRef) return;
+  const hasBody = input !== undefined || output !== undefined;
+
+  async function handleCopy() {
+    if (!hasBody && !blobRef) return;
     setCopying(true);
     try {
-      let text: string;
+      let resolvedOutput = output;
       if (blobRef?.path) {
         const res = await api.getBlobText(blobRef.path);
-        text = formatJson(res.content);
-      } else {
-        text = formatJson(output);
+        resolvedOutput = res.content;
       }
+      const text = formatJson(buildCombinedPayload(input, resolvedOutput));
       await navigator.clipboard.writeText(text).catch(() => {});
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
@@ -95,16 +107,16 @@ export function Tool({
       )}
       {...props}
     >
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left transition hover:bg-accent/50"
-      >
-        <Wrench className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-        <span className="truncate font-mono font-medium text-foreground">{name}</span>
-        <span className="ml-auto flex shrink-0 items-center gap-1.5 text-[11px]">
+      <div className="flex w-full items-center gap-1.5 px-3 py-1.5 transition hover:bg-accent/50">
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+        >
+          <Wrench className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          <span className="truncate font-mono font-medium text-foreground">{name}</span>
           {(outputBytes !== undefined || durationMs !== undefined) && (
-            <span className="font-mono text-muted-foreground">
+            <span className="ml-auto shrink-0 font-mono text-[11px] text-muted-foreground">
               {[
                 outputBytes !== undefined ? formatBytes(outputBytes) : null,
                 durationMs !== undefined ? formatDuration(durationMs) : null,
@@ -113,6 +125,8 @@ export function Tool({
                 .join(" · ")}
             </span>
           )}
+        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
           {state === "running" && (
             <Loader2 aria-label="Running" className="h-3.5 w-3.5 animate-spin text-indigo-400" />
           )}
@@ -122,55 +136,45 @@ export function Tool({
           {state === "error" && (
             <XCircle aria-label="Failed" className="h-3.5 w-3.5 text-destructive" />
           )}
-          <ChevronDown
-            className={cn(
-              "h-3.5 w-3.5 text-muted-foreground transition-transform",
-              open && "rotate-180",
-            )}
-          />
-        </span>
-      </button>
+          {(hasBody || blobRef) && (
+            <button
+              type="button"
+              disabled={copying}
+              onClick={() => void handleCopy()}
+              title="Copy"
+              aria-label="Copy"
+              className="flex items-center rounded border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground transition hover:bg-accent hover:text-foreground disabled:opacity-50"
+            >
+              {copying ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : copied ? (
+                <Check className="h-3 w-3 text-emerald-500" />
+              ) : (
+                <Copy className="h-3 w-3" />
+              )}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            aria-label={open ? "Collapse" : "Expand"}
+            className="flex items-center text-muted-foreground hover:text-foreground"
+          >
+            <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-180")} />
+          </button>
+        </div>
+      </div>
 
-      {open && (
-        <div className="space-y-2 border-t border-border bg-background/50 p-3">
-          {input !== undefined && (
-            <pre className="max-h-40 overflow-auto rounded border border-border/60 bg-background p-2 font-mono text-[11px] text-foreground/90">
-              {formatJson(input)}
-            </pre>
-          )}
-          {output !== undefined && (
-            <div>
-              <div className="mb-1 flex items-center justify-between">
-                <span className="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
-                  {state === "error" ? "Error" : "Result"}
-                </span>
-                <button
-                  type="button"
-                  disabled={copying}
-                  onClick={() => void handleCopyResult()}
-                  title={blobRef ? "Copy full result" : "Copy result"}
-                  aria-label="Copy result"
-                  className="inline-flex items-center gap-1 rounded p-0.5 text-muted-foreground transition hover:bg-accent hover:text-foreground disabled:opacity-50"
-                >
-                  {copying ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : copied ? (
-                    <Check className="h-3 w-3 text-emerald-500" />
-                  ) : (
-                    <Copy className="h-3 w-3" />
-                  )}
-                </button>
-              </div>
-              <pre
-                className={cn(
-                  "max-h-48 overflow-auto rounded border border-border/60 bg-background p-2 font-mono text-[11px]",
-                  state === "error" ? "text-destructive" : "text-foreground/90",
-                )}
-              >
-                {formatJson(output)}
-              </pre>
-            </div>
-          )}
+      {open && hasBody && (
+        <div className="border-t border-border bg-background/50 p-3">
+          <pre
+            className={cn(
+              "max-h-64 overflow-auto rounded border border-border/60 bg-background p-2 font-mono text-[11px]",
+              state === "error" ? "text-destructive" : "text-foreground/90",
+            )}
+          >
+            {formatJson(buildCombinedPayload(input, output))}
+          </pre>
         </div>
       )}
     </div>

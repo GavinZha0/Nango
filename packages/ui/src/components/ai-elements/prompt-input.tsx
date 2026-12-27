@@ -26,15 +26,28 @@ import {
 } from "lucide-react";
 import { cn } from "../../lib/cn";
 
-export interface ChatAttachment {
-  id: string;
-  name: string;
-  size: number;
-  content: string;
-}
+export type ChatAttachment =
+  | {
+      id: string;
+      kind: "text";
+      name: string;
+      size: number;
+      content: string;
+    }
+  | {
+      id: string;
+      kind: "image";
+      name: string;
+      size: number;
+      mimeType: string;
+      file: File;
+      previewUrl: string;
+    };
 
 const MAX_ATTACHMENTS = 5;
-const MAX_ATTACHMENT_BYTES = 256 * 1024;
+const MAX_TEXT_ATTACHMENT_BYTES = 1024 * 1024;
+const MAX_IMAGE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const SUPPORTED_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 
 const STRATEGIES: ReadonlyArray<{ id: TaskStrategy; label: string; description: string }> = [
   { id: "react", label: "ReAct", description: "Step-by-step tool loop" },
@@ -86,6 +99,7 @@ function getSpeechRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
 }
 
 function formatFileSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   return bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${bytes} B`;
 }
 
@@ -229,18 +243,38 @@ export function PromptInput({
         setAttachError(`Up to ${MAX_ATTACHMENTS} files can be attached per message.`);
         break;
       }
-      if (file.size > MAX_ATTACHMENT_BYTES) {
-        setAttachError(`'${file.name}' exceeds the 256 KB text attachment limit.`);
+      const mimeType = (file.type || "").toLowerCase();
+      if (SUPPORTED_IMAGE_MIMES.has(mimeType)) {
+        if (file.size > MAX_IMAGE_ATTACHMENT_BYTES) {
+          setAttachError(`'${file.name}' exceeds the 10 MB image attachment limit.`);
+          continue;
+        }
+        added.push({
+          id: `${file.name}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          kind: "image",
+          name: file.name || "image.png",
+          size: file.size,
+          mimeType,
+          file,
+          previewUrl: URL.createObjectURL(file),
+        });
+        continue;
+      }
+      if (file.size > MAX_TEXT_ATTACHMENT_BYTES) {
+        setAttachError(`'${file.name}' exceeds the 1 MB text attachment limit.`);
         continue;
       }
       const buf = new Uint8Array(await file.arrayBuffer());
       const sample = buf.subarray(0, Math.min(buf.length, 4096));
       if (sample.includes(0)) {
-        setAttachError(`'${file.name}' is binary; only text/code files are supported.`);
+        setAttachError(
+          `'${file.name}' is unsupported; only images (PNG/JPEG/WebP/GIF) and text/code files are supported.`,
+        );
         continue;
       }
       added.push({
         id: `${file.name}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        kind: "text",
         name: file.name,
         size: file.size,
         content: new TextDecoder().decode(buf),
@@ -307,6 +341,18 @@ export function PromptInput({
     if (e.clipboardData.files?.length) {
       e.preventDefault();
       void addFiles(e.clipboardData.files);
+      return;
+    }
+    const imageFiles: File[] = [];
+    for (const item of Array.from(e.clipboardData.items ?? [])) {
+      if (item.kind === "file") {
+        const f = item.getAsFile();
+        if (f) imageFiles.push(f);
+      }
+    }
+    if (imageFiles.length > 0) {
+      e.preventDefault();
+      void addFiles(imageFiles);
     }
   }
 
@@ -343,9 +389,17 @@ export function PromptInput({
             {attachments.map((file) => (
               <span
                 key={file.id}
-                className="inline-flex max-w-48 items-center gap-1 rounded-md border border-border bg-muted/60 px-2 py-0.5 text-[11px] text-foreground"
+                className="inline-flex max-w-52 items-center gap-1.5 rounded-md border border-border bg-muted/60 px-2 py-1 text-[11px] text-foreground"
               >
-                <FileText className="h-3 w-3 shrink-0 text-muted-foreground" />
+                {file.kind === "image" ? (
+                  <img
+                    src={file.previewUrl}
+                    alt={file.name}
+                    className="h-6 w-6 shrink-0 rounded object-cover"
+                  />
+                ) : (
+                  <FileText className="h-3 w-3 shrink-0 text-muted-foreground" />
+                )}
                 <span className="truncate">{file.name}</span>
                 <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
                   {formatFileSize(file.size)}
@@ -353,7 +407,10 @@ export function PromptInput({
                 <button
                   type="button"
                   title="Remove attachment"
-                  onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== file.id))}
+                  onClick={() => {
+                    if (file.kind === "image") URL.revokeObjectURL(file.previewUrl);
+                    setAttachments((prev) => prev.filter((a) => a.id !== file.id));
+                  }}
                   className="ml-0.5 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
                 >
                   <X className="h-2.5 w-2.5" />
@@ -380,14 +437,14 @@ export function PromptInput({
         <div className="px-3.5 pt-2.5 pb-1">
           <textarea
             ref={textareaRef}
-            rows={1}
+            rows={2}
             value={value}
             onChange={(e) => handleInput(e.target.value)}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
             disabled={disabled}
             placeholder={listening ? "Listening…" : placeholder}
-            className="max-h-40 min-h-[24px] w-full resize-none bg-transparent text-sm leading-relaxed outline-none placeholder:text-muted-foreground disabled:opacity-50"
+            className="max-h-40 min-h-[46px] w-full resize-none bg-transparent text-sm leading-relaxed outline-none placeholder:text-muted-foreground disabled:opacity-50"
           />
         </div>
 
@@ -459,7 +516,7 @@ export function PromptInput({
               <button
                 type="button"
                 onClick={() => setOpenMenu((m) => (m === "approval" ? null : "approval"))}
-                title="Tool approval mode"
+                title="Approval mode"
                 className={cn(
                   "inline-flex h-7 items-center gap-1 rounded-full px-2 text-xs font-medium transition hover:bg-accent hover:text-foreground",
                   approvalMode === "never" ? "text-amber-500" : "text-muted-foreground",
@@ -523,13 +580,7 @@ export function PromptInput({
                     setWorkDirDraft(workingDir ?? defaultWorkingDir ?? "");
                     setOpenMenu((m) => (m === "workdir" ? null : "workdir"));
                   }}
-                  title={
-                    workingDir
-                      ? `Working directory: ${workingDir}`
-                      : defaultWorkingDir
-                        ? `Default working directory: ${defaultWorkingDir}`
-                        : "Set project working directory"
-                  }
+                  title="Work Directory"
                   className={cn(
                     "inline-flex h-7 max-w-[220px] items-center gap-1 rounded-full px-2 text-xs font-medium transition hover:bg-accent hover:text-foreground",
                     workingDir || defaultWorkingDir ? "text-indigo-400" : "text-muted-foreground",
@@ -541,7 +592,7 @@ export function PromptInput({
                       ? dirBasename(workingDir)
                       : defaultWorkingDir
                         ? dirBasename(defaultWorkingDir)
-                        : "Folder"}
+                        : "Work Dir"}
                   </span>
                   <ChevronDown className="h-3 w-3 shrink-0 opacity-70" />
                 </button>

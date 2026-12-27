@@ -253,7 +253,7 @@ nango.emit(total=float(df["amount"].sum()))
               };
             },
             runCommand: async (cmd) => {
-              if (cmd.startsWith("pip install")) pipCalls.push(cmd);
+              if (cmd.includes("pip install")) pipCalls.push(cmd);
               return { stdout: "", stderr: "", exitCode: 0 };
             },
             writeFiles: async (entries) => {
@@ -281,7 +281,10 @@ nango.emit(total=float(df["amount"].sum()))
       expect(pyRes.stdout).toContain("[python] ran");
       expect(pyRes.emittedValues).toEqual({ lang: "python", ok: true });
       expect(createdCount).toBe(1);
-      expect(pipCalls).toEqual(["pip install -q 'pandas' 'openpyxl'"]);
+      expect(pipCalls).toHaveLength(1);
+      expect(pipCalls[0]).toContain(
+        "uv pip install --system --break-system-packages -q 'pandas' 'openpyxl'",
+      );
       expect(uploadedPaths).toContain("/work/tmp/data/orders/part-001.parquet");
 
       const jsRes = await adapter.run({

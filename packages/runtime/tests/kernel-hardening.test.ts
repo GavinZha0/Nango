@@ -685,4 +685,140 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
 
     await kernel.shutdown();
   });
+
+  it("passes image attachments as multimodal parts to the model and replays them in history", async () => {
+    const dir = makeTemp();
+    const kernel = new NangoKernel({ dataDir: dir });
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const { blobRef } = kernel.store.blobs.maybeExternalize(pngBytes, "image/png");
+    expect(blobRef).toBeDefined();
+
+    const seenPrompts: unknown[][] = [];
+    const model = new MockLanguageModelV4({
+      doStream: async ({ prompt }) => {
+        seenPrompts.push(prompt as unknown[]);
+        return streamChunks([
+          { type: "text-start", id: "img_t1" },
+          { type: "text-delta", id: "img_t1", delta: "Saw your PNG image." },
+          { type: "text-end", id: "img_t1" },
+          FINISH_STOP,
+        ]);
+      },
+    });
+
+    const exec = new BuiltinExecutor();
+    exec.registerStrategy(
+      createReactStrategy({
+        store: kernel.store,
+        inbox: kernel.inbox,
+        resolveModel: () => model,
+      }),
+    );
+    kernel.registerExecutor(exec);
+    kernel.boot();
+
+    const ses = kernel.createSession();
+    const att = {
+      name: "shot.png",
+      mimeType: "image/png",
+      sizeBytes: pngBytes.byteLength,
+      blobPath: blobRef!.path.replace(/\\/g, "/"),
+    };
+    const task1 = kernel.submitTask({
+      sessionId: ses.id,
+      title: "Inspect image",
+      goal: "Describe this screenshot",
+      input: { attachments: [att] },
+      strategy: "react",
+    });
+    await kernel.waitForIdle();
+    expect(kernel.store.getTaskOrThrow(task1.id).status).toBe("completed");
+
+    // Turn 2 replays Turn 1's user message with the same image part from BlobStore.
+    const task2 = kernel.submitTask({
+      sessionId: ses.id,
+      title: "Follow up",
+      goal: "What color is the top bar?",
+      strategy: "react",
+    });
+    await kernel.waitForIdle();
+    expect(kernel.store.getTaskOrThrow(task2.id).status).toBe("completed");
+
+    expect(seenPrompts).toHaveLength(2);
+    const firstUserMsg = seenPrompts[0]!.find((m) => (m as { role?: string }).role === "user") as {
+      content: Array<{ type: string; mediaType?: string }>;
+    };
+    expect(Array.isArray(firstUserMsg.content)).toBe(true);
+    expect(firstUserMsg.content.some((p) => p.type === "file" && p.mediaType === "image/png")).toBe(
+      true,
+    );
+
+    const replayedUserMsg = seenPrompts[1]!.find(
+      (m) => (m as { role?: string }).role === "user",
+    ) as { content: Array<{ type: string; mediaType?: string }> };
+    expect(
+      replayedUserMsg.content.some((p) => p.type === "file" && p.mediaType === "image/png"),
+    ).toBe(true);
+
+    await kernel.shutdown();
+  });
+
+  it("captures streamText error parts as failed tasks with structured run.failed metadata", async () => {
+    const dir = makeTemp();
+    const kernel = new NangoKernel({ dataDir: dir });
+
+    const apiErr = Object.assign(new Error("messages[1].content must be a string"), {
+      statusCode: 400,
+      url: "https://api.groq.com/openai/v1/chat/completions",
+      isRetryable: false,
+      requestBodyValues: { model: "openai/gpt-oss-20b" },
+      responseBody: '{"error":{"message":"messages[1].content must be a string"}}',
+    });
+
+    const model = new MockLanguageModelV4({
+      doStream: async () => {
+        throw apiErr;
+      },
+    });
+
+    const exec = new BuiltinExecutor();
+    exec.registerStrategy(
+      createReactStrategy({
+        store: kernel.store,
+        inbox: kernel.inbox,
+        resolveModel: () => model,
+      }),
+    );
+    kernel.registerExecutor(exec);
+    kernel.boot();
+
+    const emitted: Array<{ type: string; payload: unknown }> = [];
+    kernel.on("event", (ev) => emitted.push({ type: ev.type, payload: ev.payload }));
+
+    const ses = kernel.createSession();
+    const task = kernel.submitTask({
+      sessionId: ses.id,
+      title: "Vision error",
+      goal: "What animal is this?",
+      strategy: "react",
+    });
+    await kernel.waitForIdle();
+
+    expect(kernel.store.getTaskOrThrow(task.id).status).toBe("failed");
+    const failedEvt = emitted.find((e) => e.type === "run.failed");
+    expect(failedEvt).toBeDefined();
+    expect(failedEvt!.payload).toMatchObject({
+      error: "messages[1].content must be a string",
+      code: "UNSUPPORTED_MODALITY",
+      title: "Unsupported Model Input",
+      statusCode: 400,
+      retryable: false,
+    });
+    expect(String((failedEvt!.payload as { hint?: string }).hint)).toContain("vision");
+    expect(String((failedEvt!.payload as { details?: string }).details)).toContain(
+      "messages[1].content must be a string",
+    );
+
+    await kernel.shutdown();
+  });
 });

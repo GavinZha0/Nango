@@ -602,6 +602,10 @@ export class RuntimeGateway {
         this.bindSessionToSocket(ws, msg.sessionId, true);
         ackOk({ sessionId: msg.sessionId });
       } else if (msg.type === "run.start") {
+        const attachments = msg.attachments ?? [];
+        if (!msg.goal.trim() && attachments.length === 0) {
+          throw new NangoError("INVALID_STATE", "Message text or attachment is required.");
+        }
         const session = this.kernel.store.assertSessionOwner(msg.sessionId, userId);
         this.bindSessionToSocket(ws, msg.sessionId);
         if (msg.workspaceContext) {
@@ -612,8 +616,9 @@ export class RuntimeGateway {
         } else {
           this.sessionApprovalModes.delete(msg.sessionId);
         }
+        const fallbackTitle = attachments[0]?.name ?? "Image attachment";
         if (!session.title) {
-          const autoTitle = (msg.title ?? msg.goal).trim().slice(0, 80);
+          const autoTitle = (msg.title ?? (msg.goal.trim() || fallbackTitle)).trim().slice(0, 80);
           if (autoTitle) this.kernel.store.updateSession(msg.sessionId, { title: autoTitle });
         }
         if (msg.workingDir !== undefined && msg.workingDir !== session.workingDir) {
@@ -622,8 +627,9 @@ export class RuntimeGateway {
         const task = this.kernel.submitTask({
           sessionId: msg.sessionId,
           userId,
-          title: msg.title ?? msg.goal.slice(0, 60),
+          title: msg.title ?? (msg.goal.trim() || fallbackTitle).slice(0, 60),
           goal: msg.goal,
+          input: attachments.length > 0 ? { attachments } : undefined,
           strategy: msg.strategy ?? "react",
           workingDir: msg.workingDir,
         });

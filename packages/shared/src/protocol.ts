@@ -15,6 +15,13 @@ export const WorkspaceContextSchema = z.object({
 });
 export type WorkspaceContext = z.infer<typeof WorkspaceContextSchema>;
 
+export const MessageAttachmentSchema = z.object({
+  name: z.string().min(1).max(255),
+  mimeType: z.string().min(1).max(128),
+  sizeBytes: z.number().int().nonnegative(),
+  blobPath: z.string().regex(/^\d{4}-\d{2}\/[a-f0-9]{64}$/),
+});
+
 // --- Client -> Server WebSocket RPC messages ---
 export const WsClientMessageSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("ping") }),
@@ -34,7 +41,8 @@ export const WsClientMessageSchema = z.discriminatedUnion("type", [
     requestId: z.string().optional(),
     sessionId: z.string().min(1),
     title: z.string().optional(),
-    goal: z.string().min(1),
+    goal: z.string(),
+    attachments: z.array(MessageAttachmentSchema).max(5).optional(),
     strategy: z
       .enum(["react", "plan_execute", "router", "supervisor", "workflow", "external"])
       .optional(),

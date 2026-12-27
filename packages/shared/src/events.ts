@@ -19,7 +19,10 @@ export type CanonicalEvent =
   | EventEnvelope<"reasoning.delta", { delta: string }>
   | EventEnvelope<"reasoning.message", { text: string; durationMs?: number }>
   | EventEnvelope<"text.delta", { delta: string }>
-  | EventEnvelope<"text.message", { role: "user" | "assistant" | "system"; text: string }>
+  | EventEnvelope<
+      "text.message",
+      { role: "user" | "assistant" | "system"; text: string; attachments?: MessageAttachment[] }
+    >
   | EventEnvelope<
       "tool.call",
       { toolCallId: string; toolName: string; args: unknown; isRisky?: boolean }
@@ -58,8 +61,26 @@ export type CanonicalEvent =
         usage?: TokenUsage;
       }
     >
-  | EventEnvelope<"run.failed", { error: string; code?: string }>
+  | EventEnvelope<
+      "run.failed",
+      {
+        error: string;
+        code?: string;
+        title?: string;
+        hint?: string;
+        statusCode?: number;
+        retryable?: boolean;
+        details?: string;
+      }
+    >
   | EventEnvelope<"custom", { name: string; data: unknown }>;
+
+export interface MessageAttachment {
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  blobPath: string;
+}
 
 export interface BlobRef {
   blobId: string;

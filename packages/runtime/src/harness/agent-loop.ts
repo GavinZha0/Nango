@@ -3,6 +3,7 @@ import { formatInboxAsData, type InboxManager, type KernelStore } from "@nango/k
 import type {
   CanonicalEvent,
   InboxRecord,
+  MessageAttachment,
   RunContext,
   TokenUsage,
   ToolRiskLevel,
@@ -16,6 +17,7 @@ import {
   type ToolApprovalConfiguration,
   type ToolSet,
 } from "ai";
+import { formatLlmError } from "../llm/provider.js";
 import { compactMessages } from "./compaction.js";
 
 export interface AgentLoopConfig {
@@ -96,6 +98,39 @@ function isToolOutputError(output: unknown): boolean {
   return o.isError === true || o.status === "error" || o.status === "denied";
 }
 
+const BLOB_PATH_RE = /^\d{4}-\d{2}\/[a-f0-9]{64}$/;
+
+function buildUserMessageContent(
+  store: KernelStore,
+  text: string,
+  attachments?: readonly MessageAttachment[],
+):
+  | string
+  | Array<{ type: "text"; text: string } | { type: "file"; data: Uint8Array; mediaType: string }> {
+  if (!attachments || attachments.length === 0) return text;
+  const parts: Array<
+    { type: "text"; text: string } | { type: "file"; data: Uint8Array; mediaType: string }
+  > = [];
+  if (text) parts.push({ type: "text", text });
+  for (const att of attachments) {
+    if (!att.mimeType.startsWith("image/") || !BLOB_PATH_RE.test(att.blobPath)) continue;
+    try {
+      const bytes = store.blobs.readBytes({
+        blobId: "",
+        path: att.blobPath,
+        sha256: "",
+        sizeBytes: att.sizeBytes,
+        preview: "",
+        contentType: att.mimeType,
+      });
+      parts.push({ type: "file", data: new Uint8Array(bytes), mediaType: att.mimeType });
+    } catch {
+      parts.push({ type: "text", text: `[Missing image attachment: ${att.name}]` });
+    }
+  }
+  return parts.length > 0 ? parts : text;
+}
+
 function reconstructHistory(
   store: KernelStore,
   ctx: RunContext,
@@ -120,8 +155,15 @@ function reconstructHistory(
     const p = e.payload as Record<string, unknown>;
     if (e.eventType === "text.message") {
       const role = p.role as "user" | "assistant" | "system";
-      if (role === "user" || role === "assistant" || role === "system") {
-        messages.push({ role, content: String(p.text ?? "") });
+      const text = String(p.text ?? "");
+      if (role === "user") {
+        const attachments = Array.isArray(p.attachments)
+          ? (p.attachments as MessageAttachment[])
+          : undefined;
+        messages.push({ role: "user", content: buildUserMessageContent(store, text, attachments) });
+        eventIds.push(e.id);
+      } else if (role === "assistant" || role === "system") {
+        messages.push({ role, content: text });
         eventIds.push(e.id);
       }
     } else if (e.eventType === "inbox.injected") {
@@ -268,10 +310,18 @@ export async function runAgentLoop(
     (e) => e.eventType === "text.message" && (e.payload as { role?: string }).role === "user",
   );
   if (!cfg.initialMessages && !taskHasUserTurn) {
-    messages.push({ role: "user", content: ctx.task.goal });
+    const rawAttachments = (ctx.task.input as { attachments?: MessageAttachment[] } | null)
+      ?.attachments;
+    const attachments =
+      Array.isArray(rawAttachments) && rawAttachments.length > 0 ? rawAttachments : undefined;
+    messages.push({
+      role: "user",
+      content: buildUserMessageContent(store, ctx.task.goal, attachments),
+    });
     const evt = store.appendRunEvent(ctx.run.id, 0, "text.message", {
       role: "user",
       text: ctx.task.goal,
+      ...(attachments ? { attachments } : {}),
     });
     historyEventIds.push(evt.id);
   }
@@ -721,8 +771,12 @@ export async function runAgentLoop(
     },
   });
 
+  let streamError: unknown = null;
   for await (const part of result.fullStream) {
-    if (part.type === "reasoning-delta") {
+    if (part.type === "error") {
+      streamError = part.error;
+      break;
+    } else if (part.type === "reasoning-delta") {
       if (stepReasoningStartMs === null) stepReasoningStartMs = Date.now();
       stepReasoningEndMs = null;
       stepReasoningText += part.text;
@@ -749,6 +803,37 @@ export async function runAgentLoop(
 
   if (signal.aborted) {
     return { status: "interrupted", text: finalText, usage: totalUsage };
+  }
+
+  if (streamError !== null) {
+    const formatted = formatLlmError(streamError);
+    const failPayload = {
+      error: formatted.message,
+      code: formatted.code,
+      title: formatted.title,
+      ...(formatted.hint ? { hint: formatted.hint } : {}),
+      ...(formatted.statusCode !== undefined ? { statusCode: formatted.statusCode } : {}),
+      retryable: formatted.retryable,
+      ...(formatted.details ? { details: formatted.details } : {}),
+    };
+    const committed = store.commitStepCheckpoint({
+      runId: ctx.run.id,
+      taskId: ctx.task.id,
+      stepNo: stepCounter,
+      events: [{ eventType: "run.failed", payload: failPayload }],
+      taskStatus: "failed",
+      runStatus: "failed",
+      error: formatted.message,
+    });
+    const failEvt = committed.events[0];
+    emitPersisted(
+      "run.failed",
+      stepCounter,
+      failEvt?.seq ?? store.nextEventSeq(ctx.run.id),
+      failPayload,
+      failEvt?.createdAt,
+    );
+    return { status: "failed", text: finalText, error: formatted.message, usage: totalUsage };
   }
 
   const suspended = checkRunSuspended();

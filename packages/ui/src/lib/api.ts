@@ -13,6 +13,7 @@ import type {
   KbDefinition,
   LlmApiProtocol,
   McpServerConfig,
+  MessageAttachment,
   PublicCredentialRecord,
   RunEventRecord,
   RunRecord,
@@ -238,6 +239,10 @@ export function getStoredToken(): string | null {
 export function setStoredToken(token: string | null): void {
   if (token) sessionStorage.setItem(TOKEN_KEY, token);
   else sessionStorage.removeItem(TOKEN_KEY);
+}
+
+export function getBlobRawUrl(blobPath: string, mimeType: string): string {
+  return `/api/blobs/raw?path=${encodeURIComponent(blobPath)}&mime=${encodeURIComponent(mimeType)}`;
 }
 
 export function getLastUsername(): string | null {
@@ -634,6 +639,23 @@ export const api = {
     }),
   getBlobText: (path: string) =>
     request<{ content: string }>(`/api/blobs?path=${encodeURIComponent(path)}`),
+  uploadImageBlob: async (file: File): Promise<{ attachment: MessageAttachment }> => {
+    const form = new FormData();
+    form.append("file", file);
+    const res = await fetch("/api/blobs", {
+      method: "POST",
+      credentials: "include",
+      body: form,
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      attachment?: MessageAttachment;
+      error?: string;
+    };
+    if (!res.ok || !data.attachment) {
+      throw new Error(data.error ?? `Upload failed (${res.status})`);
+    }
+    return { attachment: data.attachment };
+  },
   getConfig: () =>
     request<{
       values: ConfigValues;

@@ -4,11 +4,23 @@ import type {
   ApprovalMode,
   DiscoveredExternalAgent,
   ExternalEndpointConfig,
+  MessageAttachment,
   SessionRecord,
   TaskStrategy,
 } from "@nango/shared";
-import { AlertCircle, ArrowLeft, History, Loader2, Plus, RotateCcw } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowLeft,
+  Check,
+  ChevronDown,
+  Copy,
+  History,
+  Loader2,
+  Plus,
+  RotateCcw,
+} from "lucide-react";
 import type { ChatItem, InteractionDecisionPayload } from "../hooks/useNangoChat";
+import { api, getBlobRawUrl } from "../lib/api";
 import {
   CollapsibleUserMessage,
   Confirmation,
@@ -46,6 +58,7 @@ interface ChatPanelProps {
     strategy: TaskStrategy,
     approvalMode: ApprovalMode,
     workingDir?: string | null,
+    attachments?: MessageAttachment[],
   ) => void;
   onStop: () => void;
   onRetryTask?: (taskId: string) => void;
@@ -91,6 +104,86 @@ function groupConsecutiveTools(items: readonly ChatItem[]): RenderBlock[] {
   return blocks;
 }
 
+type ErrorChatItem = Extract<ChatItem, { kind: "error" }>;
+
+function ChatErrorCard({
+  item,
+  running,
+  onRetryTask,
+}: {
+  item: ErrorChatItem;
+  running: boolean;
+  onRetryTask?: (taskId: string) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const detailText = item.details ?? item.text;
+
+  function handleCopy() {
+    void navigator.clipboard?.writeText(detailText);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  }
+
+  return (
+    <div className="w-full max-w-[92%] overflow-hidden rounded-lg border border-border/70 bg-card/80 text-xs text-foreground">
+      <div className="flex w-full items-center gap-1.5 px-3 py-1.5 transition hover:bg-accent/50">
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left font-medium"
+        >
+          <AlertCircle className="h-3.5 w-3.5 shrink-0 text-destructive" />
+          <span className="truncate">{item.title ?? "Run Error"}</span>
+          {item.statusCode !== undefined && (
+            <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+              HTTP {item.statusCode}
+            </span>
+          )}
+        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handleCopy}
+            title="Copy"
+            aria-label="Copy"
+            className="flex items-center rounded border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground transition hover:bg-accent hover:text-foreground"
+          >
+            {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+          </button>
+          {item.taskId && onRetryTask && !running && (
+            <button
+              type="button"
+              onClick={() => onRetryTask(item.taskId!)}
+              className="flex items-center gap-1 rounded border border-border px-2 py-0.5 text-[11px] font-medium text-foreground transition hover:bg-accent"
+            >
+              <RotateCcw className="h-3 w-3" /> Retry
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            aria-label={expanded ? "Collapse" : "Expand"}
+            className="flex items-center text-muted-foreground hover:text-foreground"
+          >
+            <ChevronDown
+              className={`h-3.5 w-3.5 transition-transform ${expanded ? "rotate-180" : ""}`}
+            />
+          </button>
+        </div>
+      </div>
+
+      {expanded && detailText && (
+        <div className="border-t border-border bg-background/50 p-3">
+          <pre className="max-h-48 overflow-auto rounded border border-border/60 bg-background p-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all text-foreground/90">
+            {detailText}
+          </pre>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ChatPanel({
   width,
   connected,
@@ -119,6 +212,7 @@ export function ChatPanel({
   const [strategyOverride, setStrategyOverride] = useState<TaskStrategy | null>(null);
   const [approvalOverride, setApprovalOverride] = useState<ApprovalMode | null>(null);
   const [workingDirOverrides, setWorkingDirOverrides] = useState<Record<string, string | null>>({});
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === sessionId),
@@ -138,9 +232,10 @@ export function ChatPanel({
       externalEndpoints.find((e) => e.id === activeExternalAgent.endpointId)?.workingDir ?? null
     );
   }, [activeExternalAgent, externalEndpoints]);
+  const workingDirKey = sessionId ?? "draft";
   const workingDir =
-    sessionId && sessionId in workingDirOverrides
-      ? (workingDirOverrides[sessionId] ?? null)
+    workingDirKey in workingDirOverrides
+      ? (workingDirOverrides[workingDirKey] ?? null)
       : (activeSession?.workingDir ?? null);
   const isExternalAgent = activeAgentId.startsWith("ext:");
   const defaultStrategy: TaskStrategy = activeAgent?.strategy ?? "react";
@@ -166,14 +261,42 @@ export function ChatPanel({
     return null;
   }, [items]);
 
-  function handleSubmit(attachments: ChatAttachment[]) {
+  async function handleSubmit(attachments: ChatAttachment[]) {
     const trimmed = input.trim();
     if (!trimmed && attachments.length === 0) return;
-    const attachBlocks = attachments
+    setUploadError(null);
+    const textAttachments = attachments.filter((a) => a.kind === "text");
+    const imageAttachments = attachments.filter((a) => a.kind === "image");
+    const attachBlocks = textAttachments
       .map((a) => `<attachment name="${a.name}">\n${a.content}\n</attachment>`)
       .join("\n\n");
     const fullText = [attachBlocks, trimmed].filter(Boolean).join("\n\n");
-    onSend(fullText, strategy, approvalMode, workingDir);
+    let uploaded: MessageAttachment[] | undefined;
+    if (imageAttachments.length > 0) {
+      try {
+        uploaded = await Promise.all(
+          imageAttachments.map(async (img) => {
+            try {
+              const { attachment } = await api.uploadImageBlob(img.file);
+              return attachment;
+            } finally {
+              URL.revokeObjectURL(img.previewUrl);
+            }
+          }),
+        );
+      } catch (err) {
+        setUploadError(err instanceof Error ? err.message : "Failed to upload image");
+        return;
+      }
+    }
+    onSend(fullText, strategy, approvalMode, workingDir, uploaded);
+    if (!sessionId && "draft" in workingDirOverrides) {
+      setWorkingDirOverrides((prev) => {
+        const next = { ...prev };
+        delete next.draft;
+        return next;
+      });
+    }
     setInput("");
   }
 
@@ -241,6 +364,18 @@ export function ChatPanel({
         <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
+            onClick={() => {
+              setView("chat");
+              onNewSession();
+            }}
+            title="New chat"
+            className="flex h-7 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition hover:bg-accent hover:text-foreground"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>New</span>
+          </button>
+          <button
+            type="button"
             onClick={handleToggleHistory}
             title={view === "history" ? "Back to chat" : "Chat history"}
             aria-label="Chat history"
@@ -251,18 +386,6 @@ export function ChatPanel({
             }`}
           >
             <History className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setView("chat");
-              onNewSession();
-            }}
-            title="New chat"
-            className="flex h-7 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition hover:bg-accent hover:text-foreground"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>New</span>
           </button>
         </div>
       </div>
@@ -325,7 +448,31 @@ export function ChatPanel({
                               {item.text}
                             </MessageResponse>
                           ) : (
-                            <CollapsibleUserMessage text={item.text} />
+                            <div className="space-y-2">
+                              {item.attachments && item.attachments.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5">
+                                  {item.attachments.map((att) => {
+                                    const url = getBlobRawUrl(att.blobPath, att.mimeType);
+                                    return (
+                                      <a
+                                        key={att.blobPath}
+                                        href={url}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        title={att.name}
+                                      >
+                                        <img
+                                          src={url}
+                                          alt={att.name}
+                                          className="max-h-28 max-w-40 rounded-lg border border-border/60 object-cover"
+                                        />
+                                      </a>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                              {item.text && <CollapsibleUserMessage text={item.text} />}
+                            </div>
                           )}
                         </MessageContent>
                         {item.role === "assistant" && !item.streaming && item.text && (
@@ -356,24 +503,12 @@ export function ChatPanel({
                   }
                   if (item.kind === "error") {
                     return (
-                      <div
+                      <ChatErrorCard
                         key={item.id}
-                        className="flex w-full max-w-[90%] items-start justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-                      >
-                        <div className="flex min-w-0 items-start gap-2">
-                          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                          <span className="break-words whitespace-pre-wrap">{item.text}</span>
-                        </div>
-                        {item.taskId && onRetryTask && !running && (
-                          <button
-                            type="button"
-                            onClick={() => onRetryTask(item.taskId!)}
-                            className="flex shrink-0 items-center gap-1 rounded border border-destructive/40 px-2 py-0.5 text-[11px] font-medium hover:bg-destructive/15"
-                          >
-                            <RotateCcw className="h-3 w-3" /> Retry
-                          </button>
-                        )}
-                      </div>
+                        item={item}
+                        running={running}
+                        onRetryTask={onRetryTask}
+                      />
                     );
                   }
                   return (
@@ -393,10 +528,18 @@ export function ChatPanel({
             <ConversationScrollButton />
           </Conversation>
 
+          {uploadError && (
+            <div className="mx-3 mb-1 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
+              {uploadError}
+            </div>
+          )}
+
           <PromptInput
             value={input}
             onChange={setInput}
-            onSubmit={handleSubmit}
+            onSubmit={(atts) => {
+              void handleSubmit(atts);
+            }}
             onStop={onStop}
             strategy={strategy}
             onStrategyChange={(next) => setStrategyOverride(next === defaultStrategy ? null : next)}
@@ -409,8 +552,7 @@ export function ChatPanel({
             workingDir={workingDir}
             defaultWorkingDir={defaultWorkingDir}
             onWorkingDirChange={(dir) => {
-              if (!sessionId) return;
-              setWorkingDirOverrides((prev) => ({ ...prev, [sessionId]: dir }));
+              setWorkingDirOverrides((prev) => ({ ...prev, [workingDirKey]: dir }));
             }}
             disabled={!connected}
             running={running}

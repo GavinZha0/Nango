@@ -5,6 +5,7 @@ import type {
   BlobRef,
   CanonicalEvent,
   InteractionRecord,
+  MessageAttachment,
   RunEventRecord,
   SessionRecord,
   TaskRecord,
@@ -29,6 +30,7 @@ export type ChatItem =
       kind: "message";
       role: "user" | "assistant" | "system";
       text: string;
+      attachments?: MessageAttachment[];
       streaming?: boolean;
       usage?: TokenUsage;
     }
@@ -60,7 +62,17 @@ export type ChatItem =
       payload: unknown;
       resolved?: boolean;
     }
-  | { id: string; kind: "error"; text: string; taskId?: string }
+  | {
+      id: string;
+      kind: "error";
+      text: string;
+      title?: string;
+      hint?: string;
+      statusCode?: number;
+      retryable?: boolean;
+      details?: string;
+      taskId?: string;
+    }
   | { id: string; kind: "notice"; text: string };
 
 export interface UseNangoChatOptions {
@@ -130,7 +142,16 @@ function eventsToChatItems(
     } else if (ev.eventType === "text.message") {
       const role = p.role as "user" | "assistant" | "system";
       if (role === "user" || role === "assistant") {
-        out.push({ id: `hist_${ev.id}`, kind: "message", role, text: String(p.text ?? "") });
+        const attachments = Array.isArray(p.attachments)
+          ? (p.attachments as MessageAttachment[])
+          : undefined;
+        out.push({
+          id: `hist_${ev.id}`,
+          kind: "message",
+          role,
+          text: String(p.text ?? ""),
+          ...(attachments?.length ? { attachments } : {}),
+        });
       }
     } else if (ev.eventType === "tool.call") {
       const callId = String(p.toolCallId);
@@ -168,6 +189,11 @@ function eventsToChatItems(
         id: `hist_err_${ev.id}`,
         kind: "error",
         text: String(p.error ?? "Run failed"),
+        ...(typeof p.title === "string" ? { title: p.title } : {}),
+        ...(typeof p.hint === "string" ? { hint: p.hint } : {}),
+        ...(typeof p.statusCode === "number" ? { statusCode: p.statusCode } : {}),
+        ...(typeof p.retryable === "boolean" ? { retryable: p.retryable } : {}),
+        ...(typeof p.details === "string" ? { details: p.details } : {}),
         taskId: ev.taskId,
       });
     } else if (ev.eventType === "handoff.completed") {
@@ -465,6 +491,11 @@ export function useNangoChat(opts: UseNangoChatOptions) {
           id: `err_${ev.runId}_${ev.seq}`,
           kind: "error",
           text: ev.payload.error || "Run failed",
+          ...(ev.payload.title ? { title: ev.payload.title } : {}),
+          ...(ev.payload.hint ? { hint: ev.payload.hint } : {}),
+          ...(ev.payload.statusCode !== undefined ? { statusCode: ev.payload.statusCode } : {}),
+          ...(ev.payload.retryable !== undefined ? { retryable: ev.payload.retryable } : {}),
+          ...(ev.payload.details ? { details: ev.payload.details } : {}),
           taskId: ev.taskId,
         },
       ]);
@@ -487,30 +518,16 @@ export function useNangoChat(opts: UseNangoChatOptions) {
 
       ws.onopen = async () => {
         setConnected(true);
+        sessionIdRef.current = null;
+        setSessionId(null);
+        setItems([]);
+        setRunning(false);
+        setActiveTaskId(null);
         try {
           const listed = await api.listSessions(50);
           setSessions(listed.items);
-          const latest = listed.items[0];
-          if (latest) {
-            sessionIdRef.current = latest.id;
-            setSessionId(latest.id);
-            setActiveAgentId(latest.activeAgentId);
-            sendRaw({ type: "session.subscribe", sessionId: latest.id });
-            const hist = await api.getSessionEvents(latest.id);
-            setItems(eventsToChatItems(hist.events, hist.pendingInteractions ?? []));
-            setActiveTaskId(hist.activeTaskId ?? null);
-            setRunning(Boolean(hist.activeTaskId));
-            return;
-          }
         } catch {
-          // Fall through to creating a fresh session.
-        }
-        const res = await rpc<{ session: SessionRecord }>({ type: "session.create" });
-        if (res?.session) {
-          sessionIdRef.current = res.session.id;
-          setSessionId(res.session.id);
-          setActiveAgentId(res.session.activeAgentId);
-          setSessions([res.session]);
+          // Ignore transient list errors; history can be refreshed manually.
         }
       };
 
@@ -575,7 +592,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       wsRef.current?.close();
     };
-  }, [opts.enabled, rpc, sendRaw, handleCanonicalEvent]);
+  }, [opts.enabled, sendRaw, handleCanonicalEvent]);
 
   const sendMessage = useCallback(
     async (
@@ -583,23 +600,47 @@ export function useNangoChat(opts: UseNangoChatOptions) {
       strategy: TaskStrategy = "react",
       approvalMode?: ApprovalMode,
       workingDir?: string | null,
+      attachments?: MessageAttachment[],
     ) => {
       const trimmed = text.trim();
-      if (!trimmed || !sessionId) return;
+      const hasAttachments = Boolean(attachments && attachments.length > 0);
+      if (!trimmed && !hasAttachments) return;
+      let targetSessionId = sessionIdRef.current;
+      if (!targetSessionId) {
+        const created = await rpc<{ session: SessionRecord }>({
+          type: "session.create",
+          activeAgentId,
+        });
+        if (!created?.session) return;
+        targetSessionId = created.session.id;
+        sessionIdRef.current = targetSessionId;
+        setSessionId(targetSessionId);
+        setActiveAgentId(created.session.activeAgentId);
+        setSessions((prev) => [created.session, ...prev]);
+      }
       setItems((prev) => [
         ...prev,
-        { id: `u_${Date.now()}`, kind: "message", role: "user", text: trimmed },
+        {
+          id: `u_${Date.now()}`,
+          kind: "message",
+          role: "user",
+          text: trimmed,
+          ...(hasAttachments ? { attachments } : {}),
+        },
       ]);
       if (running) {
-        await rpc({ type: "steering.send", sessionId, text: trimmed });
+        if (trimmed) {
+          await rpc({ type: "steering.send", sessionId: targetSessionId, text: trimmed });
+        }
       } else {
         setRunning(true);
+        const fallbackTitle = attachments?.[0]?.name ?? "Image attachment";
         setSessions((prev) =>
           prev.map((s) =>
-            s.id === sessionId
+            s.id === targetSessionId
               ? {
                   ...s,
-                  title: s.title ?? trimmed.slice(0, 80),
+                  title: s.title ?? (trimmed || fallbackTitle).slice(0, 80),
                   ...(workingDir !== undefined ? { workingDir } : {}),
                   updatedAt: new Date().toISOString(),
                 }
@@ -609,8 +650,9 @@ export function useNangoChat(opts: UseNangoChatOptions) {
         const workspaceContext = optsRef.current.getWorkspaceContext?.() ?? undefined;
         const res = await rpc<{ task?: TaskRecord }>({
           type: "run.start",
-          sessionId,
+          sessionId: targetSessionId,
           goal: trimmed,
+          ...(hasAttachments ? { attachments } : {}),
           strategy,
           ...(approvalMode ? { approvalMode } : {}),
           ...(workingDir !== undefined ? { workingDir } : {}),
@@ -620,7 +662,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
         optsRef.current.onBoardChange?.();
       }
     },
-    [running, rpc, sessionId],
+    [activeAgentId, running, rpc],
   );
 
   const resolveInteraction = useCallback(
@@ -678,28 +720,22 @@ export function useNangoChat(opts: UseNangoChatOptions) {
     [sendRaw],
   );
 
-  const newSession = useCallback(
-    async (agentId?: string) => {
-      const res = await rpc<{ session: SessionRecord }>({
-        type: "session.create",
-        activeAgentId: agentId,
-      });
-      if (res?.session) {
-        sessionIdRef.current = res.session.id;
-        setSessionId(res.session.id);
-        setActiveAgentId(res.session.activeAgentId);
-        setSessions((prev) => [res.session, ...prev]);
-        setItems([]);
-        setRunning(false);
-        setActiveTaskId(null);
-      }
-    },
-    [rpc],
-  );
+  const newSession = useCallback(async (agentId?: string) => {
+    sessionIdRef.current = null;
+    setSessionId(null);
+    if (agentId) setActiveAgentId(agentId);
+    setItems([]);
+    setRunning(false);
+    setActiveTaskId(null);
+  }, []);
 
   const switchAgent = useCallback(
     async (agentId: string) => {
-      if (sessionId && items.length === 0 && !running) {
+      if (!sessionId) {
+        setActiveAgentId(agentId);
+        return;
+      }
+      if (items.length === 0 && !running) {
         const { session } = await api.updateSession(sessionId, { activeAgentId: agentId });
         setActiveAgentId(session.activeAgentId);
         setSessions((prev) => prev.map((s) => (s.id === session.id ? session : s)));
@@ -734,14 +770,10 @@ export function useNangoChat(opts: UseNangoChatOptions) {
       const remaining = sessions.filter((s) => s.id !== id);
       setSessions(remaining);
       if (sessionIdRef.current === id) {
-        if (remaining[0]) {
-          await selectSession(remaining[0].id);
-        } else {
-          await newSession(activeAgentId);
-        }
+        await newSession(activeAgentId);
       }
     },
-    [sessions, selectSession, newSession, activeAgentId],
+    [sessions, newSession, activeAgentId],
   );
 
   return {

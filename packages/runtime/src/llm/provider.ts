@@ -126,3 +126,126 @@ export function resolveLanguageModel(opts: {
   });
   return client(modelId);
 }
+
+export interface FormattedLlmError {
+  code: string;
+  title: string;
+  message: string;
+  hint?: string;
+  statusCode?: number;
+  retryable: boolean;
+  details?: string;
+}
+
+export function formatLlmError(err: unknown): FormattedLlmError {
+  const root =
+    err &&
+    typeof err === "object" &&
+    "lastError" in err &&
+    (err as { lastError?: unknown }).lastError
+      ? (err as { lastError: unknown }).lastError
+      : err;
+  const obj = (root && typeof root === "object" ? root : {}) as {
+    name?: string;
+    message?: string;
+    code?: string;
+    statusCode?: number;
+    url?: string;
+    responseBody?: string;
+    isRetryable?: boolean;
+    requestBodyValues?: { model?: string };
+    data?: { error?: { message?: string; code?: string | number; type?: string } };
+  };
+
+  const statusCode = typeof obj.statusCode === "number" ? obj.statusCode : undefined;
+  const apiMsg = obj.data?.error?.message;
+  const rawMsg =
+    (typeof apiMsg === "string" && apiMsg.trim()) ||
+    (root instanceof Error ? root.message : String(root ?? "Unknown error"));
+  const lower = rawMsg.toLowerCase();
+
+  let code = typeof obj.code === "string" ? obj.code : "LLM_ERROR";
+  let title = "Model Error";
+  let hint: string | undefined;
+  let retryable = Boolean(obj.isRetryable);
+
+  if (statusCode === 401 || statusCode === 403) {
+    code = "AUTH_ERROR";
+    title = "Authentication Error";
+    hint = "Check your LLM API key and permissions in Credentials.";
+    retryable = false;
+  } else if (statusCode === 429 || lower.includes("rate limit") || lower.includes("quota")) {
+    code = "RATE_LIMIT";
+    title = "Rate Limit / Quota Exceeded";
+    hint = "Wait a moment, add credits, or switch to another model or provider.";
+    retryable = true;
+  } else if (
+    statusCode === 400 &&
+    (lower.includes("content must be a string") ||
+      lower.includes("does not support image") ||
+      lower.includes("image_url") ||
+      lower.includes("multimodal") ||
+      lower.includes("vision"))
+  ) {
+    code = "UNSUPPORTED_MODALITY";
+    title = "Unsupported Model Input";
+    hint =
+      "This model does not support image attachments. Switch to a vision-capable model (e.g. Llama 4 Scout/Maverick, GPT-4o, Gemini, Claude).";
+    retryable = false;
+  } else if (
+    (statusCode === 400 || statusCode === 413) &&
+    (lower.includes("context length") ||
+      lower.includes("maximum context") ||
+      lower.includes("too many tokens") ||
+      lower.includes("token limit"))
+  ) {
+    code = "CONTEXT_TOO_LONG";
+    title = "Context Length Exceeded";
+    hint = "Start a new chat or switch to a model with a larger context window.";
+    retryable = false;
+  } else if (statusCode === 400 || statusCode === 422) {
+    code = "INVALID_REQUEST";
+    title = "Model Request Rejected";
+    hint = "Check the selected model configuration or message input.";
+    retryable = false;
+  } else if (statusCode !== undefined && statusCode >= 500) {
+    code = "PROVIDER_UNAVAILABLE";
+    title = "Provider Service Error";
+    hint = "The model provider returned a server error. Retry shortly or switch providers.";
+    retryable = true;
+  } else if (
+    lower.includes("fetch failed") ||
+    lower.includes("econnrefused") ||
+    lower.includes("enotfound") ||
+    lower.includes("etimedout") ||
+    lower.includes("timeout")
+  ) {
+    code = "NETWORK_ERROR";
+    title = "Connection Error";
+    hint = "Could not reach the model endpoint. Check network connectivity and base URL.";
+    retryable = true;
+  }
+
+  let details: string | undefined;
+  if (obj.responseBody?.trim()) {
+    const raw = obj.responseBody.trim();
+    try {
+      details = JSON.stringify(JSON.parse(raw), null, 2);
+    } catch {
+      details = raw;
+    }
+    if (details.length > 2000) details = `${details.slice(0, 2000)}…`;
+  } else if (rawMsg) {
+    details = rawMsg;
+  }
+
+  return {
+    code,
+    title,
+    message: rawMsg,
+    ...(hint ? { hint } : {}),
+    ...(statusCode !== undefined ? { statusCode } : {}),
+    retryable,
+    ...(details ? { details } : {}),
+  };
+}
