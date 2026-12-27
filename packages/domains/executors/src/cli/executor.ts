@@ -1,5 +1,7 @@
 // Local CLI subprocess Executor with generic streaming and Antigravity/Claude/Codex/Kimi presets.
 import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, extname, isAbsolute, join, resolve } from "node:path";
 import {
   NangoError,
   createId,
@@ -46,6 +48,7 @@ const SAFE_ENV_KEYS = new Set([
 export interface CliExecutorDeps {
   getEndpoint: (endpointId: string) => ExternalEndpointConfig | undefined;
   getLastSessionExternalRef?: (sessionId: string, agentId: string) => ExternalRunRef | null;
+  isHostCliEnabled?: () => boolean;
   defaultWorkingDir?: string;
   redact?: (text: string) => string;
 }
@@ -60,6 +63,74 @@ export function buildSafeCliEnv(sourceEnv: NodeJS.ProcessEnv = process.env): Nod
     }
   }
   return out;
+}
+
+// QUIRK: On Windows, Node spawn(shell: false) cannot execute .cmd/.bat shims (throws ENOENT).
+// Resolve via PATH/PATHEXT and unwrap npm/pnpm Node shims or direct .exe wrappers without cmd.exe.
+export function resolveWindowsCliCommand(
+  command: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+): { command: string; args: string[] } {
+  const pathVal = env.PATH ?? env.Path ?? "";
+  const pathext = (env.PATHEXT ?? ".EXE;.COM;.CMD;.BAT")
+    .split(";")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  const orderedExts = [
+    ...pathext.filter((e) => e === ".exe" || e === ".com"),
+    ...pathext.filter((e) => e !== ".exe" && e !== ".com"),
+  ];
+
+  const hasSep = command.includes("\\") || command.includes("/");
+  const hasExt = Boolean(extname(command));
+  const candidates: string[] = [];
+  if (hasSep) {
+    if (hasExt) candidates.push(command);
+    else for (const ext of orderedExts) candidates.push(`${command}${ext}`);
+  } else {
+    const dirs = pathVal.split(";").filter(Boolean);
+    for (const ext of hasExt ? [""] : orderedExts) {
+      for (const dir of dirs) {
+        candidates.push(join(dir, `${command}${ext}`));
+      }
+    }
+  }
+
+  const found = candidates.find((c) => existsSync(c));
+  if (!found) return { command, args };
+
+  const lowerExt = extname(found).toLowerCase();
+  if (lowerExt !== ".cmd" && lowerExt !== ".bat") {
+    return { command: found, args };
+  }
+
+  try {
+    const content = readFileSync(found, "utf8");
+    const shimDir = dirname(found);
+    // Unwrap standard npm/pnpm Node.js shims: "%dp0%\node_modules\...\cli.js" %*
+    const jsMatch = content.match(/"([^"\r\n]+?\.(?:c|m)?js)"/i);
+    if (jsMatch?.[1]) {
+      const rawScript = jsMatch[1].replace(/%~?dp0[\\/]?/gi, "");
+      const scriptPath = isAbsolute(rawScript) ? rawScript : resolve(shimDir, rawScript);
+      if (existsSync(scriptPath)) {
+        return { command: process.execPath, args: [scriptPath, ...args] };
+      }
+    }
+    // Unwrap simple .exe wrapper bats: "C:\...\tool.exe" [subcmd] %*
+    const exeMatch = content.match(/"([^"\r\n]+?\.exe)"([^\r\n]*?)%\*/i);
+    if (exeMatch?.[1]) {
+      const rawExe = exeMatch[1].replace(/%~?dp0[\\/]?/gi, "");
+      const exePath = isAbsolute(rawExe) ? rawExe : resolve(shimDir, rawExe);
+      if (existsSync(exePath)) {
+        const prefixArgs = (exeMatch[2] ?? "").trim().split(/\s+/).filter(Boolean);
+        return { command: exePath, args: [...prefixArgs, ...args] };
+      }
+    }
+  } catch {
+    // Fall through to raw path.
+  }
+  return { command: found, args };
 }
 
 function killProcessTree(child: ChildProcess): void {
@@ -116,6 +187,12 @@ function buildCliArgs(
     if (resumeSessionId && preset === "kimi" && !expanded.includes("--session")) {
       return [...expanded, "--session", resumeSessionId];
     }
+    if (resumeSessionId && preset === "codex" && !expanded.includes("resume")) {
+      if (expanded[0] === "exec") {
+        return ["exec", "resume", resumeSessionId, ...expanded.slice(1)];
+      }
+      return ["exec", "resume", resumeSessionId, ...expanded];
+    }
     return expanded;
   }
 
@@ -159,8 +236,8 @@ function buildCliArgs(
 interface ParsedJsonlOutcome {
   textDelta?: string;
   reasoningDelta?: string;
-  toolCall?: { toolCallId: string; toolName: string; args: unknown };
-  toolResult?: { toolCallId: string; toolName: string; result: unknown; isError?: boolean };
+  toolCalls?: Array<{ toolCallId: string; toolName: string; args: unknown }>;
+  toolResults?: Array<{ toolCallId: string; toolName: string; result: unknown; isError?: boolean }>;
   sessionId?: string;
   usage?: TokenUsage;
   error?: string;
@@ -194,11 +271,11 @@ function parseJsonlEvent(preset: CliPreset, obj: Record<string, unknown>): Parse
         for (const blk of content) {
           const b = blk as Record<string, unknown>;
           if (b.type === "tool_use" && b.id && b.name) {
-            out.toolCall = {
+            (out.toolCalls ??= []).push({
               toolCallId: String(b.id),
               toolName: String(b.name),
               args: b.input ?? {},
-            };
+            });
           } else if (b.type === "text" && typeof b.text === "string") {
             out.finalText = (out.finalText ?? "") + b.text;
           }
@@ -210,12 +287,12 @@ function parseJsonlEvent(preset: CliPreset, obj: Record<string, unknown>): Parse
         for (const blk of content) {
           const b = blk as Record<string, unknown>;
           if (b.type === "tool_result" && b.tool_use_id) {
-            out.toolResult = {
+            (out.toolResults ??= []).push({
               toolCallId: String(b.tool_use_id),
               toolName: "tool",
               result: b.content ?? "",
               isError: Boolean(b.is_error),
-            };
+            });
           }
         }
       }
@@ -238,7 +315,16 @@ function parseJsonlEvent(preset: CliPreset, obj: Record<string, unknown>): Parse
   }
 
   if (preset === "codex") {
-    if (type === "item.completed" && obj.item && typeof obj.item === "object") {
+    if (type === "item.started" && obj.item && typeof obj.item === "object") {
+      const item = obj.item as Record<string, unknown>;
+      if (item.type === "command_execution") {
+        (out.toolCalls ??= []).push({
+          toolCallId: String(item.id ?? createId("cmd")),
+          toolName: "command_execution",
+          args: { command: item.command ?? "" },
+        });
+      }
+    } else if (type === "item.completed" && obj.item && typeof obj.item === "object") {
       const item = obj.item as Record<string, unknown>;
       if (item.type === "agent_message" && typeof item.text === "string") {
         out.textDelta = item.text;
@@ -246,12 +332,12 @@ function parseJsonlEvent(preset: CliPreset, obj: Record<string, unknown>): Parse
         out.reasoningDelta = item.text;
       } else if (item.type === "command_execution") {
         const callId = String(item.id ?? createId("cmd"));
-        out.toolResult = {
+        (out.toolResults ??= []).push({
           toolCallId: callId,
           toolName: "command_execution",
           result: item.aggregated_output ?? item.command ?? "",
           isError: typeof item.exit_code === "number" && item.exit_code !== 0,
-        };
+        });
       }
     } else if (type === "turn.completed" && obj.usage && typeof obj.usage === "object") {
       const u = obj.usage as Record<string, unknown>;
@@ -271,37 +357,70 @@ function parseJsonlEvent(preset: CliPreset, obj: Record<string, unknown>): Parse
   }
 
   if (preset === "antigravity" || preset === "kimi") {
-    if (type === "message" && obj.role === "assistant" && typeof obj.content === "string") {
+    const eventName = String(obj.event ?? type);
+
+    // Real Antigravity CLI (agy --output-format stream-json) emits { event: "step_update" | "result", ... }.
+    if (eventName === "step_update" && obj.step_update && typeof obj.step_update === "object") {
+      const su = obj.step_update as Record<string, unknown>;
+      if (typeof su.conversation_id === "string" && su.conversation_id) {
+        out.sessionId = su.conversation_id;
+      }
+      if (typeof su.text_delta === "string" && su.text_delta) {
+        out.textDelta = su.text_delta;
+      }
+      const thinking = su.thinking_delta ?? su.reasoning_delta;
+      if (typeof thinking === "string" && thinking) {
+        out.reasoningDelta = thinking;
+      }
+      const u = su.usage as Record<string, unknown> | undefined;
+      if (u) {
+        const inputTokens = Number(u.input_tokens ?? 0);
+        const outputTokens = Number(u.output_tokens ?? 0);
+        const totalTokens = Number(u.total_tokens ?? inputTokens + outputTokens);
+        if (totalTokens > 0) out.usage = { inputTokens, outputTokens, totalTokens };
+      }
+      return out;
+    }
+
+    if (eventName === "message" && obj.role === "assistant" && typeof obj.content === "string") {
       out.textDelta = obj.content;
     } else if (
-      (type === "text_delta" || type === "content_delta") &&
+      (eventName === "text_delta" || eventName === "content_delta") &&
       typeof (obj.delta ?? obj.text) === "string"
     ) {
       out.textDelta = String(obj.delta ?? obj.text);
-    } else if (type === "tool_use" && obj.tool_name) {
-      out.toolCall = {
+    } else if (eventName === "tool_use" && obj.tool_name) {
+      (out.toolCalls ??= []).push({
         toolCallId: String(obj.tool_id ?? createId("tc")),
         toolName: String(obj.tool_name),
         args: obj.parameters ?? {},
-      };
-    } else if (type === "tool_result" && obj.tool_id) {
-      out.toolResult = {
+      });
+    } else if (eventName === "tool_result" && obj.tool_id) {
+      (out.toolResults ??= []).push({
         toolCallId: String(obj.tool_id),
         toolName: String(obj.tool_name ?? "tool"),
         result: obj.output ?? "",
         isError: obj.status === "error",
-      };
-    } else if (type === "result") {
-      if (obj.status === "error" || obj.error) {
+      });
+    } else if (eventName === "result") {
+      const resObj =
+        obj.result && typeof obj.result === "object"
+          ? (obj.result as Record<string, unknown>)
+          : obj;
+      if (typeof resObj.conversation_id === "string" && resObj.conversation_id) {
+        out.sessionId = resObj.conversation_id;
+      }
+      const statusLower = String(resObj.status ?? "").toLowerCase();
+      if (statusLower === "error" || statusLower === "failed" || resObj.error) {
         out.error = String(
-          (obj.error as { message?: string } | undefined)?.message ??
-            obj.error ??
+          (resObj.error as { message?: string } | undefined)?.message ??
+            resObj.error ??
             "CLI execution error",
         );
-      } else if (typeof obj.response === "string" && obj.response) {
-        out.finalText = obj.response;
+      } else if (typeof resObj.response === "string" && resObj.response) {
+        out.finalText = resObj.response;
       }
-      const stats = (obj.stats ?? obj.usage) as Record<string, unknown> | undefined;
+      const stats = (resObj.stats ?? resObj.usage) as Record<string, unknown> | undefined;
       if (stats) {
         const inputTokens = Number(stats.input_tokens ?? 0);
         const outputTokens = Number(stats.output_tokens ?? 0);
@@ -334,19 +453,51 @@ export class CliExecutor implements Executor {
       throw new NangoError("NOT_FOUND", `CLI endpoint '${parsedKey.endpointId}' unavailable`);
     }
 
+    // SECURITY: Reuse host.shell.enabled gate so local CLI execution cannot bypass host policy.
+    if (this.deps.isHostCliEnabled && !this.deps.isHostCliEnabled()) {
+      throw new NangoError(
+        "POLICY_DENIED",
+        "Local CLI execution is disabled (enable host.shell.enabled in Settings).",
+      );
+    }
+
     const preset: CliPreset = endpointCfg.cliPreset ?? "generic";
-    const cwd = ctx.workingDir ?? this.deps.defaultWorkingDir ?? process.cwd();
+    const cwd = ctx.workingDir ?? endpointCfg.workingDir ?? this.deps.defaultWorkingDir;
+    if (!cwd) {
+      throw new NangoError("INVALID_STATE", "No working directory configured for CLI execution");
+    }
+    // SECURITY: Enforce Layer 1 hard blocked paths (dataDir, .ssh, etc.) while honoring
+    // the human-configured endpoint/session workingDir as an authorized project root.
+    const pathDecision = ctx.security.evaluateToolCall({
+      toolName: "cli_executor",
+      args: { cwd },
+      agentId: ctx.agentId,
+      unattended: ctx.unattended,
+      workingDir: cwd,
+      isWrite: false,
+    });
+    if (pathDecision.action === "deny") {
+      throw new NangoError("POLICY_DENIED", pathDecision.reason);
+    }
+
+    if (signal.aborted) return;
+
     const redact = this.deps.redact ?? ((s: string) => s);
     const prevSessionRef =
       ctx.task.parentTaskId === null
         ? (this.deps.getLastSessionExternalRef?.(ctx.sessionId, ctx.agentId) ?? null)
         : null;
-    const args = buildCliArgs(
+    const rawArgs = buildCliArgs(
       preset,
       endpointCfg.args,
       { goal: ctx.task.goal, sessionId: ctx.sessionId, workingDir: cwd },
       prevSessionRef?.contextId,
     );
+    const safeEnv = buildSafeCliEnv();
+    const resolved =
+      process.platform === "win32"
+        ? resolveWindowsCliCommand(endpointCfg.command.trim(), rawArgs, safeEnv)
+        : { command: endpointCfg.command.trim(), args: rawArgs };
 
     let seq = 1;
     const makeEvent = <T extends CanonicalEvent["type"]>(
@@ -373,9 +524,9 @@ export class CliExecutor implements Executor {
       attemptNo: ctx.run.attemptNo,
     });
 
-    const child = spawn(endpointCfg.command.trim(), args, {
+    const child = spawn(resolved.command, resolved.args, {
       cwd,
-      env: buildSafeCliEnv(),
+      env: safeEnv,
       stdio: ["ignore", "pipe", "pipe"],
       detached: process.platform !== "win32",
       windowsHide: true,
@@ -398,9 +549,9 @@ export class CliExecutor implements Executor {
       if (stderrBuf.length < 8192) stderrBuf += chunk;
     });
 
-    const exitPromise = new Promise<{ code: number | null; error?: Error }>((resolve) => {
-      child.once("error", (err) => resolve({ code: null, error: err }));
-      child.once("close", (code) => resolve({ code }));
+    const exitPromise = new Promise<{ code: number | null; error?: Error }>((done) => {
+      child.once("error", (err) => done({ code: null, error: err }));
+      child.once("close", (code) => done({ code }));
     });
 
     let accumulated = "";
@@ -418,6 +569,66 @@ export class CliExecutor implements Executor {
         endpoint: `cli://${endpointCfg.command!.trim()}`,
         contextId: sid,
       });
+    };
+
+    const seenToolCalls = new Set<string>();
+    const processJsonlLine = (line: string, isTrailing: boolean): CanonicalEvent[] => {
+      const emitted: CanonicalEvent[] = [];
+      let obj: Record<string, unknown> | null = null;
+      try {
+        const parsed = JSON.parse(line);
+        if (parsed && typeof parsed === "object") obj = parsed as Record<string, unknown>;
+      } catch {
+        if (!isTrailing) {
+          const delta = redact(`${line}\n`);
+          accumulated += delta;
+          emitted.push(makeEvent("text.delta", { delta }));
+        }
+        return emitted;
+      }
+      if (!obj) return emitted;
+
+      const parsed = parseJsonlEvent(preset, obj);
+      if (parsed.sessionId) recordSession(parsed.sessionId);
+      if (parsed.reasoningDelta) {
+        const delta = redact(parsed.reasoningDelta);
+        reasoningText += delta;
+        emitted.push(makeEvent("reasoning.delta", { delta }, obj));
+      }
+      if (parsed.textDelta) {
+        const delta = redact(parsed.textDelta);
+        accumulated += delta;
+        emitted.push(makeEvent("text.delta", { delta }, obj));
+      } else if (parsed.finalText && !accumulated) {
+        const delta = redact(parsed.finalText);
+        accumulated = delta;
+        emitted.push(makeEvent("text.delta", { delta }, obj));
+      }
+      for (const tc of parsed.toolCalls ?? []) {
+        seenToolCalls.add(tc.toolCallId);
+        emitted.push(makeEvent("tool.call", tc, obj));
+      }
+      for (const tr of parsed.toolResults ?? []) {
+        if (!seenToolCalls.has(tr.toolCallId)) {
+          seenToolCalls.add(tr.toolCallId);
+          emitted.push(
+            makeEvent("tool.call", { toolCallId: tr.toolCallId, toolName: tr.toolName, args: {} }),
+          );
+        }
+        emitted.push(
+          makeEvent(
+            "tool.result",
+            {
+              ...tr,
+              result: typeof tr.result === "string" ? redact(tr.result) : tr.result,
+            },
+            obj,
+          ),
+        );
+      }
+      if (parsed.usage) usage = parsed.usage;
+      if (parsed.error) streamError = redact(parsed.error);
+      return emitted;
     };
 
     try {
@@ -441,70 +652,11 @@ export class CliExecutor implements Executor {
             lineBuf = lineBuf.slice(nl + 1);
             nl = lineBuf.indexOf("\n");
             if (!line) continue;
-
-            let obj: Record<string, unknown> | null = null;
-            try {
-              const parsed = JSON.parse(line);
-              if (parsed && typeof parsed === "object") obj = parsed as Record<string, unknown>;
-            } catch {
-              const delta = redact(`${line}\n`);
-              accumulated += delta;
-              yield makeEvent("text.delta", { delta });
-              continue;
-            }
-            if (!obj) continue;
-
-            const parsed = parseJsonlEvent(preset, obj);
-            if (parsed.sessionId) recordSession(parsed.sessionId);
-            if (parsed.reasoningDelta) {
-              const delta = redact(parsed.reasoningDelta);
-              reasoningText += delta;
-              yield makeEvent("reasoning.delta", { delta }, obj);
-            }
-            if (parsed.textDelta) {
-              const delta = redact(parsed.textDelta);
-              accumulated += delta;
-              yield makeEvent("text.delta", { delta }, obj);
-            } else if (parsed.finalText && !accumulated) {
-              const delta = redact(parsed.finalText);
-              accumulated = delta;
-              yield makeEvent("text.delta", { delta }, obj);
-            }
-            if (parsed.toolCall) {
-              yield makeEvent("tool.call", parsed.toolCall, obj);
-            }
-            if (parsed.toolResult) {
-              yield makeEvent(
-                "tool.result",
-                {
-                  ...parsed.toolResult,
-                  result:
-                    typeof parsed.toolResult.result === "string"
-                      ? redact(parsed.toolResult.result)
-                      : parsed.toolResult.result,
-                },
-                obj,
-              );
-            }
-            if (parsed.usage) usage = parsed.usage;
-            if (parsed.error) streamError = redact(parsed.error);
+            for (const ev of processJsonlLine(line, false)) yield ev;
           }
         }
         if (preset !== "generic" && lineBuf.trim()) {
-          try {
-            const obj = JSON.parse(lineBuf.trim()) as Record<string, unknown>;
-            const parsed = parseJsonlEvent(preset, obj);
-            if (parsed.sessionId) recordSession(parsed.sessionId);
-            if (parsed.finalText && !accumulated) {
-              const delta = redact(parsed.finalText);
-              accumulated = delta;
-              yield makeEvent("text.delta", { delta }, obj);
-            }
-            if (parsed.usage) usage = parsed.usage;
-            if (parsed.error) streamError = redact(parsed.error);
-          } catch {
-            // Ignore incomplete trailing line.
-          }
+          for (const ev of processJsonlLine(lineBuf.trim(), true)) yield ev;
         }
       }
 

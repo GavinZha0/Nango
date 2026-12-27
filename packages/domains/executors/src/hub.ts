@@ -26,6 +26,7 @@ export interface ExternalAgentHubOptions {
   getSessionMessages?: (sessionId: string) => Array<{ role: string; content: string }>;
   getLastExternalRef?: (taskId: string) => ExternalRunRef | null;
   getLastSessionExternalRef?: (sessionId: string, agentId: string) => ExternalRunRef | null;
+  isHostCliEnabled?: () => boolean;
   defaultWorkingDir?: string;
   redact?: (text: string) => string;
   fetchImpl?: typeof fetch;
@@ -72,6 +73,7 @@ export class ExternalAgentHub {
     this.cli = new CliExecutor({
       getEndpoint,
       getLastSessionExternalRef: opts.getLastSessionExternalRef,
+      isHostCliEnabled: opts.isHostCliEnabled,
       defaultWorkingDir: opts.defaultWorkingDir,
       redact: opts.redact,
     });

@@ -379,8 +379,12 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
       const events = ctx.kernel.store.listSessionEvents(session.id);
       const boardItems = ctx.kernel.getTaskBoard({ sessionId: session.id, userId });
       const activeTask =
-        boardItems.find((b) => b.task.status === "running" || b.task.status === "queued")?.task ??
-        null;
+        boardItems.find(
+          (b) =>
+            b.task.status === "running" ||
+            b.task.status === "queued" ||
+            b.task.status === "sleeping",
+        )?.task ?? null;
       const pendingInteractions = boardItems.flatMap((b) => b.pendingInteractions);
       return c.json({
         session,

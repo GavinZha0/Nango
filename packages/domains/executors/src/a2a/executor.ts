@@ -11,7 +11,7 @@ import {
   type RunContext,
 } from "@nango/shared";
 import { parseSseStream } from "../shared/sse.js";
-import { assertSafeOutboundUrl, resolveTemplateUrl } from "../shared/url.js";
+import { assertSafeOutboundUrl, assertSafeResponseUrl, resolveTemplateUrl } from "../shared/url.js";
 
 export interface A2aExecutorDeps {
   getEndpoint: (endpointId: string) => ExternalEndpointConfig | undefined;
@@ -38,6 +38,12 @@ interface A2aPart {
   type?: string;
   text?: string;
   data?: unknown;
+  file?: {
+    name?: string;
+    mimeType?: string;
+    uri?: string;
+    bytes?: string;
+  };
 }
 
 interface A2aMessage {
@@ -77,17 +83,40 @@ interface A2aResultEnvelope {
   final?: boolean;
 }
 
+function firstNonEmptyParts(...sources: Array<readonly A2aPart[] | undefined>): A2aPart[] {
+  for (const src of sources) {
+    if (Array.isArray(src) && src.length > 0) return src as A2aPart[];
+  }
+  return [];
+}
+
 function extractPartsText(parts: readonly A2aPart[] | undefined): string {
   if (!Array.isArray(parts)) return "";
   const chunks: string[] = [];
   for (const part of parts) {
     if (typeof part?.text === "string" && part.text.length > 0) {
       chunks.push(part.text);
+    } else if (part?.file) {
+      const label = part.file.name || part.file.mimeType || "attachment";
+      if (part.file.uri) {
+        chunks.push(`[${label}](${part.file.uri})`);
+      } else if (part.file.bytes) {
+        const mime = part.file.mimeType ? ` (${part.file.mimeType})` : "";
+        chunks.push(`[Attachment: ${label}${mime}]`);
+      }
     } else if (part?.data !== undefined) {
       chunks.push(typeof part.data === "string" ? part.data : JSON.stringify(part.data));
     }
   }
   return chunks.join("");
+}
+
+function extractWakePollResult(ctx: RunContext): A2aPollResult | null {
+  if (ctx.wakeEvent?.eventType !== "a2a.task.updated") return null;
+  const payload = ctx.wakeEvent.payload as { data?: unknown } | null;
+  const data = payload?.data as Partial<A2aPollResult> | undefined;
+  if (!data || typeof data.state !== "string" || data.state === "running") return null;
+  return data as A2aPollResult;
 }
 
 function normalizeTaskState(raw?: string): string {
@@ -195,10 +224,12 @@ export class A2aExecutor implements Executor {
     const timeoutSignal = AbortSignal.timeout(endpointCfg.syncTimeoutSec * 1000);
     const combinedSignal = AbortSignal.any([signal, timeoutSignal]);
 
-    // Woken from sleeping/crash recovery: inspect remote task via tasks/get instead of resending message.
-    if (prevTaskRef?.remoteTaskId && !resumeText) {
-      const polled = await this.pollTask(prevTaskRef, combinedSignal);
+    // Woken from sleeping/crash recovery: reuse poller payload when available, else inspect via tasks/get.
+    if (ctx.resumeFromSleep && prevTaskRef?.remoteTaskId && !resumeText) {
+      const polled =
+        extractWakePollResult(ctx) ?? (await this.pollTask(prevTaskRef, combinedSignal));
       if (polled.state === "running") {
+        await this.cancel(ctx.run.id, prevTaskRef);
         throw new Error("Remote A2A task timed out while still working");
       }
       if (polled.state === "input_required" || polled.state === "auth_required") {
@@ -243,6 +274,7 @@ export class A2aExecutor implements Executor {
       body: JSON.stringify(rpcBody),
       signal: combinedSignal,
     });
+    assertSafeResponseUrl(res);
 
     if (!res.ok) {
       const errText = (await res.text().catch(() => "")).slice(0, 500);
@@ -268,6 +300,7 @@ export class A2aExecutor implements Executor {
           kind: "a2a",
           remoteTaskId: trackedTaskId,
           endpoint: activeUrl,
+          pollEventType: "a2a.task.updated",
           ...(trackedContextId ? { contextId: trackedContextId } : {}),
           meta: { endpointId: parsedKey.endpointId, userId: ctx.userId },
         });
@@ -283,11 +316,12 @@ export class A2aExecutor implements Executor {
       }
 
       // Direct message or artifact or status text chunks
-      const directParts =
-        result.artifact?.parts ??
-        result.parts ??
-        result.artifacts?.flatMap((a) => a.parts ?? []) ??
-        result.status?.message?.parts;
+      const directParts = firstNonEmptyParts(
+        result.artifact?.parts,
+        result.parts,
+        result.artifacts?.flatMap((a) => a.parts ?? []),
+        result.status?.message?.parts,
+      );
       const text = redact(extractPartsText(directParts));
 
       const state = normalizeTaskState(result.status?.state);
@@ -391,9 +425,11 @@ export class A2aExecutor implements Executor {
       trackedTaskId &&
       (lastRemoteState === "working" || lastRemoteState === "submitted")
     ) {
-      const timeoutAt = new Date(
-        Date.now() + Math.max(endpointCfg.syncTimeoutSec, 1800) * 1000,
-      ).toISOString();
+      const asyncTimeoutSec = Math.max(
+        endpointCfg.asyncTimeoutSec ?? 1800,
+        endpointCfg.syncTimeoutSec,
+      );
+      const timeoutAt = new Date(Date.now() + asyncTimeoutSec * 1000).toISOString();
       await ctx.primitives.waitFor({
         eventTypes: ["a2a.task.updated"],
         meta: { kind: "a2a", remoteTaskId: trackedTaskId },
@@ -434,6 +470,7 @@ export class A2aExecutor implements Executor {
       }),
       signal: signal ?? AbortSignal.timeout(15_000),
     });
+    assertSafeResponseUrl(res);
     if (!res.ok) {
       throw new Error(`A2A tasks/get failed (${res.status})`);
     }
@@ -446,11 +483,12 @@ export class A2aExecutor implements Executor {
     }
     const result = json.result ?? {};
     const state = normalizeTaskState(result.status?.state);
-    const parts =
-      result.artifacts?.flatMap((a) => a.parts ?? []) ??
-      result.artifact?.parts ??
-      result.status?.message?.parts ??
-      result.parts;
+    const parts = firstNonEmptyParts(
+      result.artifacts?.flatMap((a) => a.parts ?? []),
+      result.artifact?.parts,
+      result.status?.message?.parts,
+      result.parts,
+    );
     const text = redact(extractPartsText(parts));
     const m = result.metadata?.metrics;
     const usage =

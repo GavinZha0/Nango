@@ -13,7 +13,7 @@ All external agent platforms (A2A, AG-UI, Agno/Mastra/Dify REST) and local CLI/c
 2. **Uniform Template Addressing (A2A & AG-UI)**: Both `a2a` and `agui` use a single addressing rule—**URL template with `{agentId}` + explicit `agentIds: string[]`** (no single-agent `"default"` fallback branch). An agent's canonical ID strictly equals its entry in `agentIds`.
 3. **Single-Path Stateless Resume**: `Executor.respond()` is removed. All HITL resumption flows through `start(ctx)` reading persisted `ctx.resumeInteractions` and `run.externalRef` from SQLite—zero in-memory promises, fully restart-safe.
 4. **Control Plane vs. Data Plane Separation**: Capability discovery (`discoverCapabilities`) runs on demand in the control plane and refreshes an immutable in-memory catalog snapshot; hot-path task dispatch never performs discovery round-trips.
-5. **No CopilotKit / RxJS / Placeholder Baggage**: Native `fetch` + WHATWG SSE + `@a2a-js/sdk` + `@agentclientprotocol/sdk` replace V1's `HttpAgent`, RxJS `Observable`, dual client/server registries, and `"empty"/"none"` credential placeholders (`CredentialVault` natively supports `authType: "none"`).
+5. **No CopilotKit / RxJS / Placeholder Baggage**: Native `fetch` + WHATWG SSE + lightweight JSON-RPC 2.0 + `@agentclientprotocol/sdk` replace V1's `HttpAgent`, RxJS `Observable`, dual client/server registries, and `"empty"/"none"` credential placeholders (`CredentialVault` natively supports `authType: "none"`).
 
 ---
 
@@ -104,10 +104,9 @@ export interface DiscoveredExternalAgent {
 
 export interface Executor {
   readonly kind: string;
-  discover?(config: ExternalEndpointConfig): Promise<DiscoveredExternalAgent[]>;
+  discoverCapabilities?(): Promise<ExecutorCapabilities>;
   start(ctx: RunContext, signal: AbortSignal): AsyncIterable<CanonicalEvent>;
   cancel(runId: string, ref?: ExternalRunRef | null): Promise<void>;
-  resume?(run: RunRecord): Promise<"resumed" | "sleeping" | "completed" | "failed" | "unsupported">;
 }
 ```
 
@@ -148,12 +147,11 @@ endpoints:
 
   - id: local-claude-cli
     kind: cli
+    cliPreset: claude                  # generic | antigravity | claude | codex | kimi
     enabled: true
-    agentIds:
-      - claude_cli
     command: "claude"
-    args: ["-p", "{{goal}}", "--output-format", "stream-json"]
-    timeoutSec: 600
+    workingDir: "/path/to/project"     # Optional default; overridden by session/task workingDir
+    syncTimeoutSec: 600
 ```
 
 > **Boundary for External Coding Agents (`cli` / `acp`)**: Nango acts strictly as a **thin UI & protocol bridge** to locally installed coding agents (streaming events, passing task `workingDir`, and surfacing approvals). Nango deliberately does **not** build a heavy coding-fleet SOP orchestrator on top of them; deterministic exit-code or test verification belongs in ops Skills or the testing platform rather than `packages/kernel`.
@@ -167,7 +165,7 @@ endpoints:
 
 ## 4. A2A v1.0+ Client Specification (`A2aExecutor`)
 
-Built on the official **`@a2a-js/sdk`**, strictly compliant with A2A v1.0.0 (no legacy v0.3 shims).
+Built directly on native `fetch` + JSON-RPC 2.0 + WHATWG SSE (zero heavy third-party A2A SDK dependencies), compliant with A2A v1.0+.
 
 ### 4.1 Transport & Scope Boundaries
 - **HTTP Bindings Only**: Supports `HTTP+JSON` / JSON-RPC 2.0 over HTTP/HTTPS POST and SSE (`text/event-stream`). When inspecting `supportedInterfaces[]`, gRPC bindings are skipped and surfaced as informational badges in the UI.
@@ -279,11 +277,13 @@ sequenceDiagram
 - **Generic Async Job Preset (`async_job`)**:
   - `POST <submitUrl>` → extracts `jobId` → persists `run.external_ref_json` → `primitives.waitFor({ eventTypes: ["rest.job.completed"], meta: { jobId } })` → `AsyncJobPoller` polls `GET <statusUrl>` → wakes task on terminal state → `DELETE <cancelUrl>` on cancel.
 
-### 5.3 `CliExecutor` (Local Subprocess Agent / Tool — Disabled in Team Mode)
-- Disabled by default when `deploymentMode === "team"` (local desktop workbench only).
-- Executes configured local CLI commands inside `ctx.workingDir` (validated against `SecurityGateway` path jail).
-- Runs with a **stripped allowlisted environment** (never inherits daemon secrets or `CredentialVault` master key).
-- Streams `stdout`/`stderr` chunks as `text.delta` / `custom` (`terminal.chunk`), commits full output via `BlobStore` if > 8 KB, and terminates the entire process tree on abort/timeout (`taskkill /T /F` on Windows, process-group `SIGTERM` → `SIGKILL` on macOS).
+### 5.3 `CliExecutor` (Local Subprocess Bridge — Gated by `host.shell.enabled`)
+- Governed by configuration (`host.shell.enabled`, default `false`) — no hardcoded `local` vs `team` mode split.
+- Resolves working directory in order: `task.workingDir` → `session.workingDir` → `endpoint.workingDir` → workspace root, and validates the resolved `cwd` against `SecurityGateway` Layer 1 path jail before spawning.
+- Supports 5 presets (`generic`, `antigravity`, `claude`, `codex`, `kimi`):
+  - `generic`: streams raw stdout chunks with `{{goal}}`, `{{sessionId}}`, `{{workingDir}}` arg substitution.
+  - Structured presets (`antigravity`, `claude`, `codex`, `kimi`): parse JSONL events (`text.delta`, `reasoning.delta`, `tool.call`, `tool.result`, `usage`) and persist remote session/conversation IDs for native multi-turn resume (`--conversation` / `--resume` / `exec resume` / `--session`).
+- Runs with a **stripped allowlisted environment** (`buildSafeCliEnv`, never inherits daemon secrets), closed `stdin`, Windows `.exe`/`.cmd` shim unwrapping without `cmd.exe` shell injection, and full process-tree termination on abort/timeout (`taskkill /T /F` on Windows, process-group `SIGTERM` → `SIGKILL` on macOS/Linux). `stderr` is buffered (capped at 8 KB) for exit diagnostics; large assistant messages (> 8 KB) are auto-externalized by the kernel's `BlobStore`.
 
 ### 5.4 `AcpExecutor` *(P4 — Local Workbench Coding Agent Slot)*
 - Disabled by default when `deploymentMode === "team"` (local desktop workbench only).

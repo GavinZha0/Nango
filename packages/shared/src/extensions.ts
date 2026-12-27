@@ -30,6 +30,8 @@ export interface RunContext {
   agentId: string;
   workingDir: string | null;
   unattended: boolean;
+  resumeFromSleep?: boolean;
+  wakeEvent?: { eventType: string; source: string; payload: unknown } | null;
   resumeInteractions: ResumedInteraction[];
   primitives: KernelPrimitives;
   security: SecurityCheck;
@@ -52,7 +54,6 @@ export interface Executor {
   discoverCapabilities?(): Promise<ExecutorCapabilities>;
   start(ctx: RunContext, signal: AbortSignal): AsyncIterable<CanonicalEvent>;
   cancel(runId: string, ref?: ExternalRunRef | null): Promise<void>;
-  resume?(run: RunRecord): Promise<"resumed" | "sleeping" | "completed" | "failed" | "unsupported">;
 }
 
 export interface SpawnSpec {

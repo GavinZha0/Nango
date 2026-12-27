@@ -97,6 +97,7 @@ const externalHub = new ExternalAgentHub({
   getLastExternalRef: (taskId) => kernel.store.getLastRunExternalRef(taskId) ?? null,
   getLastSessionExternalRef: (sessionId, agentId) =>
     kernel.store.getLastSessionExternalRef(sessionId, agentId) ?? null,
+  isHostCliEnabled: () => config.get("host.shell.enabled"),
   defaultWorkingDir: spaceDir,
   redact: (text) => String(sanitizeExternalOutput(text, vault.getActiveSecrets())),
 });
@@ -363,9 +364,11 @@ for (const extExec of externalHub.getExecutors()) {
 kernel.boot();
 
 const asyncPoller = new AsyncJobPoller({ kernel });
-asyncPoller.register("a2a", async (_task, ref, signal) => {
+asyncPoller.register("a2a", async (task, _meta, signal) => {
+  const ref = kernel.store.getLastRunExternalRef(task.id);
+  if (!ref?.remoteTaskId) return { state: "failed" };
   const res = await externalHub.a2a.pollTask(ref, signal);
-  return { state: res.state, eventType: "a2a.task.updated" };
+  return { state: res.state, eventType: "a2a.task.updated", payload: res };
 });
 asyncPoller.start();
 

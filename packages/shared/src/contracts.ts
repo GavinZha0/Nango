@@ -106,6 +106,7 @@ export interface ExternalRunRef {
   readonly endpoint: string;
   readonly contextId?: string;
   readonly cursor?: string;
+  readonly pollEventType?: string;
   readonly meta?: Record<string, unknown>;
 }
 

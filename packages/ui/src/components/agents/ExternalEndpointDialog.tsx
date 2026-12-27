@@ -84,6 +84,7 @@ export function ExternalEndpointDialog({
   const [urlTemplate, setUrlTemplate] = useState(initial?.urlTemplate ?? "");
   const [command, setCommand] = useState(initial?.command ?? "");
   const [argsText, setArgsText] = useState(formatArgsText(initial?.args));
+  const [workingDir, setWorkingDir] = useState(initial?.workingDir ?? "");
   const [agentIdsText, setAgentIdsText] = useState(initial?.agentIds.join(", ") ?? "");
   const [credentialRef, setCredentialRef] = useState(initial?.credentialRef ?? "");
   const [syncTimeoutSec, setSyncTimeoutSec] = useState(initial?.syncTimeoutSec ?? 300);
@@ -192,6 +193,7 @@ export function ExternalEndpointDialog({
               cliPreset,
               command: cleanCommand,
               ...(parsedArgs.length > 0 ? { args: parsedArgs } : {}),
+              ...(workingDir.trim() ? { workingDir: workingDir.trim() } : {}),
             }
           : {
               urlTemplate: cleanUrl,
@@ -382,6 +384,29 @@ export function ExternalEndpointDialog({
                     className="h-8 w-full rounded-md border border-input bg-background px-2.5 font-mono text-xs outline-none focus:border-indigo-400"
                   />
                 </label>
+
+                <div className="grid grid-cols-3 gap-3">
+                  <label className="col-span-2 block space-y-1">
+                    <span className="text-muted-foreground">Default Working Directory</span>
+                    <input
+                      value={workingDir}
+                      onChange={(e) => setWorkingDir(e.target.value)}
+                      placeholder="e.g. D:\projects\my-app"
+                      className="h-8 w-full rounded-md border border-input bg-background px-2.5 font-mono text-xs outline-none focus:border-indigo-400"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-muted-foreground">Timeout (sec)</span>
+                    <input
+                      type="number"
+                      min={5}
+                      max={3600}
+                      value={syncTimeoutSec}
+                      onChange={(e) => setSyncTimeoutSec(parseInt(e.target.value, 10) || 300)}
+                      className="h-8 w-full rounded-md border border-input bg-background px-2.5 font-mono text-xs outline-none"
+                    />
+                  </label>
+                </div>
               </>
             ) : (
               <>

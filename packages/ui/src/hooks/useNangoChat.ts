@@ -425,6 +425,20 @@ export function useNangoChat(opts: UseNangoChatOptions) {
         },
       ]);
     } else if (ev.type === "run.finished") {
+      if (ev.payload.status === "sleeping") {
+        setRunning(true);
+        setActiveTaskId(ev.taskId);
+        setItems((prev) => [
+          ...finalizeAllStreaming(prev),
+          {
+            id: `sleep_${ev.runId}_${ev.seq}`,
+            kind: "notice",
+            text: "Waiting for background task to complete…",
+          },
+        ]);
+        optsRef.current.onBoardChange?.();
+        return;
+      }
       setRunning(false);
       setActiveTaskId(null);
       const usage = ev.payload.usage;
@@ -564,7 +578,12 @@ export function useNangoChat(opts: UseNangoChatOptions) {
   }, [opts.enabled, rpc, sendRaw, handleCanonicalEvent]);
 
   const sendMessage = useCallback(
-    async (text: string, strategy: TaskStrategy = "react", approvalMode?: ApprovalMode) => {
+    async (
+      text: string,
+      strategy: TaskStrategy = "react",
+      approvalMode?: ApprovalMode,
+      workingDir?: string | null,
+    ) => {
       const trimmed = text.trim();
       if (!trimmed || !sessionId) return;
       setItems((prev) => [
@@ -581,6 +600,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
               ? {
                   ...s,
                   title: s.title ?? trimmed.slice(0, 80),
+                  ...(workingDir !== undefined ? { workingDir } : {}),
                   updatedAt: new Date().toISOString(),
                 }
               : s,
@@ -593,6 +613,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
           goal: trimmed,
           strategy,
           ...(approvalMode ? { approvalMode } : {}),
+          ...(workingDir !== undefined ? { workingDir } : {}),
           ...(workspaceContext ? { workspaceContext } : {}),
         });
         if (res?.task?.id) setActiveTaskId(res.task.id);

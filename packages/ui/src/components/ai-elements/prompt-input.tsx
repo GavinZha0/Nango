@@ -13,6 +13,7 @@ import {
   Check,
   ChevronDown,
   FileText,
+  FolderOpen,
   Mic,
   MicOff,
   Paperclip,
@@ -88,6 +89,13 @@ function formatFileSize(bytes: number): string {
   return bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${bytes} B`;
 }
 
+function dirBasename(path: string): string {
+  const clean = path.trim().replace(/[\\/]+$/, "");
+  if (!clean) return path;
+  const parts = clean.split(/[\\/]/);
+  return parts[parts.length - 1] || clean;
+}
+
 export interface PromptInputProps {
   value: string;
   onChange: (value: string) => void;
@@ -99,6 +107,9 @@ export interface PromptInputProps {
   approvalMode: ApprovalMode;
   defaultApprovalMode?: ApprovalMode;
   onApprovalModeChange: (mode: ApprovalMode) => void;
+  workingDir?: string | null;
+  defaultWorkingDir?: string | null;
+  onWorkingDirChange?: (dir: string | null) => void;
   disabled?: boolean;
   running?: boolean;
   canStop?: boolean;
@@ -117,6 +128,9 @@ export function PromptInput({
   approvalMode,
   defaultApprovalMode = "auto",
   onApprovalModeChange,
+  workingDir = null,
+  defaultWorkingDir = null,
+  onWorkingDirChange,
   disabled = false,
   running = false,
   canStop = false,
@@ -129,7 +143,8 @@ export function PromptInput({
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const voiceBaseTextRef = useRef("");
 
-  const [openMenu, setOpenMenu] = useState<"strategy" | "approval" | null>(null);
+  const [openMenu, setOpenMenu] = useState<"strategy" | "approval" | "workdir" | null>(null);
+  const [workDirDraft, setWorkDirDraft] = useState("");
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [attachError, setAttachError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -498,6 +513,86 @@ export function PromptInput({
                 </div>
               )}
             </div>
+
+            {/* Working directory pill */}
+            {onWorkingDirChange && (
+              <div className="relative" data-composer-menu>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWorkDirDraft(workingDir ?? defaultWorkingDir ?? "");
+                    setOpenMenu((m) => (m === "workdir" ? null : "workdir"));
+                  }}
+                  title={
+                    workingDir
+                      ? `Working directory: ${workingDir}`
+                      : defaultWorkingDir
+                        ? `Default working directory: ${defaultWorkingDir}`
+                        : "Set project working directory"
+                  }
+                  className={cn(
+                    "inline-flex h-7 max-w-[220px] items-center gap-1 rounded-full px-2 text-xs font-medium transition hover:bg-accent hover:text-foreground",
+                    workingDir || defaultWorkingDir ? "text-indigo-400" : "text-muted-foreground",
+                  )}
+                >
+                  <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">
+                    {workingDir
+                      ? dirBasename(workingDir)
+                      : defaultWorkingDir
+                        ? dirBasename(defaultWorkingDir)
+                        : "Folder"}
+                  </span>
+                  <ChevronDown className="h-3 w-3 shrink-0 opacity-70" />
+                </button>
+                {openMenu === "workdir" && (
+                  <div className="absolute bottom-9 left-0 z-40 w-80 space-y-2 rounded-lg border border-border bg-card p-2.5 shadow-xl">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-medium text-foreground">
+                        Working Directory
+                      </span>
+                      {workingDir && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onWorkingDirChange(null);
+                            setOpenMenu(null);
+                          }}
+                          className="text-[10px] text-muted-foreground hover:text-foreground"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        value={workDirDraft}
+                        onChange={(e) => setWorkDirDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            onWorkingDirChange(workDirDraft.trim() || null);
+                            setOpenMenu(null);
+                          }
+                        }}
+                        placeholder="e.g. D:\AI\my-project"
+                        className="h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-2 font-mono text-[11px] outline-none focus:border-indigo-400"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onWorkingDirChange(workDirDraft.trim() || null);
+                          setOpenMenu(null);
+                        }}
+                        className="h-7 shrink-0 rounded-md bg-indigo-600 px-2 text-[11px] font-medium text-white hover:bg-indigo-500"
+                      >
+                        Apply
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">

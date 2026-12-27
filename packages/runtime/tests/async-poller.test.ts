@@ -48,9 +48,11 @@ function createWiredKernel(dataDir: string, fetchImpl: typeof fetch) {
   for (const exec of hub.getExecutors()) kernel.registerExecutor(exec);
 
   const poller = new AsyncJobPoller({ kernel, minBackoffMs: 10, maxBackoffMs: 50 });
-  poller.register("a2a", async (_task, ref, signal) => {
+  poller.register("a2a", async (task, _meta, signal) => {
+    const ref = kernel.store.getLastRunExternalRef(task.id);
+    if (!ref?.remoteTaskId) return { state: "failed" };
     const res = await hub.a2a.pollTask(ref, signal);
-    return { state: res.state, eventType: "a2a.task.updated" };
+    return { state: res.state, eventType: "a2a.task.updated", payload: res };
   });
 
   return { kernel, hub, poller };
@@ -179,9 +181,11 @@ describe("AsyncJobPoller & A2A sleep/restart/HITL recovery", () => {
 
   it("recovers crashed running A2A task with external_ref into sleeping and finishes via poller", async () => {
     const dir = makeTemp();
+    let getCalls = 0;
     const mockFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body ?? "{}")) as { method?: string };
       if (body.method === "tasks/get") {
+        getCalls++;
         return Response.json({
           jsonrpc: "2.0",
           result: {
@@ -189,7 +193,12 @@ describe("AsyncJobPoller & A2A sleep/restart/HITL recovery", () => {
             id: "rt_crash_1",
             status: {
               state: "TASK_STATE_COMPLETED",
-              message: { parts: [{ kind: "text", text: "Recovered after crash" }] },
+              message: {
+                parts: [
+                  { kind: "text", text: "Recovered after crash " },
+                  { kind: "file", file: { name: "report.pdf", uri: "https://files.local/r.pdf" } },
+                ],
+              },
             },
           },
         });
@@ -215,23 +224,252 @@ describe("AsyncJobPoller & A2A sleep/restart/HITL recovery", () => {
       kind: "a2a",
       remoteTaskId: "rt_crash_1",
       endpoint: "http://127.0.0.1:7779/a2a/agents/researcher",
+      pollEventType: "a2a.task.updated",
       meta: { endpointId: "remote-a2a", userId: "local" },
     });
     seed.kernel.db.close();
 
-    // Reboot: recoverOnBoot moves it to sleeping instead of failing; poller completes it via tasks/get.
+    // Reboot: recoverOnBoot moves it to sleeping instead of failing; poller completes it via single tasks/get.
     const rebooted = createWiredKernel(dir, mockFetch);
     const report = rebooted.kernel.boot();
     expect(report.resumedExternalTasks).toContain(task.id);
     expect(report.crashedTasks).not.toContain(task.id);
-    expect(rebooted.kernel.store.getTaskOrThrow(task.id).status).toBe("sleeping");
+    const recoveredTask = rebooted.kernel.store.getTaskOrThrow(task.id);
+    expect(recoveredTask.status).toBe("sleeping");
+    expect(recoveredTask.waitFor?.timeoutAt).toBeTruthy();
 
     await rebooted.poller.tick();
     await rebooted.kernel.waitForIdle();
 
     const done = rebooted.kernel.store.getTaskOrThrow(task.id);
     expect(done.status).toBe("completed");
-    expect(done.outcomeSummary).toBe("Recovered after crash");
+    expect(done.outcomeSummary).toBe(
+      "Recovered after crash [report.pdf](https://files.local/r.pdf)",
+    );
+    expect(getCalls).toBe(1); // Reused wakeEvent payload without redundant second tasks/get!
     await rebooted.kernel.shutdown();
+  });
+
+  it("cancels sleeping remote A2A task and retries failed A2A task with a fresh send", async () => {
+    const dir = makeTemp();
+    const cancelledIds: string[] = [];
+    let sendCount = 0;
+
+    const mockFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        method?: string;
+        params?: { id?: string };
+      };
+      if (body.method === "tasks/cancel") {
+        if (body.params?.id) cancelledIds.push(body.params.id);
+        return Response.json({ jsonrpc: "2.0", result: { id: body.params?.id } });
+      }
+      if (body.method === "message/stream" || body.method === "message/send") {
+        sendCount++;
+        if (sendCount === 1) {
+          return Response.json({
+            jsonrpc: "2.0",
+            result: { kind: "task", id: "rt_cancel_1", status: { state: "TASK_STATE_WORKING" } },
+          });
+        }
+        return Response.json({
+          jsonrpc: "2.0",
+          result: {
+            kind: "task",
+            id: "rt_retry_2",
+            artifacts: [],
+            status: {
+              state: "TASK_STATE_COMPLETED",
+              message: { parts: [{ kind: "text", text: "Fresh retry succeeded" }] },
+            },
+          },
+        });
+      }
+      return new Response("Unexpected call", { status: 500 });
+    }) as unknown as typeof fetch;
+
+    const { kernel } = createWiredKernel(dir, mockFetch);
+    kernel.boot();
+    const session = kernel.createSession({ activeAgentId: "ext:remote-a2a:researcher" });
+    const task = kernel.submitTask({ sessionId: session.id, title: "Job", goal: "Run" });
+    await kernel.waitForIdle();
+    expect(kernel.store.getTaskOrThrow(task.id).status).toBe("sleeping");
+
+    // Cancel while sleeping -> must forward tasks/cancel to remote server.
+    kernel.cancelTask(task.id);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(cancelledIds).toEqual(["rt_cancel_1"]);
+
+    // Retry cancelled task -> must send a fresh request instead of polling old remoteTaskId.
+    kernel.retryTask(task.id);
+    await kernel.waitForIdle();
+    const done = kernel.store.getTaskOrThrow(task.id);
+    expect(done.status).toBe("completed");
+    expect(done.outcomeSummary).toBe("Fresh retry succeeded");
+    expect(sendCount).toBe(2);
+    await kernel.shutdown();
+  });
+
+  it("handles multi-round HITL sleep cycles without dedupeKey collision and reads status text when artifacts is empty", async () => {
+    const dir = makeTemp();
+    let round = 0;
+
+    const mockFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        method?: string;
+        params?: { message?: { taskId?: string; parts?: Array<{ text?: string }> } };
+      };
+      if (body.method === "message/stream" || body.method === "message/send") {
+        round++;
+        if (round <= 2) {
+          return Response.json({
+            jsonrpc: "2.0",
+            result: { kind: "task", id: "rt_multi_1", status: { state: "TASK_STATE_WORKING" } },
+          });
+        }
+        return Response.json({
+          jsonrpc: "2.0",
+          result: {
+            kind: "task",
+            id: "rt_multi_1",
+            artifacts: [],
+            status: {
+              state: "TASK_STATE_COMPLETED",
+              message: {
+                parts: [{ kind: "text", text: `Final ${body.params?.message?.parts?.[0]?.text}` }],
+              },
+            },
+          },
+        });
+      }
+      if (body.method === "tasks/get") {
+        return Response.json({
+          jsonrpc: "2.0",
+          result: {
+            kind: "task",
+            id: "rt_multi_1",
+            artifacts: [],
+            status: {
+              state: "TASK_STATE_INPUT_REQUIRED",
+              message: { parts: [{ kind: "text", text: `Question ${round}` }] },
+            },
+          },
+        });
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const { kernel, poller } = createWiredKernel(dir, mockFetch);
+    try {
+      kernel.boot();
+      const session = kernel.createSession({ activeAgentId: "ext:remote-a2a:researcher" });
+      const task = kernel.submitTask({ sessionId: session.id, title: "Multi HITL", goal: "Go" });
+      await kernel.waitForIdle();
+      expect(kernel.store.getTaskOrThrow(task.id).status).toBe("sleeping");
+
+      // Round 1: wake -> input_required -> answer -> sleep again.
+      await poller.tick();
+      await kernel.waitForIdle();
+      const p1 = kernel.store.listInteractions({ taskId: task.id, status: "pending" });
+      expect(p1).toHaveLength(1);
+      expect((p1[0]!.payload as { prompt?: string }).prompt).toBe("Question 1");
+      kernel.resolveInteraction(p1[0]!.id, { approved: true, answer: "A1" });
+      await kernel.waitForIdle();
+      expect(kernel.store.getTaskOrThrow(task.id).status).toBe("sleeping");
+
+      // Round 2: second input_required on the SAME remoteTaskId must wake immediately.
+      await poller.tick(Date.now() + 100);
+      await kernel.waitForIdle();
+      const p2 = kernel.store.listInteractions({ taskId: task.id, status: "pending" });
+      expect(p2).toHaveLength(1);
+      expect((p2[0]!.payload as { prompt?: string }).prompt).toBe("Question 2");
+      kernel.resolveInteraction(p2[0]!.id, { approved: true, answer: "A2" });
+      await kernel.waitForIdle();
+
+      const done = kernel.store.getTaskOrThrow(task.id);
+      expect(done.status).toBe("completed");
+      expect(done.outcomeSummary).toBe("Final A2");
+    } finally {
+      await kernel.shutdown();
+    }
+  });
+
+  it("does not turn non-pollable REST (Dify) tasks into sleeping zombies on crash recovery", async () => {
+    const dir = makeTemp();
+    const mockFetch = vi.fn() as unknown as typeof fetch;
+
+    const seed = createWiredKernel(dir, mockFetch);
+    const ses = seed.kernel.store.createSession({ activeAgentId: "ext:dify:bot" });
+    const task = seed.kernel.store.createTask({
+      sessionId: ses.id,
+      title: "Dify chat",
+      goal: "Hello",
+      status: "running",
+    });
+    const run = seed.kernel.store.createRun({
+      taskId: task.id,
+      executorKind: "rest",
+      agentId: "ext:dify:bot",
+    });
+    seed.kernel.store.setRunExternalRef(run.id, {
+      kind: "rest",
+      remoteTaskId: "dify_task_1",
+      endpoint: "http://127.0.0.1:8080/v1",
+      contextId: "conv_1",
+    });
+    seed.kernel.db.close();
+
+    const rebooted = createWiredKernel(dir, mockFetch);
+    const report = rebooted.kernel.boot();
+    expect(report.resumedExternalTasks).not.toContain(task.id);
+    expect(report.crashedTasks).toContain(task.id);
+    expect(rebooted.kernel.store.getTaskOrThrow(task.id).status).toBe("failed");
+    await rebooted.kernel.shutdown();
+  });
+
+  it("polls generic sleeping tasks via waitFor.meta without requiring ExternalRunRef (Scenario A ready)", async () => {
+    const dir = makeTemp();
+    const { kernel, poller } = createWiredKernel(dir, vi.fn() as unknown as typeof fetch);
+    let resumedCalled = false;
+    kernel.registerExecutor({
+      kind: "builtin",
+      start() {
+        resumedCalled = true;
+        return {
+          [Symbol.asyncIterator]: () => ({ next: async () => ({ done: true, value: undefined }) }),
+        };
+      },
+      async cancel() {},
+    });
+    try {
+      kernel.boot();
+      const ses = kernel.createSession();
+      const task = kernel.store.createTask({
+        sessionId: ses.id,
+        title: "Async MCP tool",
+        goal: "Run analytics",
+        status: "sleeping",
+      });
+      kernel.store.updateTask(task.id, {
+        waitFor: {
+          eventTypes: ["async_tool.completed"],
+          meta: { kind: "mcp", jobId: "mcp_job_42", toolCallId: "tc_1" },
+        },
+      });
+
+      const seenMeta: Array<Record<string, unknown>> = [];
+      poller.register("mcp", async (_t, meta) => {
+        seenMeta.push(meta);
+        return { state: "completed", eventType: "async_tool.completed", payload: { ok: true } };
+      });
+
+      await poller.tick();
+      await kernel.waitForIdle();
+      expect(seenMeta).toEqual([{ kind: "mcp", jobId: "mcp_job_42", toolCallId: "tc_1" }]);
+      expect(resumedCalled).toBe(true);
+      expect(kernel.store.getTaskOrThrow(task.id).status).toBe("completed");
+    } finally {
+      await kernel.shutdown();
+    }
   });
 });

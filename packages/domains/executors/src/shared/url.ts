@@ -44,3 +44,7 @@ export function assertSafeOutboundUrl(rawUrl: string): URL {
   }
   return parsed;
 }
+
+export function assertSafeResponseUrl(res: Response): void {
+  if (res.url) assertSafeOutboundUrl(res.url);
+}

@@ -216,14 +216,15 @@ export function App() {
               connected={chat.connected}
               agents={workspace?.agents ?? []}
               externalAgents={availableExternalAgents}
+              externalEndpoints={workspace?.externalEndpoints ?? []}
               sessions={chat.sessions}
               sessionId={chat.sessionId}
               activeAgentId={chat.activeAgentId}
               running={chat.running}
               canStop={Boolean(chat.activeTaskId)}
               items={chat.items}
-              onSend={(text, strategy, approvalMode) =>
-                void chat.sendMessage(text, strategy, approvalMode)
+              onSend={(text, strategy, approvalMode, workingDir) =>
+                void chat.sendMessage(text, strategy, approvalMode, workingDir)
               }
               onStop={() => void chat.stopActiveRun()}
               onRetryTask={(taskId) => void chat.retryTask(taskId)}

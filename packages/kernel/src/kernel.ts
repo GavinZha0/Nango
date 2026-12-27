@@ -267,6 +267,13 @@ export class NangoKernel extends EventEmitter {
       }
     }
     if (!wasActive) {
+      const runs = this.store.listRuns({ taskId });
+      const lastRun = runs[runs.length - 1];
+      const ref = lastRun?.externalRef ?? this.store.getLastRunExternalRef(taskId);
+      if (lastRun && ref) {
+        const exec = this.executors.get(lastRun.executorKind);
+        void exec?.cancel(lastRun.id, ref);
+      }
       const hasSleeping =
         this.store.listTasks({ sessionId: task.sessionId, status: "sleeping" }).length > 0;
       this.store.updateSession(task.sessionId, { state: hasSleeping ? "sleeping" : "idle" });
@@ -336,6 +343,9 @@ export class NangoKernel extends EventEmitter {
     if (!executor)
       throw new NangoError("NOT_FOUND", `No executor registered for '${executorKind}'`);
 
+    const prevRuns = this.store.listRuns({ taskId: task.id });
+    const resumeFromSleep = prevRuns[prevRuns.length - 1]?.status === "sleeping";
+
     const run = this.store.createRun({
       taskId: task.id,
       executorKind: executor.kind,
@@ -385,6 +395,28 @@ export class NangoKernel extends EventEmitter {
         } as CanonicalEvent),
     });
 
+    const isExternalExec = executor.kind !== "builtin";
+    let wakeEvent: RunContext["wakeEvent"] = null;
+    if (isExternalExec) {
+      // External executors don't run agent-loop inbox draining; capture and consume prior
+      // trigger/timeout wake events so a subsequent waitFor() won't match stale events.
+      const staleWakes = this.store
+        .listInbox({ sessionId: session.id, status: "unread" })
+        .filter((i) => i.source === "trigger" || i.source === "cron");
+      if (staleWakes.length > 0) {
+        const latest = staleWakes[staleWakes.length - 1]!;
+        wakeEvent = {
+          eventType: latest.eventType,
+          source: latest.source,
+          payload: latest.payload,
+        };
+        this.store.markInboxStatus(
+          staleWakes.map((i) => i.id),
+          "consumed",
+        );
+      }
+    }
+
     const ctx: RunContext = {
       sessionId: session.id,
       userId: session.userId,
@@ -393,6 +425,8 @@ export class NangoKernel extends EventEmitter {
       agentId: effectiveAgentId,
       workingDir: task.workingDir ?? session.workingDir,
       unattended: task.unattended,
+      resumeFromSleep,
+      wakeEvent,
       resumeInteractions,
       primitives,
       security: this.security,
@@ -400,7 +434,6 @@ export class NangoKernel extends EventEmitter {
       setExternalRef: (ref) => this.store.setRunExternalRef(run.id, ref),
     };
 
-    const isExternalExec = executor.kind !== "builtin";
     const PERSISTED_EXTERNAL_EVENTS = new Set<CanonicalEvent["type"]>([
       "text.message",
       "reasoning.message",

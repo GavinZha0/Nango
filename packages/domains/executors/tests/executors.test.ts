@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { ExternalEndpointConfig, RunContext } from "@nango/shared";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -6,6 +9,7 @@ import {
   buildSafeCliEnv,
   parseSseStream,
   resolveTemplateUrl,
+  resolveWindowsCliCommand,
 } from "../src/index.js";
 
 function sseResponse(frames: string[]): Response {
@@ -337,9 +341,9 @@ describe("packages/domains/executors", () => {
     const agyMockScript = [
       `const args = process.argv.slice(2);`,
       `const conv = args.includes("--conversation") ? args[args.indexOf("--conversation") + 1] : null;`,
-      `console.log(JSON.stringify({ type: "init", conversation_id: "agy_conv_7" }));`,
-      `console.log(JSON.stringify({ type: "message", role: "assistant", content: conv ? "agy:" + conv : "agy-fresh" }));`,
-      `console.log(JSON.stringify({ type: "result", status: "success", stats: { input_tokens: 5, output_tokens: 3, total_tokens: 8 } }));`,
+      `console.log(JSON.stringify({ event: "init", conversation_id: "agy_conv_7" }));`,
+      `console.log(JSON.stringify({ event: "step_update", step_update: { conversation_id: "agy_conv_7", step_type: "agent_response", text_delta: conv ? "agy:" + conv : "agy-fresh" } }));`,
+      `console.log(JSON.stringify({ event: "result", result: { conversation_id: "agy_conv_7", status: "SUCCESS", response: conv ? "agy:" + conv : "agy-fresh", usage: { input_tokens: 5, output_tokens: 3, total_tokens: 8 } } }));`,
     ].join(" ");
 
     const endpoints: ExternalEndpointConfig[] = [
@@ -388,6 +392,7 @@ describe("packages/domains/executors", () => {
       getEndpoints: () => endpoints,
       resolveHeaders: async () => ({}),
       getLastSessionExternalRef: () => savedRef,
+      defaultWorkingDir: process.cwd(),
     });
 
     const { agents } = await hub.discoverAll();
@@ -449,5 +454,100 @@ describe("packages/domains/executors", () => {
     expect(aev2.some((e) => e.type === "text.message" && e.payload.text === "agy:agy_conv_7")).toBe(
       true,
     );
+  });
+
+  it("enforces host.shell.enabled, path jail, Windows .cmd unwrapping, parallel tools, and trailing JSONL", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "nango-cli-shim-"));
+    try {
+      // 1. Windows .cmd shim unwrapping (zero cmd.exe injection)
+      const jsEntry = join(tmpDir, "cli-entry.js");
+      const cmdShim = join(tmpDir, "fakecli.cmd");
+      writeFileSync(jsEntry, 'process.stdout.write("ok")', "utf8");
+      writeFileSync(cmdShim, `@echo off\r\n"%~dp0\\node.exe" "%~dp0\\cli-entry.js" %*\r\n`, "utf8");
+      const unwrapped = resolveWindowsCliCommand("fakecli", ["-p", "hi & calc"], {
+        PATH: tmpDir,
+        PATHEXT: ".EXE;.CMD;.BAT",
+      });
+      expect(unwrapped.command).toBe(process.execPath);
+      expect(unwrapped.args).toEqual([jsEntry, "-p", "hi & calc"]);
+
+      // 2. host.shell.enabled gate & SecurityGateway path jail
+      const cliEp: ExternalEndpointConfig = {
+        id: "gated-cli",
+        kind: "cli",
+        cliPreset: "claude",
+        enabled: true,
+        command: process.execPath,
+        args: [
+          "-e",
+          [
+            `console.log(JSON.stringify({ type: "assistant", message: { content: [`,
+            `  { type: "tool_use", id: "t1", name: "read", input: { p: "a" } },`,
+            `  { type: "tool_use", id: "t2", name: "read", input: { p: "b" } }`,
+            `] } }));`,
+            `process.stdout.write(JSON.stringify({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "no-newline-tail" } } }));`,
+          ].join(""),
+        ],
+        agentIds: [],
+        syncTimeoutSec: 15,
+        sendFullHistory: true,
+      };
+
+      const disabledHub = new ExternalAgentHub({
+        getEndpoints: () => [cliEp],
+        resolveHeaders: async () => ({}),
+        isHostCliEnabled: () => false,
+        defaultWorkingDir: tmpDir,
+      });
+      const collect = async (gen: AsyncIterable<unknown>) => {
+        const out = [];
+        for await (const e of gen) out.push(e);
+        return out;
+      };
+      await expect(
+        collect(
+          disabledHub.cli.start(
+            makeRunCtx("ext:gated-cli:gated-cli", "go"),
+            new AbortController().signal,
+          ),
+        ),
+      ).rejects.toThrow(/host\.shell\.enabled/i);
+
+      const enabledHub = new ExternalAgentHub({
+        getEndpoints: () => [cliEp],
+        resolveHeaders: async () => ({}),
+        isHostCliEnabled: () => true,
+        defaultWorkingDir: tmpDir,
+      });
+      const deniedCtx = makeRunCtx("ext:gated-cli:gated-cli", "go");
+      deniedCtx.security = {
+        evaluateToolCall: () => ({ action: "deny", reason: "blocked path" }),
+      };
+      await expect(
+        collect(enabledHub.cli.start(deniedCtx, new AbortController().signal)),
+      ).rejects.toThrow(/blocked path/i);
+
+      // 3. Parallel tool_use preservation + trailing non-newline JSONL flush
+      const events = await collect(
+        enabledHub.cli.start(
+          makeRunCtx("ext:gated-cli:gated-cli", "go"),
+          new AbortController().signal,
+        ),
+      );
+      const toolCalls = events.filter(
+        (e): e is { type: "tool.call"; payload: { toolCallId: string } } =>
+          (e as { type?: string }).type === "tool.call",
+      );
+      expect(toolCalls.map((t) => t.payload.toolCallId)).toEqual(["t1", "t2"]);
+      expect(
+        events.some(
+          (e) =>
+            (e as { type?: string; payload?: { text?: string } }).type === "text.message" &&
+            (e as { payload?: { text?: string } }).payload?.text === "no-newline-tail",
+        ),
+      ).toBe(true);
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

@@ -609,6 +609,9 @@ export class RuntimeGateway {
           const autoTitle = (msg.title ?? msg.goal).trim().slice(0, 80);
           if (autoTitle) this.kernel.store.updateSession(msg.sessionId, { title: autoTitle });
         }
+        if (msg.workingDir !== undefined && msg.workingDir !== session.workingDir) {
+          this.kernel.store.updateSession(msg.sessionId, { workingDir: msg.workingDir || null });
+        }
         const task = this.kernel.submitTask({
           sessionId: msg.sessionId,
           userId,

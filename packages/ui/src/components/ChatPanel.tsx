@@ -3,6 +3,7 @@ import type {
   AgentDefinition,
   ApprovalMode,
   DiscoveredExternalAgent,
+  ExternalEndpointConfig,
   SessionRecord,
   TaskStrategy,
 } from "@nango/shared";
@@ -33,13 +34,19 @@ interface ChatPanelProps {
   connected: boolean;
   agents: AgentDefinition[];
   externalAgents?: DiscoveredExternalAgent[];
+  externalEndpoints?: ExternalEndpointConfig[];
   sessions: SessionRecord[];
   sessionId: string | null;
   activeAgentId: string;
   running: boolean;
   canStop: boolean;
   items: ChatItem[];
-  onSend: (text: string, strategy: TaskStrategy, approvalMode: ApprovalMode) => void;
+  onSend: (
+    text: string,
+    strategy: TaskStrategy,
+    approvalMode: ApprovalMode,
+    workingDir?: string | null,
+  ) => void;
   onStop: () => void;
   onRetryTask?: (taskId: string) => void;
   onResolveInteraction: (interactionId: string, decision: InteractionDecisionPayload) => void;
@@ -89,6 +96,7 @@ export function ChatPanel({
   connected,
   agents,
   externalAgents = [],
+  externalEndpoints = [],
   sessions,
   sessionId,
   activeAgentId,
@@ -110,7 +118,12 @@ export function ChatPanel({
   const [view, setView] = useState<"chat" | "history">("chat");
   const [strategyOverride, setStrategyOverride] = useState<TaskStrategy | null>(null);
   const [approvalOverride, setApprovalOverride] = useState<ApprovalMode | null>(null);
+  const [workingDirOverrides, setWorkingDirOverrides] = useState<Record<string, string | null>>({});
 
+  const activeSession = useMemo(
+    () => sessions.find((s) => s.id === sessionId),
+    [sessions, sessionId],
+  );
   const activeAgent = useMemo(
     () => agents.find((a) => a.id === activeAgentId),
     [agents, activeAgentId],
@@ -119,6 +132,16 @@ export function ChatPanel({
     () => externalAgents.find((a) => a.key === activeAgentId),
     [externalAgents, activeAgentId],
   );
+  const defaultWorkingDir = useMemo(() => {
+    if (!activeExternalAgent) return null;
+    return (
+      externalEndpoints.find((e) => e.id === activeExternalAgent.endpointId)?.workingDir ?? null
+    );
+  }, [activeExternalAgent, externalEndpoints]);
+  const workingDir =
+    sessionId && sessionId in workingDirOverrides
+      ? (workingDirOverrides[sessionId] ?? null)
+      : (activeSession?.workingDir ?? null);
   const isExternalAgent = activeAgentId.startsWith("ext:");
   const defaultStrategy: TaskStrategy = activeAgent?.strategy ?? "react";
   const defaultApprovalMode: ApprovalMode = activeAgent?.approvalMode ?? "auto";
@@ -150,13 +173,13 @@ export function ChatPanel({
       .map((a) => `<attachment name="${a.name}">\n${a.content}\n</attachment>`)
       .join("\n\n");
     const fullText = [attachBlocks, trimmed].filter(Boolean).join("\n\n");
-    onSend(fullText, strategy, approvalMode);
+    onSend(fullText, strategy, approvalMode, workingDir);
     setInput("");
   }
 
   function handleRegenerate() {
     if (running || !lastUserPrompt) return;
-    onSend(lastUserPrompt, strategy, approvalMode);
+    onSend(lastUserPrompt, strategy, approvalMode, workingDir);
   }
 
   function handleToggleHistory() {
@@ -383,6 +406,12 @@ export function ChatPanel({
             onApprovalModeChange={(next) =>
               setApprovalOverride(next === defaultApprovalMode ? null : next)
             }
+            workingDir={workingDir}
+            defaultWorkingDir={defaultWorkingDir}
+            onWorkingDirChange={(dir) => {
+              if (!sessionId) return;
+              setWorkingDirOverrides((prev) => ({ ...prev, [sessionId]: dir }));
+            }}
             disabled={!connected}
             running={running}
             canStop={canStop}

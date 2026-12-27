@@ -19,6 +19,15 @@ export const INTERRUPTED_TOOL_RESULT = {
     "Process interrupted before tool completed; outcome is unknown. Verify external state before retrying.",
 } as const;
 
+const DEFAULT_RECOVERY_SLEEP_TIMEOUT_MS = 30 * 60 * 1000;
+
+function resolveRecoveryPollEventType(
+  ref: { remoteTaskId?: string; pollEventType?: string } | null | undefined,
+): string | null {
+  if (!ref?.remoteTaskId || !ref.pollEventType) return null;
+  return ref.pollEventType;
+}
+
 // SECURITY/CONTRACT: Never blindly replay side-effectful tool calls after a crash.
 export function recoverOnBoot(store: KernelStore): RecoveryReport {
   const check = store.db.sqlite.prepare("PRAGMA quick_check").get() as
@@ -41,23 +50,22 @@ export function recoverOnBoot(store: KernelStore): RecoveryReport {
 
     for (const run of staleRuns) {
       const ref = run.externalRef;
-      const canResumeRemote = Boolean(
-        ref?.remoteTaskId && (ref.kind === "a2a" || ref.kind === "rest"),
-      );
+      const pollEventType = resolveRecoveryPollEventType(ref);
 
-      if (canResumeRemote && ref) {
+      if (pollEventType && ref) {
         store.db.sqlite
           .prepare(`UPDATE run SET status = 'sleeping', finished_at = ? WHERE id = ?`)
           .run(now, run.id);
         recoveredRuns.push(run.id);
         const task = store.getTask(run.taskId);
         if (task && task.status === "running") {
-          const eventType = ref.kind === "a2a" ? "a2a.task.updated" : "rest.job.completed";
+          const timeoutAt = new Date(Date.now() + DEFAULT_RECOVERY_SLEEP_TIMEOUT_MS).toISOString();
           store.updateTask(task.id, {
             status: "sleeping",
             waitFor: {
-              eventTypes: [eventType],
+              eventTypes: [pollEventType],
               meta: { kind: ref.kind, remoteTaskId: ref.remoteTaskId },
+              timeoutAt,
             },
           });
           resumedExternalTasks.push(task.id);
@@ -186,10 +194,8 @@ export function markGracefulShutdown(
     for (const item of active) {
       const runRec = store.getRun(item.runId);
       const ref = runRec?.externalRef;
-      const canSleepRemote = Boolean(
-        ref?.remoteTaskId && (ref.kind === "a2a" || ref.kind === "rest"),
-      );
-      if (canSleepRemote && ref) {
+      const pollEventType = resolveRecoveryPollEventType(ref);
+      if (pollEventType && ref) {
         store.db.sqlite
           .prepare(
             `UPDATE run SET status = 'sleeping', finished_at = ? WHERE id = ? AND status = 'running'`,
@@ -197,12 +203,13 @@ export function markGracefulShutdown(
           .run(now, item.runId);
         const current = store.getTask(item.task.id);
         if (current && current.status === "running") {
-          const eventType = ref.kind === "a2a" ? "a2a.task.updated" : "rest.job.completed";
+          const timeoutAt = new Date(Date.now() + DEFAULT_RECOVERY_SLEEP_TIMEOUT_MS).toISOString();
           store.updateTask(current.id, {
             status: "sleeping",
             waitFor: {
-              eventTypes: [eventType],
+              eventTypes: [pollEventType],
               meta: { kind: ref.kind, remoteTaskId: ref.remoteTaskId },
+              timeoutAt,
             },
           });
         }
@@ -219,7 +226,16 @@ export function markGracefulShutdown(
       }
     }
     store.db.sqlite
-      .prepare(`UPDATE session SET state = 'idle', updated_at = ? WHERE state = 'busy'`)
+      .prepare(
+        `UPDATE session
+         SET state = CASE
+           WHEN EXISTS (SELECT 1 FROM task WHERE task.session_id = session.id AND task.status = 'sleeping')
+           THEN 'sleeping'
+           ELSE 'idle'
+         END,
+         updated_at = ?
+         WHERE state = 'busy'`,
+      )
       .run(now);
   });
 }

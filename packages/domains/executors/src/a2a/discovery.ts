@@ -5,7 +5,12 @@ import {
   type DiscoveredExternalAgentSkill,
   type ExternalEndpointConfig,
 } from "@nango/shared";
-import { assertSafeOutboundUrl, resolveTemplateUrl, stripTrailingSlash } from "../shared/url.js";
+import {
+  assertSafeOutboundUrl,
+  assertSafeResponseUrl,
+  resolveTemplateUrl,
+  stripTrailingSlash,
+} from "../shared/url.js";
 
 export interface A2aDiscoveryDeps {
   fetchImpl?: typeof fetch;
@@ -92,6 +97,7 @@ async function fetchPublicCard(
     headers: { Accept: "application/json", ...headers },
     signal,
   });
+  assertSafeResponseUrl(res);
   if (!res.ok) {
     throw new Error(`AgentCard fetch failed (${res.status}) at ${cardUrl}`);
   }
@@ -116,6 +122,7 @@ async function tryFetchExtendedCard(
       }),
       signal,
     });
+    assertSafeResponseUrl(res);
     if (!res.ok) return null;
     const json = (await res.json()) as { result?: RawAgentCard; error?: unknown };
     return json.result && typeof json.result === "object" ? json.result : null;
