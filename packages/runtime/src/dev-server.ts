@@ -172,7 +172,9 @@ tools.register(
     pool: sshPool,
     defaultRoot: spaceDir,
     getHosts: () => workspace.getSnapshot().sshHosts,
+    getAgentSshHosts: (agentId) => workspace.getSnapshot().agents.get(agentId)?.sshHosts,
     getSkills: () => workspace.getSnapshot().skills,
+    getAgentSkills: (agentId) => workspace.getSnapshot().agents.get(agentId)?.skills,
     resolveAuth: (ref, userId) => resolveSshAuthFromVault(vault, ref, userId),
   }),
 );

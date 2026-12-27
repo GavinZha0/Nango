@@ -225,12 +225,51 @@ describe("Shared shell guardrails, SSH policy, and SshToolProvider", () => {
       pool,
       defaultRoot: root,
       getHosts: () => snap.sshHosts,
+      getAgentSshHosts: (id) => (id === "a1" ? ["app-01"] : []),
       getSkills: () => new Map([[skill.id, skill]]),
-      resolveAuth: () => null,
+      getAgentSkills: (id) => (id === "a1" ? ["ops-diag"] : []),
+      resolveAuth: () => ({ kind: "password", username: "ops", password: "pw" }),
     });
 
-    const noTools = await provider.listTools({ agentId: "a1", allowWrites: false, sshHosts: [] });
+    const noTools = await provider.listTools({ agentId: "a2", allowWrites: false, sshHosts: [] });
     expect(noTools).toHaveLength(0);
+
+    // list_ssh_hosts only returns hosts bound to the calling agent (never leaks unbound hosts)
+    const execCtx = (agentId: string) => ({
+      sessionId: "s1",
+      taskId: "t1",
+      runId: "r1",
+      agentId,
+      workingDir: root,
+      unattended: false,
+      signal: new AbortController().signal,
+    });
+    const a1Hosts = (await provider.invoke("list_ssh_hosts", {}, execCtx("a1"))) as {
+      items: Array<{ id: string }>;
+    };
+    expect(a1Hosts.items.map((h) => h.id)).toEqual(["app-01"]);
+    const a2Hosts = (await provider.invoke("list_ssh_hosts", {}, execCtx("a2"))) as {
+      items: Array<{ id: string }>;
+    };
+    expect(a2Hosts.items).toHaveLength(0);
+
+    // Unbound skill is rejected even if agent has SSH host bound
+    const restrictedProvider = new SshToolProvider({
+      pool,
+      defaultRoot: root,
+      getHosts: () => snap.sshHosts,
+      getAgentSshHosts: () => ["app-01"],
+      getSkills: () => new Map([[skill.id, skill]]),
+      getAgentSkills: () => [],
+      resolveAuth: () => ({ kind: "password", username: "ops", password: "pw" }),
+    });
+    await expect(
+      restrictedProvider.invoke(
+        "run_skill_script_on_ssh",
+        { skill: "ops-diag", filename: "scripts/check.sh", hostId: "app-01" },
+        execCtx("a1"),
+      ),
+    ).rejects.toThrow(/Skill not found/i);
 
     const allTools = await provider.listTools({
       agentId: "a1",

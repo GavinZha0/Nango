@@ -260,6 +260,12 @@ export class SshConnectionPool {
     if (inflight) {
       const entry = await inflight;
       if (!entry.closed && entry.digest === digest) {
+        if (entry.activeCount >= MAX_CONCURRENT_PER_HOST) {
+          throw new NangoError(
+            "INVALID_STATE",
+            `SSH host '${key}' reached max concurrency (${MAX_CONCURRENT_PER_HOST}).`,
+          );
+        }
         entry.activeCount++;
         return entry;
       }
@@ -367,9 +373,17 @@ export class SshConnectionPool {
           settled = true;
           clearTimeout(timer);
           opts.signal?.removeEventListener("abort", onAbort);
+          entry.client.removeListener("close", onClientClose);
           if (err) reject(err);
           else resolve(res!);
         };
+
+        const onClientClose = () => {
+          finish(
+            new NangoError("INTERNAL", `SSH connection closed unexpectedly on ${target.host}.`),
+          );
+        };
+        entry.client.once("close", onClientClose);
 
         // Close only this call's channel so sibling concurrent calls on the pooled connection keep running.
         const closeChannel = () => {

@@ -24,7 +24,9 @@ export interface SshToolProviderOptions {
   pool: SshConnectionPool;
   defaultRoot: string;
   getHosts: () => ReadonlyMap<string, SshHostConfig>;
+  getAgentSshHosts?: (agentId: string) => readonly string[] | undefined;
   getSkills?: () => ReadonlyMap<string, SkillDefinition>;
+  getAgentSkills?: (agentId: string) => readonly string[] | undefined;
   resolveAuth: (credentialRef: string, userId?: string) => SshAuthMaterial | null;
 }
 
@@ -202,10 +204,16 @@ export class SshToolProvider implements ToolProvider {
     return tools;
   }
 
-  private resolveTargetHost(hostRef: string): SshHostConfig {
+  private isHostBoundToAgent(host: SshHostConfig, agentId: string): boolean {
+    const bound = this.opts.getAgentSshHosts?.(agentId);
+    if (!bound) return true;
+    return bound.includes(host.id) || bound.includes(host.name);
+  }
+
+  private resolveTargetHost(hostRef: string, agentId: string): SshHostConfig {
     const all = this.opts.getHosts();
     const host = all.get(hostRef) ?? [...all.values()].find((h) => h.name === hostRef);
-    if (!host || !host.enabled) {
+    if (!host || !host.enabled || !this.isHostBoundToAgent(host, agentId)) {
       throw new NangoError("NOT_FOUND", `SSH host not found or disabled: '${hostRef}'`);
     }
     return host;
@@ -236,7 +244,7 @@ export class SshToolProvider implements ToolProvider {
 
     if (toolName === "list_ssh_hosts") {
       const items = [...this.opts.getHosts().values()]
-        .filter((h) => h.enabled)
+        .filter((h) => h.enabled && this.isHostBoundToAgent(h, ctx.agentId))
         .map((h) => ({
           id: h.id,
           name: h.name,
@@ -253,7 +261,7 @@ export class SshToolProvider implements ToolProvider {
 
     const hostRef = String(input.hostId ?? "").trim();
     if (!hostRef) throw new NangoError("INVALID_STATE", "hostId is required.");
-    const host = this.resolveTargetHost(hostRef);
+    const host = this.resolveTargetHost(hostRef, ctx.agentId);
     const auth = this.resolveHostAuth(host, ctx.userId);
     const target = {
       hostId: host.id,
@@ -293,7 +301,13 @@ export class SshToolProvider implements ToolProvider {
       const skills = this.opts.getSkills?.();
       const skill =
         skills?.get(skillRef) ?? [...(skills?.values() ?? [])].find((s) => s.name === skillRef);
-      if (!skill) throw new NangoError("NOT_FOUND", `Skill not found: '${skillRef}'`);
+      const boundSkills = this.opts.getAgentSkills?.(ctx.agentId);
+      const skillAllowed =
+        !boundSkills ||
+        (skill != null && (boundSkills.includes(skill.id) || boundSkills.includes(skill.name)));
+      if (!skill || !skillAllowed) {
+        throw new NangoError("NOT_FOUND", `Skill not found: '${skillRef}'`);
+      }
       if (!skill.scriptsOnSsh.includes(filename)) {
         throw new NangoError(
           "POLICY_DENIED",
