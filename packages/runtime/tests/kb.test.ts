@@ -195,6 +195,47 @@ describe("File-first Knowledge Base (INDEX.md, progressive disclosure, assets, w
       ctx,
     )) as { ok: boolean; content: string };
     expect(srcRead.content).toContain("Key decision.");
+
+    // Agent write_kb_page cannot overwrite INDEX.md or hidden dotfiles
+    await expect(
+      provider.invoke(
+        "write_kb_page",
+        { kb_name: "project-arch", page_path: "INDEX.md", content: "hack" },
+        ctx,
+      ),
+    ).rejects.toThrow(/index/i);
+    await expect(
+      provider.invoke(
+        "write_kb_page",
+        { kb_name: "project-arch", page_path: ".nango-source.json", content: "{}" },
+        ctx,
+      ),
+    ).rejects.toThrow(/Invalid KB path/i);
+
+    // search_kb searches INDEX.md and caps per-page hits so noisy pages don't starve other pages
+    const noisyBody = Array.from({ length: 10 }, (_, i) => `needle line ${i}`).join("\n");
+    writeKbTextFile(rootDir, "project-arch", "a-noisy.md", noisyBody);
+    writeKbTextFile(rootDir, "project-arch", "z-other.md", "needle in second page");
+    writeKbTextFile(
+      rootDir,
+      "project-arch",
+      "INDEX.md",
+      "---\nname: Project Arch\n---\n\nneedle in index\n",
+      {
+        allowIndexWrite: true,
+      },
+    );
+    snap = loadWorkspaceSnapshot(rootDir);
+    const searchRes = (await provider.invoke(
+      "search_kb",
+      { kb_name: "project-arch", query: "needle" },
+      ctx,
+    )) as { ok: boolean; hits: Array<{ path: string }> };
+    const hitPaths = new Set(searchRes.hits.map((h) => h.path));
+    expect(hitPaths.has("INDEX.md")).toBe(true);
+    expect(hitPaths.has("a-noisy.md")).toBe(true);
+    expect(hitPaths.has("z-other.md")).toBe(true);
+    expect(searchRes.hits.filter((h) => h.path === "a-noisy.md").length).toBeLessThanOrEqual(3);
   });
 
   it("imports single KB from Local Folder and GitHub URL with xxx-2 rename on conflict", async () => {

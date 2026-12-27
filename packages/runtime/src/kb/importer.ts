@@ -1,5 +1,5 @@
 // Single Knowledge Base importer supporting Local Folder and GitHub URL (root must contain INDEX.md).
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { NangoError, createId, type KbDefinition } from "@nango/shared";
 import { parseMarkdownFrontmatter, resolveSkillVersion } from "../workspace/loader.js";
@@ -141,27 +141,39 @@ function writeStagedKb(
   if (!SAFE_ID.test(targetId)) {
     throw new NangoError("INVALID_STATE", `Invalid knowledge base id: '${targetId}'`);
   }
-  const kbDir = resolve(rootDir, "kb", targetId);
-  if (existsSync(kbDir)) rmSync(kbDir, { recursive: true, force: true });
-  mkdirSync(kbDir, { recursive: true });
+  const kbRoot = resolve(rootDir, "kb");
+  const kbDir = resolve(kbRoot, targetId);
+  const tmpDir = resolve(kbRoot, `.staging-${targetId}-${process.pid}-${Date.now()}`);
+  mkdirSync(tmpDir, { recursive: true });
 
-  for (const file of kb.files) {
-    const clean = normalizeRelPath(file.path);
-    if (!clean || clean === KB_SOURCE_FILENAME) continue;
-    const dest = resolve(kbDir, clean);
-    // SECURITY: Ensure every extracted file stays strictly inside kb/<targetId>/.
-    if (dest !== kbDir && !dest.startsWith(kbDir + sep)) {
-      throw new NangoError("POLICY_DENIED", `Path escapes KB directory: '${file.path}'`);
+  try {
+    for (const file of kb.files) {
+      const clean = normalizeRelPath(file.path);
+      if (!clean || clean === KB_SOURCE_FILENAME) continue;
+      const dest = resolve(tmpDir, clean);
+      // SECURITY: Ensure every extracted file stays strictly inside staging dir.
+      if (dest !== tmpDir && !dest.startsWith(tmpDir + sep)) {
+        throw new NangoError("POLICY_DENIED", `Path escapes KB directory: '${file.path}'`);
+      }
+      mkdirSync(dirname(dest), { recursive: true });
+      if (renameSuffix && clean === "INDEX.md") {
+        const updated = renameFrontmatterName(file.content.toString("utf8"), renameSuffix);
+        writeFileSync(dest, updated, "utf8");
+      } else {
+        writeFileSync(dest, file.content);
+      }
     }
-    mkdirSync(dirname(dest), { recursive: true });
-    if (renameSuffix && clean === "INDEX.md") {
-      const updated = renameFrontmatterName(file.content.toString("utf8"), renameSuffix);
-      writeFileSync(dest, updated, "utf8");
-    } else {
-      writeFileSync(dest, file.content);
-    }
+    writeFileSync(
+      join(tmpDir, KB_SOURCE_FILENAME),
+      JSON.stringify(kb.source, null, 2) + "\n",
+      "utf8",
+    );
+    if (existsSync(kbDir)) rmSync(kbDir, { recursive: true, force: true });
+    renameSync(tmpDir, kbDir);
+  } catch (err) {
+    rmSync(tmpDir, { recursive: true, force: true });
+    throw err;
   }
-  writeFileSync(join(kbDir, KB_SOURCE_FILENAME), JSON.stringify(kb.source, null, 2) + "\n", "utf8");
 }
 
 export function commitStagedKb(

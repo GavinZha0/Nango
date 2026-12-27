@@ -114,6 +114,9 @@ export function registerKbRoutes(app: Hono, ctx: GatewayRouteContext): void {
       headers: {
         "Content-Type": mimeType,
         "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        // SECURITY: Sandbox raw KB assets so uploaded/imported SVGs cannot execute scripts in Nango's origin.
+        "Content-Security-Policy": "default-src 'none'; sandbox",
       },
     });
   });
@@ -133,6 +136,7 @@ export function registerKbRoutes(app: Hono, ctx: GatewayRouteContext): void {
         ? writeKbAssetFile(ctx.workspace.rootDir, id, body.path, body.content)
         : writeKbTextFile(ctx.workspace.rootDir, id, body.path, body.content, {
             allowSourcesWrite: true,
+            allowIndexWrite: true,
           });
     ctx.workspace.reload();
     return c.json({ ok: true, ...saved });
@@ -173,7 +177,10 @@ export function registerKbRoutes(app: Hono, ctx: GatewayRouteContext): void {
       if (f.encoding === "base64") {
         writeKbAssetFile(ctx.workspace.rootDir, id, f.path, f.content);
       } else {
-        writeKbTextFile(ctx.workspace.rootDir, id, f.path, f.content, { allowSourcesWrite: true });
+        writeKbTextFile(ctx.workspace.rootDir, id, f.path, f.content, {
+          allowSourcesWrite: true,
+          allowIndexWrite: true,
+        });
       }
       imported++;
     }

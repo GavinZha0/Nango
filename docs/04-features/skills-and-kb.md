@@ -146,18 +146,22 @@ Knowledge is organized like a developer's personal wiki (compatible with VS Code
 2. **Level 2 — Folder Page List (`list_kb_pages`)**:
    Returns relative page paths, byte sizes, and optional one-line `description` (parsed from Markdown YAML frontmatter or the first prose paragraph) for a folder subtree.
 3. **Level 3 — Page Read (`read_kb_page`)**:
-   Reads the exact page with optional line windowing (`offset`, `limit`) so large reference pages never blow up context.
-4. **Optional Lightweight Search (`search_kb`)**:
-   When a personal wiki grows to hundreds of pages, an optional local `FTS5` (or substring/filename) search helper complements structural navigation—still zero embedding model or vector server required.
+   Reads the exact page with optional line windowing (`offset`, `limit`, 64 KB response cap) so large reference pages never blow up context.
+4. **Immutable Raw Sources (`list_kb_sources`, `read_kb_source`)**:
+   Read-only inspection of raw reference materials stored under `_sources/`.
+5. **Lightweight Search (`search_kb`)**:
+   Substring and path search across `INDEX.md` and all KB pages (capped at 3 hits per page, 20 total)—zero embedding model or vector server required.
+6. **Single-KB Import (Local Folder & GitHub URL)**:
+   Imports any folder containing a root `INDEX.md` via browser folder upload or GitHub REST Trees API, with interactive conflict resolution (`overwrite` / `rename` with `-N` suffix on both directory ID and frontmatter `name`) and `.nango-source.json` provenance.
 
 ### 4.2 Agent-Assisted Knowledge Accumulation (Write Path)
 Unlike V1's read-only KB, V2 treats KB as a **living personal wiki** that grows alongside daily engineering work:
 
 - **Path 1 — Interactive Co-Editing (In UI)**: When the user has a KB page open, the agent uses `propose_page_edit` to draft updates or distill a conversation into structured Markdown; the user reviews the diff and clicks Save.
 - **Path 2 — Autonomous / Chat Distillation (`write_kb_page`)**:
-  - Allows an agent to create or update a Markdown page under a bound `~/NangoSpace/kb/<collection>/` directory (e.g., *"Save today's debugging root cause and fix into `kb/project-arch/runbooks/`"*).
-  - Marked `isWrite: true, riskLevel: "high"` in `ToolRegistry` → under default `auto` mode, suspends for user approval showing target path & diff summary; under `never` mode (e.g. a dedicated "Knowledge Secretary" agent), writes directly within the `~/NangoSpace/kb/` path jail.
-  - **Hard Guard**: Rejects `..` traversal, symlinks escaping `kb/`, NUL bytes, and overwriting `_collection.yaml` without explicit intent. Deleting KB pages remains a human-only UI/IDE action. Under `deploymentMode: "team"` GitOps read-only mode, direct server writes to `kb/` are disabled unless the server enables auto-commit-and-push.
+  - Allows an agent to create or update a Markdown page under a bound `~/Nango/space/kb/<id>/` directory (e.g., *"Save today's debugging root cause and fix into `kb/project-arch/runbooks/`"*).
+  - Marked `isWrite: true, riskLevel: "high"` in `ToolRegistry` → under default `auto` mode, suspends for user approval showing target path & diff summary; under `never` mode (e.g. a dedicated "Knowledge Secretary" agent), writes directly within the KB path jail.
+  - **Hard Guards**: Rejects `..` traversal, ancestor-walk symlink escapes (including new-file creation), hidden dotfiles (`.nango-source.json`, `.git`), NUL bytes, `_sources/` writes, and overwriting `INDEX.md`/`README.md` via `write_kb_page`. Deleting KB pages remains a human-only UI/IDE action. Raw asset serving (`/api/workspace/kb/:id/raw`) sets `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox` to neutralize SVG XSS.
 
 ---
 
@@ -173,17 +177,16 @@ Unlike V1's read-only KB, V2 treats KB as a **living personal wiki** that grows 
 
 1. **Shared Contracts** (`packages/shared/src/workspace.ts`):
    - Extend `SkillDefinitionSchema` with `scriptsOnSsh: string[]` and `scriptsOnDb: string[]`.
-   - Add `KbCollectionDefinitionSchema` (`id`, `description`, `dirPath`, `folderOutline`, `pageCount`) and `kbCollections: string[]` on `AgentDefinitionSchema`.
+   - Add `KbDefinitionSchema` (`id`, `name`, `description`, `version`, `enabled`, `indexFile`, `dirPath`, `pages`, `assets`, `sources`, `folders`, `pageCount`) and `kbs: string[]` on `AgentDefinitionSchema`.
 2. **Workspace Loader** (`packages/runtime/src/workspace/loader.ts`):
    - Parse `scripts-on-ssh` / `scripts-on-db` from `SKILL.md` frontmatter and validate script existence + UTF-8.
-   - Scan `~/NangoSpace/kb/<collection>/` to derive folder outlines and page counts on snapshot reload.
-3. **Domain Providers** (`packages/domains/skills-kb/`):
-   - `SkillsToolProvider`: `get_skill`, `list_skill_files`, `get_skill_file`, plus conditional mounting of `run_skill_script`, `run_skill_script_on_ssh`, and `run_skill_sql_script` (delegating to Sandbox / SSH / DataSource executors).
-   - `KbToolProvider`: `list_kb_pages`, `read_kb_page`, `write_kb_page` (approval-gated), and optional `search_kb` (FTS5).
-4. **Prompt Assembly** (`packages/runtime/src/dev-server.ts` / prompt builder):
-   - Inject compact `## Available Skills` and `## Knowledge Bases` Level-1 blocks only for skills/collections bound to the active agent.
-5. **Verification Tests**:
+   - Scan `~/Nango/space/kb/<id>/` to derive folder outlines, `_sources/`, `assets/`, and page counts on snapshot reload.
+3. **Runtime Providers** (`packages/runtime/src/skills/`, `packages/runtime/src/kb/`):
+   - `SkillToolProvider`: `get_skill`, `list_skill_files`, `get_skill_file`, plus conditional script execution delegated to Sandbox / SSH / DataSource providers.
+   - `KbToolProvider`: `list_kb_pages`, `read_kb_page`, `search_kb`, `list_kb_sources`, `read_kb_source`, and `write_kb_page` (approval-gated).
+4. **Prompt Assembly** (`packages/runtime/src/dev-server.ts`):
+   - Inject compact `## Available Skills` and `## Available Knowledge` Level-1 blocks only for skills/KBs bound to the active agent.
+5. **Verification Tests** (`packages/runtime/tests/skills.test.ts`, `packages/runtime/tests/kb.test.ts`):
    - Progressive disclosure isolation (unbound skills/KBs refused with minimal error envelopes).
-   - Multi-target script routing (`scripts-on-ssh` refused in `run_skill_script`; `scripts-on-db` executes via read-only SQL path; `scriptSha256` logged).
-   - Path jail & skill-poisoning defense (symlink escape blocked; writes to `skills/` escalated to `critical`).
-   - Agent-assisted KB write triggers approval under `auto` mode and updates snapshot immediately via `WorkspaceManager`.
+   - Path jail & hard guards (ancestor-walk symlink escape blocked, dotfiles & `INDEX.md` write-protected, `_sources/` read-only, SVG raw serving sandboxed).
+   - Single-KB local/GitHub import with staging atomic swap and `-N` conflict rename.

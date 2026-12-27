@@ -151,6 +151,7 @@ tools.register(
   new KbToolProvider({
     rootDir: spaceDir,
     getKbs: () => workspace.getSnapshot().kbs,
+    getAgentKbs: (agentId) => workspace.getSnapshot().agents.get(agentId)?.kbs,
     onChanged: () => workspace.reload(),
   }),
 );

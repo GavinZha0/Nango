@@ -41,6 +41,22 @@ function writeAtomic(filePath: string, content: string | Buffer): void {
   renameSync(tmp, filePath);
 }
 
+function resolveNearestRealPath(p: string): string {
+  const abs = resolve(p);
+  if (existsSync(abs)) return realpathSync(abs);
+  const tail: string[] = [];
+  let cur = abs;
+  while (true) {
+    const parent = dirname(cur);
+    if (parent === cur) return abs;
+    tail.unshift(cur.slice(parent.length).replace(/^[\\/]+/, ""));
+    cur = parent;
+    if (existsSync(cur)) {
+      return join(realpathSync(cur), ...tail);
+    }
+  }
+}
+
 // SECURITY: Confine every KB file operation strictly inside ~/Nango/space/kb/<kbId>/.
 export function resolveKbPath(rootDir: string, kbId: string, relPath: string): string {
   assertSafeKbId(kbId);
@@ -49,7 +65,7 @@ export function resolveKbPath(rootDir: string, kbId: string, relPath: string): s
     !cleanRel ||
     isAbsolute(relPath) ||
     cleanRel.includes("\0") ||
-    cleanRel.split("/").some((s) => s === ".." || s === "." || s === "")
+    cleanRel.split("/").some((s) => s === "" || s.startsWith("."))
   ) {
     throw new NangoError("POLICY_DENIED", `Invalid KB path: '${relPath}'`);
   }
@@ -58,9 +74,9 @@ export function resolveKbPath(rootDir: string, kbId: string, relPath: string): s
   if (target !== kbDir && !target.startsWith(`${kbDir}${sep}`)) {
     throw new NangoError("POLICY_DENIED", `KB path escapes directory: '${relPath}'`);
   }
-  if (existsSync(kbDir) && existsSync(target)) {
+  if (existsSync(kbDir)) {
     const realRoot = realpathSync(kbDir);
-    const realTarget = realpathSync(target);
+    const realTarget = resolveNearestRealPath(target);
     if (realTarget !== realRoot && !realTarget.startsWith(`${realRoot}${sep}`)) {
       throw new NangoError("POLICY_DENIED", `Symlink escapes KB directory: '${relPath}'`);
     }
@@ -173,11 +189,14 @@ export function writeKbTextFile(
   kbId: string,
   relPath: string,
   content: string,
-  opts?: { allowSourcesWrite?: boolean; description?: string },
+  opts?: { allowSourcesWrite?: boolean; allowIndexWrite?: boolean; description?: string },
 ): { path: string; size: number } {
   const cleanRel = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
   if (!opts?.allowSourcesWrite && (cleanRel === "_sources" || cleanRel.startsWith("_sources/"))) {
     throw new NangoError("POLICY_DENIED", "Cannot overwrite immutable _sources/ files");
+  }
+  if (!opts?.allowIndexWrite && (cleanRel === "INDEX.md" || cleanRel === "README.md")) {
+    throw new NangoError("POLICY_DENIED", "Cannot overwrite KB index metadata via write_kb_page");
   }
   if (content.includes("\0")) {
     throw new NangoError("INVALID_STATE", "KB text content must not contain NUL bytes");

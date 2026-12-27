@@ -15,10 +15,12 @@ import { readKbFile, writeKbTextFile } from "./writer.js";
 
 const READ_MAX_BYTES = 64 * 1024;
 const MAX_SEARCH_HITS = 20;
+const MAX_HITS_PER_PAGE = 3;
 
 export interface KbProviderOptions {
   rootDir: string;
   getKbs: () => ReadonlyMap<string, KbDefinition>;
+  getAgentKbs?: (agentId: string) => readonly string[] | undefined;
   onChanged?: () => void;
 }
 
@@ -320,17 +322,23 @@ export class KbToolProvider implements ToolProvider {
       if (!query) throw new NangoError("INVALID_STATE", "search_kb requires 'query'");
       const needle = query.toLowerCase();
       const hits: Array<{ path: string; line: number; snippet: string }> = [];
-      for (const p of kb.pages) {
+      const searchable = [kb.indexFile, ...kb.pages];
+      for (const p of searchable) {
         if (hits.length >= MAX_SEARCH_HITS) break;
         const full = join(kb.dirPath, p);
         if (!existsSync(full)) continue;
+        let pageHits = 0;
         try {
           const lines = readFileSync(full, "utf8").split(/\r?\n/);
           for (let i = 0; i < lines.length; i++) {
             if (lines[i]!.toLowerCase().includes(needle)) {
               hits.push({ path: p, line: i + 1, snippet: lines[i]!.trim().slice(0, 220) });
-              if (hits.length >= MAX_SEARCH_HITS) break;
+              pageHits++;
+              if (pageHits >= MAX_HITS_PER_PAGE || hits.length >= MAX_SEARCH_HITS) break;
             }
+          }
+          if (pageHits === 0 && p.toLowerCase().includes(needle) && hits.length < MAX_SEARCH_HITS) {
+            hits.push({ path: p, line: 0, snippet: `[path match] ${p}` });
           }
         } catch {
           // Skip unreadable files.
@@ -391,10 +399,19 @@ export class KbToolProvider implements ToolProvider {
   }
 
   private resolveBoundKb(ref: string, ctx: ToolExecContext): KbDefinition {
-    const bound =
-      this.agentBoundKbs.get(this.scopeKey(ctx.agentId, ctx.userId)) ??
-      this.agentBoundKbs.get(this.scopeKey(ctx.agentId));
     const all = this.opts.getKbs();
+    let bound: Set<string> | undefined;
+    if (this.opts.getAgentKbs) {
+      bound = new Set<string>();
+      for (const kbRef of this.opts.getAgentKbs(ctx.agentId) ?? []) {
+        const match = all.get(kbRef) ?? [...all.values()].find((k) => k.name === kbRef);
+        if (match && match.enabled) bound.add(match.id);
+      }
+    } else {
+      bound =
+        this.agentBoundKbs.get(this.scopeKey(ctx.agentId, ctx.userId)) ??
+        this.agentBoundKbs.get(this.scopeKey(ctx.agentId));
+    }
     const kb = all.get(ref) ?? [...all.values()].find((k) => k.name === ref);
     if (!kb || !kb.enabled || !bound?.has(kb.id)) {
       // SECURITY: Clean failure envelope — never leak unbound or disabled KB names.
