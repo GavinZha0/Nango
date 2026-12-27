@@ -17,6 +17,7 @@ export interface ScheduleToolProviderOptions {
   rootDir: string;
   getSchedules: () => ReadonlyMap<string, ScheduleConfig>;
   getScheduleState: (id: string) => ScheduleStateRecord | null;
+  resetScheduleState?: (id: string) => void;
   deleteScheduleState?: (id: string) => void;
   onChanged?: () => void;
 }
@@ -235,6 +236,15 @@ export class ScheduleToolProvider implements ToolProvider {
       const check = validateTriggerSpec({ ...merged, allowPastOneShot: true });
       if (!check.ok) throw new NangoError("INVALID_STATE", check.error);
       const saved = saveScheduleConfig(this.opts.rootDir, id, merged);
+      const timingChanged =
+        existing.startAt !== saved.startAt ||
+        (existing.endAt ?? null) !== (saved.endAt ?? null) ||
+        (existing.intervalValue ?? null) !== (saved.intervalValue ?? null) ||
+        (existing.intervalUnit ?? null) !== (saved.intervalUnit ?? null) ||
+        existing.timezone !== saved.timezone;
+      if (saved.enabled && (timingChanged || !existing.enabled)) {
+        this.opts.resetScheduleState?.(id);
+      }
       this.opts.onChanged?.();
       const st = this.opts.getScheduleState(id);
       return {

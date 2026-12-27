@@ -12,6 +12,7 @@ import {
 const VALID_UNITS: readonly ScheduleIntervalUnit[] = ["minute", "hour", "day", "week", "month"];
 const IANA_TIMEZONES: ReadonlySet<string> = new Set(Intl.supportedValuesOf("timeZone"));
 const MISFIRE_GRACE_MS = 5 * 60_000;
+const FORMATTER_CACHE = new Map<string, Intl.DateTimeFormat>();
 
 export function isValidTimezone(tz: string): boolean {
   return tz === "UTC" || IANA_TIMEZONES.has(tz);
@@ -27,16 +28,20 @@ interface WallParts {
 }
 
 function getDateTimeParts(date: Date, timezone: string): WallParts {
-  const fmt = new Intl.DateTimeFormat("en-US", {
-    timeZone: timezone,
-    hour12: false,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
+  let fmt = FORMATTER_CACHE.get(timezone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone: timezone,
+      hour12: false,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+    if (FORMATTER_CACHE.size < 64) FORMATTER_CACHE.set(timezone, fmt);
+  }
   const map: Record<string, number> = {};
   for (const part of fmt.formatToParts(date)) {
     if (part.type !== "literal") map[part.type] = Number(part.value);
@@ -308,31 +313,38 @@ export class ScheduleTrigger {
   ): TaskRecord | null {
     const effectiveUserId = userId ?? DEFAULT_USER_ID;
     try {
-      const session = this.kernel.createSession({
-        userId: effectiveUserId,
-        kind: "internal",
-        activeAgentId: sched.targetType === "agent" ? sched.targetId : this.kernel.defaultAgentId,
-      });
       const isWorkflow = sched.targetType === "workflow";
       const isTestSuite = sched.targetType === "test_suite";
-      const task = this.kernel.submitTask({
-        sessionId: session.id,
-        userId: effectiveUserId,
-        scheduleId: sched.id,
-        title: `[Schedule] ${sched.name}`,
-        goal: sched.goal || `Run scheduled ${sched.targetType}: ${sched.targetId}`,
-        agentId: sched.targetType === "agent" ? sched.targetId : null,
-        executorKind: isWorkflow ? "workflow" : isTestSuite ? "test_suite" : null,
-        strategy: isWorkflow ? "workflow" : "react",
-        input: { scheduleId: sched.id, ...(sched.inputs ? { inputs: sched.inputs } : {}) },
-        unattended: true,
+      // CONTRACT: Persist session, task, and schedule watermark atomically before scheduling
+      // so a mid-dispatch crash can never fire the same time slot twice on boot.
+      const task = this.kernel.db.tx(() => {
+        const session = this.kernel.store.createSession({
+          userId: effectiveUserId,
+          kind: "internal",
+          activeAgentId: sched.targetType === "agent" ? sched.targetId : this.kernel.defaultAgentId,
+        });
+        const created = this.kernel.store.createTask({
+          sessionId: session.id,
+          scheduleId: sched.id,
+          title: `[Schedule] ${sched.name}`,
+          goal: sched.goal || `Run scheduled ${sched.targetType}: ${sched.targetId}`,
+          agentId: sched.targetType === "agent" ? sched.targetId : null,
+          executorKind: isWorkflow ? "workflow" : isTestSuite ? "test_suite" : null,
+          strategy: isWorkflow ? "workflow" : "react",
+          input: { scheduleId: sched.id, ...(sched.inputs ? { inputs: sched.inputs } : {}) },
+          deliveryMode: "notify",
+          unattended: true,
+          status: "queued",
+        });
+        this.kernel.store.upsertScheduleState({
+          scheduleId: sched.id,
+          ...(scheduledFireIso ? { lastFiredAt: scheduledFireIso } : {}),
+          lastTaskId: created.id,
+          lastError: null,
+        });
+        return created;
       });
-      this.kernel.store.upsertScheduleState({
-        scheduleId: sched.id,
-        ...(scheduledFireIso ? { lastFiredAt: scheduledFireIso } : {}),
-        lastTaskId: task.id,
-        lastError: null,
-      });
+      this.kernel.scheduleTask(task.id);
       return task;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

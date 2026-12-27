@@ -187,6 +187,8 @@ describe("ScheduleTrigger, DST calendar math, overlap guard, and ScheduleToolPro
       rootDir,
       getSchedules: () => snap.schedules,
       getScheduleState: (id) => kernel.store.getScheduleState(id),
+      resetScheduleState: (id) =>
+        kernel.store.upsertScheduleState({ scheduleId: id, lastFiredAt: null, lastError: null }),
       deleteScheduleState: (id) => kernel.store.deleteScheduleState(id),
       onChanged: () => {
         snap = loadWorkspaceSnapshot(rootDir);
@@ -222,6 +224,33 @@ describe("ScheduleTrigger, DST calendar math, overlap guard, and ScheduleToolPro
     expect(created.ok).toBe(true);
     expect(snap.schedules.has(created.schedule.id)).toBe(true);
 
+    // Rescheduling via update_schedule resets stale lastFiredAt/lastError to re-arm the schedule.
+    kernel.store.upsertScheduleState({
+      scheduleId: created.schedule.id,
+      lastFiredAt: "2027-01-01T09:00:00.000Z",
+      lastError: "previous error",
+    });
+    await provider.invoke(
+      "update_schedule",
+      { id: created.schedule.id, startAt: "2027-01-02T10:00:00.000Z" },
+      ctx,
+    );
+    const rearmed = kernel.store.getScheduleState(created.schedule.id);
+    expect(rearmed?.lastFiredAt).toBeNull();
+    expect(rearmed?.lastError).toBeNull();
+
+    // Missing executor marks task failed cleanly instead of hanging in queued.
+    kernel.boot();
+    const ses = kernel.createSession();
+    const badTask = kernel.submitTask({
+      sessionId: ses.id,
+      title: "Unregistered workflow",
+      goal: "Run",
+      executorKind: "workflow",
+    });
+    await kernel.waitForIdle();
+    expect(kernel.store.getTaskOrThrow(badTask.id).status).toBe("failed");
+
     // Also verify direct YAML writer roundtrip
     saveScheduleConfig(rootDir, created.schedule.id, { ...created.schedule, enabled: false });
     snap = loadWorkspaceSnapshot(rootDir);
@@ -229,6 +258,6 @@ describe("ScheduleTrigger, DST calendar math, overlap guard, and ScheduleToolPro
 
     await provider.invoke("delete_schedule", { id: created.schedule.id }, ctx);
     expect(snap.schedules.has(created.schedule.id)).toBe(false);
-    kernel.db.close();
+    await kernel.shutdown();
   });
 });

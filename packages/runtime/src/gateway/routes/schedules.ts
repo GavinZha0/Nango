@@ -93,8 +93,8 @@ export function registerScheduleRoutes(app: Hono, ctx: GatewayRouteContext): voi
 
   app.get("/api/workspace/schedules/:id/runs", (c) => {
     const id = c.req.param("id");
-    const userId = ctx.getRequestUserId(c);
-    const tasks = ctx.kernel.store.listTasks({ scheduleId: id, userId }).reverse().slice(0, 50);
+    // Shared schedules expose full execution history to all equal-rights team members.
+    const tasks = ctx.kernel.store.listTasks({ scheduleId: id }).reverse().slice(0, 50);
     const items = tasks.map((task) => ({
       task,
       runs: ctx.kernel.store.listRuns({ taskId: task.id }),

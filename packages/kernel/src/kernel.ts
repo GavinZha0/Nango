@@ -340,8 +340,17 @@ export class NangoKernel extends EventEmitter {
           ? "workflow"
           : "builtin");
     const executor = this.executors.get(executorKind);
-    if (!executor)
-      throw new NangoError("NOT_FOUND", `No executor registered for '${executorKind}'`);
+    if (!executor) {
+      const msg = `No executor registered for '${executorKind}'`;
+      this.store.updateTask(task.id, {
+        status: "failed",
+        error: msg,
+        completedAt: new Date().toISOString(),
+      });
+      this.handleTaskTerminal(this.store.getTaskOrThrow(task.id));
+      await this.outbox.flush();
+      return;
+    }
 
     const prevRuns = this.store.listRuns({ taskId: task.id });
     const resumeFromSleep = prevRuns[prevRuns.length - 1]?.status === "sleeping";

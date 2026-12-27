@@ -26,32 +26,30 @@ flowchart LR
 
 ## 2. Inbound Triggers (`Trigger` Extension Point)
 
-### 2.1 File-First Schedule Config (`~/NangoSpace/config/schedules.yaml`)
+### 2.1 File-First Schedule Config (`~/Nango/space/config/schedules.yaml`)
 
-Schedules target built-in/external agents, deterministic workflows, or automated test suites. The default UI preserves V1's intuitive **cron-free interval model** (`startAt`, `intervalValue`, `intervalUnit`, `endAt`, `timezone`), while optionally accepting a 5-field `cronExpr` for advanced users:
+Schedules target built-in/external agents, deterministic workflows, or automated test suites using a strictly **cron-free interval model** (`startAt`, optional `intervalValue` + `intervalUnit`, optional `endAt`, and IANA `timezone`):
 
 ```yaml
 schedules:
   - id: daily-sales-digest
     name: "Daily Sales & Anomaly Digest"
     enabled: true
-    targetType: workflow                  # agent | workflow | test_suite
-    targetId: q3-revenue
-    inputs: { region: "US" }
-    triggerMode: interval                 # once | interval | cron
-    startAt: "2026-01-31T09:00:00"
-    intervalValue: 1
+    targetType: agent                     # agent | workflow | test_suite
+    targetId: supervisor
+    goal: "Generate the daily sales anomaly summary."
+    startAt: "2026-01-31T09:00:00.000Z"
+    intervalValue: 1                      # Omit/null for one-shot schedules
     intervalUnit: day                     # minute | hour | day | week | month
-    timezone: "Asia/Shanghai"             # Immutable creation snapshot
-    deliveryMode: notify                  # notify | continue
-    ownerUserId: "alice"                  # Optional in local mode; routes approvals & notifications in team mode
+    timezone: "Asia/Shanghai"             # IANA timezone for calendar stepping & UI display
+    ownerUserId: "alice"                  # Routes approvals & notifications
 ```
 
 ### 2.2 Timezone, Drift & DST Guarantees (Inherited from V1)
 - **UTC Internally, Timezone at the Edge**: All internal comparisons, timers, and SQLite timestamps use UTC ISO strings; `timezone` governs only calendar stepping and UI display.
 - **Anchor Stepping & Month-End Clamping**: `minute`/`hour` intervals add fixed milliseconds; `day`/`week`/`month` intervals always step from the original `startAt` anchor (`addInterval(startAt, n * value, unit, timezone)`) with month-end clamping (`Jan 31 + 1 month → Feb 28/29`) so schedules never drift.
-- **DST-Safe Wall-Clock Reassembly**: Uses `Intl.DateTimeFormat` date-parts decomposition with two-pass offset probing across DST transitions so a "9:00 AM local" schedule never shifts by an hour.
-- **Restart & Deduplication Safety**: A lightweight SQLite `schedule_state` table tracks `last_fired_at` and `next_fire_at`. Every firing submits an inbox event with deterministic `dedupeKey: "schedule:<id>:<fireIso>"` (`INSERT OR IGNORE`), guaranteeing no duplicate fires across restarts.
+- **DST-Safe Wall-Clock Reassembly**: Uses cached `Intl.DateTimeFormat` date-parts decomposition with two-pass offset probing across DST transitions so a "9:00 AM local" schedule never shifts by an hour.
+- **Atomic Watermark & Overlap Safety**: A lightweight SQLite `schedule_state` table tracks `(schedule_id, last_fired_at, last_task_id, last_error, updated_at)`, while `nextFireAt()` is computed dynamically. Each scheduled firing creates the internal `session`, `task`, and `schedule_state` watermark in a single SQLite transaction before scheduling, skipping overlapping ticks if `last_task_id` is still active and re-arming (`last_fired_at = null`) whenever timing is edited or a schedule is re-enabled.
 
 ### 2.3 Heartbeat, File Watcher & Webhook Triggers
 - **`HeartbeatTrigger` (P2)**: Periodically wakes the always-on Supervisor (e.g., every 15–30 minutes) to review pending checklists or monitored signals. Respects configurable **Quiet Hours** (coalescing non-urgent alerts into a single morning summary).

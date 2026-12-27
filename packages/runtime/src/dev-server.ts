@@ -160,6 +160,8 @@ tools.register(
     rootDir: spaceDir,
     getSchedules: () => workspace.getSnapshot().schedules,
     getScheduleState: (id) => kernel.store.getScheduleState(id),
+    resetScheduleState: (id) =>
+      kernel.store.upsertScheduleState({ scheduleId: id, lastFiredAt: null, lastError: null }),
     deleteScheduleState: (id) => kernel.store.deleteScheduleState(id),
     onChanged: () => workspace.reload(),
   }),
