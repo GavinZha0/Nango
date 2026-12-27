@@ -1,5 +1,5 @@
 // Pyodide WASM Sandbox adapter: Node 26 --permission worker, IPC Parquet MEMFS, RSS & timeout guards.
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,7 +21,10 @@ const MAX_TOTAL_DATASET_BYTES = 128 * 1024 * 1024;
 function killProcessTree(pid: number): void {
   if (process.platform === "win32") {
     try {
-      spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore" });
+      spawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
+        stdio: "ignore",
+        windowsHide: true,
+      });
     } catch {
       // ignore
     }

@@ -114,7 +114,13 @@ process.once("message", async (job) => {
       }
     }
     for (const file of inputFiles) {
-      const dest = `/work/${file.relPath.replace(/^\/+/, "")}`;
+      const cleanRel = String(file.relPath ?? "")
+        .replace(/\\/g, "/")
+        .replace(/^\/+/, "");
+      if (!cleanRel || cleanRel.split("/").some((s) => s === ".." || s === "." || s === "")) {
+        throw new Error(`Invalid sandbox input file path: '${file.relPath}'`);
+      }
+      const dest = `/work/${cleanRel}`;
       pyodide.FS.mkdirTree(path.posix.dirname(dest));
       pyodide.FS.writeFile(dest, Buffer.from(file.base64, "base64"));
     }

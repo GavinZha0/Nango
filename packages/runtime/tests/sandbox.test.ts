@@ -135,15 +135,16 @@ nango.emit(total=float(df["amount"].sum()))
       name: "Cohort",
       description: "",
       version: "1.0.0",
-      scriptsOnSsh: [],
-      scriptsOnDb: [],
+      scriptsOnSsh: ["scripts/probe.py"],
+      scriptsOnDb: ["scripts/report.sql"],
       body: "",
       dirPath: "/tmp",
-      files: ["scripts/cohort.py"],
+      files: ["scripts/cohort.py", "scripts/probe.py", "scripts/report.sql"],
     };
     const provider = new SandboxToolProvider({
       adapter: fakeAdapter,
       getSkills: () => new Map([[pySkill.id, pySkill]]),
+      getAgentSkills: (id) => (id === "a1" ? ["cohort"] : []),
     });
 
     // Agent with dataSources automatically gets run_code_in_sandbox
@@ -156,20 +157,44 @@ nango.emit(total=float(df["amount"].sum()))
     });
     expect(dsTools.map((t) => t.name).sort()).toEqual(["run_code_in_sandbox", "run_skill_script"]);
 
+    const execCtx = (agentId: string) => ({
+      sessionId: "s1",
+      taskId: "t1",
+      runId: "r1",
+      agentId,
+      workingDir: null,
+      unattended: false,
+      signal: new AbortController().signal,
+    });
     const out = (await provider.invoke(
       "run_code_in_sandbox",
       { code: "print(1)", datasets: ["orders"] },
-      {
-        sessionId: "s1",
-        taskId: "t1",
-        runId: "r1",
-        agentId: "a1",
-        workingDir: null,
-        unattended: false,
-        signal: new AbortController().signal,
-      },
+      execCtx("a1"),
     )) as { stdout: string; emittedValues?: Record<string, unknown> };
     expect(out.stdout).toBe("ran orders");
     expect(out.emittedValues).toEqual({ ok: true });
+
+    // Unbound skill is rejected; SSH/DB skill scripts refuse with SSH_SCRIPT / DB_SCRIPT
+    await expect(
+      provider.invoke(
+        "run_skill_script",
+        { skill: "cohort", filename: "scripts/cohort.py" },
+        execCtx("a2"),
+      ),
+    ).rejects.toThrow(/Skill not found/i);
+    await expect(
+      provider.invoke(
+        "run_skill_script",
+        { skill: "cohort", filename: "scripts/probe.py" },
+        execCtx("a1"),
+      ),
+    ).rejects.toThrow(/SSH_SCRIPT/);
+    await expect(
+      provider.invoke(
+        "run_skill_script",
+        { skill: "cohort", filename: "scripts/report.sql" },
+        execCtx("a1"),
+      ),
+    ).rejects.toThrow(/DB_SCRIPT/);
   });
 });

@@ -65,7 +65,7 @@ async function downloadAtomic(
   destPath: string,
   expectedSha256?: string,
 ): Promise<void> {
-  const res = await fetch(url);
+  const res = await fetch(url, { signal: AbortSignal.timeout(60_000) });
   if (!res.ok) {
     throw new NangoError("UPSTREAM_ERROR", `Failed to download ${url}: HTTP ${res.status}`);
   }

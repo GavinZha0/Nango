@@ -1,4 +1,5 @@
 // Built-in Sandbox ToolProvider: run_code_in_sandbox and run_skill_script (offline, read-only data mounts).
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isWithinRoot } from "@nango/kernel";
@@ -15,6 +16,7 @@ import type { ISandboxAdapter } from "./types.js";
 export interface SandboxToolProviderOptions {
   adapter: ISandboxAdapter;
   getSkills?: () => ReadonlyMap<string, SkillDefinition>;
+  getAgentSkills?: (agentId: string) => readonly string[] | undefined;
 }
 
 export class SandboxToolProvider implements ToolProvider {
@@ -137,22 +139,43 @@ export class SandboxToolProvider implements ToolProvider {
       const filename = String(input.filename ?? "")
         .replace(/\\/g, "/")
         .replace(/^\/+/, "");
+      const skills = this.opts.getSkills?.();
+      const skill =
+        skills?.get(skillRef) ?? [...(skills?.values() ?? [])].find((s) => s.name === skillRef);
+      const boundSkills = this.opts.getAgentSkills?.(ctx.agentId);
+      const skillAllowed =
+        !boundSkills ||
+        (skill != null && (boundSkills.includes(skill.id) || boundSkills.includes(skill.name)));
+      if (!skill || !skillAllowed) {
+        throw new NangoError("NOT_FOUND", `Skill not found: '${skillRef}'`);
+      }
+      // CONTRACT: Never silently downgrade SSH/DB skill scripts into the local WASM sandbox.
+      if (skill.scriptsOnSsh.includes(filename)) {
+        throw new NangoError(
+          "POLICY_DENIED",
+          `SSH_SCRIPT: '${filename}' is declared in scripts-on-ssh; run it via run_skill_script_on_ssh instead.`,
+        );
+      }
+      if (skill.scriptsOnDb.includes(filename)) {
+        throw new NangoError(
+          "POLICY_DENIED",
+          `DB_SCRIPT: '${filename}' is declared in scripts-on-db; run it via run_skill_sql_script instead.`,
+        );
+      }
       if (!filename.startsWith("scripts/") || !filename.endsWith(".py")) {
         throw new NangoError(
           "POLICY_DENIED",
           `Only Python scripts under scripts/ are supported in WASM sandbox (got '${filename}').`,
         );
       }
-      const skills = this.opts.getSkills?.();
-      const skill =
-        skills?.get(skillRef) ?? [...(skills?.values() ?? [])].find((s) => s.name === skillRef);
-      if (!skill) throw new NangoError("NOT_FOUND", `Skill not found: '${skillRef}'`);
       const absPath = join(skill.dirPath, filename);
       if (!isWithinRoot(skill.dirPath, absPath) || !existsSync(absPath)) {
         throw new NangoError("NOT_FOUND", `Skill script not found: '${filename}'`);
       }
-      const code = readFileSync(absPath, "utf8");
-      return await this.opts.adapter.run({
+      const rawBytes = readFileSync(absPath);
+      const scriptSha256 = createHash("sha256").update(rawBytes).digest("hex");
+      const code = rawBytes.toString("utf8");
+      const res = await this.opts.adapter.run({
         code,
         datasets,
         params,
@@ -160,6 +183,7 @@ export class SandboxToolProvider implements ToolProvider {
         userId: ctx.userId,
         signal: ctx.signal,
       });
+      return { ...res, skill: skill.id, script: filename, scriptSha256 };
     }
 
     throw new NangoError("NOT_FOUND", `Unknown sandbox tool: '${toolName}'`);

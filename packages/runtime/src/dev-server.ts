@@ -212,6 +212,7 @@ tools.register(
   new SandboxToolProvider({
     adapter: sandboxAdapter,
     getSkills: () => workspace.getSnapshot().skills,
+    getAgentSkills: (agentId) => workspace.getSnapshot().agents.get(agentId)?.skills,
   }),
 );
 
