@@ -183,7 +183,18 @@ tools.register(
   new DataSourceToolProvider({
     cache: parquetCache,
     getSources: () => workspace.getSnapshot().dataSources,
+    getAgentDataSources: (agentId) => workspace.getSnapshot().agents.get(agentId)?.dataSources,
     getSkills: () => workspace.getSnapshot().skills,
+    getAgentSkills: (agentId) => workspace.getSnapshot().agents.get(agentId)?.skills,
+    isPathBlocked: (filePath) =>
+      kernel.security.evaluateToolCall({
+        toolName: "datasource_sqlite",
+        args: { path: filePath },
+        agentId: "system",
+        unattended: false,
+        workingDir: filePath,
+        isWrite: false,
+      }).action === "deny",
     resolveAuth: (ref, userId) => resolveDataSourceAuthFromVault(vault, ref, userId),
   }),
 );

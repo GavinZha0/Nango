@@ -1,4 +1,5 @@
 // Built-in DataSource ToolProvider: list_data_sources, describe_data_source, extract_dataset_by_sql, run_skill_sql_script.
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isWithinRoot } from "@nango/kernel";
@@ -18,7 +19,10 @@ import { validateSqlAgainstPolicy } from "./policy.js";
 export interface DataSourceToolProviderOptions {
   cache: ParquetSlotCache;
   getSources: () => ReadonlyMap<string, DataSourceConfig>;
+  getAgentDataSources?: (agentId: string) => readonly string[] | undefined;
   getSkills?: () => ReadonlyMap<string, SkillDefinition>;
+  getAgentSkills?: (agentId: string) => readonly string[] | undefined;
+  isPathBlocked?: (filePath: string) => boolean;
   resolveAuth: (credentialRef: string, userId?: string) => DataSourceAuthMaterial | null;
 }
 
@@ -164,11 +168,23 @@ export class DataSourceToolProvider implements ToolProvider {
     return tools;
   }
 
-  private resolveSource(ref: string): DataSourceConfig {
+  private isSourceBoundToAgent(source: DataSourceConfig, agentId: string): boolean {
+    const bound = this.opts.getAgentDataSources?.(agentId);
+    if (!bound) return true;
+    return bound.includes(source.id) || bound.includes(source.name);
+  }
+
+  private resolveSource(ref: string, agentId: string): DataSourceConfig {
     const all = this.opts.getSources();
     const found = all.get(ref) ?? [...all.values()].find((s) => s.name === ref);
-    if (!found || !found.enabled) {
+    if (!found || !found.enabled || !this.isSourceBoundToAgent(found, agentId)) {
       throw new NangoError("NOT_FOUND", `Data source not found or disabled: '${ref}'`);
+    }
+    if (found.provider === "sqlite" && this.opts.isPathBlocked?.(found.database)) {
+      throw new NangoError(
+        "POLICY_DENIED",
+        `SQLite data source '${found.id}' targets a blocked sensitive directory.`,
+      );
     }
     return found;
   }
@@ -186,12 +202,13 @@ export class DataSourceToolProvider implements ToolProvider {
     previewLimit: number,
     forceRefresh: boolean,
     ctx: ToolExecContext,
+    forceReadOnly = false,
   ) {
     const policyCheck = validateSqlAgainstPolicy(
       sql,
       source.provider,
       {
-        readOnly: source.readOnly,
+        readOnly: forceReadOnly || source.readOnly,
         tableAllowlist: source.tableAllowlist,
         tableDenylist: source.tableDenylist,
       },
@@ -238,7 +255,7 @@ export class DataSourceToolProvider implements ToolProvider {
 
     if (toolName === "list_data_sources") {
       const items = [...this.opts.getSources().values()]
-        .filter((s) => s.enabled)
+        .filter((s) => s.enabled && this.isSourceBoundToAgent(s, ctx.agentId))
         .map((s) => ({
           id: s.id,
           name: s.name,
@@ -254,7 +271,7 @@ export class DataSourceToolProvider implements ToolProvider {
 
     const sourceRef = String(input.dataSourceId ?? "").trim();
     if (!sourceRef) throw new NangoError("INVALID_STATE", "dataSourceId is required.");
-    const source = this.resolveSource(sourceRef);
+    const source = this.resolveSource(sourceRef, ctx.agentId);
 
     if (toolName === "describe_data_source") {
       const driver = getDataSourceDriver(source.provider);
@@ -286,7 +303,13 @@ export class DataSourceToolProvider implements ToolProvider {
       const skills = this.opts.getSkills?.();
       const skill =
         skills?.get(skillRef) ?? [...(skills?.values() ?? [])].find((s) => s.name === skillRef);
-      if (!skill) throw new NangoError("NOT_FOUND", `Skill not found: '${skillRef}'`);
+      const boundSkills = this.opts.getAgentSkills?.(ctx.agentId);
+      const skillAllowed =
+        !boundSkills ||
+        (skill != null && (boundSkills.includes(skill.id) || boundSkills.includes(skill.name)));
+      if (!skill || !skillAllowed) {
+        throw new NangoError("NOT_FOUND", `Skill not found: '${skillRef}'`);
+      }
       if (!skill.scriptsOnDb.includes(filename)) {
         throw new NangoError(
           "POLICY_DENIED",
@@ -297,10 +320,21 @@ export class DataSourceToolProvider implements ToolProvider {
       if (!isWithinRoot(skill.dirPath, absPath) || !existsSync(absPath)) {
         throw new NangoError("NOT_FOUND", `SQL script not found: '${filename}'`);
       }
-      const sql = readFileSync(absPath, "utf8");
+      const rawBytes = readFileSync(absPath);
+      const scriptSha256 = createHash("sha256").update(rawBytes).digest("hex");
+      const sql = rawBytes.toString("utf8");
       const previewLimit = typeof input.previewLimit === "number" ? input.previewLimit : 10;
       const forceRefresh = Boolean(input.forceRefresh);
-      return await this.runExtraction(source, datasetName, sql, previewLimit, forceRefresh, ctx);
+      const extracted = await this.runExtraction(
+        source,
+        datasetName,
+        sql,
+        previewLimit,
+        forceRefresh,
+        ctx,
+        true,
+      );
+      return { ...extracted, skill: skill.id, script: filename, scriptSha256 };
     }
 
     throw new NangoError("NOT_FOUND", `Unknown DataSource tool: '${toolName}'`);

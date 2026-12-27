@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { getDataSourceDriver, type DataSourceAuthMaterial } from "@nango/domain-datasource";
 import { alphabeticCompare, DataSourceConfigSchema, type DataSourceConfig } from "@nango/shared";
 import type { Hono } from "hono";
@@ -57,6 +57,24 @@ export function resolveDataSourceAuthFromVault(
   return { username, password };
 }
 
+function assertSafeSqlitePath(
+  ctx: GatewayRouteContext,
+  provider: string | undefined,
+  database: string | undefined,
+): string | null {
+  if (provider !== "sqlite" || !database?.trim()) return null;
+  const abs = resolve(database.trim());
+  const decision = ctx.kernel.security.evaluateToolCall({
+    toolName: "datasource_sqlite",
+    args: { path: abs },
+    agentId: "system",
+    unattended: false,
+    workingDir: dirname(abs),
+    isWrite: false,
+  });
+  return decision.action === "deny" ? decision.reason : null;
+}
+
 export function registerDataSourceRoutes(app: Hono, ctx: GatewayRouteContext): void {
   app.get("/api/workspace/data-sources", (c) => {
     const items = [...ctx.workspace.getSnapshot().dataSources.values()].sort((a, b) =>
@@ -79,6 +97,8 @@ export function registerDataSourceRoutes(app: Hono, ctx: GatewayRouteContext): v
       return c.json({ code: "INVALID_STATE", error: parsed.error.message }, 400);
     }
     const source = parsed.data;
+    const sqliteErr = assertSafeSqlitePath(ctx, source.provider, source.database);
+    if (sqliteErr) return c.json({ ok: false, latencyMs: 0, error: sqliteErr }, 403);
     const auth =
       source.provider === "sqlite"
         ? null
@@ -115,6 +135,8 @@ export function registerDataSourceRoutes(app: Hono, ctx: GatewayRouteContext): v
       return c.json({ code: "INVALID_STATE", error: parsed.error.message }, 400);
     }
     const source = parsed.data;
+    const sqliteErr = assertSafeSqlitePath(ctx, source.provider, source.database);
+    if (sqliteErr) return c.json({ code: "POLICY_DENIED", error: sqliteErr }, 403);
     const auth =
       source.provider === "sqlite"
         ? null
@@ -147,6 +169,8 @@ export function registerDataSourceRoutes(app: Hono, ctx: GatewayRouteContext): v
       return c.json({ code: "INVALID_STATE", error: "JSON object required" }, 400);
     }
     const id = c.req.param("id");
+    const sqliteErr = assertSafeSqlitePath(ctx, body.provider, body.database);
+    if (sqliteErr) return c.json({ code: "POLICY_DENIED", error: sqliteErr }, 403);
     try {
       const saved = saveDataSourceConfig(ctx.workspace.rootDir, id, body);
       ctx.workspace.reload();

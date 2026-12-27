@@ -259,6 +259,45 @@ describe("SQL AST guardrails, SecurityGateway SQL guards, and SQLite -> DuckDB P
     expect(third.replacedPrior).toBe(true);
     expect(third.totalRows).toBe(2);
 
+    // 5. Decimal values after integer sample rows are preserved (no BIGINT truncation)
+    const decRes = await cache.writeOrReadSlot({
+      userId: "alice",
+      dataSourceId: "local-sales",
+      datasetName: "decimal_check",
+      sql: "synthetic",
+      maxRows: 200,
+      previewLimit: 200,
+      stream: async function* () {
+        const rows = Array.from({ length: 105 }, (_, i) => ({
+          idx: i,
+          price: i < 100 ? i * 10 : 19.95,
+        }));
+        yield {
+          columns: [
+            { name: "idx", type: "unknown" },
+            { name: "price", type: "unknown" },
+          ],
+          rows,
+        };
+      },
+    });
+    expect(decRes.rows[100]?.price).toBeCloseTo(19.95, 2);
+
+    // 6. Agent binding isolation & blocked SQLite path defense
+    const isolated = new DataSourceToolProvider({
+      cache,
+      getSources: () => snap.dataSources,
+      getAgentDataSources: (id) => (id === "analyst" ? ["local-sales"] : []),
+      isPathBlocked: (p) => p.includes("nango.db"),
+      resolveAuth: () => null,
+    });
+    const unboundList = (await isolated.invoke(
+      "list_data_sources",
+      {},
+      { ...ctx, agentId: "other-agent" },
+    )) as { items: unknown[] };
+    expect(unboundList.items).toHaveLength(0);
+
     deleteDataSourceConfig(root, "local-sales");
     expect(loadWorkspaceSnapshot(root).dataSources.size).toBe(0);
   });

@@ -46,25 +46,25 @@ function sqlIdent(name: string): string {
 }
 
 function inferDuckDbType(values: unknown[]): "BIGINT" | "DOUBLE" | "BOOLEAN" | "VARCHAR" {
-  let sawInt = false;
-  let sawFloat = false;
+  let sawBigInt = false;
+  let sawNumber = false;
   let sawBool = false;
   for (const v of values) {
     if (v === null || v === undefined) continue;
     if (typeof v === "boolean") {
       sawBool = true;
     } else if (typeof v === "bigint") {
-      sawInt = true;
+      sawBigInt = true;
     } else if (typeof v === "number") {
-      if (Number.isInteger(v)) sawInt = true;
-      else sawFloat = true;
+      // Always map JS numbers to DOUBLE so integer-looking sample rows never truncate later decimals.
+      sawNumber = true;
     } else {
       return "VARCHAR";
     }
   }
-  if (sawBool && !sawInt && !sawFloat) return "BOOLEAN";
-  if (sawFloat && !sawBool) return "DOUBLE";
-  if (sawInt && !sawBool) return "BIGINT";
+  if (sawBool && !sawBigInt && !sawNumber) return "BOOLEAN";
+  if (sawNumber && !sawBool) return "DOUBLE";
+  if (sawBigInt && !sawBool) return "BIGINT";
   return "VARCHAR";
 }
 
@@ -186,11 +186,17 @@ export class ParquetSlotCache {
             } else if (colType === "BOOLEAN") {
               appender!.appendBoolean(Boolean(val));
             } else if (colType === "BIGINT") {
-              appender!.appendBigInt(
-                typeof val === "bigint" ? val : BigInt(Math.trunc(Number(val))),
-              );
+              if (typeof val === "bigint") {
+                appender!.appendBigInt(val);
+              } else {
+                const num = Number(val);
+                if (Number.isFinite(num)) appender!.appendBigInt(BigInt(Math.trunc(num)));
+                else appender!.appendNull();
+              }
             } else if (colType === "DOUBLE") {
-              appender!.appendDouble(Number(val));
+              const num = Number(val);
+              if (Number.isFinite(num)) appender!.appendDouble(num);
+              else appender!.appendNull();
             } else if (val instanceof Date) {
               appender!.appendVarchar(val.toISOString());
             } else if (typeof val === "object") {

@@ -319,6 +319,9 @@ function createMysqlDriver(provider: "mysql" | "mariadb"): IDataSourceDriver {
       });
 
       try {
+        if (source.readOnly) {
+          conn.query("START TRANSACTION READ ONLY");
+        }
         const stream = conn.query({ sql, timeout: opts.timeoutMs }).stream({ highWaterMark: 1000 });
         let batch: Record<string, unknown>[] = [];
         let columns: ColumnSchema[] = [];
