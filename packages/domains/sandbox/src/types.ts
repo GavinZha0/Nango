@@ -1,16 +1,19 @@
 // Uniform Sandbox contracts, output truncation, and host-path masking.
 
-export type SandboxMode = "wasm" | "container";
+export type SandboxMode = "wasm" | "opensandbox";
+export type SandboxLanguage = "python" | "javascript";
 export type SandboxTermination = "timeout" | "oom" | "signal" | "abort";
 
 export interface SandboxInput {
   code: string;
-  language?: "python";
+  language?: SandboxLanguage;
+  packages?: string[];
   datasets?: string[];
   params?: Record<string, unknown>;
   inputFiles?: Record<string, Buffer>;
   timeoutMs?: number;
   maxMemoryMb?: number;
+  sessionId?: string;
   userId?: string;
   signal?: AbortSignal;
 }
@@ -28,9 +31,12 @@ export interface SandboxOutput {
 export interface SandboxStatus {
   mode: SandboxMode;
   ready: boolean;
-  pyodideVersion: string;
-  runtimeDir: string;
+  pyodideVersion?: string;
+  runtimeDir?: string;
   cachedPackages: string[];
+  endpoint?: string;
+  image?: string;
+  activeSessions?: number;
   error?: string;
 }
 

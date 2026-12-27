@@ -1,0 +1,50 @@
+# OpenSandbox control-plane server for Nango (Python & JavaScript via opensandbox/code-interpreter).
+# Pre-pull runtime images once before first use:
+#   docker pull opensandbox/execd:latest
+#   docker pull opensandbox/code-interpreter:latest
+# Start:
+#   docker compose -f docker/opensandbox/docker-compose.yaml up -d
+services:
+  opensandbox-server:
+    image: opensandbox/server:latest
+    container_name: opensandbox-server
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - opensandbox-state:/root/.opensandbox
+    configs:
+      - source: opensandbox-config
+        target: /etc/opensandbox/config.toml
+    environment:
+      - SANDBOX_CONFIG_PATH=/etc/opensandbox/config.toml
+      # Local dev only; for shared/team servers remove this line and set OPENSANDBOX_SERVER_API_KEY.
+      - OPENSANDBOX_INSECURE_SERVER=YES
+      # - OPENSANDBOX_SERVER_API_KEY=your-strong-secret-key
+
+volumes:
+  opensandbox-state:
+
+configs:
+  opensandbox-config:
+    content: |
+      [server]
+      host = "0.0.0.0"
+      port = 8080
+
+      [runtime]
+      type = "docker"
+      execd_image = "opensandbox/execd:latest"
+
+      [docker]
+      # Bridge networking enables dynamic pip install and host port access to execd.
+      network_mode = "bridge"
+      # Host IP advertised for published sandbox ports (change to server LAN IP for remote deployments).
+      host_ip = "127.0.0.1"
+      pids_limit = 512
+
+      [ingress]
+      mode = "direct"

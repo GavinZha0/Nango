@@ -15,6 +15,7 @@ export interface RegisterDefaultGuardsOptions {
   getAgentSshHosts?: (agentId: string) => readonly string[] | undefined;
   getDataSources?: () => ReadonlyMap<string, DataSourceConfig>;
   getAgentDataSources?: (agentId: string) => readonly string[] | undefined;
+  getSandboxMode?: () => string;
 }
 
 function findSshHost(
@@ -129,16 +130,18 @@ export function registerDefaultGuards(
     },
   });
 
-  // Layer 1 (Hard Invariant): Python static security scan for offline sandbox scripts.
+  // Layer 1 (Hard Invariant): Python static security scan for offline WASM sandbox scripts.
   security.registerGuard({
     id: "sandbox-hard",
     stage: "hard",
     evaluate(req: ToolPolicyRequest) {
       if (req.toolName !== "run_code_in_sandbox") return null;
+      if (opts.getSandboxMode?.() === "opensandbox") return null;
       const args = (req.args && typeof req.args === "object" ? req.args : {}) as Record<
         string,
         unknown
       >;
+      if (args.language === "javascript") return null;
       const code = String(args.code ?? "");
       const scan = scanPythonCode(code);
       if (!scan.ok) {

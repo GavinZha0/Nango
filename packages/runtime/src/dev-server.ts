@@ -9,6 +9,7 @@ import { ExternalAgentHub } from "@nango/domain-executors";
 import { LocalFsToolProvider } from "@nango/domain-local-fs";
 import { MCP_MARKET_CATALOG, McpHubToolProvider } from "@nango/domain-mcp-hub";
 import {
+  OpenSandboxAdapter,
   PyodideRuntimeManager,
   PyodideSandboxAdapter,
   SandboxToolProvider,
@@ -109,6 +110,7 @@ registerDefaultGuards(kernel.security, {
   getAgentSshHosts: (agentId) => workspace.getSnapshot().agents.get(agentId)?.sshHosts,
   getDataSources: () => workspace.getSnapshot().dataSources,
   getAgentDataSources: (agentId) => workspace.getSnapshot().agents.get(agentId)?.dataSources,
+  getSandboxMode: () => config.get("sandbox.mode"),
 });
 workspace.startWatching();
 
@@ -201,16 +203,31 @@ tools.register(
 const sandboxRuntime = new PyodideRuntimeManager(dataDir, () =>
   config.get("sandbox.wasm.pyodide_version"),
 );
-const sandboxAdapter = new PyodideSandboxAdapter({
+const pyodideAdapter = new PyodideSandboxAdapter({
   dataDir,
   spaceDir,
   runtimeManager: sandboxRuntime,
   defaultTimeoutMs: () => config.get("sandbox.timeout_sec") * 1000,
   defaultMaxRssMb: () => config.get("sandbox.wasm.max_rss_mb"),
 });
+const openSandboxAdapter = new OpenSandboxAdapter({
+  dataDir,
+  spaceDir,
+  getServerUrl: () => config.get("sandbox.opensandbox.url"),
+  getImage: () => config.get("sandbox.opensandbox.image"),
+  getApiKey: () => {
+    const ref = config.get("sandbox.opensandbox.api_key_ref").trim();
+    if (!ref) return undefined;
+    const secret = vault.resolveSecret(ref);
+    return secret?.payload.apiKey ?? secret?.payload.token ?? undefined;
+  },
+  getTtlSec: () => config.get("sandbox.opensandbox.ttl_sec"),
+  defaultTimeoutMs: () => config.get("sandbox.timeout_sec") * 1000,
+});
 tools.register(
   new SandboxToolProvider({
-    adapter: sandboxAdapter,
+    getAdapter: () =>
+      config.get("sandbox.mode") === "opensandbox" ? openSandboxAdapter : pyodideAdapter,
     getSkills: () => workspace.getSnapshot().skills,
     getAgentSkills: (agentId) => workspace.getSnapshot().agents.get(agentId)?.skills,
   }),
@@ -406,6 +423,7 @@ const gateway = new RuntimeGateway({
   scheduleTrigger,
   sshPool,
   sandboxRuntime,
+  openSandbox: openSandboxAdapter,
   marketCatalog: MCP_MARKET_CATALOG,
 });
 gatewayRef.current = gateway;
@@ -420,6 +438,7 @@ const shutdown = async () => {
   scheduleTrigger.stop();
   asyncPoller.stop();
   await gateway.close();
+  await openSandboxAdapter.closeAll();
   sshPool.closeAll();
   await mcpHub.closeAll();
   workspace.stop();

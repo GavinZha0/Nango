@@ -95,7 +95,7 @@ Nango intentionally does **not** hardcode a `deploymentMode: "local" | "team"` f
 1. **Host Shell (`run_cmd`)**: Disabled by default (`host.shell.enabled: false`); operators enable it when needed (or lock it with a `deny` rule in `policies.yaml`).
 2. **Local FS (`local-fs`)**: Always path-jailed to `~/Nango/space/` + explicitly configured `authorizedPaths`; `~/Nango/data/` is pinned into Layer 1 `blockedPaths` and `config/` / `agents/` stay write-protected.
 3. **MCP Transports & Local/LAN Services**: All transports (`stdio`, `streamable-http`, `openapi`) are supported uniformly. Outbound URL guards block non-HTTP(S) schemes and cloud metadata endpoints (`169.254.169.254`, `metadata.google.internal`) while **allowing `localhost` and private LAN services** so co-located self-hosted MCP/API servers work out of the box.
-4. **Sandbox Backend**: Configured per deployment (`pyodide` WASM default, or container / external sandbox such as `dify-sandbox` on shared servers).
+4. **Sandbox Backend**: Configured per deployment (`wasm` Pyodide default, or `opensandbox` backed by OpenSandbox `code-interpreter` on personal/shared servers).
 
 ### Unified Credential Vault (Shared + Optional `ownerUserId`)
 

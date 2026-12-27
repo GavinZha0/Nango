@@ -1,4 +1,8 @@
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
+  OpenSandboxAdapter,
   SandboxToolProvider,
   evaluateJsAssertion,
   extractPythonImports,
@@ -6,6 +10,7 @@ import {
   runQuickJsScript,
   scanPythonCode,
   type ISandboxAdapter,
+  type OpenSandboxSessionHandle,
 } from "@nango/domain-sandbox";
 import { SecurityGateway } from "@nango/kernel";
 import type { SkillDefinition } from "@nango/shared";
@@ -196,5 +201,119 @@ nango.emit(total=float(df["amount"].sum()))
         execCtx("a1"),
       ),
     ).rejects.toThrow(/DB_SCRIPT/);
+  });
+
+  it("runs OpenSandboxAdapter with per-session reuse, Python & JS contexts, dynamic pip install, and dataset upload", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "nango-opensbx-"));
+    try {
+      const dataDir = join(dir, "data");
+      const spaceDir = join(dir, "space");
+      const slotDir = join(dataDir, "cache", "datasource", "slots", "alice", "orders");
+      mkdirSync(slotDir, { recursive: true });
+      writeFileSync(join(slotDir, "part-001.parquet"), Buffer.from("PAR1mock"));
+      writeFileSync(join(slotDir, "meta.json"), JSON.stringify({ queryHash: "h1" }));
+
+      let createdCount = 0;
+      const pipCalls: string[] = [];
+      const uploadedPaths: string[] = [];
+      const killedIds: string[] = [];
+      const contextsCreated: string[] = [];
+
+      const adapter = new OpenSandboxAdapter({
+        dataDir,
+        spaceDir,
+        getServerUrl: () => "http://127.0.0.1:8080",
+        getImage: () => "opensandbox/code-interpreter:latest",
+        createSessionHandle: async () => {
+          const id = `sbx_${++createdCount}`;
+          const handle: OpenSandboxSessionHandle = {
+            id,
+            createContext: async (lang) => {
+              contextsCreated.push(`${id}:${lang}`);
+              return { id: `ctx_${id}_${lang}`, language: lang };
+            },
+            runCode: async (code, { context }) => {
+              if (
+                code.includes("__nango_json.dumps") ||
+                code.includes("JSON.stringify(globalThis.__nango_emitted")
+              ) {
+                return {
+                  logs: { stdout: [], stderr: [] },
+                  result: [{ text: `'{"lang":"${context.language}","ok":true}'`, timestamp: 1 }],
+                  exitCode: 0,
+                };
+              }
+              return {
+                logs: {
+                  stdout: [{ text: `[${context.language}] ran\n`, timestamp: 1 }],
+                  stderr: [],
+                },
+                result: [],
+                exitCode: 0,
+              };
+            },
+            runCommand: async (cmd) => {
+              if (cmd.startsWith("pip install")) pipCalls.push(cmd);
+              return { stdout: "", stderr: "", exitCode: 0 };
+            },
+            writeFiles: async (entries) => {
+              for (const e of entries) uploadedPaths.push(e.path);
+            },
+            renew: async () => {},
+            kill: async () => {
+              killedIds.push(id);
+            },
+            close: async () => {},
+          };
+          return handle;
+        },
+      });
+
+      const pyRes = await adapter.run({
+        code: "print('hi')",
+        language: "python",
+        packages: ["pandas", "openpyxl"],
+        datasets: ["orders"],
+        sessionId: "ses_1",
+        userId: "alice",
+      });
+      expect(pyRes.exitCode).toBe(0);
+      expect(pyRes.stdout).toContain("[python] ran");
+      expect(pyRes.emittedValues).toEqual({ lang: "python", ok: true });
+      expect(createdCount).toBe(1);
+      expect(pipCalls).toEqual(["pip install -q 'pandas' 'openpyxl'"]);
+      expect(uploadedPaths).toContain("/work/tmp/data/orders/part-001.parquet");
+
+      const jsRes = await adapter.run({
+        code: "console.log(1 + 1)",
+        language: "javascript",
+        packages: ["pandas"],
+        datasets: ["orders"],
+        sessionId: "ses_1",
+        userId: "alice",
+      });
+      expect(jsRes.exitCode).toBe(0);
+      expect(jsRes.stdout).toContain("[javascript] ran");
+      expect(jsRes.emittedValues).toEqual({ lang: "javascript", ok: true });
+      expect(createdCount).toBe(1);
+      expect(contextsCreated).toEqual(["sbx_1:python", "sbx_1:javascript"]);
+      expect(pipCalls).toHaveLength(1);
+
+      await adapter.run({
+        code: "print(2)",
+        language: "python",
+        sessionId: "ses_2",
+        userId: "bob",
+      });
+      expect(createdCount).toBe(2);
+      expect(adapter.getStatus().activeSessions).toBe(2);
+
+      await adapter.closeAll();
+      expect(killedIds).toEqual(["sbx_1", "sbx_2"]);
+      expect(adapter.getStatus().activeSessions).toBe(0);
+      expect(existsSync(slotDir)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

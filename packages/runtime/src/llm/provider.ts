@@ -24,6 +24,49 @@ export const DEFAULT_PROVIDER_BASE_URLS: Record<string, string> = {
   "llama-cpp": "http://127.0.0.1:8080/v1",
 };
 
+// QUIRK: @ai-sdk/openai-compatible always serializes assistant reasoning parts as
+// `reasoning_content`, which strict OpenAI-compatible APIs (Groq, OpenAI, Gemini) reject with 400.
+const STRIP_REASONING_CONTENT_PROVIDERS = new Set(["groq", "openai", "gemini"]);
+const STRIP_REASONING_CONTENT_HOSTS = new Set([
+  "api.groq.com",
+  "api.openai.com",
+  "generativelanguage.googleapis.com",
+]);
+
+function shouldStripReasoningContent(providerName: string, baseURL: string): boolean {
+  if (STRIP_REASONING_CONTENT_PROVIDERS.has(providerName.toLowerCase())) return true;
+  try {
+    return STRIP_REASONING_CONTENT_HOSTS.has(new URL(baseURL).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+function createStripReasoningFetch(): typeof globalThis.fetch {
+  return (input, init) => {
+    if (typeof init?.body === "string") {
+      try {
+        const parsed = JSON.parse(init.body) as { messages?: Array<Record<string, unknown>> };
+        if (Array.isArray(parsed.messages)) {
+          let changed = false;
+          for (const msg of parsed.messages) {
+            if (msg && msg.role === "assistant" && "reasoning_content" in msg) {
+              delete msg.reasoning_content;
+              changed = true;
+            }
+          }
+          if (changed) {
+            return globalThis.fetch(input, { ...init, body: JSON.stringify(parsed) });
+          }
+        }
+      } catch {
+        // Non-JSON body; forward unchanged.
+      }
+    }
+    return globalThis.fetch(input, init);
+  };
+}
+
 export function resolveLanguageModel(opts: {
   agent?: AgentDefinition;
   vault: CredentialVault;
@@ -77,6 +120,9 @@ export function resolveLanguageModel(opts: {
     name: providerName,
     apiKey: resolved.secret || "none",
     baseURL,
+    ...(shouldStripReasoningContent(providerName, baseURL)
+      ? { fetch: createStripReasoningFetch() }
+      : {}),
   });
   return client(modelId);
 }

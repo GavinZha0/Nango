@@ -105,8 +105,20 @@ export class ConfigStore {
     }
     if (spec.valueType === "number") {
       const n = typeof value === "number" ? value : Number(value);
-      if (!Number.isFinite(n) || n <= 0) {
-        throw new NangoError("INVALID_STATE", `Config '${key}' expects a positive number`);
+      const min = "min" in spec && typeof spec.min === "number" ? spec.min : undefined;
+      const max = "max" in spec && typeof spec.max === "number" ? spec.max : undefined;
+      if (
+        !Number.isFinite(n) ||
+        (min !== undefined ? n < min : n <= 0) ||
+        (max !== undefined && n > max)
+      ) {
+        const expected =
+          min !== undefined && max !== undefined
+            ? `between ${min} and ${max}`
+            : min !== undefined
+              ? `>= ${min}`
+              : "a positive number";
+        throw new NangoError("INVALID_STATE", `Config '${key}' expects ${expected}`);
       }
       return n as ConfigValues[K];
     }

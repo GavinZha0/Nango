@@ -10,6 +10,8 @@ export interface ConfigEntrySpec {
   readonly valueType: ConfigValueType;
   readonly description: string;
   readonly options?: readonly string[];
+  readonly min?: number;
+  readonly max?: number;
 }
 
 export const AuthorizedPathSchema = z.object({
@@ -55,14 +57,16 @@ export const CONFIG_DEFAULTS = {
   "mcp.keep_alive_interval_sec": {
     defaultValue: 0,
     valueType: "number",
+    min: 0,
+    max: 600,
     description: "Keep-alive ping interval in seconds for HTTP MCP servers (0 = disabled, max 600)",
   },
   "sandbox.mode": {
     defaultValue: "wasm",
     valueType: "string",
-    options: ["wasm", "container"],
+    options: ["wasm", "opensandbox"],
     description:
-      "Offline code execution sandbox backend (wasm = Pyodide default, container = Docker/Podman)",
+      "Code execution sandbox backend (wasm = offline Pyodide default, opensandbox = OpenSandbox code-interpreter)",
   },
   "sandbox.timeout_sec": {
     defaultValue: 60,
@@ -78,6 +82,26 @@ export const CONFIG_DEFAULTS = {
     defaultValue: "314.0.8",
     valueType: "string",
     description: "Pyodide WASM release version downloaded from jsDelivr CDN (e.g. 314.0.8)",
+  },
+  "sandbox.opensandbox.url": {
+    defaultValue: "http://127.0.0.1:8080",
+    valueType: "string",
+    description: "OpenSandbox server URL (e.g. http://127.0.0.1:8080)",
+  },
+  "sandbox.opensandbox.image": {
+    defaultValue: "opensandbox/code-interpreter:latest",
+    valueType: "string",
+    description: "Container image for OpenSandbox sessions",
+  },
+  "sandbox.opensandbox.api_key_ref": {
+    defaultValue: "",
+    valueType: "string",
+    description: "Optional credential name in Vault for OpenSandbox API authentication",
+  },
+  "sandbox.opensandbox.ttl_sec": {
+    defaultValue: 900,
+    valueType: "number",
+    description: "Idle TTL in seconds for per-session OpenSandbox containers (60-7200)",
   },
 } as const;
 

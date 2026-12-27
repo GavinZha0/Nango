@@ -580,4 +580,109 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
 
     await kernel.shutdown();
   });
+
+  it("emits matching error tool.result when SecurityGateway denies a tool call and keeps next turn valid", async () => {
+    const dir = makeTemp();
+    const kernel = new NangoKernel({ dataDir: dir });
+    kernel.security.registerGuard({
+      id: "deny-blocked-tool",
+      stage: "hard",
+      evaluate(req) {
+        if (req.toolName === "blocked_tool") {
+          return { action: "deny", reason: "Importing 'subprocess' is forbidden" };
+        }
+        return null;
+      },
+    });
+
+    let llmCalls = 0;
+    const model = new MockLanguageModelV4({
+      doStream: async () => {
+        llmCalls++;
+        if (llmCalls === 1) {
+          return streamChunks([
+            {
+              type: "tool-call",
+              toolCallId: "tc_denied_1",
+              toolName: "blocked_tool",
+              input: JSON.stringify({ code: "import subprocess" }),
+            },
+            {
+              type: "finish",
+              finishReason: { unified: "tool-calls", raw: "tool_calls" },
+              usage: FINISH_STOP.usage,
+            },
+          ]);
+        }
+        return streamChunks([
+          { type: "text-start", id: `t_${llmCalls}` },
+          { type: "text-delta", id: `t_${llmCalls}`, delta: `Turn reply ${llmCalls}` },
+          { type: "text-end", id: `t_${llmCalls}` },
+          FINISH_STOP,
+        ]);
+      },
+    });
+
+    const exec = new BuiltinExecutor();
+    exec.registerStrategy(
+      createReactStrategy({
+        store: kernel.store,
+        inbox: kernel.inbox,
+        resolveModel: () => model,
+        resolveTools: () => ({
+          tools: {
+            blocked_tool: tool({
+              description: "Blocked by hard guard",
+              inputSchema: z.object({ code: z.string() }),
+              execute: async () => ({ ok: true }),
+            }),
+          },
+        }),
+      }),
+    );
+    kernel.registerExecutor(exec);
+    kernel.boot();
+
+    const ses = kernel.createSession();
+    const task1 = kernel.submitTask({
+      sessionId: ses.id,
+      title: "Denied tool turn",
+      goal: "Run blocked tool",
+      strategy: "react",
+    });
+    await kernel.waitForIdle();
+    expect(kernel.store.getTaskOrThrow(task1.id).status).toBe("completed");
+
+    const evs = kernel.store.listSessionEvents(ses.id);
+    const tc = evs.find((e) => e.eventType === "tool.call");
+    const tr = evs.find((e) => e.eventType === "tool.result");
+    expect(tc).toBeDefined();
+    expect(tr).toBeDefined();
+    expect(
+      tr!.payload as {
+        toolCallId: string;
+        isError?: boolean;
+        result: { status: string; message: string };
+      },
+    ).toMatchObject({
+      toolCallId: "tc_denied_1",
+      isError: true,
+      result: {
+        status: "denied",
+        message: "Importing 'subprocess' is forbidden",
+      },
+    });
+
+    // Follow-up turn in the same session must succeed cleanly without AI_MissingToolResultsError.
+    const task2 = kernel.submitTask({
+      sessionId: ses.id,
+      title: "Second turn",
+      goal: "Continue after denied tool",
+      strategy: "react",
+    });
+    await kernel.waitForIdle();
+    expect(kernel.store.getTaskOrThrow(task2.id).status).toBe("completed");
+
+    await kernel.shutdown();
+  });
 });

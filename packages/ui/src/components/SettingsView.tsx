@@ -26,7 +26,6 @@ export function SettingsView() {
     null,
   );
   const [openGroups, setOpenGroups] = useState<Set<string>>(() => new Set(["host", "mcp"]));
-  const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function refresh() {
@@ -60,13 +59,11 @@ export function SettingsView() {
     e.preventDefault();
     if (!values) return;
     setError(null);
-    setSavedMsg(null);
     try {
       const res = await api.patchConfig(values);
       setValues(res.values);
       setSavedValues(res.values);
       setPreviousValues(res.previousValues ?? {});
-      setSavedMsg("Settings saved to ~/Nango/space/config/settings.yaml");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save settings");
     }
@@ -100,9 +97,6 @@ export function SettingsView() {
             <Settings className="h-5 w-5 text-indigo-400" />
             <div>
               <h1 className="text-lg font-semibold leading-tight">Settings</h1>
-              <p className="text-xs text-muted-foreground">
-                Persisted to <code className="font-mono">~/Nango/space/config/settings.yaml</code>
-              </p>
             </div>
           </div>
 
@@ -128,11 +122,6 @@ export function SettingsView() {
         {error && (
           <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
             {error}
-          </div>
-        )}
-        {savedMsg && (
-          <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-400">
-            {savedMsg}
           </div>
         )}
 

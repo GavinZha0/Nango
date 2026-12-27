@@ -99,7 +99,7 @@ flowchart TD
     Pre --> Reg["SandboxRegistry (sandbox.mode)"]
 
     Reg -->|"wasm (Desktop Default)"| Wasm["WasmSandboxAdapter<br/>Node 26 --permission child + Pyodide MEMFS<br/>IPC read-only Parquet + RSS watchdog"]
-    Reg -->|"container (Optional)"| Cont["ContainerSandboxAdapter<br/>Docker / Podman / dify-sandbox<br/>enable_network: false + :ro Parquet mount"]
+    Reg -->|"opensandbox (Optional)"| Cont["OpenSandboxAdapter<br/>OpenSandbox code-interpreter<br/>Python & JS + per-session reuse"]
 
     Wasm & Cont --> Out["Output Masking (cwd-relative)<br/>+ BlobStore (>8 KB)"]
     Out -->|"Short (<=30s)"| Sync["Direct tool.result"]
@@ -115,7 +115,7 @@ Selected explicitly in `settings.yaml` (no silent fallback; fails closed with `B
    - **Hard Isolation**: Zero host write access; Python `js` / `pyodide_js` / `_pyodide_core` bridge modules disabled (`sys.modules[...] = None` + static scan); JS network globals neutered; parent-polled RSS ceiling (`sandbox.wasm.max_rss_mb`, default `1024`, exit `137` / `OOM`) and wall-clock timeout (exit `124` / `TIMEOUT`) with full process-tree kill.
    - **Python Only**: Requests for `bash` or `node` fail closed and direct the user to `container` mode.
 2. **`container` (Optional — Strict Kernel Network Isolation / Multi-Language)**:
-   - Connects to local Docker/Podman or an optional `dify-sandbox` service.
+   - Connects to an `opensandbox/server` control plane (see `docker/opensandbox/docker-compose.yaml`) running `opensandbox/code-interpreter` for Python & JavaScript with per-session container reuse and dynamic `pip install`.
    - **Mandatory Offline Invariant**: Enforces **`enable_network: false`** (`--network=none`) so sandboxed code can never exfiltrate mounted datasets.
    - Supports Python, Node.js, and Bash scripts with cgroup CPU/memory limits.
 

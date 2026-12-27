@@ -11,10 +11,11 @@ import {
   type ToolExecContext,
   type ToolProvider,
 } from "@nango/shared";
-import type { ISandboxAdapter } from "./types.js";
+import type { ISandboxAdapter, SandboxLanguage } from "./types.js";
 
 export interface SandboxToolProviderOptions {
-  adapter: ISandboxAdapter;
+  adapter?: ISandboxAdapter;
+  getAdapter?: () => ISandboxAdapter;
   getSkills?: () => ReadonlyMap<string, SkillDefinition>;
   getAgentSkills?: (agentId: string) => readonly string[] | undefined;
 }
@@ -25,6 +26,14 @@ export class SandboxToolProvider implements ToolProvider {
 
   constructor(opts: SandboxToolProviderOptions) {
     this.opts = opts;
+  }
+
+  private resolveAdapter(): ISandboxAdapter {
+    const adapter = this.opts.getAdapter?.() ?? this.opts.adapter;
+    if (!adapter) {
+      throw new NangoError("INTERNAL", "No sandbox adapter configured.");
+    }
+    return adapter;
   }
 
   private hasPythonSkillScripts(caps: CapabilityGrant): boolean {
@@ -48,23 +57,37 @@ export class SandboxToolProvider implements ToolProvider {
     const hasDataSources = (caps.dataSources?.length ?? 0) > 0;
     if (!explicitlyAllowed && !hasDataSources) return [];
 
+    const adapter = this.resolveAdapter();
+    const isOpenSandbox = adapter.mode === "opensandbox";
     const tools: ToolDefinition[] = [
       {
         name: "run_code_in_sandbox",
-        description:
-          "Execute Python data-analysis code inside an offline, isolated WASM sandbox (numpy, pandas, pyarrow, duckdb, matplotlib, scipy, scikit-learn). Pass datasets[] extracted via extract_dataset_by_sql to mount them read-only at ./tmp/data/<dataset>/part-001.parquet. Call nango.emit(values) to return structured JSON.",
+        description: isOpenSandbox
+          ? "Execute Python or JavaScript code inside an isolated OpenSandbox code-interpreter container (per-session stateful reuse, open network, dynamic pip packages). Pass datasets[] extracted via extract_dataset_by_sql to mount them at ./tmp/data/<dataset>/part-001.parquet. Call nango.emit(values) to return structured JSON."
+          : "Execute Python data-analysis code inside an offline, isolated WASM sandbox (numpy, pandas, pyarrow, duckdb, matplotlib, scipy, scikit-learn). Pass datasets[] extracted via extract_dataset_by_sql to mount them read-only at ./tmp/data/<dataset>/part-001.parquet. Call nango.emit(values) to return structured JSON.",
         inputSchema: {
           type: "object",
           properties: {
-            code: { type: "string", minLength: 1, description: "Python script to execute" },
+            code: { type: "string", minLength: 1, description: "Source code to execute" },
+            language: {
+              type: "string",
+              enum: ["python", "javascript"],
+              description:
+                "Execution language (default 'python'; 'javascript' requires OpenSandbox)",
+            },
+            packages: {
+              type: "array",
+              items: { type: "string" },
+              description: "Optional Python packages to pip-install dynamically (OpenSandbox mode)",
+            },
             datasets: {
               type: "array",
               items: { type: "string" },
-              description: "Dataset slot names to mount read-only at ./tmp/data/<name>/",
+              description: "Dataset slot names to mount at ./tmp/data/<name>/",
             },
             params: {
               type: "object",
-              description: "Optional JSON parameters exposed as Python `params` dict",
+              description: "Optional JSON parameters exposed as `params`",
             },
             timeoutSeconds: {
               type: "integer",
@@ -110,8 +133,11 @@ export class SandboxToolProvider implements ToolProvider {
   }
 
   async invoke(toolName: string, args: unknown, ctx: ToolExecContext): Promise<unknown> {
+    const adapter = this.resolveAdapter();
     const input = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
     const datasets = Array.isArray(input.datasets) ? input.datasets.map(String) : [];
+    const packages = Array.isArray(input.packages) ? input.packages.map(String) : undefined;
+    const language: SandboxLanguage = input.language === "javascript" ? "javascript" : "python";
     const params =
       input.params && typeof input.params === "object"
         ? (input.params as Record<string, unknown>)
@@ -124,11 +150,20 @@ export class SandboxToolProvider implements ToolProvider {
     if (toolName === "run_code_in_sandbox") {
       const code = String(input.code ?? "");
       if (!code.trim()) throw new NangoError("INVALID_STATE", "code is required.");
-      return await this.opts.adapter.run({
+      if (language === "javascript" && adapter.mode === "wasm") {
+        throw new NangoError(
+          "INVALID_STATE",
+          "JavaScript execution requires sandbox.mode = 'opensandbox'.",
+        );
+      }
+      return await adapter.run({
         code,
+        language,
+        packages,
         datasets,
         params,
         timeoutMs,
+        sessionId: ctx.sessionId,
         userId: ctx.userId,
         signal: ctx.signal,
       });
@@ -175,11 +210,13 @@ export class SandboxToolProvider implements ToolProvider {
       const rawBytes = readFileSync(absPath);
       const scriptSha256 = createHash("sha256").update(rawBytes).digest("hex");
       const code = rawBytes.toString("utf8");
-      const res = await this.opts.adapter.run({
+      const res = await adapter.run({
         code,
+        language: "python",
         datasets,
         params,
         timeoutMs,
+        sessionId: ctx.sessionId,
         userId: ctx.userId,
         signal: ctx.signal,
       });

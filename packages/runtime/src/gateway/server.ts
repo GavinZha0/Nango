@@ -2,7 +2,7 @@
 import type { ServerType } from "@hono/node-server";
 import { serve } from "@hono/node-server";
 import { createNodeWebSocket } from "@hono/node-ws";
-import type { PyodideRuntimeManager } from "@nango/domain-sandbox";
+import type { OpenSandboxAdapter, PyodideRuntimeManager } from "@nango/domain-sandbox";
 import type { SshConnectionPool } from "@nango/domain-ssh";
 import type { NangoKernel } from "@nango/kernel";
 import {
@@ -123,6 +123,7 @@ export interface RuntimeGatewayOptions {
   scheduleTrigger?: ScheduleTriggerGatewayBridge;
   sshPool?: SshConnectionPool;
   sandboxRuntime?: PyodideRuntimeManager;
+  openSandbox?: OpenSandboxAdapter;
   marketCatalog?: readonly unknown[];
 }
 
@@ -144,6 +145,7 @@ export class RuntimeGateway {
   private readonly scheduleTrigger?: ScheduleTriggerGatewayBridge;
   private readonly sshPool?: SshConnectionPool;
   private readonly sandboxRuntime?: PyodideRuntimeManager;
+  private readonly openSandbox?: OpenSandboxAdapter;
   private readonly marketCatalog: readonly unknown[];
   private readonly sockets = new Set<WSContext>();
   private readonly socketUsers = new Map<WSContext, string>();
@@ -168,6 +170,7 @@ export class RuntimeGateway {
     this.scheduleTrigger = opts.scheduleTrigger;
     this.sshPool = opts.sshPool;
     this.sandboxRuntime = opts.sandboxRuntime;
+    this.openSandbox = opts.openSandbox;
     this.marketCatalog = opts.marketCatalog ?? [];
     this.app = new Hono();
 
@@ -415,6 +418,10 @@ export class RuntimeGateway {
     registerMcpRoutes(this.app, routeCtx);
 
     this.app.get("/api/sandbox/status", (c) => {
+      const mode = this.config?.get("sandbox.mode") ?? "wasm";
+      if (mode === "opensandbox" && this.openSandbox) {
+        return c.json(this.openSandbox.getStatus());
+      }
       if (!this.sandboxRuntime) {
         return c.json({ mode: "wasm", ready: false, cachedPackages: [] });
       }

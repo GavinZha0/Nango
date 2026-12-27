@@ -108,6 +108,13 @@ function reconstructHistory(
   const messages: ModelMessage[] = [];
   const eventIds: Array<string | null> = [];
   const seenToolCalls = new Set<string>();
+  const completedToolCalls = new Set<string>();
+  for (const e of events) {
+    if (e.eventType === "tool.result") {
+      const p = (e.payload ?? {}) as Record<string, unknown>;
+      if (p.toolCallId) completedToolCalls.add(String(p.toolCallId));
+    }
+  }
 
   for (const e of events) {
     const p = e.payload as Record<string, unknown>;
@@ -142,18 +149,40 @@ function reconstructHistory(
       const callId = String(p.toolCallId);
       if (seenToolCalls.has(callId)) continue;
       seenToolCalls.add(callId);
+      const toolName = String(p.toolName);
       messages.push({
         role: "assistant",
         content: [
           {
             type: "tool-call",
             toolCallId: callId,
-            toolName: String(p.toolName),
+            toolName,
             input: p.args ?? {},
           },
         ],
       });
       eventIds.push(e.id);
+      // CONTRACT: Never send an unmatched tool-call to the LLM API (prevents AI_MissingToolResultsError).
+      if (!completedToolCalls.has(callId)) {
+        messages.push({
+          role: "tool",
+          content: [
+            {
+              type: "tool-result",
+              toolCallId: callId,
+              toolName,
+              output: {
+                type: "json",
+                value: {
+                  isError: true,
+                  status: "error",
+                  message: "Tool call failed or was interrupted before recording a result.",
+                } as never,
+              },
+            },
+          ],
+        });
+      }
     } else if (e.eventType === "tool.result") {
       messages.push({
         role: "tool",
@@ -387,6 +416,7 @@ export async function runAgentLoop(
   const barrier = new ToolExecutionBarrier();
   const persistedToolCallIds = new Set<string>();
   const toolStartTimes = new Map<string, number>();
+  const deniedToolCalls = new Map<string, string>();
   let stepCounter = ctx.run.stepCursor;
   let consecutiveToolErrors = 0;
   let lastStepHadToolCalls = false;
@@ -420,9 +450,16 @@ export async function runAgentLoop(
                 emitPersisted("tool.call", tcEvt.stepNo, tcEvt.seq, tcEvt.payload, tcEvt.createdAt);
               }
             }
-            const rawOut = await origExecute(input, opts);
-            checkRunSuspended();
-            return sanitize ? sanitize(name, rawOut) : rawOut;
+            try {
+              const rawOut = await origExecute(input, opts);
+              checkRunSuspended();
+              return sanitize ? sanitize(name, rawOut) : rawOut;
+            } catch (err) {
+              checkRunSuspended();
+              const msg = err instanceof Error ? err.message : String(err);
+              const safeMsg = sanitize ? String(sanitize(name, msg)) : msg;
+              return { isError: true, status: "error", message: safeMsg };
+            }
           };
           let effectiveIsWrite = isWrite;
           if (name === "call_tool" && input && typeof input === "object") {
@@ -441,6 +478,7 @@ export async function runAgentLoop(
 
   const toolApproval: ToolApprovalConfiguration<ToolSet, unknown> = ({ toolCall }) => {
     if (checkRunSuspended()) {
+      deniedToolCalls.set(toolCall.toolCallId, "Task already suspended");
       return { type: "denied", reason: "Task already suspended" };
     }
     // SECURITY: Unwrap Smart Mode call_tool so SecurityGateway evaluates the real underlying tool & args.
@@ -472,6 +510,7 @@ export async function runAgentLoop(
       riskLevel,
     });
     if (verdict.action === "deny") {
+      deniedToolCalls.set(toolCall.toolCallId, verdict.reason);
       const deniedEvt = store.appendRunEvent(ctx.run.id, stepCounter + 1, "policy.denied", {
         toolCallId: toolCall.toolCallId,
         toolName: effectiveName,
@@ -584,8 +623,12 @@ export async function runAgentLoop(
           persistedToolCallIds.add(tc.toolCallId);
         }
       }
+      const resolvedToolCallIds = new Set<string>();
       let stepErrors = 0;
+      let stepOutcomes = 0;
       for (const tr of step.toolResults) {
+        resolvedToolCallIds.add(tr.toolCallId);
+        stepOutcomes++;
         const started = toolStartTimes.get(tr.toolCallId);
         const durationMs = started ? Date.now() - started : undefined;
         toolStartTimes.delete(tr.toolCallId);
@@ -602,9 +645,52 @@ export async function runAgentLoop(
           },
         });
       }
-      if (step.toolResults.length > 0) {
-        consecutiveToolErrors =
-          stepErrors === step.toolResults.length ? consecutiveToolErrors + 1 : 0;
+      // CONTRACT: Policy-denied and SDK-errored tool calls never enter step.toolResults; emit
+      // matching error tool.result events so the ledger stays balanced and UI cards do not spin.
+      const toolErrorById = new Map<string, string>();
+      for (const part of step.content) {
+        if (part.type === "tool-error" && !resolvedToolCallIds.has(part.toolCallId)) {
+          const msg = part.error instanceof Error ? part.error.message : String(part.error);
+          toolErrorById.set(part.toolCallId, msg);
+        }
+      }
+      for (const tc of step.toolCalls) {
+        if (resolvedToolCallIds.has(tc.toolCallId)) continue;
+        const deniedReason = deniedToolCalls.get(tc.toolCallId);
+        if (deniedReason !== undefined) {
+          deniedToolCalls.delete(tc.toolCallId);
+          resolvedToolCallIds.add(tc.toolCallId);
+          stepOutcomes++;
+          stepErrors++;
+          events.push({
+            eventType: "tool.result",
+            payload: {
+              toolCallId: tc.toolCallId,
+              toolName: tc.toolName,
+              result: { isError: true, status: "denied", message: deniedReason },
+              isError: true,
+            },
+          });
+          continue;
+        }
+        const errMsg = toolErrorById.get(tc.toolCallId);
+        if (errMsg !== undefined) {
+          resolvedToolCallIds.add(tc.toolCallId);
+          stepOutcomes++;
+          stepErrors++;
+          events.push({
+            eventType: "tool.result",
+            payload: {
+              toolCallId: tc.toolCallId,
+              toolName: tc.toolName,
+              result: { isError: true, status: "error", message: errMsg },
+              isError: true,
+            },
+          });
+        }
+      }
+      if (stepOutcomes > 0) {
+        consecutiveToolErrors = stepErrors === stepOutcomes ? consecutiveToolErrors + 1 : 0;
       }
 
       const usage: TokenUsage = {
