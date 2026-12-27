@@ -2,6 +2,7 @@
 import type { ServerType } from "@hono/node-server";
 import { serve } from "@hono/node-server";
 import { createNodeWebSocket } from "@hono/node-ws";
+import type { SshConnectionPool } from "@nango/domain-ssh";
 import type { NangoKernel } from "@nango/kernel";
 import {
   AuthLoginRequestSchema,
@@ -32,6 +33,7 @@ import { registerCredentialRoutes } from "./routes/credentials.js";
 import { registerKbRoutes } from "./routes/kb.js";
 import { registerMcpRoutes } from "./routes/mcp.js";
 import { registerScheduleRoutes } from "./routes/schedules.js";
+import { registerSshRoutes } from "./routes/ssh.js";
 import { registerWorkspaceRoutes } from "./routes/workspace.js";
 
 const SESSION_COOKIE = "nango_session";
@@ -117,6 +119,7 @@ export interface RuntimeGatewayOptions {
   mcpHub?: McpHubGatewayBridge;
   externalHub?: ExternalAgentsGatewayBridge;
   scheduleTrigger?: ScheduleTriggerGatewayBridge;
+  sshPool?: SshConnectionPool;
   marketCatalog?: readonly unknown[];
 }
 
@@ -136,6 +139,7 @@ export class RuntimeGateway {
   private readonly mcpHub?: McpHubGatewayBridge;
   private readonly externalHub?: ExternalAgentsGatewayBridge;
   private readonly scheduleTrigger?: ScheduleTriggerGatewayBridge;
+  private readonly sshPool?: SshConnectionPool;
   private readonly marketCatalog: readonly unknown[];
   private readonly sockets = new Set<WSContext>();
   private readonly socketUsers = new Map<WSContext, string>();
@@ -158,6 +162,7 @@ export class RuntimeGateway {
     this.mcpHub = opts.mcpHub;
     this.externalHub = opts.externalHub;
     this.scheduleTrigger = opts.scheduleTrigger;
+    this.sshPool = opts.sshPool;
     this.marketCatalog = opts.marketCatalog ?? [];
     this.app = new Hono();
 
@@ -399,6 +404,7 @@ export class RuntimeGateway {
     registerWorkspaceRoutes(this.app, routeCtx);
     registerKbRoutes(this.app, routeCtx);
     registerScheduleRoutes(this.app, routeCtx);
+    registerSshRoutes(this.app, routeCtx, this.sshPool);
     registerCredentialRoutes(this.app, routeCtx);
     registerMcpRoutes(this.app, routeCtx);
 

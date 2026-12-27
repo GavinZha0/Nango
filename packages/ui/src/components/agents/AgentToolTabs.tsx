@@ -5,6 +5,7 @@ import {
   type KbDefinition,
   type McpServerConfig,
   type SkillDefinition,
+  type SshHostConfig,
   type ToolGroupConfig,
 } from "@nango/shared";
 import { ChevronLeft, ChevronRight, Layers } from "lucide-react";
@@ -40,11 +41,14 @@ interface AgentToolTabsProps {
   selectedSkills: string[];
   kbs: KbDefinition[];
   selectedKbs: string[];
+  sshHosts: SshHostConfig[];
+  selectedSshHosts: string[];
   onToggleBuiltinTool: (item: BuiltinCapabilityItem) => void;
   onToggleMcp: (id: string) => void;
   onToggleToolGroup: (id: string) => void;
   onToggleSkill: (id: string) => void;
   onToggleKb: (id: string) => void;
+  onToggleSshHost: (id: string) => void;
 }
 
 export function AgentToolTabs({
@@ -58,11 +62,14 @@ export function AgentToolTabs({
   selectedSkills,
   kbs,
   selectedKbs,
+  sshHosts,
+  selectedSshHosts,
   onToggleBuiltinTool,
   onToggleMcp,
   onToggleToolGroup,
   onToggleSkill,
   onToggleKb,
+  onToggleSshHost,
 }: AgentToolTabsProps) {
   const [activeTab, setActiveTab] = useState<CapabilityTab>("tool");
   const tabListRef = useRef<HTMLDivElement>(null);
@@ -146,7 +153,7 @@ export function AgentToolTabs({
     },
     { id: "skills", label: "Skills", selected: selectedSkills.length, total: skills.length },
     { id: "kb", label: "KB", selected: selectedKbs.length, total: kbs.length },
-    { id: "ssh", label: "SSH", selected: 0, total: 0 },
+    { id: "ssh", label: "SSH", selected: selectedSshHosts.length, total: sshHosts.length },
     { id: "datasource", label: "Datasource", selected: 0, total: 0 },
   ];
 
@@ -316,9 +323,34 @@ export function AgentToolTabs({
               ))}
             </div>
           ))}
-        {activeTab === "ssh" && (
-          <p className="text-xs text-muted-foreground">SSH host bindings coming soon.</p>
-        )}
+        {activeTab === "ssh" &&
+          (sshHosts.length === 0 ? (
+            <p className="text-xs text-muted-foreground">No SSH hosts configured yet.</p>
+          ) : (
+            <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 xl:grid-cols-3">
+              {[...sshHosts]
+                .sort((a, b) => alphabeticCompare(a.name, b.name))
+                .map((h) => (
+                  <label
+                    key={h.id}
+                    title={h.description || `${h.host}:${h.port}`}
+                    className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-xs hover:bg-accent/40"
+                  >
+                    <input
+                      type="checkbox"
+                      className="shrink-0"
+                      checked={selectedSshHosts.includes(h.id)}
+                      onChange={() => onToggleSshHost(h.id)}
+                    />
+                    <span
+                      className={`truncate font-medium ${!h.enabled ? "text-muted-foreground line-through" : ""}`}
+                    >
+                      {h.name}
+                    </span>
+                  </label>
+                ))}
+            </div>
+          ))}
         {activeTab === "datasource" && (
           <p className="text-xs text-muted-foreground">Datasource bindings coming soon.</p>
         )}

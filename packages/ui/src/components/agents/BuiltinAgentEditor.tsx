@@ -40,6 +40,8 @@ const AGENT_FIELDS = [
   "mcpServers",
   "toolGroups",
   "skills",
+  "kbs",
+  "sshHosts",
   "systemPrompt",
 ] as const;
 
@@ -254,12 +256,17 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
   const selectedGroups = Array.isArray(draft.toolGroups) ? (draft.toolGroups as string[]) : [];
   const selectedSkills = Array.isArray(draft.skills) ? (draft.skills as string[]) : [];
   const selectedKbs = Array.isArray(draft.kbs) ? (draft.kbs as string[]) : [];
+  const selectedSshHosts = Array.isArray(draft.sshHosts) ? (draft.sshHosts as string[]) : [];
   const mcpList = workspace?.mcpServers ?? [];
   const toolGroupList = workspace?.toolGroups ?? [];
   const skillList = workspace?.skills ?? [];
   const kbList = workspace?.kbs ?? [];
+  const sshHostList = workspace?.sshHosts ?? [];
 
-  function toggleArrayField(field: "mcpServers" | "toolGroups" | "skills" | "kbs", id: string) {
+  function toggleArrayField(
+    field: "mcpServers" | "toolGroups" | "skills" | "kbs" | "sshHosts",
+    id: string,
+  ) {
     const current = Array.isArray(draft[field]) ? (draft[field] as string[]) : [];
     const next = current.includes(id) ? current.filter((x) => x !== id) : [...current, id];
     setDraft({ ...draft, [field]: next });
@@ -688,11 +695,14 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
             selectedSkills={selectedSkills}
             kbs={kbList}
             selectedKbs={selectedKbs}
+            sshHosts={sshHostList}
+            selectedSshHosts={selectedSshHosts}
             onToggleBuiltinTool={toggleBuiltinTool}
             onToggleMcp={(id) => toggleArrayField("mcpServers", id)}
             onToggleToolGroup={(id) => toggleArrayField("toolGroups", id)}
             onToggleSkill={(id) => toggleArrayField("skills", id)}
             onToggleKb={(id) => toggleArrayField("kbs", id)}
+            onToggleSshHost={(id) => toggleArrayField("sshHosts", id)}
           />
         </div>
 

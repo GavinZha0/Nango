@@ -18,6 +18,7 @@ import type {
   ScheduleConfig,
   SessionRecord,
   SkillDefinition,
+  SshHostConfig,
   TaskRecord,
   TeamDefinition,
   ToolGroupConfig,
@@ -173,7 +174,17 @@ export interface WorkspaceDto {
   toolGroups: ToolGroupConfig[];
   externalEndpoints: ExternalEndpointConfig[];
   schedules: ScheduleConfig[];
+  sshHosts: SshHostConfig[];
   errors: WorkspaceLoadError[];
+}
+
+export interface SshVerifyResultDto {
+  ok: boolean;
+  fingerprint: string | null;
+  fingerprintChanged: boolean;
+  previousFingerprint: string | null;
+  latencyMs: number;
+  error?: string;
 }
 
 export interface ScheduleDto extends ScheduleConfig {
@@ -662,5 +673,25 @@ export const api = {
     request<{ ok: boolean; models: string[]; error?: string }>("/api/credentials/probe", {
       method: "POST",
       body: JSON.stringify(payload),
+    }),
+  listSshHosts: () => request<{ items: SshHostConfig[] }>("/api/workspace/ssh-hosts"),
+  saveSshHost: (id: string, body: Partial<Omit<SshHostConfig, "id">>) =>
+    request<{ item: SshHostConfig }>(`/api/workspace/ssh-hosts/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  deleteSshHost: (id: string) =>
+    request<{ ok: boolean }>(`/api/workspace/ssh-hosts/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  verifySshHost: (body: {
+    host: string;
+    port: number;
+    credentialRef: string;
+    knownHostFingerprint?: string | null;
+  }) =>
+    request<SshVerifyResultDto>("/api/ssh-hosts/verify", {
+      method: "POST",
+      body: JSON.stringify(body),
     }),
 };

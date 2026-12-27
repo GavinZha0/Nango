@@ -41,6 +41,7 @@ export const AgentDefinitionSchema = z.object({
   toolDiscoveryMode: z.enum(["direct", "smart"]).default("direct"),
   skills: z.array(z.string()).default([]),
   kbs: z.array(z.string()).default([]),
+  sshHosts: z.array(z.string()).default([]),
   systemPrompt: z.string().default(""),
   sourcePath: z.string(),
 });
@@ -298,6 +299,22 @@ export interface WorkspaceLoadError {
   message: string;
 }
 
+export const SshHostConfigSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  description: z.string().optional(),
+  enabled: z.boolean().default(true),
+  host: z.string().min(1),
+  port: z.number().int().min(1).max(65535).default(22),
+  credentialRef: z.string().min(1),
+  knownHostFingerprint: z.string().min(1).nullable().optional(),
+  loginShell: z.boolean().default(true),
+  sftpEnabled: z.boolean().default(false),
+  commandAllow: z.array(z.string()).default([]),
+  commandDeny: z.array(z.string()).default([]),
+});
+export type SshHostConfig = z.infer<typeof SshHostConfigSchema>;
+
 export interface WorkspaceSnapshot {
   readonly rootDir: string;
   readonly loadedAt: string;
@@ -309,6 +326,7 @@ export interface WorkspaceSnapshot {
   readonly toolGroups: ReadonlyMap<string, ToolGroupConfig>;
   readonly externalEndpoints: ReadonlyMap<string, ExternalEndpointConfig>;
   readonly schedules: ReadonlyMap<string, ScheduleConfig>;
+  readonly sshHosts: ReadonlyMap<string, SshHostConfig>;
   readonly policies: PolicyConfig;
   readonly errors: readonly WorkspaceLoadError[];
 }

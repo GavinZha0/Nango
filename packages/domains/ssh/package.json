@@ -1,0 +1,20 @@
+{
+  "name": "@nango/domain-ssh",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@nango/kernel": "workspace:*",
+    "@nango/shared": "workspace:*",
+    "ssh2": "^2.0.0"
+  },
+  "devDependencies": {
+    "@types/ssh2": "^1.15.6"
+  }
+}

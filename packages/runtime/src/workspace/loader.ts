@@ -13,6 +13,7 @@ import {
   PolicyConfigSchema,
   ScheduleConfigSchema,
   SkillDefinitionSchema,
+  SshHostConfigSchema,
   TeamDefinitionSchema,
   ToolGroupConfigSchema,
   alphabeticCompare,
@@ -24,6 +25,7 @@ import {
   type PolicyConfig,
   type ScheduleConfig,
   type SkillDefinition,
+  type SshHostConfig,
   type TeamDefinition,
   type ToolGroupConfig,
   type WorkspaceLoadError,
@@ -150,6 +152,7 @@ export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
   const toolGroups = new Map<string, ToolGroupConfig>();
   const externalEndpoints = new Map<string, ExternalEndpointConfig>();
   const schedules = new Map<string, ScheduleConfig>();
+  const sshHosts = new Map<string, SshHostConfig>();
   const errors: WorkspaceLoadError[] = [];
   let policies: PolicyConfig = {
     defaultAllowWrites: false,
@@ -414,6 +417,28 @@ export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
     }
   }
 
+  // 5c. config/ssh.yaml
+  const sshPath = join(rootDir, "config", "ssh.yaml");
+  if (existsSync(sshPath)) {
+    try {
+      const raw = parseYaml(readFileSync(sshPath, "utf8")) as { hosts?: unknown[] } | null;
+      const list = Array.isArray(raw?.hosts) ? raw.hosts : [];
+      for (const item of list) {
+        try {
+          const parsed = SshHostConfigSchema.parse(item);
+          sshHosts.set(parsed.id, parsed);
+        } catch (err) {
+          errors.push({
+            path: sshPath,
+            message: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    } catch (err) {
+      errors.push({ path: sshPath, message: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
   // 6. config/policies.yaml
   const policyPath = join(rootDir, "config", "policies.yaml");
   if (existsSync(policyPath)) {
@@ -436,6 +461,7 @@ export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
     toolGroups,
     externalEndpoints,
     schedules,
+    sshHosts,
     policies,
     errors,
   };

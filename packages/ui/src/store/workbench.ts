@@ -16,6 +16,7 @@ export type NavSection =
   | "skills"
   | "kb"
   | "schedules"
+  | "ssh"
   | "mcp"
   | "credentials"
   | "settings";

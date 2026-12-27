@@ -7,6 +7,7 @@ import {
   KeyRound,
   ListTodo,
   Settings,
+  Terminal,
   Users,
 } from "lucide-react";
 import { useWorkbenchStore, type NavSection } from "../store/workbench";
@@ -21,6 +22,7 @@ const TOP_ITEMS: Array<{ id: NavSection; label: string; icon: NavIcon }> = [
   { id: "skills", label: "Skills", icon: BicepsFlexed },
   { id: "kb", label: "Knowledge", icon: BookOpen },
   { id: "schedules", label: "Schedules", icon: CalendarClock },
+  { id: "ssh", label: "SSH Hosts", icon: Terminal },
   { id: "mcp", label: "MCP Servers", icon: McpIcon },
 ];
 

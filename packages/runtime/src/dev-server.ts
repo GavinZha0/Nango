@@ -3,6 +3,11 @@ import { join } from "node:path";
 import { ExternalAgentHub } from "@nango/domain-executors";
 import { LocalFsToolProvider } from "@nango/domain-local-fs";
 import { MCP_MARKET_CATALOG, McpHubToolProvider } from "@nango/domain-mcp-hub";
+import {
+  SshConnectionPool,
+  SshToolProvider,
+  formatAvailableSshHostsPrompt,
+} from "@nango/domain-ssh";
 import { NangoKernel } from "@nango/kernel";
 import { DEFAULT_DATA_SUBDIR, DEFAULT_SPACE_SUBDIR } from "@nango/shared";
 import { tool, type ToolSet } from "ai";
@@ -26,8 +31,10 @@ import {
   createSupervisorStrategy,
   formatAvailableKbsPrompt,
   formatAvailableSkillsPrompt,
+  registerDefaultGuards,
   resolveDefaultHomeDir,
   resolveLanguageModel,
+  resolveSshAuthFromVault,
   sanitizeExternalOutput,
 } from "./index.js";
 
@@ -85,6 +92,10 @@ const externalHub = new ExternalAgentHub({
 externalHubRef.current = externalHub;
 
 workspace.syncSecurity(kernel.security, config.getAuthorizedPaths());
+registerDefaultGuards(kernel.security, {
+  getSshHosts: () => workspace.getSnapshot().sshHosts,
+  getAgentSshHosts: (agentId) => workspace.getSnapshot().agents.get(agentId)?.sshHosts,
+});
 workspace.startWatching();
 
 // Unified ToolRegistry mounting local-fs and mcp-hub providers.
@@ -138,6 +149,16 @@ tools.register(
     onChanged: () => workspace.reload(),
   }),
 );
+const sshPool = new SshConnectionPool();
+tools.register(
+  new SshToolProvider({
+    pool: sshPool,
+    defaultRoot: spaceDir,
+    getHosts: () => workspace.getSnapshot().sshHosts,
+    getSkills: () => workspace.getSnapshot().skills,
+    resolveAuth: (ref, userId) => resolveSshAuthFromVault(vault, ref, userId),
+  }),
+);
 
 const gatewayRef: { current: RuntimeGateway | null } = { current: null };
 
@@ -181,6 +202,7 @@ const deps = {
         toolDiscoveryMode: agent?.toolDiscoveryMode ?? "direct",
         skills: agent?.skills,
         kbs: agent?.kbs,
+        sshHosts: agent?.sshHosts,
         allowWrites: agent?.allowWrites ?? false,
         approvalMode:
           gatewayRef.current?.getApprovalModeOverride(ctx.sessionId) ??
@@ -262,6 +284,13 @@ const deps = {
       .filter((k): k is NonNullable<typeof k> => Boolean(k));
     const kbsPrompt = formatAvailableKbsPrompt(boundKbs);
     if (kbsPrompt) parts.push(kbsPrompt);
+    const boundSshHosts = (agent?.sshHosts ?? [])
+      .map(
+        (ref) => snap.sshHosts.get(ref) ?? [...snap.sshHosts.values()].find((h) => h.name === ref),
+      )
+      .filter((h): h is NonNullable<typeof h> => Boolean(h));
+    const sshPrompt = formatAvailableSshHostsPrompt(boundSshHosts);
+    if (sshPrompt) parts.push(sshPrompt);
     if (agent?.role === "supervisor" || agentId === "supervisor") {
       const extCatalog = externalHub.formatCatalogPrompt();
       if (extCatalog) parts.push(extCatalog);
@@ -308,6 +337,7 @@ const gateway = new RuntimeGateway({
   mcpHub,
   externalHub,
   scheduleTrigger,
+  sshPool,
   marketCatalog: MCP_MARKET_CATALOG,
 });
 gatewayRef.current = gateway;
@@ -322,6 +352,7 @@ const shutdown = async () => {
   scheduleTrigger.stop();
   asyncPoller.stop();
   await gateway.close();
+  sshPool.closeAll();
   await mcpHub.closeAll();
   workspace.stop();
   await kernel.shutdown();

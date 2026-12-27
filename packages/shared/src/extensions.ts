@@ -113,6 +113,7 @@ export interface CapabilityGrant {
   toolDiscoveryMode?: "direct" | "smart";
   skills?: string[];
   kbs?: string[];
+  sshHosts?: string[];
   allowWrites: boolean;
   approvalMode?: ApprovalMode;
 }

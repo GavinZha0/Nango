@@ -9,6 +9,7 @@ import { McpServerList } from "./mcp/McpServerList";
 import { ScheduleList } from "./schedules/ScheduleList";
 import { SkillImportDialog } from "./skills/SkillImportDialog";
 import { SkillList } from "./skills/SkillList";
+import { SshHostList } from "./ssh/SshHostList";
 
 const STATUS_DOT: Record<string, string> = {
   queued: "bg-sky-400",
@@ -55,7 +56,8 @@ export function LeftPanel({
     activeSection === "skills" ||
     activeSection === "kb" ||
     activeSection === "mcp" ||
-    activeSection === "schedules";
+    activeSection === "schedules" ||
+    activeSection === "ssh";
 
   async function handleRefresh() {
     setRefreshing(true);
@@ -136,7 +138,8 @@ export function LeftPanel({
                 else if (
                   activeSection === "skills" ||
                   activeSection === "kb" ||
-                  activeSection === "schedules"
+                  activeSection === "schedules" ||
+                  activeSection === "ssh"
                 )
                   selectItem("__new__");
               }}
@@ -147,7 +150,9 @@ export function LeftPanel({
                     ? "New Knowledge Base"
                     : activeSection === "schedules"
                       ? "New Schedule"
-                      : `New ${activeSection.slice(0, -1)}`
+                      : activeSection === "ssh"
+                        ? "New SSH Host"
+                        : `New ${activeSection.slice(0, -1)}`
               }
               className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
             >
@@ -254,6 +259,14 @@ export function LeftPanel({
         {activeSection === "schedules" && (
           <ScheduleList
             schedules={schedules}
+            selectedId={selectedId}
+            onSelect={(id) => selectItem(id)}
+          />
+        )}
+
+        {activeSection === "ssh" && (
+          <SshHostList
+            hosts={workspace?.sshHosts ?? []}
             selectedId={selectedId}
             onSelect={(id) => selectItem(id)}
           />

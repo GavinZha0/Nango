@@ -19,6 +19,7 @@ import { McpInspector } from "./mcp/McpInspector";
 import { ScheduleEditor } from "./schedules/ScheduleEditor";
 import { SettingsView } from "./SettingsView";
 import { SkillEditor } from "./skills/SkillEditor";
+import { SshHostEditor } from "./ssh/SshHostEditor";
 
 interface CenterPanelProps {
   onApprove: (interactionId: string, approved: boolean) => void;
@@ -184,6 +185,7 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
       activeSection === "skills" ||
       activeSection === "kb" ||
       activeSection === "schedules" ||
+      activeSection === "ssh" ||
       activeSection === "mcp")
   ) {
     if (activeSection === "agents") {
@@ -275,6 +277,27 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
           onRetryTask={onRetryTask}
         />
       );
+    }
+    if (activeSection === "ssh") {
+      if (selectedId === "__new__") {
+        return <SshHostEditor key="ssh:__new__" />;
+      }
+      if (!workspace) {
+        return (
+          <main className="flex flex-1 items-center justify-center p-6 text-xs text-muted-foreground">
+            Loading SSH host…
+          </main>
+        );
+      }
+      const existing = workspace.sshHosts.find((h) => h.id === selectedId);
+      if (!existing) {
+        return (
+          <main className="flex flex-1 items-center justify-center p-6 text-xs text-muted-foreground">
+            SSH host not found.
+          </main>
+        );
+      }
+      return <SshHostEditor key={`ssh:${existing.id}`} hostId={existing.id} host={existing} />;
     }
     if (selectedId.startsWith("group:")) {
       const groupId = selectedId.slice("group:".length);
