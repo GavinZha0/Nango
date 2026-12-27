@@ -6,6 +6,7 @@ import { AgentPanel } from "./agents/AgentPanel";
 import { KbImportDialog } from "./kb/KbImportDialog";
 import { KbList } from "./kb/KbList";
 import { McpServerList } from "./mcp/McpServerList";
+import { ScheduleList } from "./schedules/ScheduleList";
 import { SkillImportDialog } from "./skills/SkillImportDialog";
 import { SkillList } from "./skills/SkillList";
 
@@ -32,10 +33,12 @@ export function LeftPanel({
     selectItem,
     workspace,
     board,
+    schedules,
     externalAgents,
     externalHealth,
     refreshWorkspace,
     refreshBoard,
+    refreshSchedules,
     discoverAllMcp,
     discoverExternalAgents,
   } = useWorkbenchStore();
@@ -48,7 +51,11 @@ export function LeftPanel({
     return null;
   }
 
-  const canCreate = activeSection === "skills" || activeSection === "kb" || activeSection === "mcp";
+  const canCreate =
+    activeSection === "skills" ||
+    activeSection === "kb" ||
+    activeSection === "mcp" ||
+    activeSection === "schedules";
 
   async function handleRefresh() {
     setRefreshing(true);
@@ -59,6 +66,10 @@ export function LeftPanel({
         await api.reloadWorkspace();
         await refreshWorkspace();
         await discoverAllMcp();
+      } else if (activeSection === "schedules") {
+        await api.reloadWorkspace();
+        await refreshWorkspace();
+        await refreshSchedules();
       } else {
         await api.reloadWorkspace();
         await refreshWorkspace();
@@ -122,7 +133,11 @@ export function LeftPanel({
               type="button"
               onClick={() => {
                 if (activeSection === "mcp") setShowMcpAddDialog(true);
-                else if (activeSection === "skills" || activeSection === "kb")
+                else if (
+                  activeSection === "skills" ||
+                  activeSection === "kb" ||
+                  activeSection === "schedules"
+                )
                   selectItem("__new__");
               }}
               title={
@@ -130,7 +145,9 @@ export function LeftPanel({
                   ? "Add MCP Server"
                   : activeSection === "kb"
                     ? "New Knowledge Base"
-                    : `New ${activeSection.slice(0, -1)}`
+                    : activeSection === "schedules"
+                      ? "New Schedule"
+                      : `New ${activeSection.slice(0, -1)}`
               }
               className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
             >
@@ -231,6 +248,14 @@ export function LeftPanel({
             onCloseAddDialog={() => setShowMcpAddDialog(false)}
             onSelect={(id) => selectItem(id)}
             onChanged={refreshWorkspace}
+          />
+        )}
+
+        {activeSection === "schedules" && (
+          <ScheduleList
+            schedules={schedules}
+            selectedId={selectedId}
+            onSelect={(id) => selectItem(id)}
           />
         )}
       </div>

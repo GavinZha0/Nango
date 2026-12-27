@@ -1,5 +1,14 @@
 import type { ComponentType } from "react";
-import { BicepsFlexed, BookOpen, Bot, KeyRound, ListTodo, Settings, Users } from "lucide-react";
+import {
+  BicepsFlexed,
+  BookOpen,
+  Bot,
+  CalendarClock,
+  KeyRound,
+  ListTodo,
+  Settings,
+  Users,
+} from "lucide-react";
 import { useWorkbenchStore, type NavSection } from "../store/workbench";
 import { McpIcon } from "./icons/McpIcon";
 
@@ -11,6 +20,7 @@ const TOP_ITEMS: Array<{ id: NavSection; label: string; icon: NavIcon }> = [
   { id: "teams", label: "Teams", icon: Users },
   { id: "skills", label: "Skills", icon: BicepsFlexed },
   { id: "kb", label: "Knowledge", icon: BookOpen },
+  { id: "schedules", label: "Schedules", icon: CalendarClock },
   { id: "mcp", label: "MCP Servers", icon: McpIcon },
 ];
 

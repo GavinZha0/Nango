@@ -14,6 +14,7 @@ import type {
   RunEventRecord,
   RunRecord,
   RunStatus,
+  ScheduleStateRecord,
   SessionKind,
   SessionRecord,
   SessionState,
@@ -32,6 +33,7 @@ import {
   mapOutbox,
   mapRun,
   mapRunEvent,
+  mapScheduleState,
   mapSession,
   mapTask,
 } from "./db/schema.js";
@@ -258,6 +260,7 @@ export class KernelStore {
     id?: string;
     sessionId: string;
     parentTaskId?: string | null;
+    scheduleId?: string | null;
     agentId?: string | null;
     executorKind?: string | null;
     title: string;
@@ -274,13 +277,14 @@ export class KernelStore {
     const now = nowIso();
     this.db.sqlite
       .prepare(
-        `INSERT INTO task (id, session_id, parent_task_id, agent_id, executor_kind, title, goal, input_json, strategy, join_group_id, delivery_mode, working_dir, unattended, status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO task (id, session_id, parent_task_id, schedule_id, agent_id, executor_kind, title, goal, input_json, strategy, join_group_id, delivery_mode, working_dir, unattended, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
         input.sessionId,
         input.parentTaskId ?? null,
+        input.scheduleId ?? null,
         input.agentId ?? null,
         input.executorKind ?? null,
         input.title,
@@ -317,6 +321,7 @@ export class KernelStore {
     status?: TaskStatus;
     joinGroupId?: string;
     parentTaskId?: string;
+    scheduleId?: string;
   }): TaskRecord[] {
     const conds: string[] = [];
     const args: string[] = [];
@@ -341,6 +346,10 @@ export class KernelStore {
     if (filter?.parentTaskId) {
       conds.push(`${p}parent_task_id = ?`);
       args.push(filter.parentTaskId);
+    }
+    if (filter?.scheduleId) {
+      conds.push(`${p}schedule_id = ?`);
+      args.push(filter.scheduleId);
     }
     const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
     const from = joinSession ? `FROM task t JOIN session s ON s.id = t.session_id` : `FROM task`;
@@ -390,6 +399,53 @@ export class KernelStore {
     }
     args.push(id);
     this.db.sqlite.prepare(`UPDATE task SET ${sets.join(", ")} WHERE id = ?`).run(...args);
+  }
+
+  // --- Schedule State ---
+  getScheduleState(scheduleId: string): ScheduleStateRecord | null {
+    const row = this.db.sqlite
+      .prepare(`SELECT * FROM schedule_state WHERE schedule_id = ?`)
+      .get(scheduleId) as Record<string, unknown> | undefined;
+    return row ? mapScheduleState(row) : null;
+  }
+
+  listScheduleStates(): ScheduleStateRecord[] {
+    const rows = this.db.sqlite.prepare(`SELECT * FROM schedule_state`).all() as Array<
+      Record<string, unknown>
+    >;
+    return rows.map(mapScheduleState);
+  }
+
+  upsertScheduleState(input: {
+    scheduleId: string;
+    lastFiredAt?: string | null;
+    lastTaskId?: string | null;
+    lastError?: string | null;
+  }): ScheduleStateRecord {
+    const existing = this.getScheduleState(input.scheduleId);
+    const now = nowIso();
+    const lastFiredAt =
+      input.lastFiredAt !== undefined ? input.lastFiredAt : (existing?.lastFiredAt ?? null);
+    const lastTaskId =
+      input.lastTaskId !== undefined ? input.lastTaskId : (existing?.lastTaskId ?? null);
+    const lastError =
+      input.lastError !== undefined ? input.lastError : (existing?.lastError ?? null);
+    this.db.sqlite
+      .prepare(
+        `INSERT INTO schedule_state (schedule_id, last_fired_at, last_task_id, last_error, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(schedule_id) DO UPDATE SET
+           last_fired_at = excluded.last_fired_at,
+           last_task_id = excluded.last_task_id,
+           last_error = excluded.last_error,
+           updated_at = excluded.updated_at`,
+      )
+      .run(input.scheduleId, lastFiredAt, lastTaskId, lastError, now);
+    return this.getScheduleState(input.scheduleId)!;
+  }
+
+  deleteScheduleState(scheduleId: string): void {
+    this.db.sqlite.prepare(`DELETE FROM schedule_state WHERE schedule_id = ?`).run(scheduleId);
   }
 
   // --- Run & Events ---

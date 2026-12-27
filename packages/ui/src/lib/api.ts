@@ -15,6 +15,7 @@ import type {
   PublicCredentialRecord,
   RunEventRecord,
   RunRecord,
+  ScheduleConfig,
   SessionRecord,
   SkillDefinition,
   TaskRecord,
@@ -155,17 +156,31 @@ export interface SkillImportResultDto {
   stagingId?: string;
 }
 
+export type WorkspaceAgentDto = AgentDefinition & { usable?: boolean };
+
+export function isUsableBuiltinAgent(agent: WorkspaceAgentDto): boolean {
+  return agent.usable !== false && Boolean(agent.credentialId?.trim() && agent.model?.trim());
+}
+
 export interface WorkspaceDto {
   rootDir: string;
   loadedAt: string;
-  agents: AgentDefinition[];
+  agents: WorkspaceAgentDto[];
   teams: TeamDefinition[];
   skills: SkillDefinition[];
   kbs: KbDefinition[];
   mcpServers: McpServerConfig[];
   toolGroups: ToolGroupConfig[];
   externalEndpoints: ExternalEndpointConfig[];
+  schedules: ScheduleConfig[];
   errors: WorkspaceLoadError[];
+}
+
+export interface ScheduleDto extends ScheduleConfig {
+  lastFiredAt: string | null;
+  lastTaskId: string | null;
+  lastError: string | null;
+  nextRunAt: string | null;
 }
 
 export interface KbFileDto {
@@ -437,6 +452,22 @@ export const api = {
     if (token) qs.set("token", token);
     return `/api/workspace/kb/${encodeURIComponent(id)}/raw?${qs.toString()}`;
   },
+  listSchedules: () => request<{ items: ScheduleDto[] }>("/api/workspace/schedules"),
+  saveSchedule: (id: string, data: Partial<Omit<ScheduleConfig, "id">>) =>
+    request<{ item: ScheduleDto }>(`/api/workspace/schedules/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(data),
+    }),
+  deleteSchedule: (id: string) =>
+    request<{ ok: boolean }>(`/api/workspace/schedules/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  runScheduleNow: (id: string) =>
+    request<{ task: TaskRecord }>(`/api/workspace/schedules/${encodeURIComponent(id)}/run`, {
+      method: "POST",
+    }),
+  listScheduleRuns: (id: string) =>
+    request<{ items: TaskBoardItem[] }>(`/api/workspace/schedules/${encodeURIComponent(id)}/runs`),
   deleteMcpServer: (id: string) =>
     request<{ ok: boolean }>(`/api/workspace/mcp/${encodeURIComponent(id)}`, {
       method: "DELETE",

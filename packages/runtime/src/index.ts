@@ -18,3 +18,5 @@ export * from "./kb/importer.js";
 export * from "./gateway/auth.js";
 export * from "./gateway/server.js";
 export * from "./triggers/async-poller.js";
+export * from "./triggers/schedule-trigger.js";
+export * from "./triggers/schedule-tools.js";

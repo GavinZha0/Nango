@@ -30,16 +30,29 @@ import type { GatewayRouteContext } from "../server.js";
 export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): void {
   app.get("/api/workspace", (c) => {
     const snap = ctx.workspace.getSnapshot();
+    const userId = ctx.getRequestUserId(c);
+    const llmCredRefs = new Set(
+      (ctx.vault?.list("llm", userId) ?? []).flatMap((cr) => [cr.id, cr.name]),
+    );
+    const agents = [...snap.agents.values()].map((a) => ({
+      ...a,
+      usable: Boolean(
+        a.credentialId?.trim() &&
+        a.model?.trim() &&
+        (!ctx.vault || llmCredRefs.has(a.credentialId.trim())),
+      ),
+    }));
     return c.json({
       rootDir: snap.rootDir,
       loadedAt: snap.loadedAt,
-      agents: [...snap.agents.values()],
+      agents,
       teams: [...snap.teams.values()],
       skills: [...snap.skills.values()],
       kbs: [...snap.kbs.values()],
       mcpServers: [...snap.mcpServers.values()],
       toolGroups: [...snap.toolGroups.values()],
       externalEndpoints: [...snap.externalEndpoints.values()],
+      schedules: [...snap.schedules.values()],
       policies: snap.policies,
       errors: snap.errors,
     });
@@ -56,12 +69,15 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
     if (!body || typeof body !== "object") {
       return c.json({ code: "INVALID_STATE", error: "JSON object required" }, 400);
     }
-    try {
-      const saved = saveAgentFile(
-        ctx.workspace.rootDir,
-        c.req.param("id"),
-        body as Record<string, unknown>,
+    const raw = body as Record<string, unknown>;
+    if (!String(raw.credentialId ?? "").trim() || !String(raw.model ?? "").trim()) {
+      return c.json(
+        { code: "INVALID_STATE", error: "LLM credential and model are required for an agent." },
+        400,
       );
+    }
+    try {
+      const saved = saveAgentFile(ctx.workspace.rootDir, c.req.param("id"), raw);
       ctx.workspace.reload();
       ctx.workspace.syncSecurity(ctx.kernel.security, ctx.config?.getAuthorizedPaths());
       return c.json({ item: saved });

@@ -1,10 +1,11 @@
 import { useMemo } from "react";
-import { alphabeticCompare, type AgentDefinition } from "@nango/shared";
+import { alphabeticCompare } from "@nango/shared";
 import { MessageCircleMore } from "lucide-react";
+import { isUsableBuiltinAgent, type WorkspaceAgentDto } from "../../lib/api";
 import { AgentRoleIcon } from "../chat/AgentSelector";
 
 interface BuiltinAgentListProps {
-  agents: AgentDefinition[];
+  agents: WorkspaceAgentDto[];
   selectedId: string | null;
   onSelect: (id: string) => void;
   onStartChat: (agentId: string) => void;
@@ -42,6 +43,7 @@ export function BuiltinAgentList({
     <div className="space-y-0.5">
       {sorted.map((agent) => {
         const active = selectedId === agent.id;
+        const usable = isUsableBuiltinAgent(agent);
         return (
           <div
             key={agent.id}
@@ -60,26 +62,32 @@ export function BuiltinAgentList({
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">
                   <span className="truncate font-medium">{agent.name}</span>
-                  {agent.model && (
+                  {usable && agent.model ? (
                     <span className="ml-auto max-w-[45%] truncate font-mono text-[10px] text-muted-foreground">
                       {agent.model}
                     </span>
-                  )}
+                  ) : !usable ? (
+                    <span className="ml-auto shrink-0 rounded bg-amber-500/15 px-1 text-[10px] text-amber-500">
+                      unconfigured
+                    </span>
+                  ) : null}
                 </div>
                 <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
                   {agent.description?.trim() || `${agent.strategy} · ${agent.id}`}
                 </div>
               </div>
             </button>
-            <button
-              type="button"
-              onClick={() => onStartChat(agent.id)}
-              title="Chat"
-              aria-label={`Chat with ${agent.name}`}
-              className="shrink-0 rounded-md p-1.5 text-muted-foreground transition hover:bg-background/80 hover:text-foreground"
-            >
-              <MessageCircleMore className="h-3.5 w-3.5" />
-            </button>
+            {usable && (
+              <button
+                type="button"
+                onClick={() => onStartChat(agent.id)}
+                title="Chat"
+                aria-label={`Chat with ${agent.name}`}
+                className="shrink-0 rounded-md p-1.5 text-muted-foreground transition hover:bg-background/80 hover:text-foreground"
+              >
+                <MessageCircleMore className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         );
       })}

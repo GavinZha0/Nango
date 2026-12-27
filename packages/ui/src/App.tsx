@@ -43,6 +43,7 @@ export function App() {
     toggleRight,
     refreshWorkspace,
     refreshBoard,
+    refreshSchedules,
     refreshExternalAgents,
   } = useWorkbenchStore();
 
@@ -111,8 +112,15 @@ export function App() {
     if (!authState.authenticated) return;
     void refreshWorkspace();
     void refreshBoard();
+    void refreshSchedules();
     void refreshExternalAgents();
-  }, [authState.authenticated, refreshWorkspace, refreshBoard, refreshExternalAgents]);
+  }, [
+    authState.authenticated,
+    refreshWorkspace,
+    refreshBoard,
+    refreshSchedules,
+    refreshExternalAgents,
+  ]);
 
   const chat = useNangoChat({
     enabled: authState.authenticated,

@@ -16,6 +16,8 @@ import {
   KbToolProvider,
   LocalAuthManager,
   RuntimeGateway,
+  ScheduleToolProvider,
+  ScheduleTrigger,
   SkillToolProvider,
   ToolRegistry,
   WorkspaceManager,
@@ -124,6 +126,15 @@ tools.register(
   new KbToolProvider({
     rootDir: spaceDir,
     getKbs: () => workspace.getSnapshot().kbs,
+    onChanged: () => workspace.reload(),
+  }),
+);
+tools.register(
+  new ScheduleToolProvider({
+    rootDir: spaceDir,
+    getSchedules: () => workspace.getSnapshot().schedules,
+    getScheduleState: (id) => kernel.store.getScheduleState(id),
+    deleteScheduleState: (id) => kernel.store.deleteScheduleState(id),
     onChanged: () => workspace.reload(),
   }),
 );
@@ -282,6 +293,12 @@ asyncPoller.register("a2a", async (_task, ref, signal) => {
 });
 asyncPoller.start();
 
+const scheduleTrigger = new ScheduleTrigger({
+  kernel,
+  getSchedules: () => [...workspace.getSnapshot().schedules.values()],
+});
+scheduleTrigger.start();
+
 const gateway = new RuntimeGateway({
   kernel,
   workspace,
@@ -290,6 +307,7 @@ const gateway = new RuntimeGateway({
   vault,
   mcpHub,
   externalHub,
+  scheduleTrigger,
   marketCatalog: MCP_MARKET_CATALOG,
 });
 gatewayRef.current = gateway;
@@ -301,6 +319,7 @@ void mcpHub.discoverAll().then((servers) => gateway.broadcastMcpHealth(servers))
 void externalHub.discoverAll();
 
 const shutdown = async () => {
+  scheduleTrigger.stop();
   asyncPoller.stop();
   await gateway.close();
   await mcpHub.closeAll();

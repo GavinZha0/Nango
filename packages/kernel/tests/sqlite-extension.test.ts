@@ -24,7 +24,7 @@ afterEach(() => {
 });
 
 describe("node:sqlite kernel db & BlobStore", () => {
-  it("enables WAL mode, creates all 7 tables, and allows extension loading handle", () => {
+  it("enables WAL mode, creates all kernel tables, and allows extension loading handle", () => {
     const dir = makeTemp();
     const db = openKernelDb(join(dir, "nango.db"));
 
@@ -44,6 +44,7 @@ describe("node:sqlite kernel db & BlobStore", () => {
       "outbox",
       "run",
       "run_event",
+      "schedule_state",
       "session",
       "task",
     ]);

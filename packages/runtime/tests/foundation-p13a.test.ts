@@ -45,7 +45,8 @@ describe("P1.3A foundation: config, credentials, session history, ToolRegistry, 
       createReactStrategy({
         store: kernel.store,
         inbox: kernel.inbox,
-        resolveModel: () => resolveLanguageModel({ config, vault }),
+        resolveModel: (agentId) =>
+          resolveLanguageModel({ agent: workspace.getSnapshot().agents.get(agentId), vault }),
       }),
     );
     kernel.registerExecutor(exec);
@@ -184,12 +185,25 @@ describe("P1.3A foundation: config, credentials, session history, ToolRegistry, 
       const { events } = (await eventsRes.json()) as { events: Array<{ eventType: string }> };
       expect(events.some((e) => e.eventType === "text.message")).toBe(true);
 
-      // 4. Workspace file-first save API writes ~/NangoSpace/agents/<id>.md and reloads snapshot
+      // 4. Workspace file-first save API requires credentialId + model, writes agents/<id>.md
+      const invalidAgentRes = await fetch(`${url}/api/workspace/agents/coder`, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({
+          name: "Coder Agent",
+          strategy: "react",
+          systemPrompt: "Write clean TypeScript.",
+        }),
+      });
+      expect(invalidAgentRes.status).toBe(400);
+
       const saveAgentRes = await fetch(`${url}/api/workspace/agents/coder`, {
         method: "PUT",
         headers,
         body: JSON.stringify({
           name: "Coder Agent",
+          credentialId: "OpenAI Main",
+          model: "gpt-4o",
           strategy: "react",
           systemPrompt: "Write clean TypeScript.",
         }),

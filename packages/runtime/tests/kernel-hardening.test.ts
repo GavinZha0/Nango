@@ -205,26 +205,27 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
       payload: {},
     });
 
-    // Missing model falls back to echo even if credential exists.
-    const echo = resolveLanguageModel({
-      agent: {
-        id: "a1",
-        name: "A1",
-        role: "specialist",
-        credentialId: cred.name,
-        strategy: "react",
-        temperature: 0.3,
-        maxSteps: 30,
-        allowWrites: false,
-        approvalMode: "auto",
-        mcpServers: [],
-        skills: [],
-        systemPrompt: "",
-        sourcePath: "",
-      },
-      vault,
-    });
-    expect(echo).toBeDefined();
+    // Missing model throws INVALID_STATE even if credential exists (no silent echo fallback).
+    expect(() =>
+      resolveLanguageModel({
+        agent: {
+          id: "a1",
+          name: "A1",
+          role: "specialist",
+          credentialId: cred.name,
+          strategy: "react",
+          temperature: 0.3,
+          maxSteps: 30,
+          allowWrites: false,
+          approvalMode: "auto",
+          mcpServers: [],
+          skills: [],
+          systemPrompt: "",
+          sourcePath: "",
+        },
+        vault,
+      }),
+    ).toThrow(/no LLM credential or model/i);
 
     const real = resolveLanguageModel({
       agent: {

@@ -1,9 +1,8 @@
 // Real LLM resolver backed by CredentialVault (every agent explicitly specifies credential + model).
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import type { AgentDefinition } from "@nango/shared";
-import { simulateReadableStream, type LanguageModel } from "ai";
-import { MockLanguageModelV4 } from "ai/test";
+import { NangoError, type AgentDefinition } from "@nango/shared";
+import type { LanguageModel } from "ai";
 import type { CredentialVault } from "../credentials/vault.js";
 
 export const DEFAULT_PROVIDER_BASE_URLS: Record<string, string> = {
@@ -25,69 +24,42 @@ export const DEFAULT_PROVIDER_BASE_URLS: Record<string, string> = {
   "llama-cpp": "http://127.0.0.1:8080/v1",
 };
 
-export function createLocalEchoModel(): LanguageModel {
-  return new MockLanguageModelV4({
-    doStream: async ({ prompt }) => {
-      const last = [...prompt].reverse().find((m) => m.role === "user");
-      const content = last?.content;
-      const text =
-        typeof content === "string"
-          ? content
-          : Array.isArray(content)
-            ? content
-                .map((p) =>
-                  typeof p === "object" && p && "text" in p
-                    ? String((p as { text: unknown }).text)
-                    : "",
-                )
-                .join("")
-            : JSON.stringify(content ?? "");
-      const reply = `[Local Echo Mode — configure an LLM credential & model on this agent]\n\nReceived: ${text}`;
-      return {
-        stream: simulateReadableStream({
-          chunks: [
-            { type: "text-start" as const, id: "t1" },
-            { type: "text-delta" as const, id: "t1", delta: reply },
-            { type: "text-end" as const, id: "t1" },
-            {
-              type: "finish" as const,
-              finishReason: { unified: "stop" as const, raw: "stop" },
-              usage: {
-                inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
-                outputTokens: { total: 12, text: 12, reasoning: 0 },
-              },
-            },
-          ],
-        }),
-      };
-    },
-  });
-}
-
 export function resolveLanguageModel(opts: {
   agent?: AgentDefinition;
   vault: CredentialVault;
   userId?: string;
 }): LanguageModel {
-  const credRef = opts.agent?.credentialId;
-  const modelId = opts.agent?.model;
+  if (!opts.agent) {
+    throw new NangoError("NOT_FOUND", "Agent not found or not configured.");
+  }
+  const credRef = opts.agent.credentialId?.trim();
+  const modelId = opts.agent.model?.trim();
   if (!credRef || !modelId) {
-    return createLocalEchoModel();
+    throw new NangoError(
+      "INVALID_STATE",
+      `Agent '${opts.agent.id}' has no LLM credential or model configured.`,
+    );
   }
   const resolved = opts.vault.resolveSecret(credRef, {
     allowedServiceTypes: ["llm"],
     userId: opts.userId,
   });
   if (!resolved) {
-    return createLocalEchoModel();
+    throw new NangoError(
+      "NOT_FOUND",
+      `LLM credential '${credRef}' not found for agent '${opts.agent.id}'.`,
+    );
   }
 
-  const providerName = opts.agent?.provider || resolved.record.provider;
+  const providerName = opts.agent.provider || resolved.record.provider;
   const baseURL =
     resolved.record.metadata.baseUrl || DEFAULT_PROVIDER_BASE_URLS[providerName.toLowerCase()];
 
   if (!baseURL) {
-    return createLocalEchoModel();
+    throw new NangoError(
+      "INVALID_STATE",
+      `No base URL configured for LLM provider '${providerName}'.`,
+    );
   }
 
   const apiProtocol = resolved.record.metadata.apiProtocol;

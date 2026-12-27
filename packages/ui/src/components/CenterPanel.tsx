@@ -16,6 +16,7 @@ import { ExternalAgentInspector } from "./agents/ExternalAgentInspector";
 import { CredentialsView } from "./CredentialsView";
 import { KbEditor } from "./kb/KbEditor";
 import { McpInspector } from "./mcp/McpInspector";
+import { ScheduleEditor } from "./schedules/ScheduleEditor";
 import { SettingsView } from "./SettingsView";
 import { SkillEditor } from "./skills/SkillEditor";
 
@@ -26,8 +27,15 @@ interface CenterPanelProps {
 }
 
 export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPanelProps) {
-  const { activeSection, selectedId, workspace, board, externalAgents, setMcpServerHealth } =
-    useWorkbenchStore();
+  const {
+    activeSection,
+    selectedId,
+    workspace,
+    board,
+    schedules,
+    externalAgents,
+    setMcpServerHealth,
+  } = useWorkbenchStore();
 
   if (activeSection === "credentials") return <CredentialsView />;
   if (activeSection === "settings") return <SettingsView />;
@@ -169,12 +177,13 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
     }
   }
 
-  // Co-editable Agent / Skill / KB / MCP editor
+  // Co-editable Agent / Skill / KB / Schedule / MCP editor
   if (
     selectedId &&
     (activeSection === "agents" ||
       activeSection === "skills" ||
       activeSection === "kb" ||
+      activeSection === "schedules" ||
       activeSection === "mcp")
   ) {
     if (activeSection === "agents") {
@@ -190,6 +199,13 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
         );
       }
       const isNew = selectedId === "__new__";
+      if (!isNew && !workspace) {
+        return (
+          <main className="flex flex-1 items-center justify-center p-6 text-xs text-muted-foreground">
+            Loading agent…
+          </main>
+        );
+      }
       const existing = isNew ? undefined : workspace?.agents.find((a) => a.id === selectedId);
       const baseline = existing
         ? { ...existing }
@@ -230,6 +246,35 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
       }
       const existing = workspace?.kbs.find((k) => k.id === selectedId);
       return <KbEditor key={`kb:${selectedId}`} kbId={selectedId} kb={existing} />;
+    }
+    if (activeSection === "schedules") {
+      if (selectedId === "__new__") {
+        return (
+          <ScheduleEditor
+            key="schedule:__new__"
+            onCancelTask={onCancelTask}
+            onRetryTask={onRetryTask}
+          />
+        );
+      }
+      const existing = schedules.find((s) => s.id === selectedId);
+      if (!existing) {
+        const missing = workspace && !workspace.schedules.some((s) => s.id === selectedId);
+        return (
+          <main className="flex flex-1 items-center justify-center p-6 text-xs text-muted-foreground">
+            {missing ? "Schedule not found." : "Loading schedule…"}
+          </main>
+        );
+      }
+      return (
+        <ScheduleEditor
+          key={`schedule:${existing.id}`}
+          scheduleId={existing.id}
+          schedule={existing}
+          onCancelTask={onCancelTask}
+          onRetryTask={onRetryTask}
+        />
+      );
     }
     if (selectedId.startsWith("group:")) {
       const groupId = selectedId.slice("group:".length);

@@ -15,11 +15,13 @@ import {
   ExternalEndpointConfigSchema,
   McpServerConfigSchema,
   NangoError,
+  ScheduleConfigSchema,
   SkillDefinitionSchema,
   ToolGroupConfigSchema,
   type AgentDefinition,
   type ExternalEndpointConfig,
   type McpServerConfig,
+  type ScheduleConfig,
   type SkillDefinition,
   type ToolGroupConfig,
 } from "@nango/shared";
@@ -399,4 +401,42 @@ export function deleteExternalEndpointConfig(rootDir: string, id: string): void 
   const filePath = join(rootDir, "config", "external-agents.yaml");
   if (!existsSync(filePath)) return;
   writeAtomic(filePath, `${stringifyYaml({ endpoints: next }).trim()}\n`);
+}
+
+function readSchedulesList(rootDir: string): ScheduleConfig[] {
+  const filePath = join(rootDir, "config", "schedules.yaml");
+  if (!existsSync(filePath)) return [];
+  const raw = parseYaml(readFileSync(filePath, "utf8")) as { schedules?: unknown[] } | null;
+  if (!Array.isArray(raw?.schedules)) return [];
+  const out: ScheduleConfig[] = [];
+  for (const item of raw.schedules) {
+    const parsed = ScheduleConfigSchema.safeParse(item);
+    if (parsed.success) out.push(parsed.data);
+  }
+  return out;
+}
+
+export function saveScheduleConfig(
+  rootDir: string,
+  id: string,
+  input: Partial<Omit<ScheduleConfig, "id">>,
+): ScheduleConfig {
+  assertSafeId(id);
+  const parsed = ScheduleConfigSchema.parse({ ...input, id });
+  const existing = readSchedulesList(rootDir);
+  const idx = existing.findIndex((s) => s.id === id);
+  if (idx >= 0) existing[idx] = parsed;
+  else existing.push(parsed);
+  const filePath = join(rootDir, "config", "schedules.yaml");
+  writeAtomic(filePath, `${stringifyYaml({ schedules: existing }).trim()}\n`);
+  return parsed;
+}
+
+export function deleteScheduleConfig(rootDir: string, id: string): void {
+  assertSafeId(id);
+  const existing = readSchedulesList(rootDir);
+  const next = existing.filter((s) => s.id !== id);
+  const filePath = join(rootDir, "config", "schedules.yaml");
+  if (!existsSync(filePath)) return;
+  writeAtomic(filePath, `${stringifyYaml({ schedules: next }).trim()}\n`);
 }

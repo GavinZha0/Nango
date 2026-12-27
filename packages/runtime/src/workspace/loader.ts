@@ -11,6 +11,7 @@ import {
   KbDefinitionSchema,
   McpServerConfigSchema,
   PolicyConfigSchema,
+  ScheduleConfigSchema,
   SkillDefinitionSchema,
   TeamDefinitionSchema,
   ToolGroupConfigSchema,
@@ -21,6 +22,7 @@ import {
   type KbFolderSummary,
   type McpServerConfig,
   type PolicyConfig,
+  type ScheduleConfig,
   type SkillDefinition,
   type TeamDefinition,
   type ToolGroupConfig,
@@ -147,6 +149,7 @@ export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
   const mcpServers = new Map<string, McpServerConfig>();
   const toolGroups = new Map<string, ToolGroupConfig>();
   const externalEndpoints = new Map<string, ExternalEndpointConfig>();
+  const schedules = new Map<string, ScheduleConfig>();
   const errors: WorkspaceLoadError[] = [];
   let policies: PolicyConfig = {
     defaultAllowWrites: false,
@@ -384,6 +387,33 @@ export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
     }
   }
 
+  // 5b. config/schedules.yaml
+  const schedulesPath = join(rootDir, "config", "schedules.yaml");
+  if (existsSync(schedulesPath)) {
+    try {
+      const raw = parseYaml(readFileSync(schedulesPath, "utf8")) as {
+        schedules?: unknown[];
+      } | null;
+      const list = Array.isArray(raw?.schedules) ? raw.schedules : [];
+      for (const item of list) {
+        try {
+          const parsed = ScheduleConfigSchema.parse(item);
+          schedules.set(parsed.id, parsed);
+        } catch (err) {
+          errors.push({
+            path: schedulesPath,
+            message: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    } catch (err) {
+      errors.push({
+        path: schedulesPath,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
   // 6. config/policies.yaml
   const policyPath = join(rootDir, "config", "policies.yaml");
   if (existsSync(policyPath)) {
@@ -405,6 +435,7 @@ export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
     mcpServers,
     toolGroups,
     externalEndpoints,
+    schedules,
     policies,
     errors,
   };

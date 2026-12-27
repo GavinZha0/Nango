@@ -111,8 +111,12 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
   const [saving, setSaving] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [missingFields, setMissingFields] = useState<Set<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
   const baselineRef = useRef(baseline);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const credSelectRef = useRef<HTMLSelectElement>(null);
+  const modelRef = useRef<HTMLInputElement>(null);
   const modelComboRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -280,19 +284,35 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
     });
   }
 
+  function clearMissing(field: string) {
+    if (!missingFields.has(field)) return;
+    setMissingFields((prev) => {
+      const next = new Set(prev);
+      next.delete(field);
+      return next;
+    });
+  }
+
+  function fieldBorder(field: string): string {
+    return missingFields.has(field)
+      ? "border-destructive ring-1 ring-destructive/40"
+      : "border-input";
+  }
+
   async function handleSave() {
     setError(null);
     const cleanName = String(draft.name ?? "").trim();
-    if (!cleanName) {
-      setError("Name is required for an agent.");
-      return;
-    }
-    if (!String(draft.credentialId ?? "").trim()) {
-      setError("Provider (LLM Credential) is required for an agent.");
-      return;
-    }
-    if (!String(draft.model ?? "").trim()) {
-      setError("Model ID is required for an agent.");
+    const cleanCred = String(draft.credentialId ?? "").trim();
+    const cleanModel = String(draft.model ?? "").trim();
+    const missing = new Set<string>();
+    if (!cleanName) missing.add("name");
+    if (!cleanCred) missing.add("credentialId");
+    if (!cleanModel) missing.add("model");
+    if (missing.size > 0) {
+      setMissingFields(missing);
+      if (missing.has("name")) nameRef.current?.focus();
+      else if (missing.has("credentialId")) credSelectRef.current?.focus();
+      else if (missing.has("model")) modelRef.current?.focus();
       return;
     }
 
@@ -421,13 +441,18 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
             <div className="flex items-center gap-2 text-xs">
               <label htmlFor="agent-name" className="w-24 shrink-0 text-muted-foreground">
                 Name
+                <span className="ml-0.5 text-destructive">*</span>
               </label>
               <input
+                ref={nameRef}
                 id="agent-name"
                 value={String(draft.name ?? "")}
-                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                onChange={(e) => {
+                  setDraft({ ...draft, name: e.target.value });
+                  clearMissing("name");
+                }}
                 placeholder="e.g. Data Analyst"
-                className="h-8 flex-1 rounded-md border border-input bg-background px-2.5 text-xs outline-none"
+                className={`h-8 flex-1 rounded-md border bg-background px-2.5 text-xs outline-none ${fieldBorder("name")}`}
               />
               <AgentIconPicker
                 value={typeof draft.icon === "string" ? draft.icon : undefined}
@@ -483,8 +508,10 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
             <div className="flex items-center gap-2 text-xs">
               <label htmlFor="agent-cred" className="w-24 shrink-0 text-muted-foreground">
                 Provider
+                <span className="ml-0.5 text-destructive">*</span>
               </label>
               <select
+                ref={credSelectRef}
                 id="agent-cred"
                 value={matchedCred?.name ?? selectedCredRef}
                 onChange={(e) => {
@@ -498,8 +525,9 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
                     credentialId: cred ? cred.name : val || undefined,
                     provider: cred ? cred.provider : undefined,
                   });
+                  clearMissing("credentialId");
                 }}
-                className="h-8 flex-1 rounded-md border border-input bg-background px-2.5 text-xs outline-none"
+                className={`h-8 flex-1 rounded-md border bg-background px-2.5 text-xs outline-none ${fieldBorder("credentialId")}`}
               >
                 <option value="">
                   {llmCreds.length === 0
@@ -518,9 +546,11 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
               <div className="flex items-center gap-2">
                 <label htmlFor="agent-model" className="w-24 shrink-0 text-muted-foreground">
                   Model ID
+                  <span className="ml-0.5 text-destructive">*</span>
                 </label>
                 <div ref={modelComboRef} className="relative flex flex-1 items-center gap-1.5">
                   <input
+                    ref={modelRef}
                     id="agent-model"
                     autoComplete="off"
                     value={String(draft.model ?? "")}
@@ -529,13 +559,14 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
                     }}
                     onChange={(e) => {
                       setDraft({ ...draft, model: e.target.value });
+                      clearMissing("model");
                       if (fetchedModels.length > 0) setModelDropdownOpen(true);
                     }}
                     onKeyDown={(e) => {
                       if (e.key === "Escape") setModelDropdownOpen(false);
                     }}
                     placeholder="e.g. gpt-4o, claude-sonnet-4-5"
-                    className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2.5 font-mono text-xs outline-none focus:border-indigo-400"
+                    className={`h-8 min-w-0 flex-1 rounded-md border bg-background px-2.5 font-mono text-xs outline-none focus:border-indigo-400 ${fieldBorder("model")}`}
                   />
                   <button
                     type="button"

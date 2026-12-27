@@ -79,6 +79,7 @@ export interface TaskRecord {
   id: string;
   sessionId: string;
   parentTaskId: string | null;
+  scheduleId: string | null;
   agentId: string | null;
   executorKind: string | null;
   title: string;
@@ -170,6 +171,14 @@ export interface OutboxRecord {
   nextRetryAt: string | null;
   lastError: string | null;
   createdAt: string;
+}
+
+export interface ScheduleStateRecord {
+  scheduleId: string;
+  lastFiredAt: string | null;
+  lastTaskId: string | null;
+  lastError: string | null;
+  updatedAt: string;
 }
 
 export function isTerminalTaskStatus(status: TaskStatus): boolean {

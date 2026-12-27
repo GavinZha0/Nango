@@ -31,6 +31,7 @@ import type { LocalAuthManager } from "./auth.js";
 import { registerCredentialRoutes } from "./routes/credentials.js";
 import { registerKbRoutes } from "./routes/kb.js";
 import { registerMcpRoutes } from "./routes/mcp.js";
+import { registerScheduleRoutes } from "./routes/schedules.js";
 import { registerWorkspaceRoutes } from "./routes/workspace.js";
 
 const SESSION_COOKIE = "nango_session";
@@ -89,6 +90,10 @@ export interface ExternalAgentsGatewayBridge {
   ): Promise<{ agents: unknown[]; health: unknown }>;
 }
 
+export interface ScheduleTriggerGatewayBridge {
+  triggerNow(scheduleId: string, userId?: string): unknown;
+}
+
 export interface GatewayRouteContext {
   kernel: NangoKernel;
   workspace: WorkspaceManager;
@@ -97,6 +102,7 @@ export interface GatewayRouteContext {
   vault?: CredentialVault;
   mcpHub?: McpHubGatewayBridge;
   externalHub?: ExternalAgentsGatewayBridge;
+  scheduleTrigger?: ScheduleTriggerGatewayBridge;
   marketCatalog: readonly unknown[];
   getRequestUserId(c: Context): string;
   redactExternal(value: unknown): unknown;
@@ -110,6 +116,7 @@ export interface RuntimeGatewayOptions {
   vault?: CredentialVault;
   mcpHub?: McpHubGatewayBridge;
   externalHub?: ExternalAgentsGatewayBridge;
+  scheduleTrigger?: ScheduleTriggerGatewayBridge;
   marketCatalog?: readonly unknown[];
 }
 
@@ -128,6 +135,7 @@ export class RuntimeGateway {
   private readonly vault?: CredentialVault;
   private readonly mcpHub?: McpHubGatewayBridge;
   private readonly externalHub?: ExternalAgentsGatewayBridge;
+  private readonly scheduleTrigger?: ScheduleTriggerGatewayBridge;
   private readonly marketCatalog: readonly unknown[];
   private readonly sockets = new Set<WSContext>();
   private readonly socketUsers = new Map<WSContext, string>();
@@ -149,6 +157,7 @@ export class RuntimeGateway {
     this.vault = opts.vault;
     this.mcpHub = opts.mcpHub;
     this.externalHub = opts.externalHub;
+    this.scheduleTrigger = opts.scheduleTrigger;
     this.marketCatalog = opts.marketCatalog ?? [];
     this.app = new Hono();
 
@@ -382,12 +391,14 @@ export class RuntimeGateway {
       vault: this.vault,
       mcpHub: this.mcpHub,
       externalHub: this.externalHub,
+      scheduleTrigger: this.scheduleTrigger,
       marketCatalog: this.marketCatalog,
       getRequestUserId: (c) => this.getRequestUserId(c),
       redactExternal: (v) => this.redactExternal(v),
     };
     registerWorkspaceRoutes(this.app, routeCtx);
     registerKbRoutes(this.app, routeCtx);
+    registerScheduleRoutes(this.app, routeCtx);
     registerCredentialRoutes(this.app, routeCtx);
     registerMcpRoutes(this.app, routeCtx);
 

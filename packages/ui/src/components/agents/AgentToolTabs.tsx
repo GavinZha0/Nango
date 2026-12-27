@@ -21,6 +21,11 @@ export interface BuiltinCapabilityItem {
 const IMPLEMENTED_BUILTIN_TOOLS: readonly BuiltinCapabilityItem[] = [
   { id: "run_cmd", label: "Command line", tools: ["run_cmd"] },
   { id: "read_file", label: "Read file", tools: ["read_file", "list_dir"] },
+  {
+    id: "schedule",
+    label: "Schedules",
+    tools: ["schedule", "list_schedules", "create_schedule", "update_schedule", "delete_schedule"],
+  },
   { id: "write_file", label: "Write file", tools: ["write_file"] },
 ].sort((a, b) => alphabeticCompare(a.label, b.label));
 

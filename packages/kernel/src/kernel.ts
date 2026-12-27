@@ -144,6 +144,7 @@ export class NangoKernel extends EventEmitter {
     goal: string;
     agentId?: string | null;
     executorKind?: string | null;
+    scheduleId?: string | null;
     input?: unknown;
     strategy?: TaskStrategy;
     workingDir?: string | null;
@@ -160,6 +161,7 @@ export class NangoKernel extends EventEmitter {
     const task = this.store.createTask({
       sessionId: input.sessionId,
       parentTaskId: input.parentTaskId ?? null,
+      scheduleId: input.scheduleId ?? null,
       agentId: input.agentId ?? null,
       executorKind: input.executorKind ?? null,
       title: input.title,

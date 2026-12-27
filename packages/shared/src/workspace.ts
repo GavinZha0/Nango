@@ -134,6 +134,29 @@ export const ToolGroupConfigSchema = z.object({
 });
 export type ToolGroupConfig = z.infer<typeof ToolGroupConfigSchema>;
 
+export const ScheduleTargetTypeSchema = z.enum(["agent", "workflow", "test_suite"]);
+export type ScheduleTargetType = z.infer<typeof ScheduleTargetTypeSchema>;
+
+export const ScheduleIntervalUnitSchema = z.enum(["minute", "hour", "day", "week", "month"]);
+export type ScheduleIntervalUnit = z.infer<typeof ScheduleIntervalUnitSchema>;
+
+export const ScheduleConfigSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  enabled: z.boolean().default(true),
+  targetType: ScheduleTargetTypeSchema.default("agent"),
+  targetId: z.string().min(1),
+  goal: z.string().default(""),
+  inputs: z.record(z.string(), z.unknown()).optional(),
+  startAt: z.string().min(1),
+  endAt: z.string().nullable().optional(),
+  intervalValue: z.number().int().positive().nullable().optional(),
+  intervalUnit: ScheduleIntervalUnitSchema.nullable().optional(),
+  timezone: z.string().min(1).default("UTC"),
+  ownerUserId: z.string().min(1).optional(),
+});
+export type ScheduleConfig = z.infer<typeof ScheduleConfigSchema>;
+
 export const PolicyRuleConfigSchema = z.object({
   toolPattern: z.string().min(1),
   action: z.enum(["allow", "deny", "require_approval"]),
@@ -285,6 +308,7 @@ export interface WorkspaceSnapshot {
   readonly mcpServers: ReadonlyMap<string, McpServerConfig>;
   readonly toolGroups: ReadonlyMap<string, ToolGroupConfig>;
   readonly externalEndpoints: ReadonlyMap<string, ExternalEndpointConfig>;
+  readonly schedules: ReadonlyMap<string, ScheduleConfig>;
   readonly policies: PolicyConfig;
   readonly errors: readonly WorkspaceLoadError[];
 }

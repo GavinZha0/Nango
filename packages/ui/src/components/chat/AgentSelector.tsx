@@ -15,6 +15,7 @@ import {
   Star,
   Webhook,
 } from "lucide-react";
+import { isUsableBuiltinAgent, type WorkspaceAgentDto } from "../../lib/api";
 
 export function AgentRoleIcon({ role, icon }: { role?: string; icon?: string }) {
   if (icon?.trim()) {
@@ -55,7 +56,7 @@ interface SelectorEntry {
 }
 
 interface AgentSelectorProps {
-  agents: AgentDefinition[];
+  agents: WorkspaceAgentDto[];
   externalAgents?: DiscoveredExternalAgent[];
   activeAgentId: string;
   onSelect: (agentId: string) => void;
@@ -72,7 +73,7 @@ export function AgentSelector({
   const menuRef = useRef<HTMLDivElement>(null);
 
   const allEntries = useMemo<SelectorEntry[]>(() => {
-    const builtin: SelectorEntry[] = agents.map((a) => ({
+    const builtin: SelectorEntry[] = agents.filter(isUsableBuiltinAgent).map((a) => ({
       id: a.id,
       name: a.name,
       group: resolveAgentGroup(a),

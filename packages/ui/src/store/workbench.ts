@@ -1,6 +1,12 @@
 import type { DiscoveredExternalAgent, ExternalEndpointHealth } from "@nango/shared";
 import { create } from "zustand";
-import { api, type McpServerHealthDto, type TaskBoardItem, type WorkspaceDto } from "../lib/api";
+import {
+  api,
+  type McpServerHealthDto,
+  type ScheduleDto,
+  type TaskBoardItem,
+  type WorkspaceDto,
+} from "../lib/api";
 import { formatRoute, parseRoute, pushRoute } from "../lib/router";
 
 export type NavSection =
@@ -9,6 +15,7 @@ export type NavSection =
   | "teams"
   | "skills"
   | "kb"
+  | "schedules"
   | "mcp"
   | "credentials"
   | "settings";
@@ -21,6 +28,7 @@ interface WorkbenchState {
   theme: "dark" | "light";
   workspace: WorkspaceDto | null;
   board: TaskBoardItem[];
+  schedules: ScheduleDto[];
   mcpHealth: Record<string, McpServerHealthDto>;
   externalAgents: DiscoveredExternalAgent[];
   externalHealth: Record<string, ExternalEndpointHealth>;
@@ -36,6 +44,7 @@ interface WorkbenchState {
   toggleTheme: () => void;
   refreshWorkspace: () => Promise<void>;
   refreshBoard: () => Promise<void>;
+  refreshSchedules: () => Promise<void>;
   setMcpHealthList: (servers: McpServerHealthDto[]) => void;
   setMcpServerHealth: (health: McpServerHealthDto) => void;
   refreshMcpHealth: () => Promise<void>;
@@ -57,6 +66,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   theme: "dark",
   workspace: null,
   board: [],
+  schedules: [],
   mcpHealth: {},
   externalAgents: [],
   externalHealth: {},
@@ -132,6 +142,11 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   refreshBoard: async () => {
     const { items } = await api.getBoard();
     set({ board: items });
+  },
+
+  refreshSchedules: async () => {
+    const { items } = await api.listSchedules();
+    set({ schedules: items });
   },
 
   setMcpHealthList: (servers) => {

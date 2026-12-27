@@ -14,6 +14,7 @@ import {
   type RunEventRecord,
   type RunRecord,
   type RunStatus,
+  type ScheduleStateRecord,
   type SessionKind,
   type SessionRecord,
   type SessionState,
@@ -190,6 +191,20 @@ ALTER TABLE session ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE run ADD COLUMN external_ref_json TEXT;
 `,
   },
+  {
+    version: 7,
+    sql: `
+ALTER TABLE task ADD COLUMN schedule_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_task_schedule ON task(schedule_id, created_at DESC) WHERE schedule_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS schedule_state (
+  schedule_id TEXT PRIMARY KEY,
+  last_fired_at TEXT,
+  last_task_id TEXT,
+  last_error TEXT,
+  updated_at TEXT NOT NULL
+);
+`,
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;
@@ -222,6 +237,7 @@ export function mapTask(r: Row): TaskRecord {
     id: r.id as string,
     sessionId: r.session_id as string,
     parentTaskId: (r.parent_task_id as string | null) ?? null,
+    scheduleId: (r.schedule_id as string | null) ?? null,
     agentId: (r.agent_id as string | null) ?? null,
     executorKind: (r.executor_kind as string | null) ?? null,
     title: r.title as string,
@@ -300,6 +316,16 @@ export function mapInbox(r: Row): InboxRecord {
     payload: JSON.parse(r.payload_json as string),
     status: r.status as InboxStatus,
     createdAt: r.created_at as string,
+  };
+}
+
+export function mapScheduleState(r: Row): ScheduleStateRecord {
+  return {
+    scheduleId: r.schedule_id as string,
+    lastFiredAt: (r.last_fired_at as string | null) ?? null,
+    lastTaskId: (r.last_task_id as string | null) ?? null,
+    lastError: (r.last_error as string | null) ?? null,
+    updatedAt: r.updated_at as string,
   };
 }
 
