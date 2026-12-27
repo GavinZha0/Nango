@@ -2,6 +2,7 @@
 import type { ServerType } from "@hono/node-server";
 import { serve } from "@hono/node-server";
 import { createNodeWebSocket } from "@hono/node-ws";
+import type { PyodideRuntimeManager } from "@nango/domain-sandbox";
 import type { SshConnectionPool } from "@nango/domain-ssh";
 import type { NangoKernel } from "@nango/kernel";
 import {
@@ -121,6 +122,7 @@ export interface RuntimeGatewayOptions {
   externalHub?: ExternalAgentsGatewayBridge;
   scheduleTrigger?: ScheduleTriggerGatewayBridge;
   sshPool?: SshConnectionPool;
+  sandboxRuntime?: PyodideRuntimeManager;
   marketCatalog?: readonly unknown[];
 }
 
@@ -141,6 +143,7 @@ export class RuntimeGateway {
   private readonly externalHub?: ExternalAgentsGatewayBridge;
   private readonly scheduleTrigger?: ScheduleTriggerGatewayBridge;
   private readonly sshPool?: SshConnectionPool;
+  private readonly sandboxRuntime?: PyodideRuntimeManager;
   private readonly marketCatalog: readonly unknown[];
   private readonly sockets = new Set<WSContext>();
   private readonly socketUsers = new Map<WSContext, string>();
@@ -164,6 +167,7 @@ export class RuntimeGateway {
     this.externalHub = opts.externalHub;
     this.scheduleTrigger = opts.scheduleTrigger;
     this.sshPool = opts.sshPool;
+    this.sandboxRuntime = opts.sandboxRuntime;
     this.marketCatalog = opts.marketCatalog ?? [];
     this.app = new Hono();
 
@@ -409,6 +413,21 @@ export class RuntimeGateway {
     registerDataSourceRoutes(this.app, routeCtx);
     registerCredentialRoutes(this.app, routeCtx);
     registerMcpRoutes(this.app, routeCtx);
+
+    this.app.get("/api/sandbox/status", (c) => {
+      if (!this.sandboxRuntime) {
+        return c.json({ mode: "wasm", ready: false, cachedPackages: [] });
+      }
+      return c.json(this.sandboxRuntime.getStatus());
+    });
+
+    this.app.post("/api/sandbox/prepare", async (c) => {
+      if (!this.sandboxRuntime) {
+        return c.json({ code: "INVALID_STATE", error: "Sandbox runtime unavailable" }, 503);
+      }
+      await this.sandboxRuntime.ensureCoreReady();
+      return c.json(this.sandboxRuntime.getStatus());
+    });
 
     this.app.use("/ws", async (c, next) => {
       if (!this.auth.verifyToken(this.extractToken(c))) {

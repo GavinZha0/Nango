@@ -57,6 +57,28 @@ export const CONFIG_DEFAULTS = {
     valueType: "number",
     description: "Keep-alive ping interval in seconds for HTTP MCP servers (0 = disabled, max 600)",
   },
+  "sandbox.mode": {
+    defaultValue: "wasm",
+    valueType: "string",
+    options: ["wasm", "container"],
+    description:
+      "Offline code execution sandbox backend (wasm = Pyodide default, container = Docker/Podman)",
+  },
+  "sandbox.timeout_sec": {
+    defaultValue: 60,
+    valueType: "number",
+    description: "Default execution timeout in seconds for sandboxed code (5-300)",
+  },
+  "sandbox.wasm.max_rss_mb": {
+    defaultValue: 2048,
+    valueType: "number",
+    description: "Memory ceiling in MB for Pyodide WASM worker processes (256-8192)",
+  },
+  "sandbox.wasm.pyodide_version": {
+    defaultValue: "314.0.8",
+    valueType: "string",
+    description: "Pyodide WASM release version downloaded from jsDelivr CDN (e.g. 314.0.8)",
+  },
 } as const;
 
 export type ConfigKey = keyof typeof CONFIG_DEFAULTS;

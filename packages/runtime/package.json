@@ -18,6 +18,7 @@
     "@nango/domain-executors": "workspace:*",
     "@nango/domain-local-fs": "workspace:*",
     "@nango/domain-mcp-hub": "workspace:*",
+    "@nango/domain-sandbox": "workspace:*",
     "@nango/domain-ssh": "workspace:*",
     "@nango/kernel": "workspace:*",
     "@nango/shared": "workspace:*",

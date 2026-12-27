@@ -9,6 +9,11 @@ import { ExternalAgentHub } from "@nango/domain-executors";
 import { LocalFsToolProvider } from "@nango/domain-local-fs";
 import { MCP_MARKET_CATALOG, McpHubToolProvider } from "@nango/domain-mcp-hub";
 import {
+  PyodideRuntimeManager,
+  PyodideSandboxAdapter,
+  SandboxToolProvider,
+} from "@nango/domain-sandbox";
+import {
   SshConnectionPool,
   SshToolProvider,
   formatAvailableSshHostsPrompt,
@@ -174,6 +179,22 @@ tools.register(
     getSources: () => workspace.getSnapshot().dataSources,
     getSkills: () => workspace.getSnapshot().skills,
     resolveAuth: (ref, userId) => resolveDataSourceAuthFromVault(vault, ref, userId),
+  }),
+);
+const sandboxRuntime = new PyodideRuntimeManager(dataDir, () =>
+  config.get("sandbox.wasm.pyodide_version"),
+);
+const sandboxAdapter = new PyodideSandboxAdapter({
+  dataDir,
+  spaceDir,
+  runtimeManager: sandboxRuntime,
+  defaultTimeoutMs: () => config.get("sandbox.timeout_sec") * 1000,
+  defaultMaxRssMb: () => config.get("sandbox.wasm.max_rss_mb"),
+});
+tools.register(
+  new SandboxToolProvider({
+    adapter: sandboxAdapter,
+    getSkills: () => workspace.getSnapshot().skills,
   }),
 );
 
@@ -364,6 +385,7 @@ const gateway = new RuntimeGateway({
   externalHub,
   scheduleTrigger,
   sshPool,
+  sandboxRuntime,
   marketCatalog: MCP_MARKET_CATALOG,
 });
 gatewayRef.current = gateway;

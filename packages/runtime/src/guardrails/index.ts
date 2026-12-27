@@ -1,5 +1,6 @@
 // Centralized Tool Guardrails registration into SecurityGateway (shared across shell, SSH, and SQL domains).
 import { validateSqlAgainstPolicy } from "@nango/domain-datasource";
+import { scanPythonCode } from "@nango/domain-sandbox";
 import type { SecurityGateway } from "@nango/kernel";
 import {
   evaluateShellCommandPolicy,
@@ -122,6 +123,28 @@ export function registerDefaultGuards(
         return {
           action: "require_approval",
           reason: `Shell command requires confirmation: ${preview}`,
+        };
+      }
+      return null;
+    },
+  });
+
+  // Layer 1 (Hard Invariant): Python static security scan for offline sandbox scripts.
+  security.registerGuard({
+    id: "sandbox-hard",
+    stage: "hard",
+    evaluate(req: ToolPolicyRequest) {
+      if (req.toolName !== "run_code_in_sandbox") return null;
+      const args = (req.args && typeof req.args === "object" ? req.args : {}) as Record<
+        string,
+        unknown
+      >;
+      const code = String(args.code ?? "");
+      const scan = scanPythonCode(code);
+      if (!scan.ok) {
+        return {
+          action: "deny",
+          reason: scan.reason ?? "Sandbox script rejected by static security scan.",
         };
       }
       return null;

@@ -21,6 +21,7 @@ export interface BuiltinCapabilityItem {
 
 // Only implemented local-fs capabilities; sorted alphabetically by display label.
 const IMPLEMENTED_BUILTIN_TOOLS: readonly BuiltinCapabilityItem[] = [
+  { id: "run_code_in_sandbox", label: "Code Sandbox", tools: ["run_code_in_sandbox"] },
   { id: "run_cmd", label: "Command line", tools: ["run_cmd"] },
   { id: "read_file", label: "Read file", tools: ["read_file", "list_dir"] },
   {
