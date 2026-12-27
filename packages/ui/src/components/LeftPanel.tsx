@@ -3,6 +3,7 @@ import { Download, Plus, RefreshCw } from "lucide-react";
 import { api } from "../lib/api";
 import { useWorkbenchStore } from "../store/workbench";
 import { AgentPanel } from "./agents/AgentPanel";
+import { DataSourceList } from "./datasource/DataSourceList";
 import { KbImportDialog } from "./kb/KbImportDialog";
 import { KbList } from "./kb/KbList";
 import { McpServerList } from "./mcp/McpServerList";
@@ -57,7 +58,8 @@ export function LeftPanel({
     activeSection === "kb" ||
     activeSection === "mcp" ||
     activeSection === "schedules" ||
-    activeSection === "ssh";
+    activeSection === "ssh" ||
+    activeSection === "datasources";
 
   async function handleRefresh() {
     setRefreshing(true);
@@ -139,7 +141,8 @@ export function LeftPanel({
                   activeSection === "skills" ||
                   activeSection === "kb" ||
                   activeSection === "schedules" ||
-                  activeSection === "ssh"
+                  activeSection === "ssh" ||
+                  activeSection === "datasources"
                 )
                   selectItem("__new__");
               }}
@@ -152,7 +155,9 @@ export function LeftPanel({
                       ? "New Schedule"
                       : activeSection === "ssh"
                         ? "New SSH Host"
-                        : `New ${activeSection.slice(0, -1)}`
+                        : activeSection === "datasources"
+                          ? "New Data Source"
+                          : `New ${activeSection.slice(0, -1)}`
               }
               className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
             >
@@ -267,6 +272,14 @@ export function LeftPanel({
         {activeSection === "ssh" && (
           <SshHostList
             hosts={workspace?.sshHosts ?? []}
+            selectedId={selectedId}
+            onSelect={(id) => selectItem(id)}
+          />
+        )}
+
+        {activeSection === "datasources" && (
+          <DataSourceList
+            sources={workspace?.dataSources ?? []}
             selectedId={selectedId}
             onSelect={(id) => selectItem(id)}
           />

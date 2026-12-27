@@ -65,6 +65,7 @@ export class WorkspaceManager extends EventEmitter {
         allowedTools: agent.allowedTools,
         deniedTools: agent.deniedTools,
         sshHosts: agent.sshHosts,
+        dataSources: agent.dataSources,
         allowWrites: agent.allowWrites,
         approvalMode: agent.approvalMode,
       })),

@@ -1,0 +1,308 @@
+// Built-in DataSource ToolProvider: list_data_sources, describe_data_source, extract_dataset_by_sql, run_skill_sql_script.
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { isWithinRoot } from "@nango/kernel";
+import {
+  NangoError,
+  type CapabilityGrant,
+  type DataSourceConfig,
+  type SkillDefinition,
+  type ToolDefinition,
+  type ToolExecContext,
+  type ToolProvider,
+} from "@nango/shared";
+import { getDataSourceDriver, type DataSourceAuthMaterial } from "./drivers.js";
+import type { ParquetSlotCache } from "./parquet-cache.js";
+import { validateSqlAgainstPolicy } from "./policy.js";
+
+export interface DataSourceToolProviderOptions {
+  cache: ParquetSlotCache;
+  getSources: () => ReadonlyMap<string, DataSourceConfig>;
+  getSkills?: () => ReadonlyMap<string, SkillDefinition>;
+  resolveAuth: (credentialRef: string, userId?: string) => DataSourceAuthMaterial | null;
+}
+
+export function formatAvailableDataSourcesPrompt(sources: readonly DataSourceConfig[]): string {
+  const active = sources.filter((s) => s.enabled);
+  if (active.length === 0) return "";
+  const lines = [
+    "## Bound Data Sources",
+    "Use `describe_data_source` to inspect tables/columns before querying, and `extract_dataset_by_sql` to extract data into a local Parquet dataset (`./tmp/data/<dataset>/`) with a bounded row preview.",
+  ];
+  for (const s of active) {
+    const mode = s.readOnly ? "read-only" : "read-write";
+    const desc = s.description?.trim() ? ` — ${s.description.trim()}` : "";
+    lines.push(`- \`${s.id}\` (${s.name}, ${s.provider}, ${mode})${desc}`);
+  }
+  return lines.join("\n");
+}
+
+export class DataSourceToolProvider implements ToolProvider {
+  readonly namespace = "datasource";
+  private readonly opts: DataSourceToolProviderOptions;
+
+  constructor(opts: DataSourceToolProviderOptions) {
+    this.opts = opts;
+  }
+
+  private resolveBoundSources(caps: CapabilityGrant): DataSourceConfig[] {
+    const refs = caps.dataSources ?? [];
+    if (refs.length === 0) return [];
+    const all = this.opts.getSources();
+    const out: DataSourceConfig[] = [];
+    const seen = new Set<string>();
+    for (const ref of refs) {
+      const found = all.get(ref) ?? [...all.values()].find((s) => s.name === ref);
+      if (found && found.enabled && !seen.has(found.id)) {
+        seen.add(found.id);
+        out.push(found);
+      }
+    }
+    return out;
+  }
+
+  private hasDbSkills(caps: CapabilityGrant): boolean {
+    const refs = caps.skills ?? [];
+    if (refs.length === 0 || !this.opts.getSkills) return false;
+    const skills = this.opts.getSkills();
+    for (const ref of refs) {
+      const sk = skills.get(ref) ?? [...skills.values()].find((s) => s.name === ref);
+      if (sk && sk.scriptsOnDb.length > 0) return true;
+    }
+    return false;
+  }
+
+  async listTools(caps: CapabilityGrant): Promise<ToolDefinition[]> {
+    const bound = this.resolveBoundSources(caps);
+    if (bound.length === 0) return [];
+
+    const tools: ToolDefinition[] = [
+      {
+        name: "list_data_sources",
+        description:
+          "List database data sources bound to this agent, including dataSourceId, provider, readOnly flag, and table policies.",
+        inputSchema: { type: "object", properties: {} },
+        isWrite: false,
+        requiresApproval: false,
+        riskLevel: "low",
+      },
+      {
+        name: "describe_data_source",
+        description:
+          "Inspect available tables (or columns of a specific table) on a bound data source. Automatically respects table allow/deny policies.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            dataSourceId: { type: "string", description: "Bound data source id or name" },
+            tableName: {
+              type: "string",
+              description: "Optional table name to inspect column definitions",
+            },
+          },
+          required: ["dataSourceId"],
+        },
+        isWrite: false,
+        requiresApproval: false,
+        riskLevel: "low",
+      },
+      {
+        name: "extract_dataset_by_sql",
+        description:
+          "Run a validated single-statement SQL query on a bound data source, stream results into a local Parquet dataset slot (./tmp/data/<datasetName>/), and return a bounded row preview.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            dataSourceId: { type: "string", description: "Bound data source id or name" },
+            datasetName: {
+              type: "string",
+              description: "Target dataset slot name (lowercase alphanumeric, '-' or '_')",
+            },
+            sql: { type: "string", minLength: 1, description: "Single SQL query to execute" },
+            previewLimit: {
+              type: "integer",
+              minimum: 1,
+              maximum: 200,
+              description: "Max preview rows returned to chat (default 10, max 200)",
+            },
+            forceRefresh: {
+              type: "boolean",
+              description: "Bypass slot cache and re-query the source database",
+            },
+          },
+          required: ["dataSourceId", "datasetName", "sql"],
+        },
+        // SQL AST hard/policy guards dynamically deny forbidden queries and gate writes for approval.
+        isWrite: false,
+        requiresApproval: false,
+        riskLevel: "low",
+      },
+    ];
+
+    if (this.hasDbSkills(caps)) {
+      tools.push({
+        name: "run_skill_sql_script",
+        description:
+          "Execute a reviewed .sql script declared in a bound skill's scripts-on-db and materialize it into a local Parquet dataset slot.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            skill: { type: "string", description: "Skill id or name" },
+            filename: { type: "string", description: "SQL file path relative to skill directory" },
+            dataSourceId: { type: "string", description: "Bound data source id or name" },
+            datasetName: { type: "string", description: "Target dataset slot name" },
+            previewLimit: { type: "integer", minimum: 1, maximum: 200 },
+            forceRefresh: { type: "boolean" },
+          },
+          required: ["skill", "filename", "dataSourceId", "datasetName"],
+        },
+        isWrite: false,
+        requiresApproval: false,
+        riskLevel: "low",
+      });
+    }
+
+    return tools;
+  }
+
+  private resolveSource(ref: string): DataSourceConfig {
+    const all = this.opts.getSources();
+    const found = all.get(ref) ?? [...all.values()].find((s) => s.name === ref);
+    if (!found || !found.enabled) {
+      throw new NangoError("NOT_FOUND", `Data source not found or disabled: '${ref}'`);
+    }
+    return found;
+  }
+
+  private resolveAuth(source: DataSourceConfig, userId?: string): DataSourceAuthMaterial | null {
+    if (source.provider === "sqlite") return null;
+    if (!source.credentialRef) return null;
+    return this.opts.resolveAuth(source.credentialRef, userId);
+  }
+
+  private async runExtraction(
+    source: DataSourceConfig,
+    datasetName: string,
+    sql: string,
+    previewLimit: number,
+    forceRefresh: boolean,
+    ctx: ToolExecContext,
+  ) {
+    const policyCheck = validateSqlAgainstPolicy(
+      sql,
+      source.provider,
+      {
+        readOnly: source.readOnly,
+        tableAllowlist: source.tableAllowlist,
+        tableDenylist: source.tableDenylist,
+      },
+      { singleStatement: true },
+    );
+    if (!policyCheck.ok) {
+      throw new NangoError("POLICY_DENIED", policyCheck.reason);
+    }
+
+    const driver = getDataSourceDriver(source.provider);
+    const auth = this.resolveAuth(source, ctx.userId);
+    const result = await this.opts.cache.writeOrReadSlot({
+      userId: ctx.userId,
+      dataSourceId: source.id,
+      datasetName,
+      sql,
+      maxRows: source.maxRows,
+      previewLimit: Math.max(1, Math.min(200, Math.round(previewLimit))),
+      forceRefresh,
+      stream: () =>
+        driver.streamQuery(source, auth, sql, {
+          maxRows: source.maxRows,
+          timeoutMs: source.timeoutSec * 1000,
+          signal: ctx.signal,
+        }),
+    });
+
+    return {
+      dataSourceId: source.id,
+      datasetName: result.datasetName,
+      virtualPath: result.virtualPath,
+      columns: result.columns,
+      totalRows: result.totalRows,
+      returnedRows: result.returnedRows,
+      rows: result.rows,
+      truncated: result.truncated,
+      cacheHit: result.cacheHit,
+      replacedPrior: result.replacedPrior,
+    };
+  }
+
+  async invoke(toolName: string, args: unknown, ctx: ToolExecContext): Promise<unknown> {
+    const input = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
+
+    if (toolName === "list_data_sources") {
+      const items = [...this.opts.getSources().values()]
+        .filter((s) => s.enabled)
+        .map((s) => ({
+          id: s.id,
+          name: s.name,
+          description: s.description ?? "",
+          provider: s.provider,
+          readOnly: s.readOnly,
+          tableAllowlist: s.tableAllowlist,
+          tableDenylist: s.tableDenylist,
+          maxRows: s.maxRows,
+        }));
+      return { items };
+    }
+
+    const sourceRef = String(input.dataSourceId ?? "").trim();
+    if (!sourceRef) throw new NangoError("INVALID_STATE", "dataSourceId is required.");
+    const source = this.resolveSource(sourceRef);
+
+    if (toolName === "describe_data_source") {
+      const driver = getDataSourceDriver(source.provider);
+      const auth = this.resolveAuth(source, ctx.userId);
+      const tableName =
+        typeof input.tableName === "string" && input.tableName.trim()
+          ? input.tableName.trim()
+          : undefined;
+      return await driver.describeSchema(source, auth, tableName);
+    }
+
+    if (toolName === "extract_dataset_by_sql") {
+      const datasetName = String(input.datasetName ?? "").trim();
+      const sql = String(input.sql ?? "");
+      if (!datasetName || !sql.trim()) {
+        throw new NangoError("INVALID_STATE", "datasetName and sql are required.");
+      }
+      const previewLimit = typeof input.previewLimit === "number" ? input.previewLimit : 10;
+      const forceRefresh = Boolean(input.forceRefresh);
+      return await this.runExtraction(source, datasetName, sql, previewLimit, forceRefresh, ctx);
+    }
+
+    if (toolName === "run_skill_sql_script") {
+      const skillRef = String(input.skill ?? "").trim();
+      const filename = String(input.filename ?? "")
+        .replace(/\\/g, "/")
+        .replace(/^\/+/, "");
+      const datasetName = String(input.datasetName ?? "").trim();
+      const skills = this.opts.getSkills?.();
+      const skill =
+        skills?.get(skillRef) ?? [...(skills?.values() ?? [])].find((s) => s.name === skillRef);
+      if (!skill) throw new NangoError("NOT_FOUND", `Skill not found: '${skillRef}'`);
+      if (!skill.scriptsOnDb.includes(filename)) {
+        throw new NangoError(
+          "POLICY_DENIED",
+          `Script '${filename}' is not declared in scripts-on-db of skill '${skill.id}'.`,
+        );
+      }
+      const absPath = join(skill.dirPath, filename);
+      if (!isWithinRoot(skill.dirPath, absPath) || !existsSync(absPath)) {
+        throw new NangoError("NOT_FOUND", `SQL script not found: '${filename}'`);
+      }
+      const sql = readFileSync(absPath, "utf8");
+      const previewLimit = typeof input.previewLimit === "number" ? input.previewLimit : 10;
+      const forceRefresh = Boolean(input.forceRefresh);
+      return await this.runExtraction(source, datasetName, sql, previewLimit, forceRefresh, ctx);
+    }
+
+    throw new NangoError("NOT_FOUND", `Unknown DataSource tool: '${toolName}'`);
+  }
+}

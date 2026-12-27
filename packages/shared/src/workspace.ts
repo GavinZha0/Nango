@@ -42,6 +42,7 @@ export const AgentDefinitionSchema = z.object({
   skills: z.array(z.string()).default([]),
   kbs: z.array(z.string()).default([]),
   sshHosts: z.array(z.string()).default([]),
+  dataSources: z.array(z.string()).default([]),
   systemPrompt: z.string().default(""),
   sourcePath: z.string(),
 });
@@ -315,6 +316,32 @@ export const SshHostConfigSchema = z.object({
 });
 export type SshHostConfig = z.infer<typeof SshHostConfigSchema>;
 
+export const DataSourceKindSchema = z.enum(["database"]);
+export type DataSourceKind = z.infer<typeof DataSourceKindSchema>;
+
+export const DatabaseProviderSchema = z.enum(["postgres", "mysql", "mariadb", "sqlite"]);
+export type DatabaseProvider = z.infer<typeof DatabaseProviderSchema>;
+
+export const DataSourceConfigSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  description: z.string().optional(),
+  enabled: z.boolean().default(true),
+  kind: DataSourceKindSchema.default("database"),
+  provider: DatabaseProviderSchema,
+  host: z.string().optional(),
+  port: z.number().int().min(1).max(65535).optional(),
+  database: z.string().min(1),
+  credentialRef: z.string().optional(),
+  ssl: z.boolean().default(false),
+  readOnly: z.boolean().default(true),
+  tableAllowlist: z.array(z.string()).default([]),
+  tableDenylist: z.array(z.string()).default([]),
+  maxRows: z.number().int().min(1).max(5_000_000).default(500_000),
+  timeoutSec: z.number().int().min(1).max(600).default(60),
+});
+export type DataSourceConfig = z.infer<typeof DataSourceConfigSchema>;
+
 export interface WorkspaceSnapshot {
   readonly rootDir: string;
   readonly loadedAt: string;
@@ -327,6 +354,7 @@ export interface WorkspaceSnapshot {
   readonly externalEndpoints: ReadonlyMap<string, ExternalEndpointConfig>;
   readonly schedules: ReadonlyMap<string, ScheduleConfig>;
   readonly sshHosts: ReadonlyMap<string, SshHostConfig>;
+  readonly dataSources: ReadonlyMap<string, DataSourceConfig>;
   readonly policies: PolicyConfig;
   readonly errors: readonly WorkspaceLoadError[];
 }

@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   alphabeticCompare,
+  type DataSourceConfig,
   type KbDefinition,
   type McpServerConfig,
   type SkillDefinition,
@@ -43,12 +44,15 @@ interface AgentToolTabsProps {
   selectedKbs: string[];
   sshHosts: SshHostConfig[];
   selectedSshHosts: string[];
+  dataSources: DataSourceConfig[];
+  selectedDataSources: string[];
   onToggleBuiltinTool: (item: BuiltinCapabilityItem) => void;
   onToggleMcp: (id: string) => void;
   onToggleToolGroup: (id: string) => void;
   onToggleSkill: (id: string) => void;
   onToggleKb: (id: string) => void;
   onToggleSshHost: (id: string) => void;
+  onToggleDataSource: (id: string) => void;
 }
 
 export function AgentToolTabs({
@@ -64,12 +68,15 @@ export function AgentToolTabs({
   selectedKbs,
   sshHosts,
   selectedSshHosts,
+  dataSources,
+  selectedDataSources,
   onToggleBuiltinTool,
   onToggleMcp,
   onToggleToolGroup,
   onToggleSkill,
   onToggleKb,
   onToggleSshHost,
+  onToggleDataSource,
 }: AgentToolTabsProps) {
   const [activeTab, setActiveTab] = useState<CapabilityTab>("tool");
   const tabListRef = useRef<HTMLDivElement>(null);
@@ -154,7 +161,12 @@ export function AgentToolTabs({
     { id: "skills", label: "Skills", selected: selectedSkills.length, total: skills.length },
     { id: "kb", label: "KB", selected: selectedKbs.length, total: kbs.length },
     { id: "ssh", label: "SSH", selected: selectedSshHosts.length, total: sshHosts.length },
-    { id: "datasource", label: "Datasource", selected: 0, total: 0 },
+    {
+      id: "datasource",
+      label: "Datasource",
+      selected: selectedDataSources.length,
+      total: dataSources.length,
+    },
   ];
 
   function scrollTabs(dir: "left" | "right") {
@@ -351,9 +363,34 @@ export function AgentToolTabs({
                 ))}
             </div>
           ))}
-        {activeTab === "datasource" && (
-          <p className="text-xs text-muted-foreground">Datasource bindings coming soon.</p>
-        )}
+        {activeTab === "datasource" &&
+          (dataSources.length === 0 ? (
+            <p className="text-xs text-muted-foreground">No data sources configured yet.</p>
+          ) : (
+            <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 xl:grid-cols-3">
+              {[...dataSources]
+                .sort((a, b) => alphabeticCompare(a.name, b.name))
+                .map((ds) => (
+                  <label
+                    key={ds.id}
+                    title={ds.description || `${ds.provider}: ${ds.database}`}
+                    className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-xs hover:bg-accent/40"
+                  >
+                    <input
+                      type="checkbox"
+                      className="shrink-0"
+                      checked={selectedDataSources.includes(ds.id)}
+                      onChange={() => onToggleDataSource(ds.id)}
+                    />
+                    <span
+                      className={`truncate font-medium ${!ds.enabled ? "text-muted-foreground line-through" : ""}`}
+                    >
+                      {ds.name}
+                    </span>
+                  </label>
+                ))}
+            </div>
+          ))}
       </div>
     </div>
   );

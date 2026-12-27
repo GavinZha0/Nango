@@ -18,6 +18,7 @@ export * from "./kb/importer.js";
 export * from "./gateway/auth.js";
 export * from "./gateway/server.js";
 export * from "./gateway/routes/ssh.js";
+export * from "./gateway/routes/datasources.js";
 export * from "./guardrails/index.js";
 export * from "./triggers/async-poller.js";
 export * from "./triggers/schedule-trigger.js";

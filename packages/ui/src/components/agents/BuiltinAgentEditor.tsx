@@ -42,6 +42,7 @@ const AGENT_FIELDS = [
   "skills",
   "kbs",
   "sshHosts",
+  "dataSources",
   "systemPrompt",
 ] as const;
 
@@ -257,14 +258,18 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
   const selectedSkills = Array.isArray(draft.skills) ? (draft.skills as string[]) : [];
   const selectedKbs = Array.isArray(draft.kbs) ? (draft.kbs as string[]) : [];
   const selectedSshHosts = Array.isArray(draft.sshHosts) ? (draft.sshHosts as string[]) : [];
+  const selectedDataSources = Array.isArray(draft.dataSources)
+    ? (draft.dataSources as string[])
+    : [];
   const mcpList = workspace?.mcpServers ?? [];
   const toolGroupList = workspace?.toolGroups ?? [];
   const skillList = workspace?.skills ?? [];
   const kbList = workspace?.kbs ?? [];
   const sshHostList = workspace?.sshHosts ?? [];
+  const dataSourceList = workspace?.dataSources ?? [];
 
   function toggleArrayField(
-    field: "mcpServers" | "toolGroups" | "skills" | "kbs" | "sshHosts",
+    field: "mcpServers" | "toolGroups" | "skills" | "kbs" | "sshHosts" | "dataSources",
     id: string,
   ) {
     const current = Array.isArray(draft[field]) ? (draft[field] as string[]) : [];
@@ -697,12 +702,15 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
             selectedKbs={selectedKbs}
             sshHosts={sshHostList}
             selectedSshHosts={selectedSshHosts}
+            dataSources={dataSourceList}
+            selectedDataSources={selectedDataSources}
             onToggleBuiltinTool={toggleBuiltinTool}
             onToggleMcp={(id) => toggleArrayField("mcpServers", id)}
             onToggleToolGroup={(id) => toggleArrayField("toolGroups", id)}
             onToggleSkill={(id) => toggleArrayField("skills", id)}
             onToggleKb={(id) => toggleArrayField("kbs", id)}
             onToggleSshHost={(id) => toggleArrayField("sshHosts", id)}
+            onToggleDataSource={(id) => toggleArrayField("dataSources", id)}
           />
         </div>
 

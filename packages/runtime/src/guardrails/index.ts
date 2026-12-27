@@ -1,8 +1,10 @@
-// Centralized Tool Guardrails registration into SecurityGateway (shared across shell, SSH, and future domains).
+// Centralized Tool Guardrails registration into SecurityGateway (shared across shell, SSH, and SQL domains).
+import { validateSqlAgainstPolicy } from "@nango/domain-datasource";
 import type { SecurityGateway } from "@nango/kernel";
 import {
   evaluateShellCommandPolicy,
   isBuiltinReadOnlyCommand,
+  type DataSourceConfig,
   type SshHostConfig,
   type ToolPolicyRequest,
 } from "@nango/shared";
@@ -10,6 +12,8 @@ import {
 export interface RegisterDefaultGuardsOptions {
   getSshHosts: () => ReadonlyMap<string, SshHostConfig>;
   getAgentSshHosts?: (agentId: string) => readonly string[] | undefined;
+  getDataSources?: () => ReadonlyMap<string, DataSourceConfig>;
+  getAgentDataSources?: (agentId: string) => readonly string[] | undefined;
 }
 
 function findSshHost(
@@ -17,6 +21,13 @@ function findSshHost(
   ref: string,
 ): SshHostConfig | undefined {
   return hosts.get(ref) ?? [...hosts.values()].find((h) => h.name === ref);
+}
+
+function findDataSource(
+  sources: ReadonlyMap<string, DataSourceConfig>,
+  ref: string,
+): DataSourceConfig | undefined {
+  return sources.get(ref) ?? [...sources.values()].find((s) => s.name === ref);
 }
 
 export function registerDefaultGuards(
@@ -116,4 +127,91 @@ export function registerDefaultGuards(
       return null;
     },
   });
+
+  // Layer 1 (Hard Invariant): SQL AST single-statement, readOnly, and table allow/deny enforcement.
+  if (opts.getDataSources) {
+    const getSources = opts.getDataSources;
+    security.registerGuard({
+      id: "sql-hard",
+      stage: "hard",
+      evaluate(req: ToolPolicyRequest) {
+        if (
+          req.toolName !== "describe_data_source" &&
+          req.toolName !== "extract_dataset_by_sql" &&
+          req.toolName !== "run_skill_sql_script"
+        ) {
+          return null;
+        }
+        const args = (req.args && typeof req.args === "object" ? req.args : {}) as Record<
+          string,
+          unknown
+        >;
+        const ref = String(args.dataSourceId ?? "").trim();
+        if (!ref) return { action: "deny", reason: "dataSourceId is required." };
+        const source = findDataSource(getSources(), ref);
+        if (!source || !source.enabled) {
+          return { action: "deny", reason: `Data source '${ref}' is not found or disabled.` };
+        }
+        const bound = opts.getAgentDataSources?.(req.agentId);
+        if (bound && !bound.includes(source.id) && !bound.includes(source.name)) {
+          return {
+            action: "deny",
+            reason: `Data source '${source.id}' is not bound to agent '${req.agentId}'.`,
+          };
+        }
+        if (req.toolName === "extract_dataset_by_sql") {
+          const sql = String(args.sql ?? "");
+          const check = validateSqlAgainstPolicy(
+            sql,
+            source.provider,
+            {
+              readOnly: source.readOnly,
+              tableAllowlist: source.tableAllowlist,
+              tableDenylist: source.tableDenylist,
+            },
+            { singleStatement: true },
+          );
+          if (!check.ok) {
+            return { action: "deny", reason: check.reason };
+          }
+        }
+        return null;
+      },
+    });
+
+    // Layer 3 (Policy): Write SQL on read-write data sources triggers HITL approval under 'auto'.
+    security.registerGuard({
+      id: "sql-policy",
+      stage: "policy",
+      evaluate(req: ToolPolicyRequest) {
+        if (req.toolName !== "extract_dataset_by_sql") return null;
+        const args = (req.args && typeof req.args === "object" ? req.args : {}) as Record<
+          string,
+          unknown
+        >;
+        const ref = String(args.dataSourceId ?? "").trim();
+        const source = findDataSource(getSources(), ref);
+        if (!source) return null;
+        const sql = String(args.sql ?? "");
+        const check = validateSqlAgainstPolicy(
+          sql,
+          source.provider,
+          {
+            readOnly: false,
+            tableAllowlist: source.tableAllowlist,
+            tableDenylist: source.tableDenylist,
+          },
+          { singleStatement: true },
+        );
+        if (check.ok && check.isWrite) {
+          const preview = sql.length > 120 ? `${sql.slice(0, 117)}...` : sql;
+          return {
+            action: "require_approval",
+            reason: `Write SQL on '${source.name}' requires confirmation: ${preview}`,
+          };
+        }
+        return null;
+      },
+    });
+  }
 }

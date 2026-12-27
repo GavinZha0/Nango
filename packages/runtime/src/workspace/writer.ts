@@ -12,6 +12,7 @@ import {
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   AgentDefinitionSchema,
+  DataSourceConfigSchema,
   ExternalEndpointConfigSchema,
   McpServerConfigSchema,
   NangoError,
@@ -20,6 +21,7 @@ import {
   SshHostConfigSchema,
   ToolGroupConfigSchema,
   type AgentDefinition,
+  type DataSourceConfig,
   type ExternalEndpointConfig,
   type McpServerConfig,
   type ScheduleConfig,
@@ -83,6 +85,7 @@ export function saveAgentFile(
   if (parsed.skills.length) frontmatter.skills = parsed.skills;
   if (parsed.kbs.length) frontmatter.kbs = parsed.kbs;
   if (parsed.sshHosts.length) frontmatter.sshHosts = parsed.sshHosts;
+  if (parsed.dataSources.length) frontmatter.dataSources = parsed.dataSources;
 
   const content = `---\n${stringifyYaml(frontmatter).trim()}\n---\n\n${parsed.systemPrompt.trim()}\n`;
   writeAtomic(filePath, content);
@@ -480,4 +483,42 @@ export function deleteSshHostConfig(rootDir: string, id: string): void {
   const filePath = join(rootDir, "config", "ssh.yaml");
   if (!existsSync(filePath)) return;
   writeAtomic(filePath, `${stringifyYaml({ hosts: next }).trim()}\n`);
+}
+
+function readDataSourcesList(rootDir: string): DataSourceConfig[] {
+  const filePath = join(rootDir, "config", "datasources.yaml");
+  if (!existsSync(filePath)) return [];
+  const raw = parseYaml(readFileSync(filePath, "utf8")) as { sources?: unknown[] } | null;
+  if (!Array.isArray(raw?.sources)) return [];
+  const out: DataSourceConfig[] = [];
+  for (const item of raw.sources) {
+    const parsed = DataSourceConfigSchema.safeParse(item);
+    if (parsed.success) out.push(parsed.data);
+  }
+  return out;
+}
+
+export function saveDataSourceConfig(
+  rootDir: string,
+  id: string,
+  input: Partial<Omit<DataSourceConfig, "id">>,
+): DataSourceConfig {
+  assertSafeId(id);
+  const parsed = DataSourceConfigSchema.parse({ ...input, id });
+  const existing = readDataSourcesList(rootDir);
+  const idx = existing.findIndex((s) => s.id === id);
+  if (idx >= 0) existing[idx] = parsed;
+  else existing.push(parsed);
+  const filePath = join(rootDir, "config", "datasources.yaml");
+  writeAtomic(filePath, `${stringifyYaml({ sources: existing }).trim()}\n`);
+  return parsed;
+}
+
+export function deleteDataSourceConfig(rootDir: string, id: string): void {
+  assertSafeId(id);
+  const existing = readDataSourcesList(rootDir);
+  const next = existing.filter((s) => s.id !== id);
+  const filePath = join(rootDir, "config", "datasources.yaml");
+  if (!existsSync(filePath)) return;
+  writeAtomic(filePath, `${stringifyYaml({ sources: next }).trim()}\n`);
 }

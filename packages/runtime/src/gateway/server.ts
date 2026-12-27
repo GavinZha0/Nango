@@ -30,6 +30,7 @@ import type { CredentialVault } from "../credentials/vault.js";
 import type { WorkspaceManager } from "../workspace/watcher.js";
 import type { LocalAuthManager } from "./auth.js";
 import { registerCredentialRoutes } from "./routes/credentials.js";
+import { registerDataSourceRoutes } from "./routes/datasources.js";
 import { registerKbRoutes } from "./routes/kb.js";
 import { registerMcpRoutes } from "./routes/mcp.js";
 import { registerScheduleRoutes } from "./routes/schedules.js";
@@ -405,6 +406,7 @@ export class RuntimeGateway {
     registerKbRoutes(this.app, routeCtx);
     registerScheduleRoutes(this.app, routeCtx);
     registerSshRoutes(this.app, routeCtx, this.sshPool);
+    registerDataSourceRoutes(this.app, routeCtx);
     registerCredentialRoutes(this.app, routeCtx);
     registerMcpRoutes(this.app, routeCtx);
 

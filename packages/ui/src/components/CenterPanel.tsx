@@ -14,6 +14,7 @@ import { useWorkbenchStore } from "../store/workbench";
 import { BuiltinAgentEditor } from "./agents/BuiltinAgentEditor";
 import { ExternalAgentInspector } from "./agents/ExternalAgentInspector";
 import { CredentialsView } from "./CredentialsView";
+import { DataSourceEditor } from "./datasource/DataSourceEditor";
 import { KbEditor } from "./kb/KbEditor";
 import { McpInspector } from "./mcp/McpInspector";
 import { ScheduleEditor } from "./schedules/ScheduleEditor";
@@ -186,6 +187,7 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
       activeSection === "kb" ||
       activeSection === "schedules" ||
       activeSection === "ssh" ||
+      activeSection === "datasources" ||
       activeSection === "mcp")
   ) {
     if (activeSection === "agents") {
@@ -298,6 +300,29 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
         );
       }
       return <SshHostEditor key={`ssh:${existing.id}`} hostId={existing.id} host={existing} />;
+    }
+    if (activeSection === "datasources") {
+      if (selectedId === "__new__") {
+        return <DataSourceEditor key="ds:__new__" />;
+      }
+      if (!workspace) {
+        return (
+          <main className="flex flex-1 items-center justify-center p-6 text-xs text-muted-foreground">
+            Loading data source…
+          </main>
+        );
+      }
+      const existing = workspace.dataSources.find((s) => s.id === selectedId);
+      if (!existing) {
+        return (
+          <main className="flex flex-1 items-center justify-center p-6 text-xs text-muted-foreground">
+            Data source not found.
+          </main>
+        );
+      }
+      return (
+        <DataSourceEditor key={`ds:${existing.id}`} sourceId={existing.id} source={existing} />
+      );
     }
     if (selectedId.startsWith("group:")) {
       const groupId = selectedId.slice("group:".length);

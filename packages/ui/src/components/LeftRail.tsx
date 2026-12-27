@@ -4,6 +4,7 @@ import {
   BookOpen,
   Bot,
   CalendarClock,
+  Database,
   KeyRound,
   ListTodo,
   Settings,
@@ -23,6 +24,7 @@ const TOP_ITEMS: Array<{ id: NavSection; label: string; icon: NavIcon }> = [
   { id: "kb", label: "Knowledge", icon: BookOpen },
   { id: "schedules", label: "Schedules", icon: CalendarClock },
   { id: "ssh", label: "SSH Hosts", icon: Terminal },
+  { id: "datasources", label: "Data Sources", icon: Database },
   { id: "mcp", label: "MCP Servers", icon: McpIcon },
 ];
 

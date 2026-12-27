@@ -1,5 +1,10 @@
 // Local development entry for the Nango Runtime Daemon (HTTP + WebSocket on 127.0.0.1:9310).
 import { join } from "node:path";
+import {
+  DataSourceToolProvider,
+  ParquetSlotCache,
+  formatAvailableDataSourcesPrompt,
+} from "@nango/domain-datasource";
 import { ExternalAgentHub } from "@nango/domain-executors";
 import { LocalFsToolProvider } from "@nango/domain-local-fs";
 import { MCP_MARKET_CATALOG, McpHubToolProvider } from "@nango/domain-mcp-hub";
@@ -32,6 +37,7 @@ import {
   formatAvailableKbsPrompt,
   formatAvailableSkillsPrompt,
   registerDefaultGuards,
+  resolveDataSourceAuthFromVault,
   resolveDefaultHomeDir,
   resolveLanguageModel,
   resolveSshAuthFromVault,
@@ -95,6 +101,8 @@ workspace.syncSecurity(kernel.security, config.getAuthorizedPaths());
 registerDefaultGuards(kernel.security, {
   getSshHosts: () => workspace.getSnapshot().sshHosts,
   getAgentSshHosts: (agentId) => workspace.getSnapshot().agents.get(agentId)?.sshHosts,
+  getDataSources: () => workspace.getSnapshot().dataSources,
+  getAgentDataSources: (agentId) => workspace.getSnapshot().agents.get(agentId)?.dataSources,
 });
 workspace.startWatching();
 
@@ -159,6 +167,15 @@ tools.register(
     resolveAuth: (ref, userId) => resolveSshAuthFromVault(vault, ref, userId),
   }),
 );
+const parquetCache = new ParquetSlotCache(dataDir);
+tools.register(
+  new DataSourceToolProvider({
+    cache: parquetCache,
+    getSources: () => workspace.getSnapshot().dataSources,
+    getSkills: () => workspace.getSnapshot().skills,
+    resolveAuth: (ref, userId) => resolveDataSourceAuthFromVault(vault, ref, userId),
+  }),
+);
 
 const gatewayRef: { current: RuntimeGateway | null } = { current: null };
 
@@ -203,6 +220,7 @@ const deps = {
         skills: agent?.skills,
         kbs: agent?.kbs,
         sshHosts: agent?.sshHosts,
+        dataSources: agent?.dataSources,
         allowWrites: agent?.allowWrites ?? false,
         approvalMode:
           gatewayRef.current?.getApprovalModeOverride(ctx.sessionId) ??
@@ -291,6 +309,14 @@ const deps = {
       .filter((h): h is NonNullable<typeof h> => Boolean(h));
     const sshPrompt = formatAvailableSshHostsPrompt(boundSshHosts);
     if (sshPrompt) parts.push(sshPrompt);
+    const boundDataSources = (agent?.dataSources ?? [])
+      .map(
+        (ref) =>
+          snap.dataSources.get(ref) ?? [...snap.dataSources.values()].find((s) => s.name === ref),
+      )
+      .filter((s): s is NonNullable<typeof s> => Boolean(s));
+    const dsPrompt = formatAvailableDataSourcesPrompt(boundDataSources);
+    if (dsPrompt) parts.push(dsPrompt);
     if (agent?.role === "supervisor" || agentId === "supervisor") {
       const extCatalog = externalHub.formatCatalogPrompt();
       if (extCatalog) parts.push(extCatalog);

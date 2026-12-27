@@ -17,6 +17,7 @@ export type NavSection =
   | "kb"
   | "schedules"
   | "ssh"
+  | "datasources"
   | "mcp"
   | "credentials"
   | "settings";

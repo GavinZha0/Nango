@@ -7,6 +7,7 @@ import {
   DEFAULT_DATA_SUBDIR,
   DEFAULT_NANGO_HOME_DIR_NAME,
   DEFAULT_SPACE_SUBDIR,
+  DataSourceConfigSchema,
   ExternalEndpointConfigSchema,
   KbDefinitionSchema,
   McpServerConfigSchema,
@@ -18,6 +19,7 @@ import {
   ToolGroupConfigSchema,
   alphabeticCompare,
   type AgentDefinition,
+  type DataSourceConfig,
   type ExternalEndpointConfig,
   type KbDefinition,
   type KbFolderSummary,
@@ -153,6 +155,7 @@ export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
   const externalEndpoints = new Map<string, ExternalEndpointConfig>();
   const schedules = new Map<string, ScheduleConfig>();
   const sshHosts = new Map<string, SshHostConfig>();
+  const dataSources = new Map<string, DataSourceConfig>();
   const errors: WorkspaceLoadError[] = [];
   let policies: PolicyConfig = {
     defaultAllowWrites: false,
@@ -439,6 +442,28 @@ export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
     }
   }
 
+  // 5d. config/datasources.yaml
+  const dsPath = join(rootDir, "config", "datasources.yaml");
+  if (existsSync(dsPath)) {
+    try {
+      const raw = parseYaml(readFileSync(dsPath, "utf8")) as { sources?: unknown[] } | null;
+      const list = Array.isArray(raw?.sources) ? raw.sources : [];
+      for (const item of list) {
+        try {
+          const parsed = DataSourceConfigSchema.parse(item);
+          dataSources.set(parsed.id, parsed);
+        } catch (err) {
+          errors.push({
+            path: dsPath,
+            message: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    } catch (err) {
+      errors.push({ path: dsPath, message: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
   // 6. config/policies.yaml
   const policyPath = join(rootDir, "config", "policies.yaml");
   if (existsSync(policyPath)) {
@@ -462,6 +487,7 @@ export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
     externalEndpoints,
     schedules,
     sshHosts,
+    dataSources,
     policies,
     errors,
   };

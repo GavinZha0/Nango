@@ -5,6 +5,7 @@ import type {
   ConfigKey,
   ConfigValues,
   CreateCredentialRequest,
+  DataSourceConfig,
   DiscoveredExternalAgent,
   ExternalEndpointConfig,
   ExternalEndpointHealth,
@@ -175,7 +176,15 @@ export interface WorkspaceDto {
   externalEndpoints: ExternalEndpointConfig[];
   schedules: ScheduleConfig[];
   sshHosts: SshHostConfig[];
+  dataSources: DataSourceConfig[];
   errors: WorkspaceLoadError[];
+}
+
+export interface DataSourceTestResultDto {
+  ok: boolean;
+  latencyMs: number;
+  tableCount?: number;
+  error?: string;
 }
 
 export interface SshVerifyResultDto {
@@ -691,6 +700,30 @@ export const api = {
     knownHostFingerprint?: string | null;
   }) =>
     request<SshVerifyResultDto>("/api/ssh-hosts/verify", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  listDataSources: () => request<{ items: DataSourceConfig[] }>("/api/workspace/data-sources"),
+  saveDataSource: (id: string, body: Partial<Omit<DataSourceConfig, "id">>) =>
+    request<{ item: DataSourceConfig }>(`/api/workspace/data-sources/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  deleteDataSource: (id: string) =>
+    request<{ ok: boolean }>(`/api/workspace/data-sources/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  testDataSource: (body: Partial<DataSourceConfig>) =>
+    request<DataSourceTestResultDto>("/api/data-sources/test", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  getDataSourceTablesSnapshot: (id: string) =>
+    request<{ tables: string[]; fetchedAt: string | null }>(
+      `/api/data-sources/${encodeURIComponent(id)}/tables`,
+    ),
+  fetchDataSourceTables: (body: Partial<DataSourceConfig>) =>
+    request<{ tables: string[]; fetchedAt: string }>("/api/data-sources/tables", {
       method: "POST",
       body: JSON.stringify(body),
     }),

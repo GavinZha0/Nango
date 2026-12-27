@@ -54,6 +54,7 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
       externalEndpoints: [...snap.externalEndpoints.values()],
       schedules: [...snap.schedules.values()],
       sshHosts: [...snap.sshHosts.values()],
+      dataSources: [...snap.dataSources.values()],
       policies: snap.policies,
       errors: snap.errors,
     });

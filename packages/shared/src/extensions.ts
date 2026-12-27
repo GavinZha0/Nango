@@ -114,6 +114,7 @@ export interface CapabilityGrant {
   skills?: string[];
   kbs?: string[];
   sshHosts?: string[];
+  dataSources?: string[];
   allowWrites: boolean;
   approvalMode?: ApprovalMode;
 }
