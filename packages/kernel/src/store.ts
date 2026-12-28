@@ -276,14 +276,15 @@ export class KernelStore {
     unattended?: boolean;
     approvalMode?: ApprovalMode | null;
     approvalModeSource?: ApprovalModeSource | null;
+    clientRequestId?: string | null;
     status?: TaskStatus;
   }): TaskRecord {
     const id = input.id ?? createId("tsk");
     const now = nowIso();
     this.db.sqlite
       .prepare(
-        `INSERT INTO task (id, session_id, parent_task_id, schedule_id, agent_id, executor_kind, title, goal, input_json, strategy, join_group_id, delivery_mode, working_dir, unattended, approval_mode, approval_mode_source, status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO task (id, session_id, parent_task_id, schedule_id, agent_id, executor_kind, title, goal, input_json, strategy, join_group_id, delivery_mode, working_dir, unattended, approval_mode, approval_mode_source, client_request_id, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -302,11 +303,19 @@ export class KernelStore {
         input.unattended ? 1 : 0,
         input.approvalMode ?? null,
         input.approvalModeSource ?? null,
+        input.clientRequestId ?? null,
         input.status ?? "queued",
         now,
         now,
       );
     return this.getTaskOrThrow(id);
+  }
+
+  getTaskByClientRequestId(sessionId: string, clientRequestId: string): TaskRecord | null {
+    const row = this.db.sqlite
+      .prepare(`SELECT * FROM task WHERE session_id = ? AND client_request_id = ?`)
+      .get(sessionId, clientRequestId) as Record<string, unknown> | undefined;
+    return row ? mapTask(row) : null;
   }
 
   getTask(id: string): TaskRecord | null {
@@ -691,6 +700,48 @@ export class KernelStore {
           )
           .all(sessionId) as Array<Record<string, unknown>>);
     return rows.map(mapRunEvent);
+  }
+
+  listSessionEventsForReplay(
+    sessionId: string,
+    afterEventId?: string | null,
+  ): Array<RunEventRecord & { taskId: string }> {
+    const rows = afterEventId
+      ? (this.db.sqlite
+          .prepare(
+            `SELECT re.*, r.task_id FROM run_event re
+             JOIN run r ON r.id = re.run_id
+             JOIN task t ON t.id = r.task_id
+             WHERE t.session_id = ?
+               AND re.event_type != 'step.messages'
+               AND re.rowid > COALESCE((SELECT rowid FROM run_event WHERE id = ?), 0)
+             ORDER BY re.rowid ASC`,
+          )
+          .all(sessionId, afterEventId) as Array<Record<string, unknown>>)
+      : (this.db.sqlite
+          .prepare(
+            `SELECT re.*, r.task_id FROM run_event re
+             JOIN run r ON r.id = re.run_id
+             JOIN task t ON t.id = r.task_id
+             WHERE t.session_id = ?
+               AND re.event_type != 'step.messages'
+             ORDER BY re.rowid ASC`,
+          )
+          .all(sessionId) as Array<Record<string, unknown>>);
+    return rows.map((row) => ({ ...mapRunEvent(row), taskId: row.task_id as string }));
+  }
+
+  getLastSessionEventId(sessionId: string): string | null {
+    const row = this.db.sqlite
+      .prepare(
+        `SELECT re.id FROM run_event re
+         JOIN run r ON r.id = re.run_id
+         JOIN task t ON t.id = r.task_id
+         WHERE t.session_id = ? AND re.event_type != 'step.messages'
+         ORDER BY re.rowid DESC LIMIT 1`,
+      )
+      .get(sessionId) as { id: string } | undefined;
+    return row?.id ?? null;
   }
 
   // CONTRACT: single ACID transaction committing events, cursor, interactions, outbox, and inbox together.

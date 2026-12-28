@@ -865,9 +865,25 @@ export class RuntimeGateway {
         this.bindSessionToSocket(ws, session.id);
         ackOk({ session });
       } else if (msg.type === "session.subscribe") {
-        this.kernel.store.assertSessionOwner(msg.sessionId, userId);
+        const session = this.kernel.store.assertSessionOwner(msg.sessionId, userId);
         this.bindSessionToSocket(ws, msg.sessionId, true);
-        ackOk({ sessionId: msg.sessionId });
+        const board = this.kernel.getTaskBoard({ sessionId: msg.sessionId, userId });
+        const pendingInteractions = board.flatMap((b) => b.pendingInteractions);
+        const events = msg.afterEventId
+          ? this.kernel.store.listSessionEventsForReplay(msg.sessionId, msg.afterEventId)
+          : undefined;
+        const lastEventId =
+          events && events.length > 0
+            ? events[events.length - 1]!.id
+            : this.kernel.store.getLastSessionEventId(msg.sessionId);
+        ackOk({
+          sessionId: msg.sessionId,
+          session,
+          board,
+          pendingInteractions,
+          lastEventId,
+          ...(events ? { events } : {}),
+        });
       } else if (msg.type === "run.start") {
         const attachments = msg.attachments ?? [];
         if (!msg.goal.trim() && attachments.length === 0) {
@@ -909,6 +925,7 @@ export class RuntimeGateway {
           workingDir: validatedWorkingDir,
           approvalMode: effectiveApprovalMode,
           approvalModeSource: effectiveApprovalSource,
+          clientRequestId: msg.clientRequestId ?? null,
         });
         ackOk({ task });
       } else if (msg.type === "steering.send") {

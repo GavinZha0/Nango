@@ -263,6 +263,14 @@ ALTER TABLE task ADD COLUMN approval_mode TEXT;
 ALTER TABLE task ADD COLUMN approval_mode_source TEXT;
 `,
   },
+  {
+    version: 13,
+    sql: `
+ALTER TABLE task ADD COLUMN client_request_id TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_task_client_request
+  ON task(session_id, client_request_id) WHERE client_request_id IS NOT NULL;
+`,
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;
@@ -311,6 +319,7 @@ export function mapTask(r: Row): TaskRecord {
     unattended: Boolean(r.unattended),
     approvalMode: (r.approval_mode as ApprovalMode | null) ?? null,
     approvalModeSource: (r.approval_mode_source as ApprovalModeSource | null) ?? null,
+    clientRequestId: (r.client_request_id as string | null) ?? null,
     status: r.status as TaskStatus,
     outcomeSummary: (r.outcome_summary as string | null) ?? null,
     error: (r.error as string | null) ?? null,

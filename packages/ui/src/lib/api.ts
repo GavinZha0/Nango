@@ -679,13 +679,16 @@ export const api = {
     if (agentId) qs.set("agentId", agentId);
     return request<{ items: SessionRecord[] }>(`/api/sessions?${qs.toString()}`);
   },
-  getSessionEvents: (sessionId: string) =>
-    request<{
+  getSessionEvents: (sessionId: string, afterEventId?: string | null) => {
+    const qs = afterEventId ? `?afterEventId=${encodeURIComponent(afterEventId)}` : "";
+    return request<{
       session: SessionRecord;
       events: Array<RunEventRecord & { taskId: string }>;
+      lastEventId?: string | null;
       activeTaskId?: string | null;
       pendingInteractions?: InteractionRecord[];
-    }>(`/api/sessions/${encodeURIComponent(sessionId)}/events`),
+    }>(`/api/sessions/${encodeURIComponent(sessionId)}/events${qs}`);
+  },
   updateSession: (
     sessionId: string,
     patch: { title?: string | null; pinned?: boolean; activeAgentId?: string },

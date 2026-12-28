@@ -206,6 +206,7 @@ export class NangoKernel extends EventEmitter {
     unattended?: boolean;
     approvalMode?: ApprovalMode | null;
     approvalModeSource?: ApprovalModeSource | null;
+    clientRequestId?: string | null;
   }): TaskRecord {
     if (input.userId !== undefined) {
       this.store.assertSessionOwner(input.sessionId, input.userId);
@@ -219,25 +220,36 @@ export class NangoKernel extends EventEmitter {
         ? null
         : (input.approvalMode ?? null);
     const approvalModeSource = approvalMode ? (input.approvalModeSource ?? "agent") : null;
-    const task = this.store.createTask({
-      sessionId: input.sessionId,
-      parentTaskId: input.parentTaskId ?? null,
-      scheduleId: input.scheduleId ?? null,
-      agentId: input.agentId ?? null,
-      executorKind: input.executorKind ?? null,
-      title: input.title,
-      goal: input.goal,
-      input: input.input,
-      strategy: input.strategy ?? "react",
-      joinGroupId: input.joinGroupId ?? null,
-      deliveryMode: input.deliveryMode ?? "notify",
-      workingDir: input.workingDir ?? null,
-      unattended,
-      approvalMode,
-      approvalModeSource,
-      status: "queued",
+    const { task, created } = this.db.tx(() => {
+      if (input.clientRequestId) {
+        const existing = this.store.getTaskByClientRequestId(
+          input.sessionId,
+          input.clientRequestId,
+        );
+        if (existing) return { task: existing, created: false };
+      }
+      const next = this.store.createTask({
+        sessionId: input.sessionId,
+        parentTaskId: input.parentTaskId ?? null,
+        scheduleId: input.scheduleId ?? null,
+        agentId: input.agentId ?? null,
+        executorKind: input.executorKind ?? null,
+        title: input.title,
+        goal: input.goal,
+        input: input.input,
+        strategy: input.strategy ?? "react",
+        joinGroupId: input.joinGroupId ?? null,
+        deliveryMode: input.deliveryMode ?? "notify",
+        workingDir: input.workingDir ?? null,
+        unattended,
+        approvalMode,
+        approvalModeSource,
+        clientRequestId: input.clientRequestId ?? null,
+        status: "queued",
+      });
+      return { task: next, created: true };
     });
-    this.scheduleTask(task.id);
+    if (created) this.scheduleTask(task.id);
     return task;
   }
 

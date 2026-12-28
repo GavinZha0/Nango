@@ -218,10 +218,39 @@ function eventsToChatItems(
   return out;
 }
 
+function sessionStorageKey(): string {
+  const uid = useWorkbenchStore.getState().currentUser?.userId ?? "local";
+  return `nango_active_session:${uid}`;
+}
+
+function loadSavedSessionId(): string | null {
+  try {
+    return sessionStorage.getItem(sessionStorageKey());
+  } catch {
+    return null;
+  }
+}
+
+function persistSessionId(id: string | null): void {
+  try {
+    if (id) sessionStorage.setItem(sessionStorageKey(), id);
+    else sessionStorage.removeItem(sessionStorageKey());
+  } catch {
+    // Ignore storage quota / private-mode restrictions.
+  }
+}
+
+function createClientRequestId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `creq_${crypto.randomUUID()}`;
+  }
+  return `creq_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export function useNangoChat(opts: UseNangoChatOptions) {
   const [connected, setConnected] = useState(false);
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
-  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [sessionId, setSessionId] = useState<string | null>(() => loadSavedSessionId());
   const [activeAgentId, setActiveAgentId] = useState("supervisor");
   const [running, setRunning] = useState(false);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
@@ -231,12 +260,14 @@ export function useNangoChat(opts: UseNangoChatOptions) {
   const reqSeq = useRef(0);
   const pendingAcks = useRef(new Map<string, (data: unknown) => void>());
   const sessionIdRef = useRef<string | null>(sessionId);
+  const lastEventIdRef = useRef<string | null>(null);
   const optsRef = useRef(opts);
   useEffect(() => {
     optsRef.current = opts;
   }, [opts]);
   useEffect(() => {
     sessionIdRef.current = sessionId;
+    persistSessionId(sessionId);
   }, [sessionId]);
 
   const sendRaw = useCallback((msg: WsClientMessage) => {
@@ -527,14 +558,35 @@ export function useNangoChat(opts: UseNangoChatOptions) {
 
       ws.onopen = async () => {
         setConnected(true);
-        sessionIdRef.current = null;
-        setSessionId(null);
-        setItems([]);
-        setRunning(false);
-        setActiveTaskId(null);
         try {
           const listed = await api.listSessions(50);
           setSessions(listed.items);
+          // A-1: Preserve selected conversation per user across reconnects and catch up snapshot/events.
+          const currentId = sessionIdRef.current ?? loadSavedSessionId();
+          const exists = currentId ? listed.items.some((s) => s.id === currentId) : false;
+          if (currentId && exists) {
+            sessionIdRef.current = currentId;
+            setSessionId(currentId);
+            sendRaw({
+              type: "session.subscribe",
+              sessionId: currentId,
+              ...(lastEventIdRef.current ? { afterEventId: lastEventIdRef.current } : {}),
+            });
+            const hist = await api.getSessionEvents(currentId);
+            lastEventIdRef.current = hist.lastEventId ?? null;
+            setActiveAgentId(hist.session.activeAgentId);
+            setItems(eventsToChatItems(hist.events, hist.pendingInteractions ?? []));
+            setActiveTaskId(hist.activeTaskId ?? null);
+            setRunning(Boolean(hist.activeTaskId));
+            optsRef.current.onBoardChange?.();
+          } else if (currentId && !exists) {
+            sessionIdRef.current = null;
+            lastEventIdRef.current = null;
+            setSessionId(null);
+            setItems([]);
+            setRunning(false);
+            setActiveTaskId(null);
+          }
         } catch {
           // Ignore transient list errors; history can be refreshed manually.
         }
@@ -659,6 +711,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
         const workspaceContext = optsRef.current.getWorkspaceContext?.() ?? undefined;
         const res = await rpc<{ task?: TaskRecord }>({
           type: "run.start",
+          clientRequestId: createClientRequestId(),
           sessionId: targetSessionId,
           goal: trimmed,
           ...(hasAttachments ? { attachments } : {}),
@@ -720,6 +773,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
       sessionIdRef.current = id;
       sendRaw({ type: "session.subscribe", sessionId: id });
       const hist = await api.getSessionEvents(id);
+      lastEventIdRef.current = hist.lastEventId ?? null;
       setSessionId(hist.session.id);
       setActiveAgentId(hist.session.activeAgentId);
       setItems(eventsToChatItems(hist.events, hist.pendingInteractions ?? []));
@@ -731,6 +785,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
 
   const newSession = useCallback(async (agentId?: string) => {
     sessionIdRef.current = null;
+    lastEventIdRef.current = null;
     setSessionId(null);
     if (agentId) setActiveAgentId(agentId);
     setItems([]);

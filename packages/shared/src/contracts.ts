@@ -90,6 +90,7 @@ export interface TaskRecord {
   unattended: boolean;
   approvalMode?: ApprovalMode | null;
   approvalModeSource?: ApprovalModeSource | null;
+  clientRequestId?: string | null;
   status: TaskStatus;
   outcomeSummary: string | null;
   error: string | null;

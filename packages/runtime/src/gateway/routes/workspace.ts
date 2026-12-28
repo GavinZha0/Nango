@@ -376,7 +376,10 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
     try {
       const userId = ctx.getRequestUserId(c);
       const session = ctx.kernel.store.assertSessionOwner(c.req.param("id"), userId);
-      const events = ctx.kernel.store.listSessionEvents(session.id);
+      const afterEventId = c.req.query("afterEventId")?.trim() || null;
+      const events = ctx.kernel.store.listSessionEventsForReplay(session.id, afterEventId);
+      const lastEventId =
+        events[events.length - 1]?.id ?? ctx.kernel.store.getLastSessionEventId(session.id);
       const boardItems = ctx.kernel.getTaskBoard({ sessionId: session.id, userId });
       const activeTask =
         boardItems.find(
@@ -389,6 +392,7 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
       return c.json({
         session,
         events,
+        lastEventId,
         activeTaskId: activeTask?.id ?? null,
         pendingInteractions,
       });

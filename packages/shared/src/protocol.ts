@@ -36,10 +36,12 @@ export const WsClientMessageSchema = z.discriminatedUnion("type", [
     type: z.literal("session.subscribe"),
     requestId: z.string().optional(),
     sessionId: z.string().min(1),
+    afterEventId: z.string().min(1).optional(),
   }),
   z.object({
     type: z.literal("run.start"),
     requestId: z.string().optional(),
+    clientRequestId: z.string().min(1).max(120).optional(),
     sessionId: z.string().min(1),
     title: z.string().optional(),
     goal: z.string(),

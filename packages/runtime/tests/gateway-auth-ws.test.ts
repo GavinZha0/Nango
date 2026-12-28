@@ -806,4 +806,165 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
       workspace.stop();
     }
   });
+
+  it("supports reconnect catch-up snapshots/cursors across clients and deduplicates retried run.start submissions (A-1, A-2)", async () => {
+    const root = makeTemp();
+    const dataDir = join(root, "data");
+    const spaceDir = join(root, "NangoSpace");
+
+    const kernel = new NangoKernel({ dataDir });
+    const workspace = new WorkspaceManager(spaceDir);
+    const auth = new LocalAuthManager(dataDir);
+    const { token } = auth.setup({
+      email: "client@example.com",
+      displayName: "Client User",
+      password: "password-123",
+    });
+
+    const exec = new BuiltinExecutor();
+    exec.registerStrategy(
+      createReactStrategy({
+        store: kernel.store,
+        inbox: kernel.inbox,
+        resolveModel: () => makeTextModel("OFFLINE_WORK_DONE"),
+      }),
+    );
+    kernel.registerExecutor(exec);
+    kernel.boot();
+
+    const gw = new RuntimeGateway({ kernel, workspace, auth });
+    const { url, wsUrl } = await gw.start(0);
+
+    const openClient = async () => {
+      const s = new WebSocket(wsUrl, { headers: { authorization: `Bearer ${token}` } });
+      const msgs: Array<Record<string, unknown>> = [];
+      s.on("message", (d) => msgs.push(JSON.parse(d.toString()) as Record<string, unknown>));
+      await new Promise<void>((res, rej) => {
+        s.once("open", () => res());
+        s.once("error", rej);
+      });
+      const rpcCall = (payload: Record<string, unknown>) =>
+        new Promise<Record<string, unknown>>((resolve, reject) => {
+          const requestId = String(payload.requestId);
+          const timer = setTimeout(() => reject(new Error(`WS ack timeout: ${requestId}`)), 5000);
+          const check = () => {
+            const hit = msgs.find((m) => m.type === "rpc.ack" && m.requestId === requestId);
+            if (hit) {
+              clearTimeout(timer);
+              s.off("message", check);
+              resolve(hit);
+            }
+          };
+          s.on("message", check);
+          s.send(JSON.stringify(payload));
+        });
+      return { s, msgs, rpcCall };
+    };
+
+    try {
+      // 1. Client A creates a session and submits run.start with a stable clientRequestId.
+      const clientA = await openClient();
+      const sesAck = await clientA.rpcCall({ type: "session.create", requestId: "c_ses" });
+      const sessionId = (sesAck.data as { session: { id: string } }).session.id;
+
+      const subBefore = await clientA.rpcCall({
+        type: "session.subscribe",
+        requestId: "c_sub_0",
+        sessionId,
+      });
+      const cursorBefore = (subBefore.data as { lastEventId: string | null }).lastEventId;
+      expect(cursorBefore).toBeNull();
+
+      // A-2: Retried run.start with same clientRequestId returns the exact same task (only 1 created).
+      const run1 = await clientA.rpcCall({
+        type: "run.start",
+        requestId: "r_try_1",
+        clientRequestId: "creq_fixed_123",
+        sessionId,
+        goal: "Run offline work",
+      });
+      const run2 = await clientA.rpcCall({
+        type: "run.start",
+        requestId: "r_try_2",
+        clientRequestId: "creq_fixed_123",
+        sessionId,
+        goal: "Run offline work",
+      });
+      const task1 = (run1.data as { task: { id: string } }).task;
+      const task2 = (run2.data as { task: { id: string } }).task;
+      expect(task1.id).toBe(task2.id);
+      expect(kernel.store.listTasks({ sessionId })).toHaveLength(1);
+
+      // 2. Client A disconnects while work runs to completion.
+      clientA.s.close();
+      await kernel.waitForIdle();
+
+      // 3. Client B connects elsewhere and subscribes -> receives snapshot + lastEventId cursor.
+      const clientB = await openClient();
+      const subB = await clientB.rpcCall({
+        type: "session.subscribe",
+        requestId: "b_sub",
+        sessionId,
+      });
+      const snapB = subB.data as {
+        session: { id: string };
+        board: Array<{ task: { id: string; status: string } }>;
+        pendingInteractions: unknown[];
+        lastEventId: string | null;
+      };
+      expect(snapB.session.id).toBe(sessionId);
+      expect(snapB.board).toHaveLength(1);
+      expect(snapB.board[0]?.task.status).toBe("completed");
+      expect(snapB.lastEventId).toBeTruthy();
+
+      // REST catch-up returns full events and supports incremental ?afterEventId= cursor.
+      const allEvtsRes = await fetch(`${url}/api/sessions/${sessionId}/events`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      const allEvts = (await allEvtsRes.json()) as {
+        events: Array<{ id: string; eventType: string; payload: { text?: string } }>;
+        lastEventId: string;
+      };
+      expect(
+        allEvts.events.filter(
+          (e) => e.eventType === "text.message" && e.payload.text === "OFFLINE_WORK_DONE",
+        ),
+      ).toHaveLength(1);
+      expect(allEvts.lastEventId).toBe(snapB.lastEventId);
+
+      // Requesting after lastEventId returns 0 duplicate events; a new turn returns only new events.
+      const zeroNewRes = await fetch(
+        `${url}/api/sessions/${sessionId}/events?afterEventId=${encodeURIComponent(allEvts.lastEventId)}`,
+        { headers: { authorization: `Bearer ${token}` } },
+      );
+      const zeroNew = (await zeroNewRes.json()) as { events: unknown[] };
+      expect(zeroNew.events).toHaveLength(0);
+
+      // Second turn on same session -> catch-up via subscribe(afterEventId) returns only new turn's events.
+      await clientB.rpcCall({
+        type: "run.start",
+        requestId: "r_turn_2",
+        clientRequestId: "creq_turn_2",
+        sessionId,
+        goal: "Second turn",
+      });
+      await kernel.waitForIdle();
+      const subDelta = await clientB.rpcCall({
+        type: "session.subscribe",
+        requestId: "b_sub_delta",
+        sessionId,
+        afterEventId: allEvts.lastEventId,
+      });
+      const deltaData = subDelta.data as { events: Array<{ id: string }>; lastEventId: string };
+      expect(deltaData.events.length).toBeGreaterThan(0);
+      expect(deltaData.events.some((e) => e.id === allEvts.lastEventId)).toBe(false);
+      expect(deltaData.lastEventId).not.toBe(allEvts.lastEventId);
+
+      clientB.s.close();
+    } finally {
+      await gw.close();
+      await kernel.shutdown();
+      workspace.stop();
+    }
+  });
 });
