@@ -112,6 +112,7 @@ export interface RunMetrics {
 export interface PlanStep {
   id: string;
   title: string;
+  goal?: string;
   status: "pending" | "running" | "done" | "failed" | "skipped";
   agentId?: string;
   taskId?: string;

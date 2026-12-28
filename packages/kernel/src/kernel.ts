@@ -605,6 +605,7 @@ export class NangoKernel extends EventEmitter {
             runId: run.id,
             status: "failed",
             stepNo: currentStep,
+            summary: outcome.summary ?? finishedSummary,
             error: outcome.error,
             errorDetail: outcome.errorDetail,
             usage: outcome.usage ?? finishedUsage,

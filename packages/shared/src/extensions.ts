@@ -53,6 +53,7 @@ export type RunOutcome =
   | { status: "completed"; summary?: string; usage?: TokenUsage; metrics?: Partial<RunMetrics> }
   | {
       status: "failed";
+      summary?: string;
       error: string;
       errorDetail?: Record<string, unknown>;
       usage?: TokenUsage;

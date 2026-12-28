@@ -8,7 +8,7 @@ import type {
   TaskRecord,
   ToolRiskLevel,
 } from "@nango/shared";
-import { isTerminalTaskStatus } from "@nango/shared";
+import { NangoError, isTerminalTaskStatus } from "@nango/shared";
 import type { LanguageModel, ToolSet } from "ai";
 import { tool } from "ai";
 import { z } from "zod";
@@ -476,7 +476,51 @@ export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrat
   };
 }
 
-// Plan-Execute: plan -> optional confirm -> parallel spawn(join_all) -> sleep -> synthesize on single wake.
+export function validatePlanDag(steps: readonly PlanStep[]): void {
+  if (steps.length === 0) {
+    throw new NangoError("INVALID_STATE", "Plan must contain at least one step");
+  }
+  const ids = new Set<string>();
+  for (const s of steps) {
+    if (!s.id.trim()) {
+      throw new NangoError("INVALID_STATE", "Every plan step must have a non-empty id");
+    }
+    if (ids.has(s.id)) {
+      throw new NangoError("INVALID_STATE", `Duplicate plan step id: '${s.id}'`);
+    }
+    ids.add(s.id);
+  }
+  const byId = new Map(steps.map((s) => [s.id, s]));
+  for (const s of steps) {
+    for (const dep of s.dependsOn ?? []) {
+      if (dep === s.id) {
+        throw new NangoError("INVALID_STATE", `Plan step '${s.id}' cannot depend on itself`);
+      }
+      if (!byId.has(dep)) {
+        throw new NangoError(
+          "INVALID_STATE",
+          `Plan step '${s.id}' references unknown dependency '${dep}'`,
+        );
+      }
+    }
+  }
+  // 3-color DFS cycle detection (0 = unvisited, 1 = visiting, 2 = visited).
+  const state = new Map<string, number>();
+  const visit = (id: string): void => {
+    const cur = state.get(id) ?? 0;
+    if (cur === 1) {
+      throw new NangoError("INVALID_STATE", `Cyclic dependency detected involving step '${id}'`);
+    }
+    if (cur === 2) return;
+    state.set(id, 1);
+    const step = byId.get(id);
+    for (const dep of step?.dependsOn ?? []) visit(dep);
+    state.set(id, 2);
+  };
+  for (const s of steps) visit(s.id);
+}
+
+// Plan-Execute (O-3a): plan -> DAG validation -> confirm -> ready-wave dispatch -> agent-context synthesis.
 export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStrategy {
   return {
     id: "plan_execute",
@@ -484,39 +528,180 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
     async execute(ctx, signal): Promise<StrategyResult> {
       const task = deps.store.getTaskOrThrow(ctx.task.id);
 
+      const reconcileAndAdvance = async (
+        initialPlan: PlanStep[],
+      ): Promise<{ action: "sleep" } | { action: "synthesize"; plan: PlanStep[] }> => {
+        const existingChildren = deps.store.listTasks({ parentTaskId: task.id });
+        const childById = new Map(existingChildren.map((c) => [c.id, c]));
+        const allChildrenTerminal =
+          existingChildren.length > 0 &&
+          existingChildren.every((c) => isTerminalTaskStatus(c.status));
+
+        // 1. Reconcile running/dispatched steps against persisted child task tree.
+        const plan: PlanStep[] = initialPlan.map((s) => {
+          const child = s.taskId ? childById.get(s.taskId) : undefined;
+          if (!child) {
+            if (s.status === "running" && allChildrenTerminal) {
+              return { ...s, status: "done" };
+            }
+            return { ...s };
+          }
+          const status: PlanStep["status"] =
+            child.status === "completed"
+              ? "done"
+              : child.status === "failed"
+                ? "failed"
+                : child.status === "cancelled"
+                  ? "skipped"
+                  : s.status;
+          return {
+            ...s,
+            status,
+            ...(child.error && !s.notes ? { notes: child.error } : {}),
+          };
+        });
+
+        // 2. Propagate failed/skipped upstream dependencies to blocked pending steps.
+        let propagated = true;
+        while (propagated) {
+          propagated = false;
+          const byId = new Map(plan.map((s) => [s.id, s]));
+          for (const s of plan) {
+            if (s.status !== "pending") continue;
+            const blockedBy = (s.dependsOn ?? []).find((depId) => {
+              const dep = byId.get(depId);
+              return dep && (dep.status === "failed" || dep.status === "skipped");
+            });
+            if (blockedBy) {
+              s.status = "skipped";
+              s.notes = `Blocked by failed/skipped dependency '${blockedBy}'`;
+              propagated = true;
+            }
+          }
+        }
+
+        // 3. Dispatch all pending steps whose dependencies are satisfied.
+        const byId = new Map(plan.map((s) => [s.id, s]));
+        const readySteps = plan.filter(
+          (s) =>
+            s.status === "pending" &&
+            (s.dependsOn ?? []).every((depId) => byId.get(depId)?.status === "done"),
+        );
+
+        if (readySteps.length > 0) {
+          const specs = readySteps.map((step) => {
+            const depNotes = (step.dependsOn ?? [])
+              .map((depId) => {
+                const depStep = byId.get(depId);
+                const depChild = depStep?.taskId ? childById.get(depStep.taskId) : undefined;
+                if (!depChild?.outcomeSummary) return null;
+                return `- [${depId}] ${depStep?.title}: ${depChild.outcomeSummary}`;
+              })
+              .filter((x): x is string => Boolean(x));
+            const baseGoal = step.goal ?? `Execute plan step: ${step.title}`;
+            const goal =
+              depNotes.length > 0
+                ? `${baseGoal}\n\nCompleted prerequisite step results:\n${depNotes.join("\n")}`
+                : baseGoal;
+            const resolved =
+              step.agentId && deps.resolveDelegateTarget
+                ? deps.resolveDelegateTarget(step.agentId)
+                : null;
+            return {
+              title: step.title,
+              goal,
+              agentId: resolved?.agentId ?? step.agentId,
+              executorKind: resolved?.executorKind,
+              strategy: resolved?.strategy ?? ("react" as const),
+              input: {
+                planStepId: step.id,
+                ...(step.dependsOn ? { dependsOn: step.dependsOn } : {}),
+              },
+            };
+          });
+
+          // K-4: Commit ready wave, kernel-issued joinGroupId, and parent waitFor atomically.
+          const children = await ctx.primitives.spawnBatch(specs, { waitForJoin: true });
+          const spawnedByStepId = new Map(readySteps.map((s, i) => [s.id, children[i]?.id]));
+          const updated: PlanStep[] = plan.map((s) => {
+            const childId = spawnedByStepId.get(s.id);
+            return childId ? { ...s, status: "running", taskId: childId } : s;
+          });
+          await ctx.primitives.updatePlan(updated);
+          return { action: "sleep" };
+        }
+
+        await ctx.primitives.updatePlan(plan);
+        if (plan.some((s) => s.status === "running")) {
+          return { action: "sleep" };
+        }
+        return { action: "synthesize", plan };
+      };
+
+      const existingChildren = deps.store.listTasks({ parentTaskId: task.id });
       const unread = deps.store.listInbox({ sessionId: ctx.sessionId, status: "unread" });
       const joinEvent = unread.find((i) => i.eventType === "join_group.completed");
-      const existingChildren = deps.store.listTasks({ parentTaskId: task.id });
-      const allChildrenDone =
-        existingChildren.length > 0 &&
-        existingChildren.every((c) => isTerminalTaskStatus(c.status));
-      if (joinEvent || allChildrenDone) {
-        const childById = new Map(existingChildren.map((c) => [c.id, c]));
-        const currentPlan =
-          task.plan?.map((s) => {
-            const child = s.taskId ? childById.get(s.taskId) : undefined;
-            if (!child) return s;
-            const status: PlanStep["status"] =
-              child.status === "completed"
-                ? "done"
-                : child.status === "failed"
-                  ? "failed"
-                  : child.status === "cancelled"
-                    ? "skipped"
-                    : s.status;
-            return { ...s, status };
-          }) ?? null;
-        if (currentPlan) await ctx.primitives.updatePlan(currentPlan);
+      if (
+        task.plan &&
+        task.plan.length > 0 &&
+        (ctx.resumeFromSleep || joinEvent || existingChildren.length > 0)
+      ) {
+        const next = await reconcileAndAdvance(task.plan);
+        if (next.action === "sleep") {
+          return { status: "sleeping" };
+        }
+
+        // Synthesize with the intended agent's context using persisted task-tree outcomes.
+        const latestChildren = deps.store.listTasks({ parentTaskId: task.id });
+        const childById = new Map(latestChildren.map((c) => [c.id, c]));
+        const stepEvidence = next.plan.map((s) => {
+          const child = s.taskId ? childById.get(s.taskId) : undefined;
+          return JSON.stringify({
+            stepId: s.id,
+            title: s.title,
+            status: s.status,
+            agentId: s.agentId,
+            taskId: s.taskId,
+            outcomeSummary: child?.outcomeSummary ?? null,
+            error: child?.error ?? null,
+            ...(s.notes ? { notes: s.notes } : {}),
+          });
+        });
+        const baseSystem = deps.resolveSystem?.(ctx.agentId, ctx);
+        const synthesisSystem = [
+          baseSystem,
+          "Synthesize the plan step results from the task tree into a concise final report. Explicitly report any failed or skipped steps without claiming they succeeded.",
+        ]
+          .filter(Boolean)
+          .join("\n\n");
+        const baseTurnCtx = deps.resolveTurnContext?.(ctx.agentId, ctx);
+        const turnContext = [baseTurnCtx, `## Plan Step Outcomes\n${stepEvidence.join("\n")}`]
+          .filter(Boolean)
+          .join("\n\n");
+
         const out = await runAgentLoop(
           ctx,
           {
             store: deps.store,
             inbox: deps.inbox,
+            invoker: deps.invoker,
             model: deps.resolveModel(ctx.agentId, ctx),
-            system: "Synthesize the completed subtask results into a concise final report.",
+            system: synthesisSystem,
+            turnContext,
+            redactText: deps.redactText,
           },
           signal,
         );
+
+        const failedSteps = next.plan.filter((s) => s.status === "failed");
+        if (failedSteps.length > 0 && out.status === "completed") {
+          return {
+            status: "failed",
+            summary: out.text,
+            error: `Plan failed: step(s) ${failedSteps.map((s) => s.id).join(", ")} failed`,
+            usage: out.usage,
+          };
+        }
         return {
           status: out.status,
           summary: out.text,
@@ -552,26 +737,20 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
         }
         if (approved) {
           const plan = task.plan ?? [];
-          // K-4: Commit children, kernel-issued joinGroupId, and parent waitFor in one transaction.
-          const children = await ctx.primitives.spawnBatch(
-            plan.map((step) => ({
-              title: step.title,
-              goal: `Execute plan step: ${step.title}`,
-              agentId: step.agentId,
-              strategy: "react" as const,
-            })),
-            { waitForJoin: true },
-          );
-          const updated: PlanStep[] = plan.map((step, idx) => ({
-            ...step,
-            status: "running",
-            taskId: children[idx]?.id,
-          }));
-          await ctx.primitives.updatePlan(updated);
-          return { status: "sleeping" };
+          validatePlanDag(plan);
+          const next = await reconcileAndAdvance(plan);
+          if (next.action === "sleep") return { status: "sleeping" };
+          return { status: "completed", summary: "No runnable steps in plan." };
         }
       }
 
+      const baseSystem = deps.resolveSystem?.(ctx.agentId, ctx);
+      const planSystem = [
+        baseSystem,
+        'Respond with a JSON array of plan steps: [{"id":"s1","title":"...","goal":"...","dependsOn":[],"status":"pending"}]. Use dependsOn only when a step requires earlier steps to finish first.',
+      ]
+        .filter(Boolean)
+        .join("\n\n");
       const planOut = await runAgentLoop(
         planConfirm ? { ...ctx, resumeInteractions: [] } : ctx,
         {
@@ -579,10 +758,11 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
           inbox: deps.inbox,
           invoker: deps.invoker,
           model: deps.resolveModel(ctx.agentId, ctx),
-          system:
-            'Respond with a JSON array of plan steps: [{"id":"s1","title":"...","status":"pending"}].',
+          system: planSystem,
+          turnContext: deps.resolveTurnContext?.(ctx.agentId, ctx),
           maxSteps: 2,
           summarizeOnMaxSteps: false,
+          redactText: deps.redactText,
         },
         signal,
       );
@@ -596,6 +776,7 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
       }
 
       const steps = parsePlanSteps(planOut.text);
+      validatePlanDag(steps);
       await ctx.primitives.updatePlan(steps);
       await ctx.primitives.ask({
         kind: "plan_confirm",
@@ -614,15 +795,24 @@ function parsePlanSteps(text: string): PlanStep[] {
       const parsed = JSON.parse(match[0]) as Array<{
         id?: string;
         title?: string;
+        goal?: string;
         agentId?: string;
+        dependsOn?: unknown;
       }>;
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed.map((s, idx) => ({
-          id: s.id ?? `s${idx + 1}`,
-          title: s.title ?? `Step ${idx + 1}`,
-          status: "pending",
-          ...(s.agentId ? { agentId: s.agentId } : {}),
-        }));
+        return parsed.map((s, idx) => {
+          const dependsOn = Array.isArray(s.dependsOn)
+            ? s.dependsOn.filter((d): d is string => typeof d === "string" && d.trim().length > 0)
+            : undefined;
+          return {
+            id: typeof s.id === "string" && s.id.trim() ? s.id.trim() : `s${idx + 1}`,
+            title: s.title ?? `Step ${idx + 1}`,
+            ...(typeof s.goal === "string" && s.goal.trim() ? { goal: s.goal.trim() } : {}),
+            status: "pending",
+            ...(s.agentId ? { agentId: s.agentId } : {}),
+            ...(dependsOn && dependsOn.length > 0 ? { dependsOn } : {}),
+          };
+        });
       }
     } catch {
       // Fallback to single-step plan below.

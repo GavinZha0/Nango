@@ -46,6 +46,7 @@ export class BuiltinExecutor implements Executor {
               : result.status === "failed"
                 ? {
                     status: "failed",
+                    ...(result.summary !== undefined ? { summary: result.summary } : {}),
                     error: result.error ?? "strategy_failed",
                     ...(result.errorDetail ? { errorDetail: result.errorDetail } : {}),
                     ...(result.usage ? { usage: result.usage } : {}),

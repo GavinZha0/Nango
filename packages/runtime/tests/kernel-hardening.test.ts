@@ -995,7 +995,9 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
       await kernel.waitForIdle();
 
       const finalTask = kernel.store.getTaskOrThrow(task.id);
-      expect(finalTask.status).toBe("completed");
+      // O-3a / Phase 3 Exit Test 2: synthesis reports the failure, and parent is NOT marked completed.
+      expect(finalTask.status).toBe("failed");
+      expect(finalTask.outcomeSummary).toContain("Synthesized report.");
       expect(finalTask.plan?.find((s) => s.id === "s1")?.status).toBe("done");
       expect(finalTask.plan?.find((s) => s.id === "s2")?.status).toBe("failed");
     } finally {

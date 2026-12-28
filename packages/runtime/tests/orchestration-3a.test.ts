@@ -19,6 +19,7 @@ import {
   createSupervisorStrategy,
   resolveSubmissionTarget,
   saveAgentFile,
+  validatePlanDag,
 } from "../src/index.js";
 
 const dirs: string[] = [];
@@ -535,6 +536,148 @@ describe("Phase 3A: Target/Strategy Resolution (O-1a), Nango Delegation (O-2a), 
       expect(() => k2.resolveInteraction(pendingIntB.id, { answer: "rc1" })).toThrow();
     } finally {
       await k2.shutdown();
+    }
+  });
+
+  it("O-3a & Phase 3 Exit Test 2: validates DAG, dispatches ready waves, preserves agent context in synthesis, and fails parent when a member fails", async () => {
+    // 1. DAG validation rejects unknown refs, duplicates, self-deps, and cycles.
+    expect(() =>
+      validatePlanDag([{ id: "s1", title: "A", status: "pending", dependsOn: ["missing"] }]),
+    ).toThrow(/unknown dependency/);
+    expect(() =>
+      validatePlanDag([
+        { id: "s1", title: "A", status: "pending", dependsOn: ["s2"] },
+        { id: "s2", title: "B", status: "pending", dependsOn: ["s1"] },
+      ]),
+    ).toThrow(/Cyclic dependency/);
+    expect(() =>
+      validatePlanDag([
+        { id: "s1", title: "A", status: "pending" },
+        { id: "s1", title: "Dup", status: "pending" },
+      ]),
+    ).toThrow(/Duplicate plan step id/);
+
+    // 2. Multi-wave happy path: s1 & s2 parallel -> s3 depends on [s1, s2] -> synthesis uses agent system prompt.
+    const dir = makeTemp();
+    const kernel = new NangoKernel({ dataDir: dir });
+    const executionOrder: string[] = [];
+    let synthesisSystemSeen = "";
+    let synthesisPromptSeen = "";
+
+    const exec = new BuiltinExecutor();
+    const deps = {
+      store: kernel.store,
+      inbox: kernel.inbox,
+      resolveSystem: (agentId: string) =>
+        agentId === "release-lead" ? "AGENT_CONTEXT_RELEASE_LEAD" : undefined,
+      resolveModel: (
+        agentId: string,
+        ctx: { task: { title: string; parentTaskId: string | null }; resumeFromSleep?: boolean },
+      ) =>
+        new MockLanguageModelV4({
+          doStream: async (opts) => {
+            if (ctx.task.parentTaskId === null) {
+              if (!ctx.resumeFromSleep) {
+                const plan =
+                  ctx.task.title === "Wave Happy"
+                    ? [
+                        { id: "s1", title: "Check DB", status: "pending" },
+                        { id: "s2", title: "Check Logs", status: "pending" },
+                        {
+                          id: "s3",
+                          title: "Final Diff",
+                          dependsOn: ["s1", "s2"],
+                          status: "pending",
+                        },
+                      ]
+                    : [
+                        { id: "p1", title: "Pass Check", status: "pending" },
+                        { id: "p2", title: "Fail Check", status: "pending" },
+                        {
+                          id: "p3",
+                          title: "Blocked Deploy",
+                          dependsOn: ["p2"],
+                          status: "pending",
+                        },
+                      ];
+                return textStream(JSON.stringify(plan));
+              }
+              const sysMsg = opts.prompt.find((m) => m.role === "system");
+              synthesisSystemSeen = sysMsg ? JSON.stringify(sysMsg.content) : "";
+              synthesisPromptSeen = JSON.stringify(opts.prompt);
+              return textStream(
+                ctx.task.title === "Wave Happy"
+                  ? "ALL_WAVES_OK"
+                  : "Report: p1 passed, p2 failed, p3 skipped.",
+              );
+            }
+            executionOrder.push(ctx.task.title);
+            if (ctx.task.title === "Fail Check") {
+              throw new Error("readiness check boom");
+            }
+            if (ctx.task.title === "Final Diff") {
+              expect(JSON.stringify(opts.prompt)).toContain("DB_OK");
+              expect(JSON.stringify(opts.prompt)).toContain("LOGS_OK");
+              return textStream("DIFF_CLEAN");
+            }
+            return textStream(ctx.task.title === "Check DB" ? "DB_OK" : "LOGS_OK");
+          },
+        }),
+    };
+    exec.registerStrategy(createReactStrategy(deps));
+    exec.registerStrategy(createPlanExecuteStrategy(deps));
+    kernel.registerExecutor(exec);
+    kernel.boot();
+
+    try {
+      const ses = kernel.createSession({ activeAgentId: "release-lead" });
+      const happy = kernel.submitTask({
+        sessionId: ses.id,
+        title: "Wave Happy",
+        goal: "Run staged checks",
+        strategy: "plan_execute",
+      });
+      await kernel.waitForIdle();
+      const confirmHappy = kernel.store.listInteractions({
+        taskId: happy.id,
+        status: "pending",
+      })[0]!;
+      kernel.resolveInteraction(confirmHappy.id, { approved: true });
+      await kernel.waitForIdle();
+
+      const happyFinal = kernel.store.getTaskOrThrow(happy.id);
+      expect(happyFinal.status).toBe("completed");
+      expect(happyFinal.outcomeSummary).toBe("ALL_WAVES_OK");
+      expect(executionOrder.indexOf("Final Diff")).toBe(2);
+      expect(synthesisSystemSeen).toContain("AGENT_CONTEXT_RELEASE_LEAD");
+      expect(synthesisPromptSeen).toContain("DIFF_CLEAN");
+
+      // 3. Phase 3 Exit Test 2: parallel group with one failed member -> blocked downstream skipped,
+      // synthesis reports the failure, and parent task is marked failed (NOT completed).
+      const partial = kernel.submitTask({
+        sessionId: ses.id,
+        title: "Wave Partial Failure",
+        goal: "Run checks with one failure",
+        strategy: "plan_execute",
+      });
+      await kernel.waitForIdle();
+      const confirmPartial = kernel.store.listInteractions({
+        taskId: partial.id,
+        status: "pending",
+      })[0]!;
+      kernel.resolveInteraction(confirmPartial.id, { approved: true });
+      await kernel.waitForIdle();
+
+      const partialFinal = kernel.store.getTaskOrThrow(partial.id);
+      expect(partialFinal.status).toBe("failed");
+      expect(partialFinal.outcomeSummary).toContain("p2 failed");
+      expect(partialFinal.plan?.find((s) => s.id === "p1")?.status).toBe("done");
+      expect(partialFinal.plan?.find((s) => s.id === "p2")?.status).toBe("failed");
+      expect(partialFinal.plan?.find((s) => s.id === "p3")?.status).toBe("skipped");
+      expect(partialFinal.plan?.find((s) => s.id === "p3")?.notes).toContain("p2");
+      expect(executionOrder).not.toContain("Blocked Deploy");
+    } finally {
+      await kernel.shutdown();
     }
   });
 });
