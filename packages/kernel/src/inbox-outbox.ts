@@ -75,7 +75,11 @@ export class InboxManager {
         const sleeping = this.store.listTasks({ sessionId: event.sessionId, status: "sleeping" });
         for (const t of sleeping) {
           if (t.waitFor && matchesWaitCondition(t.waitFor, event)) {
-            this.store.updateTask(t.id, { status: "queued", waitFor: null });
+            this.store.updateTask(t.id, {
+              status: "queued",
+              waitFor: null,
+              wakeReceiptId: record.id,
+            });
             wokenTasks.push(this.store.getTaskOrThrow(t.id));
           }
         }
@@ -86,19 +90,27 @@ export class InboxManager {
   }
 
   // Checks if all tasks in a join_group reached terminal state; if so, emits EXACTLY ONE wake event.
-  checkJoinGroupCompletion(groupId: string): {
+  checkJoinGroupCompletion(
+    groupId: string,
+    parentTaskIdFilter?: string,
+  ): {
     completed: boolean;
     emitted: boolean;
+    inboxId?: string;
     parentSessionId?: string;
     parentTaskId?: string;
     tasks: TaskRecord[];
   } {
-    const tasks = this.store.listTasks({ joinGroupId: groupId });
+    const allInGroup = this.store.listTasks({ joinGroupId: groupId });
+    const tasks = parentTaskIdFilter
+      ? allInGroup.filter((t) => t.parentTaskId === parentTaskIdFilter)
+      : allInGroup;
     if (tasks.length === 0) return { completed: false, emitted: false, tasks };
     const allDone = tasks.every((t) => isTerminalTaskStatus(t.status));
     if (!allDone) return { completed: false, emitted: false, tasks };
 
-    const parentTaskId = tasks.find((t) => t.parentTaskId)?.parentTaskId ?? undefined;
+    const parentTaskId =
+      parentTaskIdFilter ?? tasks.find((t) => t.parentTaskId)?.parentTaskId ?? undefined;
     const parentTask = parentTaskId ? this.store.getTask(parentTaskId) : null;
     const parentSessionId = parentTask?.sessionId ?? tasks[0]?.sessionId;
     if (!parentSessionId) return { completed: true, emitted: false, tasks };
@@ -112,7 +124,7 @@ export class InboxManager {
       .sort()
       .join(",");
 
-    const { inserted } = this.store.enqueueInbox({
+    const { record, inserted } = this.store.enqueueInbox({
       sessionId: parentSessionId,
       source: "task_result",
       eventType: "join_group.completed",
@@ -130,13 +142,27 @@ export class InboxManager {
       },
     });
 
-    return { completed: true, emitted: inserted, parentSessionId, parentTaskId, tasks };
+    return {
+      completed: true,
+      emitted: inserted,
+      inboxId: record.id,
+      parentSessionId,
+      parentTaskId,
+      tasks,
+    };
   }
 
   drainUnreadForSession(sessionId: string): InboxRecord[] {
+    // K-5: Never steal inbox receipts bound to other non-terminal tasks in the same session.
+    const reservedReceiptIds = new Set<string>();
+    for (const t of this.store.listTasks({ sessionId })) {
+      if (!isTerminalTaskStatus(t.status) && t.wakeReceiptId) {
+        reservedReceiptIds.add(t.wakeReceiptId);
+      }
+    }
     const unread = this.store
       .listInbox({ sessionId, status: "unread" })
-      .filter((i) => i.source !== "followup");
+      .filter((i) => i.source !== "followup" && !reservedReceiptIds.has(i.id));
     if (unread.length > 0) {
       this.store.markInboxStatus(
         unread.map((i) => i.id),
@@ -176,14 +202,18 @@ export class InboxManager {
     for (const t of sleeping) {
       if (t.waitFor?.timeoutAt && t.waitFor.timeoutAt <= nowIso) {
         const woke = this.store.db.tx(() => {
-          this.store.enqueueInbox({
+          const { record } = this.store.enqueueInbox({
             sessionId: t.sessionId,
             source: "cron",
             eventType: "wait_for.timeout",
             dedupeKey: `wait_timeout:${t.id}:${t.waitFor!.timeoutAt}`,
             payload: { taskId: t.id, waitFor: t.waitFor },
           });
-          this.store.updateTask(t.id, { status: "queued", waitFor: null });
+          this.store.updateTask(t.id, {
+            status: "queued",
+            waitFor: null,
+            wakeReceiptId: record.id,
+          });
           return this.store.getTaskOrThrow(t.id);
         });
         woken.push(woke);

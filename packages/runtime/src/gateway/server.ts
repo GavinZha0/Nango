@@ -15,6 +15,7 @@ import {
   isNangoError,
   type ApprovalMode,
   type CanonicalEvent,
+  type OutboxRecord,
   type ToolExecContext,
   type WorkspaceContext,
   type WorkspaceSnapshot,
@@ -184,6 +185,24 @@ export class RuntimeGateway {
 
     this.registerRoutes(upgradeWebSocket);
     this.bindEventBroadcasts();
+    this.kernel.registerDeliveryChannel({
+      id: "desktop",
+      send: async (record) => {
+        this.pushNotification(record);
+      },
+    });
+  }
+
+  pushNotification(notification: OutboxRecord): void {
+    const task = this.kernel.store.getTask(notification.taskId);
+    const ownerUserId = task ? this.kernel.store.getSession(task.sessionId)?.userId : undefined;
+    if (!ownerUserId) return;
+    const raw = JSON.stringify({ type: "notification", notification } satisfies WsServerMessage);
+    for (const ws of this.sockets) {
+      if (this.socketUsers.get(ws) === ownerUserId) {
+        ws.send(raw);
+      }
+    }
   }
 
   getWorkspaceContext(sessionId: string): WorkspaceContext | undefined {
@@ -422,6 +441,29 @@ export class RuntimeGateway {
     registerDataSourceRoutes(this.app, routeCtx);
     registerCredentialRoutes(this.app, routeCtx);
     registerMcpRoutes(this.app, routeCtx);
+
+    this.app.get("/api/notifications", (c) => {
+      const userId = this.getRequestUserId(c);
+      const unreadOnly = c.req.query("unreadOnly") === "true";
+      const rawLimit = Number(c.req.query("limit"));
+      const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : 50;
+      return c.json({
+        items: this.kernel.store.listNotificationsForUser(userId, { unreadOnly, limit }),
+      });
+    });
+
+    this.app.post("/api/notifications/:id/read", (c) => {
+      const userId = this.getRequestUserId(c);
+      const updated = this.kernel.store.markOutboxRead(c.req.param("id"), userId);
+      if (!updated) return c.json({ code: "NOT_FOUND", error: "Notification not found" }, 404);
+      return c.json({ item: updated });
+    });
+
+    this.app.post("/api/notifications/read-all", (c) => {
+      const userId = this.getRequestUserId(c);
+      const updated = this.kernel.store.markAllOutboxRead(userId);
+      return c.json({ ok: true, updated });
+    });
 
     this.app.get("/api/sandbox/status", (c) => {
       const mode = this.config?.get("sandbox.mode") ?? "wasm";

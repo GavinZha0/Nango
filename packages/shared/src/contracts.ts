@@ -90,6 +90,7 @@ export interface TaskRecord {
   joinGroupId: string | null;
   deliveryMode: DeliveryMode;
   waitFor: WaitForCondition | null;
+  wakeReceiptId?: string | null;
   workingDir: string | null;
   unattended: boolean;
   status: TaskStatus;
@@ -171,6 +172,7 @@ export interface OutboxRecord {
   attempts: number;
   nextRetryAt: string | null;
   lastError: string | null;
+  readAt: string | null;
   createdAt: string;
 }
 

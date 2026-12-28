@@ -4,6 +4,7 @@ import type {
   AskSpec,
   KernelPrimitives,
   PlanStep,
+  SpawnBatchOptions,
   SpawnSpec,
   TaskRecord,
   WaitForCondition,
@@ -29,15 +30,12 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
     const parent = store.getTaskOrThrow(ctx.taskId);
     const session = store.getSessionOrThrow(ctx.sessionId);
     const targetAgentId = spec.agentId ?? session.activeAgentId;
-    const childSession =
-      spec.deliveryMode === "notify"
-        ? session
-        : store.createSession({
-            userId: session.userId,
-            kind: "internal",
-            activeAgentId: targetAgentId,
-            workingDir: spec.workingDir ?? parent.workingDir ?? session.workingDir,
-          });
+    const childSession = store.createSession({
+      userId: session.userId,
+      kind: "internal",
+      activeAgentId: targetAgentId,
+      workingDir: spec.workingDir ?? parent.workingDir ?? session.workingDir,
+    });
 
     return store.createTask({
       sessionId: childSession.id,
@@ -65,8 +63,41 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
 
     // CONTRACT: Create all fan-out children in one SQLite transaction before scheduling any of them
     // so an early-finishing child can never trigger premature join_all completion.
-    async spawnBatch(specs: SpawnSpec[]): Promise<TaskRecord[]> {
+    // When waitForJoin is true (K-4), also issue a kernel-owned joinGroupId and commit the parent's
+    // sleeping state + waitFor condition in the same transaction.
+    async spawnBatch(specs: SpawnSpec[], opts?: SpawnBatchOptions): Promise<TaskRecord[]> {
       if (specs.length === 0) return [];
+      if (opts?.waitForJoin) {
+        const groupId = createId("grp");
+        const waitFor: WaitForCondition = {
+          eventTypes: ["join_group.completed"],
+          meta: { groupId, ...(opts.label ? { label: opts.label } : {}) },
+          ...(opts.timeoutAt ? { timeoutAt: opts.timeoutAt } : {}),
+        };
+        const { children, seq } = store.db.tx(() => {
+          const created = specs.map((spec) =>
+            createChildTask({
+              ...spec,
+              joinGroupId: groupId,
+              deliveryMode: "join_all",
+            }),
+          );
+          const res = store.commitStepCheckpoint({
+            runId: ctx.runId,
+            taskId: ctx.taskId,
+            stepNo: ctx.stepNo(),
+            events: [{ eventType: "run.finished", payload: { status: "sleeping" } }],
+            runStatus: "sleeping",
+            taskStatus: "sleeping",
+            waitFor,
+          });
+          return { children: created, seq: res.events[0]?.seq };
+        });
+        ctx.onEvent?.("run.finished", { status: "sleeping" }, seq);
+        for (const child of children) ctx.scheduleTask(child.id);
+        return children;
+      }
+
       const children = store.db.tx(() => specs.map((spec) => createChildTask(spec)));
       for (const child of children) ctx.scheduleTask(child.id);
       return children;
@@ -109,7 +140,7 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
     async waitFor(condition: WaitForCondition): Promise<void> {
       const { alreadyArrived, seq } = store.db.tx(() => {
         const unread = store.listInbox({ sessionId: ctx.sessionId, status: "unread" });
-        const matched = unread.some((item) => matchesWaitCondition(condition, item));
+        const matched = unread.find((item) => matchesWaitCondition(condition, item));
         const res = store.commitStepCheckpoint({
           runId: ctx.runId,
           taskId: ctx.taskId,
@@ -119,7 +150,10 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
           taskStatus: matched ? "queued" : "sleeping",
           waitFor: matched ? null : condition,
         });
-        return { alreadyArrived: matched, seq: res.events[0]?.seq };
+        if (matched) {
+          store.updateTask(ctx.taskId, { wakeReceiptId: matched.id });
+        }
+        return { alreadyArrived: Boolean(matched), seq: res.events[0]?.seq };
       });
       ctx.onEvent?.("run.finished", { status: "sleeping" }, seq);
       if (alreadyArrived) {

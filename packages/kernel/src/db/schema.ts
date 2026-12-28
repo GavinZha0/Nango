@@ -234,6 +234,26 @@ WHERE e.event_type = 'text.message'
   AND length(trim(COALESCE(json_extract(e.payload_json, '$.text'), ''))) > 0;
 `,
   },
+  {
+    version: 9,
+    sql: `
+ALTER TABLE outbox ADD COLUMN read_at TEXT;
+`,
+  },
+  {
+    version: 10,
+    sql: `
+ALTER TABLE outbox ADD COLUMN dedupe_key TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_outbox_dedupe_key
+  ON outbox(dedupe_key) WHERE dedupe_key IS NOT NULL;
+`,
+  },
+  {
+    version: 11,
+    sql: `
+ALTER TABLE task ADD COLUMN wake_receipt_id TEXT;
+`,
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;
@@ -277,6 +297,7 @@ export function mapTask(r: Row): TaskRecord {
     joinGroupId: (r.join_group_id as string | null) ?? null,
     deliveryMode: r.delivery_mode as DeliveryMode,
     waitFor: parseJson<WaitForCondition>(r.wait_for_json),
+    wakeReceiptId: (r.wake_receipt_id as string | null) ?? null,
     workingDir: (r.working_dir as string | null) ?? null,
     unattended: Boolean(r.unattended),
     status: r.status as TaskStatus,
@@ -368,6 +389,7 @@ export function mapOutbox(r: Row): OutboxRecord {
     attempts: Number(r.attempts),
     nextRetryAt: (r.next_retry_at as string | null) ?? null,
     lastError: (r.last_error as string | null) ?? null,
+    readAt: (r.read_at as string | null) ?? null,
     createdAt: r.created_at as string,
   };
 }

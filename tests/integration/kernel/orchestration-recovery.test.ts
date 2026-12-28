@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { DataDirLock } from "../../../packages/kernel/src/index.js";
 import { afterEach, describe, expect, it } from "vitest";
 
 const tempDirs: string[] = [];
@@ -108,6 +109,9 @@ describe("Kernel orchestration & crash recovery (real child process SIGKILL)", (
     // --- Process 1 ---
     const w1 = startWorker(dataDir, "1");
     await w1.waitForEvent("booted");
+
+    // K-1: While Process 1 owns dataDir, another process cannot acquire the exclusive lock.
+    expect(() => DataDirLock.acquire(dataDir)).toThrow(/already owned/);
 
     // 1. Plan-Execute generates 3-step plan and suspends on plan_confirm.
     const submit = await w1.call("submit_plan");

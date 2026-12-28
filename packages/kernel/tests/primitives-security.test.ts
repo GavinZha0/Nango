@@ -4,12 +4,14 @@ import { join, posix, win32 } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   BlobStore,
+  DataDirLock,
   InboxManager,
   KernelStore,
   NangoKernel,
   SecurityGateway,
   createPrimitives,
   openKernelDb,
+  readDaemonOwnerInfo,
 } from "../src/index.js";
 
 const dirs: string[] = [];
@@ -82,6 +84,17 @@ describe("7 primitives & SecurityGateway", () => {
     expect(batch[0]!.executorKind).toBe("workflow");
     expect(batch[0]!.input).toEqual({ quarter: "Q4" });
     expect(store.getSessionOrThrow(batch[0]!.sessionId).userId).toBe("alice");
+    expect(store.listSessions(50, { kind: "chat" }).map((s) => s.id)).toEqual([ses.id]);
+
+    // K-8: notify children also run in their own internal session (never blocking parent lane or polluting chat list)
+    const notifyChild = await prim.spawn({
+      title: "Background notify",
+      goal: "run in background",
+      deliveryMode: "notify",
+    });
+    expect(notifyChild.sessionId).not.toBe(ses.id);
+    expect(notifyChild.parentTaskId).toBe(task.id);
+    expect(store.getSessionOrThrow(notifyChild.sessionId).kind).toBe("internal");
     expect(store.listSessions(50, { kind: "chat" }).map((s) => s.id)).toEqual([ses.id]);
 
     // spawn + join
@@ -481,5 +494,33 @@ describe("7 primitives & SecurityGateway", () => {
     expect(() => db.tx(async () => "nope")).toThrow(/synchronous/i);
 
     db.close();
+  });
+
+  it("enforces single-instance dataDir ownership via DataDirLock (K-1)", async () => {
+    const dir = makeTemp();
+    const k1 = new NangoKernel({ dataDir: dir });
+    k1.setDaemonPort(9310);
+    const ses = k1.createSession({ activeAgentId: "worker" });
+    k1.store.createTask({
+      sessionId: ses.id,
+      title: "Active",
+      goal: "Stay running",
+      status: "running",
+    });
+
+    expect(readDaemonOwnerInfo(dir)).toMatchObject({ pid: process.pid, port: 9310 });
+
+    // Second kernel on same dataDir must fail fast without modifying any row.
+    expect(() => new NangoKernel({ dataDir: dir })).toThrow(/already owned.*port=9310/);
+    expect(() => DataDirLock.acquire(dir)).toThrow(/already owned/);
+    expect(k1.store.listTasks({ sessionId: ses.id })[0]?.status).toBe("running");
+
+    await k1.shutdown();
+    expect(readDaemonOwnerInfo(dir)).toBeNull();
+
+    // After clean release, a new kernel acquires ownership cleanly.
+    const k2 = new NangoKernel({ dataDir: dir });
+    expect(readDaemonOwnerInfo(dir)?.pid).toBe(process.pid);
+    await k2.shutdown();
   });
 });

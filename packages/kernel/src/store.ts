@@ -367,6 +367,7 @@ export class KernelStore {
       status?: TaskStatus;
       plan?: PlanStep[] | null;
       waitFor?: WaitForCondition | null;
+      wakeReceiptId?: string | null;
       outcomeSummary?: string | null;
       error?: string | null;
       completedAt?: string | null;
@@ -385,6 +386,10 @@ export class KernelStore {
     if (patch.waitFor !== undefined) {
       sets.push("wait_for_json = ?");
       args.push(patch.waitFor ? JSON.stringify(patch.waitFor) : null);
+    }
+    if (patch.wakeReceiptId !== undefined) {
+      sets.push("wake_receipt_id = ?");
+      args.push(patch.wakeReceiptId);
     }
     if (patch.outcomeSummary !== undefined) {
       sets.push("outcome_summary = ?");
@@ -855,12 +860,7 @@ export class KernelStore {
         const task = this.getTask(taskId);
         if (!task || task.status !== "waiting_interaction") continue;
         if (this.listInteractions({ taskId, status: "pending" }).length === 0) {
-          this.updateTask(taskId, {
-            status: "failed",
-            error: "interaction_expired",
-            completedAt: now,
-          });
-          expiredTasks.push(this.getTaskOrThrow(taskId));
+          expiredTasks.push(task);
         }
       }
       return expiredTasks;
@@ -904,6 +904,13 @@ export class KernelStore {
     return { record: mapInbox(existing), inserted: false };
   }
 
+  getInbox(id: string): InboxRecord | null {
+    const row = this.db.sqlite.prepare(`SELECT * FROM inbox WHERE id = ?`).get(id) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? mapInbox(row) : null;
+  }
+
   listInbox(filter?: { sessionId?: string; status?: InboxStatus }): InboxRecord[] {
     const conds: string[] = [];
     const args: string[] = [];
@@ -931,15 +938,35 @@ export class KernelStore {
   }
 
   // --- Outbox ---
-  enqueueOutbox(taskId: string, channel: string, payload: unknown): OutboxRecord {
+  enqueueOutbox(
+    taskId: string,
+    channel: string,
+    payload: unknown,
+    dedupeKey?: string,
+  ): OutboxRecord {
     const id = createId("out");
     const now = nowIso();
-    this.db.sqlite
-      .prepare(
-        `INSERT INTO outbox (id, task_id, channel, payload_json, status, attempts, created_at)
-         VALUES (?, ?, ?, ?, 'pending', 0, ?)`,
-      )
-      .run(id, taskId, channel, JSON.stringify(payload), now);
+    if (dedupeKey) {
+      const res = this.db.sqlite
+        .prepare(
+          `INSERT OR IGNORE INTO outbox (id, task_id, channel, payload_json, status, attempts, created_at, dedupe_key)
+           VALUES (?, ?, ?, ?, 'pending', 0, ?, ?)`,
+        )
+        .run(id, taskId, channel, JSON.stringify(payload), now, dedupeKey);
+      if (Number(res.changes) === 0) {
+        const existing = this.db.sqlite
+          .prepare(`SELECT * FROM outbox WHERE dedupe_key = ?`)
+          .get(dedupeKey) as Record<string, unknown>;
+        return mapOutbox(existing);
+      }
+    } else {
+      this.db.sqlite
+        .prepare(
+          `INSERT INTO outbox (id, task_id, channel, payload_json, status, attempts, created_at)
+           VALUES (?, ?, ?, ?, 'pending', 0, ?)`,
+        )
+        .run(id, taskId, channel, JSON.stringify(payload), now);
+    }
     const row = this.db.sqlite.prepare(`SELECT * FROM outbox WHERE id = ?`).get(id) as Record<
       string,
       unknown
@@ -984,6 +1011,62 @@ export class KernelStore {
         `UPDATE outbox SET status = ?, attempts = attempts + 1, last_error = ?, next_retry_at = ? WHERE id = ?`,
       )
       .run(status, error, nextRetryAt, id);
+  }
+
+  listNotificationsForUser(
+    userId: string,
+    opts?: { unreadOnly?: boolean; limit?: number },
+  ): OutboxRecord[] {
+    const limit = Math.max(1, Math.min(opts?.limit ?? 50, 200));
+    const unreadClause = opts?.unreadOnly ? "AND o.read_at IS NULL" : "";
+    const rows = this.db.sqlite
+      .prepare(
+        `SELECT o.* FROM outbox o
+         JOIN task t ON t.id = o.task_id
+         JOIN session s ON s.id = t.session_id
+         WHERE s.user_id = ? ${unreadClause}
+         ORDER BY o.created_at DESC
+         LIMIT ?`,
+      )
+      .all(userId, limit) as Array<Record<string, unknown>>;
+    return rows.map(mapOutbox);
+  }
+
+  markOutboxRead(id: string, userId: string): OutboxRecord | null {
+    const row = this.db.sqlite
+      .prepare(
+        `SELECT o.* FROM outbox o
+         JOIN task t ON t.id = o.task_id
+         JOIN session s ON s.id = t.session_id
+         WHERE o.id = ? AND s.user_id = ?`,
+      )
+      .get(id, userId) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    const ts = nowIso();
+    this.db.sqlite
+      .prepare(`UPDATE outbox SET read_at = COALESCE(read_at, ?) WHERE id = ?`)
+      .run(ts, id);
+    const updated = this.db.sqlite.prepare(`SELECT * FROM outbox WHERE id = ?`).get(id) as Record<
+      string,
+      unknown
+    >;
+    return mapOutbox(updated);
+  }
+
+  markAllOutboxRead(userId: string): number {
+    const ts = nowIso();
+    const res = this.db.sqlite
+      .prepare(
+        `UPDATE outbox SET read_at = ?
+         WHERE read_at IS NULL
+           AND task_id IN (
+             SELECT t.id FROM task t
+             JOIN session s ON s.id = t.session_id
+             WHERE s.user_id = ?
+           )`,
+      )
+      .run(ts, userId);
+    return Number(res.changes);
   }
 
   // --- MCP Tool Execution History (BlobStore-backed for >8KB outputs) ---

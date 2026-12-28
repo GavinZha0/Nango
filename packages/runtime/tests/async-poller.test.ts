@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ExternalAgentHub } from "@nango/domain-executors";
-import { NangoKernel } from "@nango/kernel";
+import { BlobStore, KernelStore, NangoKernel, openKernelDb } from "@nango/kernel";
 import type { ExternalEndpointConfig } from "@nango/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AsyncJobPoller } from "../src/index.js";
@@ -207,27 +207,28 @@ describe("AsyncJobPoller & A2A sleep/restart/HITL recovery", () => {
     }) as unknown as typeof fetch;
 
     // Seed a simulated SIGKILL crash state: running task + running run with persisted external_ref.
-    const seed = createWiredKernel(dir, mockFetch);
-    const ses = seed.kernel.store.createSession({ activeAgentId: "ext:remote-a2a:researcher" });
-    const task = seed.kernel.store.createTask({
+    const seedDb = openKernelDb(join(dir, "nango.db"));
+    const seedStore = new KernelStore(seedDb, new BlobStore(join(dir, "blobs")));
+    const ses = seedStore.createSession({ activeAgentId: "ext:remote-a2a:researcher" });
+    const task = seedStore.createTask({
       sessionId: ses.id,
       title: "Crashed A2A",
       goal: "Run job",
       status: "running",
     });
-    const run = seed.kernel.store.createRun({
+    const run = seedStore.createRun({
       taskId: task.id,
       executorKind: "a2a",
       agentId: "ext:remote-a2a:researcher",
     });
-    seed.kernel.store.setRunExternalRef(run.id, {
+    seedStore.setRunExternalRef(run.id, {
       kind: "a2a",
       remoteTaskId: "rt_crash_1",
       endpoint: "http://127.0.0.1:7779/a2a/agents/researcher",
       pollEventType: "a2a.task.updated",
       meta: { endpointId: "remote-a2a", userId: "local" },
     });
-    seed.kernel.db.close();
+    seedDb.close();
 
     // Reboot: recoverOnBoot moves it to sleeping instead of failing; poller completes it via single tasks/get.
     const rebooted = createWiredKernel(dir, mockFetch);
@@ -398,26 +399,27 @@ describe("AsyncJobPoller & A2A sleep/restart/HITL recovery", () => {
     const dir = makeTemp();
     const mockFetch = vi.fn() as unknown as typeof fetch;
 
-    const seed = createWiredKernel(dir, mockFetch);
-    const ses = seed.kernel.store.createSession({ activeAgentId: "ext:dify:bot" });
-    const task = seed.kernel.store.createTask({
+    const seedDb = openKernelDb(join(dir, "nango.db"));
+    const seedStore = new KernelStore(seedDb, new BlobStore(join(dir, "blobs")));
+    const ses = seedStore.createSession({ activeAgentId: "ext:dify:bot" });
+    const task = seedStore.createTask({
       sessionId: ses.id,
       title: "Dify chat",
       goal: "Hello",
       status: "running",
     });
-    const run = seed.kernel.store.createRun({
+    const run = seedStore.createRun({
       taskId: task.id,
       executorKind: "rest",
       agentId: "ext:dify:bot",
     });
-    seed.kernel.store.setRunExternalRef(run.id, {
+    seedStore.setRunExternalRef(run.id, {
       kind: "rest",
       remoteTaskId: "dify_task_1",
       endpoint: "http://127.0.0.1:8080/v1",
       contextId: "conv_1",
     });
-    seed.kernel.db.close();
+    seedDb.close();
 
     const rebooted = createWiredKernel(dir, mockFetch);
     const report = rebooted.kernel.boot();
@@ -436,7 +438,9 @@ describe("AsyncJobPoller & A2A sleep/restart/HITL recovery", () => {
       start() {
         resumedCalled = true;
         return {
-          [Symbol.asyncIterator]: () => ({ next: async () => ({ done: true, value: undefined }) }),
+          [Symbol.asyncIterator]: () => ({
+            next: async () => ({ value: { status: "completed" as const }, done: true }),
+          }),
         };
       },
       async cancel() {},

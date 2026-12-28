@@ -1,6 +1,7 @@
 // Frozen WebSocket RPC, Shared State, and Local Auth protocol contracts.
 // See docs/01-architecture/protocol-and-gateway.md.
 import { z } from "zod";
+import type { OutboxRecord } from "./contracts.js";
 import type { CanonicalEvent } from "./events.js";
 
 // --- Shared State (UI -> Runtime read-only snapshot) ---
@@ -105,6 +106,7 @@ export type WsServerMessage =
       counts: { agents: number; teams: number; skills: number; mcpServers: number };
     }
   | { type: "mcp.health"; servers: unknown[] }
+  | { type: "notification"; notification: OutboxRecord }
   | {
       type: "client_tool.request";
       callId: string;

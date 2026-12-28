@@ -12,7 +12,7 @@ import type {
   ToolRiskLevel,
   WaitForCondition,
 } from "./contracts.js";
-import type { CanonicalEvent, PlanStep } from "./events.js";
+import type { CanonicalEvent, PlanStep, TokenUsage } from "./events.js";
 
 export interface ResumedInteraction {
   id: string;
@@ -48,11 +48,21 @@ export interface ExecutorCapabilities {
   extendedAgentCard?: boolean;
 }
 
+export type RunOutcome =
+  | { status: "completed"; summary?: string; usage?: TokenUsage }
+  | { status: "failed"; error: string; errorDetail?: Record<string, unknown>; usage?: TokenUsage }
+  | { status: "cancelled"; error?: string; usage?: TokenUsage }
+  | { status: "suspended" }
+  | { status: "interrupted" };
+
 // 1. Executor
 export interface Executor {
   readonly kind: string;
   discoverCapabilities?(): Promise<ExecutorCapabilities>;
-  start(ctx: RunContext, signal: AbortSignal): AsyncIterable<CanonicalEvent>;
+  start(
+    ctx: RunContext,
+    signal: AbortSignal,
+  ): AsyncIterable<CanonicalEvent> | AsyncGenerator<CanonicalEvent, RunOutcome | void>;
   cancel(runId: string, ref?: ExternalRunRef | null): Promise<void>;
 }
 
@@ -77,9 +87,15 @@ export interface AskSpec {
   expiresAt?: string | null;
 }
 
+export interface SpawnBatchOptions {
+  waitForJoin?: boolean;
+  label?: string;
+  timeoutAt?: string;
+}
+
 export interface KernelPrimitives {
   spawn(spec: SpawnSpec): Promise<TaskRecord>;
-  spawnBatch(specs: SpawnSpec[]): Promise<TaskRecord[]>;
+  spawnBatch(specs: SpawnSpec[], opts?: SpawnBatchOptions): Promise<TaskRecord[]>;
   join(groupId: string): Promise<{ completed: boolean; tasks: TaskRecord[] }>;
   send(targetTaskId: string, message: string): Promise<void>;
   handoff(
@@ -92,9 +108,11 @@ export interface KernelPrimitives {
 }
 
 export interface StrategyResult {
-  status: "completed" | "waiting" | "sleeping" | "interrupted" | "failed";
+  status: "completed" | "waiting" | "sleeping" | "interrupted" | "failed" | "cancelled";
   summary?: string;
   error?: string;
+  errorDetail?: Record<string, unknown>;
+  usage?: TokenUsage;
 }
 
 // 2. OrchestrationStrategy

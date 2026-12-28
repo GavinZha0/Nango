@@ -37,7 +37,7 @@ export interface AgentLoopConfig {
   ) => { isWrite?: boolean; requiresApproval?: boolean; riskLevel?: ToolRiskLevel } | undefined;
   sanitizeToolOutput?: (toolName: string, output: unknown) => unknown;
   initialMessages?: ModelMessage[];
-  finalizeTask?: boolean;
+  summarizeOnMaxSteps?: boolean;
 }
 
 export interface AgentLoopOutcome {
@@ -46,6 +46,7 @@ export interface AgentLoopOutcome {
   interactionId?: string;
   interactionIds?: string[];
   error?: string;
+  errorDetail?: Record<string, unknown>;
   usage: TokenUsage;
 }
 
@@ -814,8 +815,7 @@ export async function runAgentLoop(
 
   if (streamError !== null) {
     const formatted = formatLlmError(streamError);
-    const failPayload = {
-      error: formatted.message,
+    const errorDetail: Record<string, unknown> = {
       code: formatted.code,
       title: formatted.title,
       ...(formatted.hint ? { hint: formatted.hint } : {}),
@@ -823,24 +823,13 @@ export async function runAgentLoop(
       retryable: formatted.retryable,
       ...(formatted.details ? { details: formatted.details } : {}),
     };
-    const committed = store.commitStepCheckpoint({
-      runId: ctx.run.id,
-      taskId: ctx.task.id,
-      stepNo: stepCounter,
-      events: [{ eventType: "run.failed", payload: failPayload }],
-      taskStatus: "failed",
-      runStatus: "failed",
+    return {
+      status: "failed",
+      text: finalText,
       error: formatted.message,
-    });
-    const failEvt = committed.events[0];
-    emitPersisted(
-      "run.failed",
-      stepCounter,
-      failEvt?.seq ?? store.nextEventSeq(ctx.run.id),
-      failPayload,
-      failEvt?.createdAt,
-    );
-    return { status: "failed", text: finalText, error: formatted.message, usage: totalUsage };
+      errorDetail,
+      usage: totalUsage,
+    };
   }
 
   const suspended = checkRunSuspended();
@@ -897,28 +886,16 @@ export async function runAgentLoop(
 
   if (consecutiveToolErrors >= maxConsecutiveToolErrors) {
     const errMsg = `Aborted after ${consecutiveToolErrors} consecutive tool error steps`;
-    const committed = store.commitStepCheckpoint({
-      runId: ctx.run.id,
-      taskId: ctx.task.id,
-      stepNo: stepCounter,
-      events: [{ eventType: "run.failed", payload: { error: errMsg } }],
-      taskStatus: "failed",
-      runStatus: "failed",
-      error: errMsg,
-    });
-    const failEvt = committed.events[0];
-    emitPersisted(
-      "run.failed",
-      stepCounter,
-      failEvt?.seq ?? store.nextEventSeq(ctx.run.id),
-      { error: errMsg },
-      failEvt?.createdAt,
-    );
     return { status: "failed", text: finalText, error: errMsg, usage: totalUsage };
   }
 
   // Prefix-cache-preserving final summary when hitting maxSteps mid-tool-loop.
-  if (stepCounter >= maxSteps && lastStepHadToolCalls && !finalText && cfg.finalizeTask !== false) {
+  if (
+    stepCounter >= maxSteps &&
+    lastStepHadToolCalls &&
+    !finalText &&
+    cfg.summarizeOnMaxSteps !== false
+  ) {
     const summaryStream = streamText({
       model: cfg.model,
       system: effectiveSystem || undefined,
@@ -969,27 +946,6 @@ export async function runAgentLoop(
   }
   if (latest.status === "sleeping") {
     return { status: "sleeping", text: finalText, usage: totalUsage };
-  }
-
-  if (cfg.finalizeTask !== false) {
-    const finishPayload = { status: "completed" as const, summary: finalText, usage: totalUsage };
-    const committed = store.commitStepCheckpoint({
-      runId: ctx.run.id,
-      taskId: ctx.task.id,
-      stepNo: stepCounter,
-      events: [{ eventType: "run.finished", payload: finishPayload }],
-      taskStatus: "completed",
-      runStatus: "completed",
-      outcomeSummary: finalText,
-    });
-    const finEvt = committed.events[0];
-    emitPersisted(
-      "run.finished",
-      stepCounter,
-      finEvt?.seq ?? store.nextEventSeq(ctx.run.id),
-      finishPayload,
-      finEvt?.createdAt,
-    );
   }
 
   return { status: "completed", text: finalText, usage: totalUsage };

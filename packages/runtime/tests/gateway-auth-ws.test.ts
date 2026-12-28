@@ -377,6 +377,63 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
       unsub.s.close();
       a.s.close();
       b.s.close();
+
+      // 7. K-9: Outbox notifications deliver offline (readable on reconnect + read_at persists) and live over WS
+      const bgSes = kernel.createSession({ userId: "local", kind: "internal" });
+      const bgTask = kernel.submitTask({
+        sessionId: bgSes.id,
+        title: "Offline notify task",
+        goal: "Run offline",
+        deliveryMode: "notify",
+      });
+      await kernel.waitForIdle();
+      await kernel.outbox.flush();
+
+      const notifRes = await fetch(`${url}/api/notifications`, {
+        headers: { authorization: `Bearer ${token2}` },
+      });
+      expect(notifRes.status).toBe(200);
+      const { items: notifs } = (await notifRes.json()) as {
+        items: Array<{ id: string; taskId: string; status: string; readAt: string | null }>;
+      };
+      const bgNotif = notifs.find((n) => n.taskId === bgTask.id);
+      expect(bgNotif).toBeDefined();
+      expect(bgNotif?.status).toBe("sent");
+      expect(bgNotif?.readAt).toBeNull();
+
+      const readRes = await fetch(`${url}/api/notifications/${bgNotif!.id}/read`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token2}` },
+      });
+      expect(readRes.status).toBe(200);
+      const readData = (await readRes.json()) as { item: { readAt: string | null } };
+      expect(readData.item.readAt).toBeTruthy();
+
+      const unreadRes = await fetch(`${url}/api/notifications?unreadOnly=true`, {
+        headers: { authorization: `Bearer ${token2}` },
+      });
+      const { items: unread } = (await unreadRes.json()) as { items: Array<{ id: string }> };
+      expect(unread.some((n) => n.id === bgNotif!.id)).toBe(false);
+
+      // Live WS push when client is connected
+      const liveWs = await openWs();
+      const liveTask = kernel.submitTask({
+        sessionId: bgSes.id,
+        title: "Live notify task",
+        goal: "Run live",
+        deliveryMode: "notify",
+      });
+      await kernel.waitForIdle();
+      await kernel.outbox.flush();
+      const pushed = await waitOn(
+        liveWs.s,
+        liveWs.msgs,
+        (m) =>
+          m.type === "notification" &&
+          (m.notification as { taskId?: string })?.taskId === liveTask.id,
+      );
+      expect((pushed.notification as { taskId: string }).taskId).toBe(liveTask.id);
+      liveWs.s.close();
     } finally {
       await gw.close();
       await kernel.shutdown();

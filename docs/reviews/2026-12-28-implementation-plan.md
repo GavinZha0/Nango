@@ -239,7 +239,7 @@ Update this table as items ship (commit hash or PR link).
 | Phase | Items | Status |
 | --- | --- | --- |
 | 0 | P0-1 … P0-11 | Done |
-| 1 | K-1 … K-9 | Not started |
+| 1 | K-1 … K-9 | Done |
 | 2 | I-1 … I-6 | Not started |
 | G | G-1, G-2 | Not started |
 | 3 | O-1a … O-5a | Not started |

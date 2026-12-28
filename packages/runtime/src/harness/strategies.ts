@@ -7,7 +7,7 @@ import type {
   StrategyResult,
   ToolRiskLevel,
 } from "@nango/shared";
-import { createId, isTerminalTaskStatus } from "@nango/shared";
+import { isTerminalTaskStatus } from "@nango/shared";
 import type { LanguageModel, ToolSet } from "ai";
 import { tool } from "ai";
 import { z } from "zod";
@@ -64,7 +64,13 @@ export function createReactStrategy(deps: StrategyDeps): OrchestrationStrategy {
         },
         signal,
       );
-      return { status: out.status, summary: out.text, error: out.error };
+      return {
+        status: out.status,
+        summary: out.text,
+        error: out.error,
+        errorDetail: out.errorDetail,
+        usage: out.usage,
+      };
     },
   };
 }
@@ -151,7 +157,13 @@ export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrat
         },
         signal,
       );
-      return { status: out.status, summary: out.text, error: out.error };
+      return {
+        status: out.status,
+        summary: out.text,
+        error: out.error,
+        errorDetail: out.errorDetail,
+        usage: out.usage,
+      };
     },
   };
 }
@@ -196,7 +208,13 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
           },
           signal,
         );
-        return { status: out.status, summary: out.text, error: out.error };
+        return {
+          status: out.status,
+          summary: out.text,
+          error: out.error,
+          errorDetail: out.errorDetail,
+          usage: out.usage,
+        };
       }
 
       const planConfirm = ctx.resumeInteractions.find((r) => r.kind === "plan_confirm");
@@ -220,42 +238,20 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
             });
             // Fall through to Phase 1 to generate a revised plan.
           } else {
-            const committed = deps.store.commitStepCheckpoint({
-              runId: ctx.run.id,
-              taskId: task.id,
-              stepNo: ctx.run.stepCursor,
-              events: [{ eventType: "run.failed", payload: { error: "plan_rejected" } }],
-              runStatus: "cancelled",
-              taskStatus: "cancelled",
-              error: "plan_rejected",
-            });
-            const failEvt = committed.events[0];
-            ctx.emit({
-              type: "run.failed",
-              runId: ctx.run.id,
-              taskId: task.id,
-              sessionId: ctx.sessionId,
-              userId: ctx.userId,
-              stepNo: ctx.run.stepCursor,
-              seq: failEvt?.seq ?? deps.store.nextEventSeq(ctx.run.id),
-              timestamp: failEvt?.createdAt ?? new Date().toISOString(),
-              payload: { error: "plan_rejected" },
-            });
-            return { status: "failed", error: "plan_rejected" };
+            return { status: "cancelled", error: "plan_rejected" };
           }
         }
         if (approved) {
           const plan = task.plan ?? [];
-          const groupId = createId("grp");
+          // K-4: Commit children, kernel-issued joinGroupId, and parent waitFor in one transaction.
           const children = await ctx.primitives.spawnBatch(
             plan.map((step) => ({
               title: step.title,
               goal: `Execute plan step: ${step.title}`,
               agentId: step.agentId,
               strategy: "react" as const,
-              joinGroupId: groupId,
-              deliveryMode: "join_all" as const,
             })),
+            { waitForJoin: true },
           );
           const updated: PlanStep[] = plan.map((step, idx) => ({
             ...step,
@@ -263,7 +259,6 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
             taskId: children[idx]?.id,
           }));
           await ctx.primitives.updatePlan(updated);
-          await ctx.primitives.waitFor({ eventTypes: ["join_group.completed"], meta: { groupId } });
           return { status: "sleeping" };
         }
       }
@@ -277,12 +272,17 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
           system:
             'Respond with a JSON array of plan steps: [{"id":"s1","title":"...","status":"pending"}].',
           maxSteps: 2,
-          finalizeTask: false,
+          summarizeOnMaxSteps: false,
         },
         signal,
       );
       if (planOut.status !== "completed") {
-        return { status: planOut.status, error: planOut.error };
+        return {
+          status: planOut.status,
+          error: planOut.error,
+          errorDetail: planOut.errorDetail,
+          usage: planOut.usage,
+        };
       }
 
       const steps = parsePlanSteps(planOut.text);

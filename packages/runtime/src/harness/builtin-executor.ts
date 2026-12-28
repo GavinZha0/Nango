@@ -1,4 +1,10 @@
-import type { CanonicalEvent, Executor, OrchestrationStrategy, RunContext } from "@nango/shared";
+import type {
+  CanonicalEvent,
+  Executor,
+  OrchestrationStrategy,
+  RunContext,
+  RunOutcome,
+} from "@nango/shared";
 import { NangoError } from "@nango/shared";
 
 export class BuiltinExecutor implements Executor {
@@ -13,24 +19,37 @@ export class BuiltinExecutor implements Executor {
     return { streaming: true, asyncTasks: true, hitl: true, resume: true };
   }
 
-  start(ctx: RunContext, signal: AbortSignal): AsyncIterable<CanonicalEvent> {
+  start(ctx: RunContext, signal: AbortSignal): AsyncIterable<CanonicalEvent, RunOutcome> {
     const strategy = this.strategies.get(ctx.task.strategy) ?? this.strategies.get("react");
     if (!strategy) {
       throw new NangoError("NOT_FOUND", `No strategy registered for '${ctx.task.strategy}'`);
     }
     return {
-      [Symbol.asyncIterator]: () => {
-        let done = false;
-        return {
-          next: async () => {
-            if (!done) {
-              done = true;
-              await strategy.execute(ctx, signal);
-            }
-            return { value: undefined as never, done: true };
-          },
-        };
-      },
+      [Symbol.asyncIterator]: () => ({
+        next: async () => {
+          const result = await strategy.execute(ctx, signal);
+          const outcome: RunOutcome =
+            result.status === "completed"
+              ? { status: "completed", summary: result.summary, usage: result.usage }
+              : result.status === "failed"
+                ? {
+                    status: "failed",
+                    error: result.error ?? "strategy_failed",
+                    ...(result.errorDetail ? { errorDetail: result.errorDetail } : {}),
+                    ...(result.usage ? { usage: result.usage } : {}),
+                  }
+                : result.status === "cancelled"
+                  ? {
+                      status: "cancelled",
+                      error: result.error ?? "cancelled",
+                      ...(result.usage ? { usage: result.usage } : {}),
+                    }
+                  : result.status === "interrupted"
+                    ? { status: "interrupted" }
+                    : { status: "suspended" };
+          return { value: outcome, done: true };
+        },
+      }),
     };
   }
 

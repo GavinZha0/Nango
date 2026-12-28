@@ -484,6 +484,7 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
       asyncPoller.start();
       scheduleTrigger.start();
       const info = await gateway.start(port ?? defaultPort);
+      kernel.setDaemonPort(info.port);
       if (warmUp) {
         // Non-blocking startup warm-up: discover enabled MCP servers & external endpoints in background.
         void mcpHub.discoverAll().then((servers) => gateway.broadcastMcpHealth(servers));

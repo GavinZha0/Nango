@@ -1,16 +1,25 @@
-// Boot recovery & graceful shutdown semantics. See docs/02-kernel/state-machine-and-recovery.md.
-import { NangoError, type TaskRecord } from "@nango/shared";
+// Boot recovery, reconciliation, and graceful shutdown semantics (K-6, K-7).
+// See docs/02-kernel/state-machine-and-recovery.md.
+import { isTerminalTaskStatus, NangoError, type TaskRecord } from "@nango/shared";
+import { InboxManager, matchesWaitCondition } from "./inbox-outbox.js";
+import { finishRun, type LifecycleDeps } from "./lifecycle.js";
 import type { KernelStore } from "./store.js";
 
 export interface RecoveryReport {
   recoveredRuns: string[];
   crashedTasks: string[];
   resumedExternalTasks: string[];
+  reconciledParents: string[];
   backfilledToolCalls: number;
   preservedInteractions: number;
   orphanInteractionsCancelled: number;
   expiredInteractions: number;
   healedWaitingTasks: number;
+}
+
+export interface RecoveryOptions {
+  inbox?: InboxManager;
+  defaultNotifyChannels?: readonly string[];
 }
 
 export const INTERRUPTED_TOOL_RESULT = {
@@ -28,8 +37,36 @@ function resolveRecoveryPollEventType(
   return ref.pollEventType;
 }
 
+// Shared unknown-effect backfill used by both crash recovery and graceful shutdown (K-7).
+export function backfillUnmatchedToolCalls(store: KernelStore, runId: string): number {
+  const events = store.listRunEvents(runId);
+  const completed = new Set<string>();
+  for (const e of events) {
+    if (e.eventType === "tool.result") {
+      const id = (e.payload as { toolCallId?: string }).toolCallId;
+      if (id) completed.add(id);
+    }
+  }
+  let backfilled = 0;
+  for (const e of events) {
+    if (e.eventType === "tool.call") {
+      const p = e.payload as { toolCallId?: string; toolName?: string };
+      if (p.toolCallId && !completed.has(p.toolCallId)) {
+        store.appendRunEvent(runId, e.stepNo, "tool.result", {
+          toolCallId: p.toolCallId,
+          toolName: p.toolName ?? "unknown",
+          result: INTERRUPTED_TOOL_RESULT,
+          isError: true,
+        });
+        backfilled++;
+      }
+    }
+  }
+  return backfilled;
+}
+
 // SECURITY/CONTRACT: Never blindly replay side-effectful tool calls after a crash.
-export function recoverOnBoot(store: KernelStore): RecoveryReport {
+export function recoverOnBoot(store: KernelStore, opts?: RecoveryOptions): RecoveryReport {
   const check = store.db.sqlite.prepare("PRAGMA quick_check").get() as
     | { quick_check?: string }
     | undefined;
@@ -40,12 +77,20 @@ export function recoverOnBoot(store: KernelStore): RecoveryReport {
     );
   }
 
+  const inbox = opts?.inbox ?? new InboxManager(store);
+  const lifecycleDeps: LifecycleDeps = {
+    store,
+    inbox,
+    defaultNotifyChannels: opts?.defaultNotifyChannels ?? ["desktop"],
+  };
+
   return store.db.tx(() => {
     const now = new Date().toISOString();
     const staleRuns = store.listRuns({ status: "running" });
     const recoveredRuns: string[] = [];
     const crashedTasks: string[] = [];
     const resumedExternalTasks: string[] = [];
+    const reconciledParents = new Set<string>();
     let backfilledToolCalls = 0;
 
     for (const run of staleRuns) {
@@ -73,28 +118,7 @@ export function recoverOnBoot(store: KernelStore): RecoveryReport {
         continue;
       }
 
-      const events = store.listRunEvents(run.id);
-      const completed = new Set<string>();
-      for (const e of events) {
-        if (e.eventType === "tool.result") {
-          const id = (e.payload as { toolCallId?: string }).toolCallId;
-          if (id) completed.add(id);
-        }
-      }
-      for (const e of events) {
-        if (e.eventType === "tool.call") {
-          const p = e.payload as { toolCallId?: string; toolName?: string };
-          if (p.toolCallId && !completed.has(p.toolCallId)) {
-            store.appendRunEvent(run.id, e.stepNo, "tool.result", {
-              toolCallId: p.toolCallId,
-              toolName: p.toolName ?? "unknown",
-              result: INTERRUPTED_TOOL_RESULT,
-              isError: true,
-            });
-            backfilledToolCalls++;
-          }
-        }
-      }
+      backfilledToolCalls += backfillUnmatchedToolCalls(store, run.id);
 
       store.db.sqlite
         .prepare(
@@ -103,33 +127,33 @@ export function recoverOnBoot(store: KernelStore): RecoveryReport {
         .run(now, run.id);
       recoveredRuns.push(run.id);
 
-      const task = store.getTask(run.taskId);
-      if (task && task.status === "running") {
-        store.updateTask(task.id, { status: "failed", error: "process_crashed", completedAt: now });
-        crashedTasks.push(task.id);
+      // K-6: Route crashed task through finishRun so parent delivery & deduped outbox commit atomically.
+      const res = finishRun(lifecycleDeps, {
+        taskId: run.taskId,
+        status: "failed",
+        error: "process_crashed",
+        emitTerminalEvent: false,
+      });
+      if (res.transitioned) {
+        crashedTasks.push(run.taskId);
+        for (const id of res.wokenTaskIds) reconciledParents.add(id);
       }
     }
 
     // Handle orphaned tasks left 'running' without an active run row.
     const orphanTasks = store.listTasks({ status: "running" });
     for (const task of orphanTasks) {
-      store.updateTask(task.id, { status: "failed", error: "process_crashed", completedAt: now });
-      crashedTasks.push(task.id);
+      const res = finishRun(lifecycleDeps, {
+        taskId: task.id,
+        status: "failed",
+        error: "process_crashed",
+        emitTerminalEvent: false,
+      });
+      if (res.transitioned) {
+        crashedTasks.push(task.id);
+        for (const id of res.wokenTaskIds) reconciledParents.add(id);
+      }
     }
-
-    // Reset any session stuck in 'busy' (preserving 'sleeping' if it has sleeping tasks).
-    store.db.sqlite
-      .prepare(
-        `UPDATE session
-         SET state = CASE
-           WHEN EXISTS (SELECT 1 FROM task WHERE task.session_id = session.id AND task.status = 'sleeping')
-           THEN 'sleeping'
-           ELSE 'idle'
-         END,
-         updated_at = ?
-         WHERE state = 'busy'`,
-      )
-      .run(now);
 
     // Cancel orphan pending interactions whose task is already terminal.
     const orphanRes = store.db.sqlite
@@ -160,21 +184,98 @@ export function recoverOnBoot(store: KernelStore): RecoveryReport {
         if (unapplied.length > 0) {
           store.updateTask(wt.id, { status: "queued" });
         } else {
-          store.updateTask(wt.id, {
+          const res = finishRun(lifecycleDeps, {
+            taskId: wt.id,
             status: "failed",
             error: "interaction_expired",
-            completedAt: now,
+            emitTerminalEvent: false,
           });
+          for (const id of res.wokenTaskIds) reconciledParents.add(id);
         }
         healedWaitingTasks++;
       }
     }
+
+    // K-6: Idempotent boot reconciliation for sleeping parents whose join group or continue child
+    // already reached terminal state before the previous process exited.
+    for (const parent of store.listTasks({ status: "sleeping" })) {
+      const groupId =
+        parent.waitFor?.meta && typeof parent.waitFor.meta.groupId === "string"
+          ? parent.waitFor.meta.groupId
+          : null;
+      if (
+        groupId &&
+        parent.waitFor &&
+        matchesWaitCondition(parent.waitFor, {
+          eventType: "join_group.completed",
+          source: "task_result",
+          payload: { joinGroupId: groupId, parentTaskId: parent.id },
+        })
+      ) {
+        const joinState = inbox.checkJoinGroupCompletion(groupId, parent.id);
+        if (joinState.completed) {
+          const woke = store.db.sqlite
+            .prepare(
+              `UPDATE task
+               SET status = 'queued', wait_for_json = NULL, wake_receipt_id = ?, updated_at = ?
+               WHERE id = ? AND status = 'sleeping'`,
+            )
+            .run(joinState.inboxId ?? null, now, parent.id);
+          if (Number(woke.changes) === 1) {
+            reconciledParents.add(parent.id);
+          }
+        }
+      }
+    }
+
+    for (const child of store.listTasks()) {
+      if (
+        child.parentTaskId &&
+        child.deliveryMode === "continue" &&
+        !child.joinGroupId &&
+        isTerminalTaskStatus(child.status)
+      ) {
+        const parent = store.getTask(child.parentTaskId);
+        if (!parent || parent.status !== "sleeping") continue;
+        const runs = store.listRuns({ taskId: child.id });
+        const attemptNo = runs[runs.length - 1]?.attemptNo ?? 0;
+        const { wokenTasks } = inbox.enqueue({
+          sessionId: parent.sessionId,
+          source: "task_result",
+          eventType: "subtask.completed",
+          dedupeKey: `subtask_done:${child.id}:${attemptNo}`,
+          payload: {
+            taskId: child.id,
+            title: child.title,
+            status: child.status,
+            summary: child.outcomeSummary,
+            error: child.error,
+          },
+        });
+        for (const t of wokenTasks) reconciledParents.add(t.id);
+      }
+    }
+
+    // Reset any session stuck in 'busy' (preserving 'sleeping' if it has sleeping tasks).
+    store.db.sqlite
+      .prepare(
+        `UPDATE session
+         SET state = CASE
+           WHEN EXISTS (SELECT 1 FROM task WHERE task.session_id = session.id AND task.status = 'sleeping')
+           THEN 'sleeping'
+           ELSE 'idle'
+         END,
+         updated_at = ?
+         WHERE state = 'busy'`,
+      )
+      .run(now);
 
     const preservedInteractions = store.listInteractions({ status: "pending" }).length;
     return {
       recoveredRuns,
       crashedTasks,
       resumedExternalTasks,
+      reconciledParents: [...reconciledParents],
       backfilledToolCalls,
       preservedInteractions,
       orphanInteractionsCancelled,
@@ -184,11 +285,22 @@ export function recoverOnBoot(store: KernelStore): RecoveryReport {
   });
 }
 
-// Graceful shutdown requeues active tasks so they resume transparently on next boot.
+// Graceful shutdown applies the same unknown-effect rule as crash recovery (K-7):
+// - Remote pollable handles (e.g. A2A) transition to sleeping for inspection on reboot.
+// - Runs with an unmatched journaled tool.call get INTERRUPTED_TOOL_RESULT and fail for explicit review.
+// - Runs at a safe boundary (no unmatched tool.call) requeue to resume transparently on next boot.
 export function markGracefulShutdown(
   store: KernelStore,
   active: Array<{ runId: string; task: TaskRecord }>,
+  opts?: RecoveryOptions,
 ): void {
+  const inbox = opts?.inbox ?? new InboxManager(store);
+  const lifecycleDeps: LifecycleDeps = {
+    store,
+    inbox,
+    defaultNotifyChannels: opts?.defaultNotifyChannels ?? ["desktop"],
+  };
+
   store.db.tx(() => {
     const now = new Date().toISOString();
     for (const item of active) {
@@ -215,14 +327,26 @@ export function markGracefulShutdown(
         }
         continue;
       }
+
+      const backfilled = backfillUnmatchedToolCalls(store, item.runId);
       store.db.sqlite
         .prepare(
           `UPDATE run SET status = 'interrupted', finished_at = ?, error = 'graceful_shutdown' WHERE id = ? AND status = 'running'`,
         )
         .run(now, item.runId);
+
       const current = store.getTask(item.task.id);
       if (current && current.status === "running") {
-        store.updateTask(current.id, { status: "queued", error: null });
+        if (backfilled > 0) {
+          finishRun(lifecycleDeps, {
+            taskId: current.id,
+            status: "failed",
+            error: "interrupted_unknown_effect",
+            emitTerminalEvent: false,
+          });
+        } else {
+          store.updateTask(current.id, { status: "queued", error: null });
+        }
       }
     }
     store.db.sqlite
