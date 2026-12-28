@@ -1,4 +1,4 @@
-import type { DiscoveredExternalAgent, ExternalEndpointHealth } from "@nango/shared";
+import type { DiscoveredExternalAgent, ExternalEndpointHealth, UserRole } from "@nango/shared";
 import { create } from "zustand";
 import {
   api,
@@ -23,7 +23,15 @@ export type NavSection =
   | "credentials"
   | "settings";
 
+export interface CurrentUserInfo {
+  userId: string;
+  email: string;
+  displayName: string;
+  role: UserRole;
+}
+
 interface WorkbenchState {
+  currentUser: CurrentUserInfo | null;
   activeSection: NavSection;
   selectedId: string | null;
   leftOpen: boolean;
@@ -37,6 +45,7 @@ interface WorkbenchState {
   externalHealth: Record<string, ExternalEndpointHealth>;
   editorDirty: boolean;
 
+  setCurrentUser: (user: CurrentUserInfo | null) => void;
   setEditorDirty: (dirty: boolean) => void;
   setSection: (section: NavSection) => void;
   selectItem: (id: string | null) => void;
@@ -62,6 +71,7 @@ const initialRoute =
     : { section: "tasks" as NavSection, selectedId: null };
 
 export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
+  currentUser: null,
   activeSection: initialRoute.section,
   selectedId: initialRoute.selectedId,
   leftOpen: true,
@@ -75,6 +85,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   externalHealth: {},
   editorDirty: false,
 
+  setCurrentUser: (user) => set({ currentUser: user }),
   setEditorDirty: (dirty) => set({ editorDirty: dirty }),
 
   setSection: (section) => {

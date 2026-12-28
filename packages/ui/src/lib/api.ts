@@ -15,6 +15,7 @@ import type {
   McpServerConfig,
   MessageAttachment,
   PublicCredentialRecord,
+  PublicUserRecord,
   RunEventRecord,
   RunRecord,
   ScheduleConfig,
@@ -25,6 +26,7 @@ import type {
   TeamDefinition,
   ToolGroupConfig,
   UpdateCredentialRequest,
+  UserRole,
   WorkspaceLoadError,
 } from "@nango/shared";
 
@@ -272,11 +274,13 @@ export function setLastUsername(name: string | undefined): void {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getStoredToken();
   const res = await fetch(path, {
     credentials: "include",
     ...init,
     headers: {
       "content-type": "application/json",
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
       ...(init?.headers ?? {}),
     },
   });
@@ -289,34 +293,83 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   authStatus: () => request<AuthStatusResponse>("/api/auth/status"),
-  authSetup: async (displayName: string, password: string) => {
-    const res = await request<{ ok: boolean; token: string; displayName?: string }>(
-      "/api/auth/setup",
+  authSetup: async (email: string, displayName: string, password: string) => {
+    const res = await request<{
+      ok: boolean;
+      token: string;
+      user: PublicUserRecord;
+      displayName?: string;
+    }>("/api/auth/setup", {
+      method: "POST",
+      body: JSON.stringify({ email, displayName, password }),
+    });
+    setStoredToken(res.token);
+    setLastUsername(res.user.email);
+    return res;
+  },
+  authLogin: async (email: string, password: string) => {
+    const res = await request<{
+      ok: boolean;
+      token: string;
+      user: PublicUserRecord;
+      displayName?: string;
+      mustChangePassword?: boolean;
+    }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    });
+    setStoredToken(res.token);
+    setLastUsername(res.user.email);
+    return res;
+  },
+  authChangePassword: async (currentPassword: string, newPassword: string) => {
+    const res = await request<{ ok: boolean; token: string; user: PublicUserRecord }>(
+      "/api/auth/change-password",
       {
         method: "POST",
-        body: JSON.stringify({ displayName, password }),
+        body: JSON.stringify({ currentPassword, newPassword }),
       },
     );
     setStoredToken(res.token);
-    setLastUsername(res.displayName ?? displayName);
     return res;
   },
-  authLogin: async (password: string) => {
-    const res = await request<{ ok: boolean; token: string; displayName?: string }>(
-      "/api/auth/login",
-      {
-        method: "POST",
-        body: JSON.stringify({ password }),
-      },
-    );
-    setStoredToken(res.token);
-    setLastUsername(res.displayName);
-    return res;
-  },
+  authIssueWsTicket: () =>
+    request<{ ticket: string; expiresInSec: number }>("/api/auth/ws-ticket", { method: "POST" }),
   authLogout: async () => {
     await request<{ ok: boolean }>("/api/auth/logout", { method: "POST" });
     setStoredToken(null);
   },
+  listUsers: () => request<{ items: PublicUserRecord[] }>("/api/auth/users"),
+  createUser: (data: {
+    email: string;
+    displayName: string;
+    tempPassword: string;
+    role?: UserRole;
+  }) =>
+    request<{ item: PublicUserRecord }>("/api/auth/users", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+  updateUser: (
+    userId: string,
+    data: { displayName?: string; role?: UserRole; disabled?: boolean },
+  ) =>
+    request<{ item: PublicUserRecord }>(`/api/auth/users/${encodeURIComponent(userId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(data),
+    }),
+  resetUserPassword: (userId: string, tempPassword: string) =>
+    request<{ item: PublicUserRecord }>(
+      `/api/auth/users/${encodeURIComponent(userId)}/reset-password`,
+      {
+        method: "POST",
+        body: JSON.stringify({ tempPassword }),
+      },
+    ),
+  deleteUser: (userId: string) =>
+    request<{ ok: boolean }>(`/api/auth/users/${encodeURIComponent(userId)}`, {
+      method: "DELETE",
+    }),
   getWorkspace: () => request<WorkspaceDto>("/api/workspace"),
   reloadWorkspace: () =>
     request<{ ok: boolean; loadedAt: string }>("/api/workspace/reload", { method: "POST" }),

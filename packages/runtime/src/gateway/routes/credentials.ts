@@ -79,6 +79,12 @@ export function registerCredentialRoutes(app: Hono, ctx: GatewayRouteContext): v
 
   app.patch("/api/config", async (c) => {
     if (!ctx.config) return c.json({ error: "Config store not mounted" }, 503);
+    if (ctx.getRequestIdentity(c)?.role !== "admin") {
+      return c.json(
+        { code: "POLICY_DENIED", error: "Admin access required to modify config" },
+        403,
+      );
+    }
     const body = await c.req.json().catch(() => null);
     if (!body || typeof body !== "object") {
       return c.json({ code: "INVALID_STATE", error: "JSON object required" }, 400);
@@ -113,8 +119,17 @@ export function registerCredentialRoutes(app: Hono, ctx: GatewayRouteContext): v
         400,
       );
     }
-    const userId = ctx.getRequestUserId(c);
-    if (parsed.data.metadata?.ownerUserId && parsed.data.metadata.ownerUserId !== userId) {
+    const identity = ctx.getRequestIdentity(c);
+    const userId = identity?.userId ?? ctx.getRequestUserId(c);
+    const isAdmin = identity?.role === "admin";
+    const ownerUserId = parsed.data.metadata?.ownerUserId;
+    if (!ownerUserId && !isAdmin) {
+      return c.json(
+        { code: "POLICY_DENIED", error: "Admin access required to create shared credentials" },
+        403,
+      );
+    }
+    if (ownerUserId && ownerUserId !== userId) {
       return c.json(
         { code: "POLICY_DENIED", error: "Cannot create personal credential for another user" },
         403,
@@ -139,9 +154,19 @@ export function registerCredentialRoutes(app: Hono, ctx: GatewayRouteContext): v
         400,
       );
     }
+    const identity = ctx.getRequestIdentity(c);
+    const userId = identity?.userId ?? ctx.getRequestUserId(c);
+    const isAdmin = identity?.role === "admin";
+    const existing = ctx.vault.getPublic(c.req.param("id"), userId);
+    if (existing && !existing.metadata.ownerUserId && !isAdmin) {
+      return c.json(
+        { code: "POLICY_DENIED", error: "Admin access required to modify shared credentials" },
+        403,
+      );
+    }
     try {
       return c.json({
-        item: ctx.vault.update(c.req.param("id"), parsed.data, ctx.getRequestUserId(c)),
+        item: ctx.vault.update(c.req.param("id"), parsed.data, userId),
       });
     } catch (err) {
       const status = isNangoError(err)
@@ -157,8 +182,18 @@ export function registerCredentialRoutes(app: Hono, ctx: GatewayRouteContext): v
 
   app.delete("/api/credentials/:id", (c) => {
     if (!ctx.vault) return c.json({ error: "Credential vault not mounted" }, 503);
+    const identity = ctx.getRequestIdentity(c);
+    const userId = identity?.userId ?? ctx.getRequestUserId(c);
+    const isAdmin = identity?.role === "admin";
+    const existing = ctx.vault.getPublic(c.req.param("id"), userId);
+    if (existing && !existing.metadata.ownerUserId && !isAdmin) {
+      return c.json(
+        { code: "POLICY_DENIED", error: "Admin access required to delete shared credentials" },
+        403,
+      );
+    }
     try {
-      ctx.vault.delete(c.req.param("id"), ctx.getRequestUserId(c));
+      ctx.vault.delete(c.req.param("id"), userId);
       return c.json({ ok: true });
     } catch (err) {
       const status = isNangoError(err)
@@ -172,19 +207,24 @@ export function registerCredentialRoutes(app: Hono, ctx: GatewayRouteContext): v
     }
   });
 
-  // SECURITY: Explicit timed unlock requires re-verifying the user's local login password.
+  // SECURITY: Explicit timed unlock requires re-verifying the caller's own login password.
   app.post("/api/credentials/unlock", async (c) => {
     if (!ctx.vault) return c.json({ error: "Credential vault not mounted" }, 503);
     const parsed = UnlockCredentialsRequestSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
       return c.json({ code: "INVALID_STATE", error: "Password is required" }, 400);
     }
+    const identity = ctx.getRequestIdentity(c);
+    const userId = identity?.userId ?? ctx.getRequestUserId(c);
     try {
-      ctx.auth.verifyPassword(parsed.data.password);
+      ctx.auth.verifyPassword(parsed.data.password, userId);
     } catch {
       return c.json({ code: "POLICY_DENIED", error: "Invalid password" }, 401);
     }
-    return c.json({ secrets: ctx.vault.unlockAll(ctx.getRequestUserId(c)), ttlSec: 300 });
+    return c.json({
+      secrets: ctx.vault.unlockAll(userId, { includeShared: identity?.role === "admin" }),
+      ttlSec: 300,
+    });
   });
 
   // Server-side LLM endpoint connectivity test & live /models discovery (secret never logged).

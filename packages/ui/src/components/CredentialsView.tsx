@@ -9,6 +9,7 @@ import {
 } from "@nango/shared";
 import { Check, Copy, KeyRound, Lock, LockOpen, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { api } from "../lib/api";
+import { useWorkbenchStore } from "../store/workbench";
 import { DeleteConfirmDialog } from "./DeleteConfirmDialog";
 import {
   AGENT_PROVIDER_PRESETS,
@@ -45,6 +46,8 @@ function formatCountdown(sec: number): string {
 }
 
 export function CredentialsView() {
+  const currentUser = useWorkbenchStore((s) => s.currentUser);
+  const isAdmin = currentUser?.role === "admin";
   const [items, setItems] = useState<PublicCredentialRecord[]>([]);
   const [activeService, setActiveService] = useState<CredentialServiceType>(() => {
     if (typeof window === "undefined") return "llm";
@@ -279,11 +282,17 @@ export function CredentialsView() {
     }
 
     const modalSvc = editingItem?.serviceType ?? activeService;
+    const ownerUserId = editingItem
+      ? editingItem.metadata.ownerUserId
+      : !isAdmin && currentUser
+        ? currentUser.userId
+        : undefined;
     const metadata = {
       ...(modalSvc === "llm" ? { apiProtocol } : {}),
       ...(baseUrl.trim() ? { baseUrl: baseUrl.trim() } : {}),
       ...(envName.trim() ? { envName: envName.trim() } : {}),
       ...(modalSvc === "agent" && description.trim() ? { description: description.trim() } : {}),
+      ...(ownerUserId ? { ownerUserId } : {}),
     };
 
     try {
@@ -471,6 +480,8 @@ export function CredentialsView() {
               </thead>
               <tbody className="divide-y divide-border">
                 {filteredItems.map((c) => {
+                  const isShared = !c.metadata.ownerUserId;
+                  const canModify = isAdmin || !isShared;
                   const canCopy =
                     isUnlocked &&
                     c.authType !== "none" &&
@@ -478,14 +489,26 @@ export function CredentialsView() {
                   return (
                     <tr key={c.id} className="hover:bg-accent/30">
                       <td className="px-3.5 py-2.5 font-medium">
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(c)}
-                          className="flex items-center gap-2 text-left hover:text-indigo-400"
-                        >
-                          <ProviderIcon provider={c.provider} />
-                          <span className="underline-offset-2 hover:underline">{c.name}</span>
-                        </button>
+                        <div className="flex items-center gap-2">
+                          {canModify ? (
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(c)}
+                              className="flex items-center gap-2 text-left hover:text-indigo-400"
+                            >
+                              <ProviderIcon provider={c.provider} />
+                              <span className="underline-offset-2 hover:underline">{c.name}</span>
+                            </button>
+                          ) : (
+                            <span className="flex items-center gap-2">
+                              <ProviderIcon provider={c.provider} />
+                              <span>{c.name}</span>
+                            </span>
+                          )}
+                          <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">
+                            {isShared ? "Shared" : "Personal"}
+                          </span>
+                        </div>
                       </td>
                       <td className="px-3.5 py-2.5 text-muted-foreground">{c.provider}</td>
                       <td className="px-3.5 py-2.5">
@@ -519,14 +542,16 @@ export function CredentialsView() {
                         {c.metadata.baseUrl ?? "—"}
                       </td>
                       <td className="px-3.5 py-2.5 text-right">
-                        <button
-                          type="button"
-                          title="Delete"
-                          onClick={() => setDeleteTarget(c)}
-                          className="rounded border border-border p-1 text-muted-foreground hover:border-destructive/50 hover:text-destructive"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        {canModify && (
+                          <button
+                            type="button"
+                            title="Delete"
+                            onClick={() => setDeleteTarget(c)}
+                            className="rounded border border-border p-1 text-muted-foreground hover:border-destructive/50 hover:text-destructive"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </td>
                     </tr>
                   );

@@ -16,14 +16,14 @@ For a **local-first desktop and equal-rights small-team workbench** (1–20 trus
    - Host `run_cmd` is only registered when `host.shell.enabled` is `true` (default: `false`; enable explicitly in `settings.yaml` when desired, or add a `deny` rule in `policies.yaml` on shared servers).
    - `local-fs` is always path-jailed (`~/Nango/data/` and sensitive home dirs blocked; `config/` and `agents/` write-protected).
    - Outbound HTTP (MCP Hub, OpenAPI, A2A) blocks non-HTTP(S) schemes and cloud metadata hosts while allowing localhost/LAN.
-   - Plaintext `/api/credentials/unlock` is password-gated and scoped to shared + own `ownerUserId` credentials.
+   - Plaintext `/api/credentials/unlock` is password-gated per user (`admin` unlocks shared + own personal credentials; `member` unlocks only own personal credentials); shared credential mutations and `PATCH /api/config` are restricted to `admin`.
 4. **Content Moderation (Planned / Low Priority)**: Filtering violence, NSFW, or compliance topics on prompts is a planned opt-in hook backed by a fast/decision model, avoiding false positives and heavy ML runtime bloat.
 
 ### What V2 Simplifies Compared to V1
 V1 accumulated 12 pipeline nodes and 6+ scattered lists (`safety_policy` DB table + manual cache, `BUILTIN_TOOL_RISK_MAP`, `APPROVAL_EXEMPT_TOOLS`, and separate per-subsystem guards). V2 consolidates this into:
 - **5 clear checkpoints** along one linear request/tool lifecycle.
 - **1 file-first policy source** (`~/Nango/space/config/policies.yaml`, hot-reloaded atomically—no DB table or manual cache invalidation).
-- **Declarative per-tool metadata** on `ToolDefinition` (`isWrite`, `requiresApproval`, `riskLevel: low | high | critical`) instead of scattered risk maps and exemption lists.
+- **Declarative per-tool metadata** on `ToolDefinition` (`isWrite`, `requiresApproval`, `riskLevel: low | high`) instead of scattered risk maps and exemption lists.
 - **2 approval modes** (`auto` | `never`) paired with non-bypassable Layer 1 hard invariants.
 
 ---

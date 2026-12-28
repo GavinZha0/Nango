@@ -10,7 +10,7 @@
 Nango stays a **single-process Node 26 + `node:sqlite` (WAL, `busy_timeout = 5000`)** daemon for both personal desktop usage and small-team internal deployment:
 
 - **Target scale**: 1–20 high-trust engineers/analysts/QA members on an internal network. An AI workbench spends ~99% of wall time waiting on LLM, MCP, network, and DB I/O—WAL mode handles 20 concurrent users easily with zero PostgreSQL deployment burden.
-- **Equal-rights model (zero RBAC)**: All authenticated users share identical capabilities over shared assets (`agents/`, `teams/`, `skills/`, `kb/`, `workflows/`, `dashboards/`, `tests/`, `config/`). There are **no** `admin` / `editor` / `viewer` role matrices, **no** `owner_id` columns on assets, and **no** `visibility` filters. The only privileged management action is user account administration (planned P2.5: first account manages `users[]` add/disable in `auth.json`; today `auth.json` holds a single local account).
+- **Equal-rights workspace with minimal `admin` / `member` split**: All authenticated users share identical capabilities over shared workspace assets (`agents/`, `teams/`, `skills/`, `kb/`, `workflows/`, `dashboards/`, `tests/`). There are **no** hierarchical RBAC matrices, **no** `owner_id` columns on shared assets, and **no** `visibility` filters. Only two minimal roles exist in `auth.json` (`admin` / `member`, with the first initialized account defaulting to `admin`): `admin` manages user accounts (pre-add with temporary password, reset password, disable, delete), shared credentials (create/update/delete/plaintext unlock), and server config (`PATCH /api/config`); `member` reads masked shared credentials/config and manages only their own personal credentials (`ownerUserId`).
 - **Explicit non-goals**: Multi-tenant SaaS isolation, hierarchical RBAC, Docker-mandatory deployment, PostgreSQL migration, or a bespoke "desktop ↔ central server" asset publishing/versioning protocol.
 
 ```mermaid
@@ -101,12 +101,13 @@ Nango intentionally does **not** hardcode a `deploymentMode: "local" | "team"` f
 
 - **Shared service credentials (`ownerUserId` unset)**: Shared LLM keys, DB accounts, SSH hosts, and MCP tokens accessible to all authenticated members.
 - **Personal credentials (`ownerUserId` set)**: Optional per-user scope for personal OAuth 2.1 tokens (e.g., personal GitHub) so one member's agent never acts under another member's identity.
-- **Uniform Password-Gated Reveal**: Re-entering login password unlocks plaintext reveal for shared credentials and the user's own personal credentials (300s auto-lock TTL).
+- **Uniform Password-Gated Reveal**: Re-entering the caller's own login password unlocks plaintext reveal for 300s (`admin` unlocks shared credentials + own personal credentials; `member` unlocks only own personal credentials).
 
-### Multi-User Auth (`auth.json`, P2.5)
+### Multi-User Auth (`auth.json` v2, Gate G — Implemented)
 
-- Extend `auth.json` from single-user record to `users[]` (first account manages add/disable; business features remain equal-rights).
-- Persist revoked token `sid` + expiry (already implemented) and add login rate limiting on `/api/auth/login`.
+- `auth.json` stores `users[]` keyed by normalized `email` with minimal `admin` / `member` roles (first account is `admin`; shared workspace assets remain equal-rights; `admin` manages users, shared credentials, and `PATCH /api/config`; `member` manages own personal credentials).
+- Admin-created and password-reset users carry `mustChangePassword: true` and are blocked (`403 PASSWORD_CHANGE_REQUIRED`) from all `/api/*` and `/ws` routes until changing their temporary password via `POST /api/auth/change-password`. Changing password, resetting password, or disabling a user advances `tokenValidAfter` to immediately invalidate older tokens.
+- WebSockets authenticate via `Authorization: Bearer`, same-origin `HttpOnly` cookie, or short-lived single-use `?ticket=` from `POST /api/auth/ws-ticket` (30s TTL) — long-lived bearer tokens are rejected in query strings.
 
 ---
 
@@ -120,14 +121,14 @@ Nango intentionally does **not** hardcode a `deploymentMode: "local" | "team"` f
 - `LaneScheduler` per-user concurrency fairness (`maxConcurrentRunsPerUser`) ([packages/kernel/src/scheduler.ts](../../packages/kernel/src/scheduler.ts)).
 - `CredentialVault` fail-closed `ownerUserId` isolation across `list`, `create`, `update`, `delete`, `resolveSecret` (`(name, ownerUserId)` personal-first lookup), and `unlockAll` ([packages/runtime/src/credentials/vault.ts](../../packages/runtime/src/credentials/vault.ts)).
 - `McpHubToolProvider` shared vs per-user (`serverId::userId`) connection pooling, incremental per-server FTS5 indexing, stale connection cleanup on delete/disable, and per-request dynamic token injection ([packages/domains/mcp-hub/src/index.ts](../../packages/domains/mcp-hub/src/index.ts)).
-- `LocalAuthManager.verifyTokenIdentity()` and `RuntimeGateway` per-user REST/WS ownership enforcement & fail-closed event isolation ([packages/runtime/src/gateway/auth.ts](../../packages/runtime/src/gateway/auth.ts), [packages/runtime/src/gateway/server.ts](../../packages/runtime/src/gateway/server.ts)).
+- Multi-user `auth.json` v2 (`email` login, `admin`/`member` roles, pre-add & password reset with server-enforced `mustChangePassword`, `tokenValidAfter` revocation, per-user `verifyPassword` on `/api/credentials/unlock`, `admin`-only `PATCH /api/config` and shared credential mutations, and single-use 30s `/api/auth/ws-ticket` replacing `?token=`) ([packages/runtime/src/gateway/auth.ts](../../packages/runtime/src/gateway/auth.ts), [packages/runtime/src/gateway/server.ts](../../packages/runtime/src/gateway/server.ts)).
 - `WorkspaceManager` ignores `.git/`, `artifacts/`, `exports/`, and `node_modules/` during `fs.watch`.
 - Container sandbox backend via `sandbox.mode: opensandbox` (OpenSandbox `code-interpreter`).
 - Per-user `users/<userId>/USER.md` memory and per-user DuckDB `slots/<userId>/` cache ([packages/runtime/src/memory/store.ts](../../packages/runtime/src/memory/store.ts), [packages/domains/datasource/src/parquet-cache.ts](../../packages/domains/datasource/src/parquet-cache.ts)).
 
-### Follow-Up Work (P2.5 Small-Team MVP → P3 Team-Safe Features → P4 Enhancements)
-1. **P2.5 (Small-Team MVP — immediately after P2)**:
-   - Multi-user `auth.json` `users[]` (add/disable by first account), per-user `getDisplayName(userId)`, per-user password re-verification on `POST /api/credentials/unlock` (verify the caller's own password, not a global password), `/api/auth/login` rate limiting, WS first-frame auth / short-lived tickets, and controlled CORS.
+### Follow-Up Work (P2.5 Remaining → P3 Team-Safe Features → P4 Enhancements)
+1. **P2.5 (Remaining Small-Team MVP items)**:
+   - `/api/auth/login` rate limiting and controlled CORS for remote cross-origin clients.
    - Remote HTTPS OAuth 2.1 PKCE callback (`https://<team-host>/api/oauth/callback` with `state` bound to `userId`).
    - Default `.gitignore` template in workspace scaffold.
    - Desktop/Web UI **Server Switcher** (per-server Bearer token, full store reset on switch, remote server indicator, hide local `workingDir` picker on remote hosts).

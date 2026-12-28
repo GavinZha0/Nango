@@ -312,10 +312,19 @@ export class CredentialVault {
   }
 
   // SECURITY: Only called by POST /api/credentials/unlock after re-verifying login password.
-  unlockAll(userId?: string): Record<string, Record<string, string>> {
+  unlockAll(
+    userId?: string,
+    opts?: { includeShared?: boolean },
+  ): Record<string, Record<string, string>> {
+    const includeShared = opts?.includeShared ?? true;
     const out: Record<string, Record<string, string>> = {};
     for (const entry of this.entries.values()) {
-      if (entry.metadata.ownerUserId && entry.metadata.ownerUserId !== userId) continue;
+      const isShared = !entry.metadata.ownerUserId;
+      if (isShared) {
+        if (!includeShared) continue;
+      } else if (entry.metadata.ownerUserId !== userId) {
+        continue;
+      }
       out[entry.id] = mergePublicAndSecretFields(
         entry.metadata,
         this.decryptPayload(entry.ciphertext),

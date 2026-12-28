@@ -1,13 +1,34 @@
-// Local single-user password lock & HMAC session tokens (scrypt + timingSafeEqual, zero external auth deps).
-// See docs/01-architecture/protocol-and-gateway.md.
+// Local & small-team password auth, HMAC session tokens, and one-time WS tickets (zero external deps).
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { DEFAULT_USER_ID, NangoError } from "@nango/shared";
+import {
+  DEFAULT_USER_ID,
+  NangoError,
+  createId,
+  type PublicUserRecord,
+  type UserRole,
+} from "@nango/shared";
 
 export interface AuthIdentity {
   userId: string;
+  email: string;
   displayName: string;
+  role: UserRole;
+  mustChangePassword: boolean;
+}
+
+interface StoredUserRecord {
+  userId: string;
+  email: string;
+  displayName: string;
+  role: UserRole;
+  salt: string;
+  hash: string;
+  mustChangePassword: boolean;
+  disabled: boolean;
+  tokenValidAfter: number;
+  createdAt: string;
 }
 
 interface RevokedTokenEntry {
@@ -16,82 +37,322 @@ interface RevokedTokenEntry {
 }
 
 interface StoredAuthRecord {
-  displayName: string;
-  salt: string;
-  hash: string;
+  version: 2;
   hmacSecret: string;
+  users: StoredUserRecord[];
   revokedSids?: RevokedTokenEntry[];
   createdAt: string;
 }
 
+interface WsTicketEntry {
+  userId: string;
+  exp: number;
+}
+
 const DEFAULT_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const WS_TICKET_TTL_MS = 30 * 1000;
+
+function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+function hashPassword(
+  password: string,
+  salt = randomBytes(16).toString("hex"),
+): {
+  salt: string;
+  hash: string;
+} {
+  return { salt, hash: scryptSync(password, salt, 64).toString("hex") };
+}
+
+function passwordMatches(password: string, salt: string, expectedHex: string): boolean {
+  const candidate = scryptSync(password, salt, 64);
+  const expected = Buffer.from(expectedHex, "hex");
+  return candidate.length === expected.length && timingSafeEqual(candidate, expected);
+}
+
+function toPublicUser(u: StoredUserRecord): PublicUserRecord {
+  return {
+    userId: u.userId,
+    email: u.email,
+    displayName: u.displayName,
+    role: u.role,
+    mustChangePassword: u.mustChangePassword,
+    disabled: u.disabled,
+    createdAt: u.createdAt,
+  };
+}
 
 export class LocalAuthManager {
   readonly filePath: string;
   private readonly tokenTtlMs: number;
+  private readonly wsTicketTtlMs: number;
   private readonly daemonToken?: string;
   private cached: StoredAuthRecord | null = null;
+  private readonly wsTickets = new Map<string, WsTicketEntry>();
 
-  constructor(dataDir: string, opts?: { tokenTtlMs?: number; daemonToken?: string }) {
+  constructor(
+    dataDir: string,
+    opts?: { tokenTtlMs?: number; wsTicketTtlMs?: number; daemonToken?: string },
+  ) {
     this.filePath = join(dataDir, "auth.json");
     this.tokenTtlMs = opts?.tokenTtlMs ?? DEFAULT_TOKEN_TTL_MS;
+    this.wsTicketTtlMs = opts?.wsTicketTtlMs ?? WS_TICKET_TTL_MS;
     this.daemonToken = opts?.daemonToken;
   }
 
   isInitialized(): boolean {
-    return this.load() !== null;
+    const rec = this.load();
+    return rec !== null && rec.users.length > 0;
   }
 
-  getDisplayName(_userId?: string): string | undefined {
-    return this.load()?.displayName;
+  getDisplayName(userId?: string): string | undefined {
+    const rec = this.load();
+    if (!rec || rec.users.length === 0) return undefined;
+    const user = userId ? rec.users.find((u) => u.userId === userId) : rec.users[0];
+    return user?.displayName;
   }
 
   getTokenTtlSec(): number {
     return Math.floor(this.tokenTtlMs / 1000);
   }
 
-  setup(password: string, displayName = "User"): string {
+  setup(input: { email: string; displayName: string; password: string }): {
+    token: string;
+    user: PublicUserRecord;
+  } {
     if (this.isInitialized()) {
-      throw new NangoError("INVALID_STATE", "Local auth is already initialized");
+      throw new NangoError("INVALID_STATE", "Auth is already initialized");
     }
-    const cleanName = displayName.trim();
-    if (!cleanName) {
+    const email = normalizeEmail(input.email);
+    const displayName = input.displayName.trim();
+    if (!email || !email.includes("@")) {
+      throw new NangoError("INVALID_STATE", "Valid email is required");
+    }
+    if (!displayName) {
       throw new NangoError("INVALID_STATE", "Name is required");
     }
-    if (password.length < 6) {
+    if (input.password.length < 6) {
       throw new NangoError("INVALID_STATE", "Password must be at least 6 characters");
     }
-    const salt = randomBytes(16).toString("hex");
-    const hash = scryptSync(password, salt, 64).toString("hex");
+    const now = Date.now();
+    const { salt, hash } = hashPassword(input.password);
     const hmacSecret = randomBytes(32).toString("hex");
-    const record: StoredAuthRecord = {
-      displayName: cleanName,
+    const admin: StoredUserRecord = {
+      userId: createId("usr"),
+      email,
+      displayName,
+      role: "admin",
       salt,
       hash,
+      mustChangePassword: false,
+      disabled: false,
+      tokenValidAfter: now,
+      createdAt: new Date(now).toISOString(),
+    };
+    const record: StoredAuthRecord = {
+      version: 2,
       hmacSecret,
+      users: [admin],
       revokedSids: [],
-      createdAt: new Date().toISOString(),
+      createdAt: admin.createdAt,
     };
     this.persist(record);
-    return this.issueToken(record.hmacSecret);
+    return { token: this.issueToken(record.hmacSecret, admin.userId), user: toPublicUser(admin) };
   }
 
-  verifyPassword(password: string): void {
+  login(email: string, password: string): { token: string; user: PublicUserRecord } {
     const rec = this.load();
-    if (!rec) {
-      throw new NangoError("INVALID_STATE", "Local auth has not been initialized yet");
+    if (!rec || rec.users.length === 0) {
+      throw new NangoError("INVALID_STATE", "Auth has not been initialized yet");
     }
-    const candidate = scryptSync(password, rec.salt, 64);
-    const expected = Buffer.from(rec.hash, "hex");
-    if (candidate.length !== expected.length || !timingSafeEqual(candidate, expected)) {
+    const normEmail = normalizeEmail(email);
+    const user = rec.users.find((u) => u.email === normEmail);
+    if (!user || !passwordMatches(password, user.salt, user.hash)) {
+      throw new NangoError("POLICY_DENIED", "Invalid email or password");
+    }
+    if (user.disabled) {
+      throw new NangoError("POLICY_DENIED", "Account is disabled");
+    }
+    return { token: this.issueToken(rec.hmacSecret, user.userId), user: toPublicUser(user) };
+  }
+
+  verifyPassword(password: string, userId: string): void {
+    const rec = this.load();
+    if (!rec || rec.users.length === 0) {
+      throw new NangoError("INVALID_STATE", "Auth has not been initialized yet");
+    }
+    const user = rec.users.find((u) => u.userId === userId);
+    if (!user || user.disabled || !passwordMatches(password, user.salt, user.hash)) {
       throw new NangoError("POLICY_DENIED", "Invalid password");
     }
   }
 
-  login(password: string): string {
-    this.verifyPassword(password);
-    const rec = this.load()!;
-    return this.issueToken(rec.hmacSecret);
+  changePassword(
+    userId: string,
+    currentPassword: string,
+    newPassword: string,
+  ): { token: string; user: PublicUserRecord } {
+    const rec = this.load();
+    if (!rec) throw new NangoError("INVALID_STATE", "Auth has not been initialized yet");
+    const idx = rec.users.findIndex((u) => u.userId === userId);
+    const user = idx >= 0 ? rec.users[idx] : undefined;
+    if (!user || user.disabled) {
+      throw new NangoError("NOT_FOUND", "User not found");
+    }
+    if (!passwordMatches(currentPassword, user.salt, user.hash)) {
+      throw new NangoError("POLICY_DENIED", "Current password is incorrect");
+    }
+    if (newPassword.length < 6) {
+      throw new NangoError("INVALID_STATE", "New password must be at least 6 characters");
+    }
+    if (passwordMatches(newPassword, user.salt, user.hash)) {
+      throw new NangoError("INVALID_STATE", "New password must differ from current password");
+    }
+    const { salt, hash } = hashPassword(newPassword);
+    const now = Date.now();
+    const updated: StoredUserRecord = {
+      ...user,
+      salt,
+      hash,
+      mustChangePassword: false,
+      tokenValidAfter: now,
+    };
+    const nextUsers = [...rec.users];
+    nextUsers[idx] = updated;
+    this.persist({ ...rec, users: nextUsers });
+    this.invalidateTicketsForUser(userId);
+    return {
+      token: this.issueToken(rec.hmacSecret, updated.userId, now),
+      user: toPublicUser(updated),
+    };
+  }
+
+  listUsers(): PublicUserRecord[] {
+    const rec = this.load();
+    return (rec?.users ?? []).map(toPublicUser);
+  }
+
+  createUser(input: {
+    email: string;
+    displayName: string;
+    tempPassword: string;
+    role?: UserRole;
+  }): PublicUserRecord {
+    const rec = this.load();
+    if (!rec || rec.users.length === 0) {
+      throw new NangoError("INVALID_STATE", "Auth has not been initialized yet");
+    }
+    const email = normalizeEmail(input.email);
+    const displayName = input.displayName.trim();
+    if (!email || !email.includes("@")) {
+      throw new NangoError("INVALID_STATE", "Valid email is required");
+    }
+    if (!displayName) {
+      throw new NangoError("INVALID_STATE", "Name is required");
+    }
+    if (input.tempPassword.length < 6) {
+      throw new NangoError("INVALID_STATE", "Temporary password must be at least 6 characters");
+    }
+    if (rec.users.some((u) => u.email === email)) {
+      throw new NangoError("INVALID_STATE", `User with email '${email}' already exists`);
+    }
+    const now = Date.now();
+    const { salt, hash } = hashPassword(input.tempPassword);
+    const created: StoredUserRecord = {
+      userId: createId("usr"),
+      email,
+      displayName,
+      role: input.role ?? "member",
+      salt,
+      hash,
+      mustChangePassword: true,
+      disabled: false,
+      tokenValidAfter: now,
+      createdAt: new Date(now).toISOString(),
+    };
+    this.persist({ ...rec, users: [...rec.users, created] });
+    return toPublicUser(created);
+  }
+
+  updateUser(
+    userId: string,
+    patch: { displayName?: string; role?: UserRole; disabled?: boolean },
+  ): PublicUserRecord {
+    const rec = this.load();
+    if (!rec) throw new NangoError("INVALID_STATE", "Auth has not been initialized yet");
+    const idx = rec.users.findIndex((u) => u.userId === userId);
+    const existing = idx >= 0 ? rec.users[idx] : undefined;
+    if (!existing) throw new NangoError("NOT_FOUND", `User not found: ${userId}`);
+
+    const nextRole = patch.role ?? existing.role;
+    const nextDisabled = patch.disabled ?? existing.disabled;
+    const wouldLoseLastAdmin =
+      existing.role === "admin" &&
+      !existing.disabled &&
+      (nextRole !== "admin" || nextDisabled) &&
+      rec.users.filter((u) => u.role === "admin" && !u.disabled && u.userId !== userId).length ===
+        0;
+    if (wouldLoseLastAdmin) {
+      throw new NangoError("INVALID_STATE", "Cannot disable or demote the last active admin");
+    }
+
+    const updated: StoredUserRecord = {
+      ...existing,
+      displayName: patch.displayName?.trim() || existing.displayName,
+      role: nextRole,
+      disabled: nextDisabled,
+      tokenValidAfter: nextDisabled ? Date.now() : existing.tokenValidAfter,
+    };
+    const nextUsers = [...rec.users];
+    nextUsers[idx] = updated;
+    this.persist({ ...rec, users: nextUsers });
+    if (nextDisabled) this.invalidateTicketsForUser(userId);
+    return toPublicUser(updated);
+  }
+
+  resetPassword(userId: string, tempPassword: string): PublicUserRecord {
+    const rec = this.load();
+    if (!rec) throw new NangoError("INVALID_STATE", "Auth has not been initialized yet");
+    const idx = rec.users.findIndex((u) => u.userId === userId);
+    const existing = idx >= 0 ? rec.users[idx] : undefined;
+    if (!existing) throw new NangoError("NOT_FOUND", `User not found: ${userId}`);
+    if (tempPassword.length < 6) {
+      throw new NangoError("INVALID_STATE", "Temporary password must be at least 6 characters");
+    }
+    const { salt, hash } = hashPassword(tempPassword);
+    const updated: StoredUserRecord = {
+      ...existing,
+      salt,
+      hash,
+      mustChangePassword: true,
+      tokenValidAfter: Date.now(),
+    };
+    const nextUsers = [...rec.users];
+    nextUsers[idx] = updated;
+    this.persist({ ...rec, users: nextUsers });
+    this.invalidateTicketsForUser(userId);
+    return toPublicUser(updated);
+  }
+
+  deleteUser(userId: string, actorUserId: string): void {
+    const rec = this.load();
+    if (!rec) throw new NangoError("INVALID_STATE", "Auth has not been initialized yet");
+    if (userId === actorUserId) {
+      throw new NangoError("INVALID_STATE", "Cannot delete your own account");
+    }
+    const existing = rec.users.find((u) => u.userId === userId);
+    if (!existing) throw new NangoError("NOT_FOUND", `User not found: ${userId}`);
+    if (
+      existing.role === "admin" &&
+      !existing.disabled &&
+      rec.users.filter((u) => u.role === "admin" && !u.disabled && u.userId !== userId).length === 0
+    ) {
+      throw new NangoError("INVALID_STATE", "Cannot delete the last active admin");
+    }
+    this.persist({ ...rec, users: rec.users.filter((u) => u.userId !== userId) });
+    this.invalidateTicketsForUser(userId);
   }
 
   verifyTokenIdentity(token: string | undefined | null): AuthIdentity | null {
@@ -99,7 +360,14 @@ export class LocalAuthManager {
     const rec = this.load();
     if (this.daemonToken && token.length === this.daemonToken.length) {
       if (timingSafeEqual(Buffer.from(token), Buffer.from(this.daemonToken))) {
-        return { userId: DEFAULT_USER_ID, displayName: rec?.displayName ?? "Daemon" };
+        const primary = rec?.users.find((u) => u.role === "admin" && !u.disabled) ?? rec?.users[0];
+        return {
+          userId: primary?.userId ?? DEFAULT_USER_ID,
+          email: primary?.email ?? "daemon@local",
+          displayName: primary?.displayName ?? "Daemon",
+          role: "admin",
+          mustChangePassword: false,
+        };
       }
     }
     if (!rec) return null;
@@ -108,7 +376,16 @@ export class LocalAuthManager {
     const now = Date.now();
     if (now > payload.exp) return null;
     if (rec.revokedSids?.some((r) => r.sid === payload.sid && r.exp > now)) return null;
-    return { userId: DEFAULT_USER_ID, displayName: rec.displayName };
+    const user = rec.users.find((u) => u.userId === payload.uid);
+    if (!user || user.disabled) return null;
+    if (payload.iat < user.tokenValidAfter) return null;
+    return {
+      userId: user.userId,
+      email: user.email,
+      displayName: user.displayName,
+      role: user.role,
+      mustChangePassword: user.mustChangePassword,
+    };
   }
 
   verifyToken(token: string | undefined | null): boolean {
@@ -129,10 +406,51 @@ export class LocalAuthManager {
     this.persist({ ...rec, revokedSids: active });
   }
 
+  // SECURITY: Short-lived single-use WS ticket so long-lived bearer tokens never appear in WS URLs.
+  issueWsTicket(userId: string): { ticket: string; expiresInSec: number } {
+    this.pruneExpiredTickets();
+    const ticket = randomBytes(24).toString("base64url");
+    this.wsTickets.set(ticket, { userId, exp: Date.now() + this.wsTicketTtlMs });
+    return { ticket, expiresInSec: Math.ceil(this.wsTicketTtlMs / 1000) };
+  }
+
+  consumeWsTicket(ticket: string | undefined | null): AuthIdentity | null {
+    if (!ticket) return null;
+    this.pruneExpiredTickets();
+    const entry = this.wsTickets.get(ticket);
+    if (!entry) return null;
+    // CONTRACT: Always single-use — delete before returning regardless of outcome.
+    this.wsTickets.delete(ticket);
+    if (Date.now() > entry.exp) return null;
+    const rec = this.load();
+    const user = rec?.users.find((u) => u.userId === entry.userId);
+    if (!user || user.disabled || user.mustChangePassword) return null;
+    return {
+      userId: user.userId,
+      email: user.email,
+      displayName: user.displayName,
+      role: user.role,
+      mustChangePassword: user.mustChangePassword,
+    };
+  }
+
+  private pruneExpiredTickets(): void {
+    const now = Date.now();
+    for (const [k, v] of this.wsTickets) {
+      if (now > v.exp) this.wsTickets.delete(k);
+    }
+  }
+
+  private invalidateTicketsForUser(userId: string): void {
+    for (const [k, v] of this.wsTickets) {
+      if (v.userId === userId) this.wsTickets.delete(k);
+    }
+  }
+
   private parseVerifiedPayload(
     token: string,
     hmacSecret: string,
-  ): { sid: string; exp: number } | null {
+  ): { sid: string; uid: string; iat: number; exp: number } | null {
     const dot = token.indexOf(".");
     if (dot <= 0) return null;
     const payloadB64 = token.slice(0, dot);
@@ -146,10 +464,19 @@ export class LocalAuthManager {
     try {
       const payload = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8")) as {
         sid?: string;
+        uid?: string;
+        iat?: number;
         exp?: number;
       };
-      if (!payload.sid || typeof payload.exp !== "number") return null;
-      return { sid: payload.sid, exp: payload.exp };
+      if (
+        !payload.sid ||
+        !payload.uid ||
+        typeof payload.iat !== "number" ||
+        typeof payload.exp !== "number"
+      ) {
+        return null;
+      }
+      return { sid: payload.sid, uid: payload.uid, iat: payload.iat, exp: payload.exp };
     } catch {
       return null;
     }
@@ -163,10 +490,12 @@ export class LocalAuthManager {
     this.cached = record;
   }
 
-  private issueToken(hmacSecret: string): string {
+  private issueToken(hmacSecret: string, userId: string, iat = Date.now()): string {
     const payload = {
       sid: randomBytes(12).toString("hex"),
-      exp: Date.now() + this.tokenTtlMs,
+      uid: userId,
+      iat,
+      exp: iat + this.tokenTtlMs,
     };
     const payloadB64 = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
     const sig = createHmac("sha256", hmacSecret).update(payloadB64).digest("hex");
@@ -176,7 +505,14 @@ export class LocalAuthManager {
   private load(): StoredAuthRecord | null {
     if (this.cached) return this.cached;
     if (!existsSync(this.filePath)) return null;
-    this.cached = JSON.parse(readFileSync(this.filePath, "utf8")) as StoredAuthRecord;
+    const parsed = JSON.parse(readFileSync(this.filePath, "utf8")) as Partial<StoredAuthRecord>;
+    if (parsed.version !== 2 || !Array.isArray(parsed.users) || !parsed.hmacSecret) {
+      throw new NangoError(
+        "INVALID_STATE",
+        `Unsupported auth.json format at ${this.filePath}. Remove auth.json and re-initialize.`,
+      );
+    }
+    this.cached = parsed as StoredAuthRecord;
     return this.cached;
   }
 }

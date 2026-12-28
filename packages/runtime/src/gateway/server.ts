@@ -8,8 +8,12 @@ import { validateWorkingDir, type NangoKernel } from "@nango/kernel";
 import {
   AuthLoginRequestSchema,
   AuthSetupRequestSchema,
+  ChangePasswordRequestSchema,
+  CreateUserRequestSchema,
   DEFAULT_USER_ID,
   NangoError,
+  ResetPasswordRequestSchema,
+  UpdateUserRequestSchema,
   WsClientMessageSchema,
   createId,
   isNangoError,
@@ -31,7 +35,7 @@ import type { CredentialVault } from "../credentials/vault.js";
 import type { MemoryStore } from "../memory/store.js";
 import { ToolInvoker } from "../tools/invoker.js";
 import type { WorkspaceManager } from "../workspace/watcher.js";
-import type { LocalAuthManager } from "./auth.js";
+import type { AuthIdentity, LocalAuthManager } from "./auth.js";
 import { registerCredentialRoutes } from "./routes/credentials.js";
 import { registerDataSourceRoutes } from "./routes/datasources.js";
 import { registerKbRoutes } from "./routes/kb.js";
@@ -113,6 +117,7 @@ export interface GatewayRouteContext {
   memory?: MemoryStore;
   marketCatalog: readonly unknown[];
   getRequestUserId(c: Context): string;
+  getRequestIdentity(c: Context): AuthIdentity | null;
   redactExternal(value: unknown): unknown;
 }
 
@@ -160,6 +165,7 @@ export class RuntimeGateway {
   private readonly socketSessions = new Map<WSContext, Set<string>>();
   private readonly sessionOwners = new Map<string, WSContext>();
   private readonly pendingClientTools = new Map<string, PendingClientTool>();
+  private readonly wsIdentities = new WeakMap<Request, AuthIdentity>();
   private readonly sessionContexts = new Map<string, WorkspaceContext>();
   private readonly injectWebSocket: ReturnType<typeof createNodeWebSocket>["injectWebSocket"];
   private server: ServerType | null = null;
@@ -328,11 +334,15 @@ export class RuntimeGateway {
     if (authHeader?.startsWith("Bearer ")) {
       return authHeader.slice(7).trim();
     }
-    return getCookie(c, SESSION_COOKIE) ?? c.req.query("token");
+    return getCookie(c, SESSION_COOKIE);
+  }
+
+  private getRequestIdentity(c: Context): AuthIdentity | null {
+    return this.auth.verifyTokenIdentity(this.extractToken(c));
   }
 
   private getRequestUserId(c: Context): string {
-    return this.auth.verifyTokenIdentity(this.extractToken(c))?.userId ?? DEFAULT_USER_ID;
+    return this.getRequestIdentity(c)?.userId ?? DEFAULT_USER_ID;
   }
 
   private setAuthCookie(c: Context, token: string): void {
@@ -380,13 +390,20 @@ export class RuntimeGateway {
     this.app.get("/api/health", (c) => c.json({ ok: true, version: "0.1.0" }));
 
     this.app.get("/api/auth/status", (c) => {
-      const token = this.extractToken(c);
       const initialized = this.auth.isInitialized();
-      const authenticated = this.auth.verifyToken(token);
+      const identity = this.getRequestIdentity(c);
       return c.json({
         initialized,
-        authenticated,
-        ...(authenticated ? { displayName: this.auth.getDisplayName() } : {}),
+        authenticated: identity !== null,
+        ...(identity
+          ? {
+              userId: identity.userId,
+              email: identity.email,
+              displayName: identity.displayName,
+              role: identity.role,
+              mustChangePassword: identity.mustChangePassword,
+            }
+          : {}),
       });
     });
 
@@ -399,9 +416,9 @@ export class RuntimeGateway {
         );
       }
       try {
-        const token = this.auth.setup(body.data.password, body.data.displayName);
+        const { token, user } = this.auth.setup(body.data);
         this.setAuthCookie(c, token);
-        return c.json({ ok: true, token, displayName: this.auth.getDisplayName() });
+        return c.json({ ok: true, token, user, displayName: user.displayName });
       } catch (err) {
         const code = isNangoError(err) ? err.code : "INTERNAL";
         return c.json({ code, error: err instanceof Error ? err.message : String(err) }, 409);
@@ -411,12 +428,24 @@ export class RuntimeGateway {
     this.app.post("/api/auth/login", async (c) => {
       const body = AuthLoginRequestSchema.safeParse(await c.req.json().catch(() => null));
       if (!body.success) {
-        return c.json({ code: "INVALID_STATE", error: "Password is required" }, 400);
+        return c.json(
+          {
+            code: "INVALID_STATE",
+            error: body.error.issues[0]?.message ?? "Email and password are required",
+          },
+          400,
+        );
       }
       try {
-        const token = this.auth.login(body.data.password);
+        const { token, user } = this.auth.login(body.data.email, body.data.password);
         this.setAuthCookie(c, token);
-        return c.json({ ok: true, token, displayName: this.auth.getDisplayName() });
+        return c.json({
+          ok: true,
+          token,
+          user,
+          displayName: user.displayName,
+          mustChangePassword: user.mustChangePassword,
+        });
       } catch (err) {
         const code = isNangoError(err) ? err.code : "POLICY_DENIED";
         return c.json({ code, error: err instanceof Error ? err.message : String(err) }, 401);
@@ -429,12 +458,167 @@ export class RuntimeGateway {
       return c.json({ ok: true });
     });
 
-    // Auth gate for all remaining /api/* routes and /ws
-    this.app.use("/api/*", async (c, next) => {
-      if (!this.auth.verifyToken(this.extractToken(c))) {
+    // Allowed while mustChangePassword is true (requires valid current session token).
+    this.app.post("/api/auth/change-password", async (c) => {
+      const identity = this.getRequestIdentity(c);
+      if (!identity) {
         return c.json({ code: "UNAUTHORIZED", error: "Authentication required" }, 401);
       }
+      const body = ChangePasswordRequestSchema.safeParse(await c.req.json().catch(() => null));
+      if (!body.success) {
+        return c.json(
+          { code: "INVALID_STATE", error: body.error.issues[0]?.message ?? "Invalid request" },
+          400,
+        );
+      }
+      try {
+        const { token, user } = this.auth.changePassword(
+          identity.userId,
+          body.data.currentPassword,
+          body.data.newPassword,
+        );
+        this.setAuthCookie(c, token);
+        return c.json({ ok: true, token, user });
+      } catch (err) {
+        const status = isNangoError(err) && err.code === "POLICY_DENIED" ? 401 : 400;
+        return c.json(
+          {
+            code: isNangoError(err) ? err.code : "INVALID_STATE",
+            error: err instanceof Error ? err.message : String(err),
+          },
+          status,
+        );
+      }
+    });
+
+    // Auth & mandatory password-change gate for all remaining /api/* routes
+    this.app.use("/api/*", async (c, next) => {
+      const identity = this.getRequestIdentity(c);
+      if (!identity) {
+        return c.json({ code: "UNAUTHORIZED", error: "Authentication required" }, 401);
+      }
+      if (identity.mustChangePassword) {
+        return c.json(
+          {
+            code: "PASSWORD_CHANGE_REQUIRED",
+            error: "You must change your temporary password before continuing",
+          },
+          403,
+        );
+      }
       await next();
+    });
+
+    // Short-lived single-use WS ticket endpoint (G-2)
+    this.app.post("/api/auth/ws-ticket", (c) => {
+      const identity = this.getRequestIdentity(c)!;
+      return c.json(this.auth.issueWsTicket(identity.userId));
+    });
+
+    // Admin-only team user management
+    const requireAdmin = (c: Context): AuthIdentity | null => {
+      const identity = this.getRequestIdentity(c);
+      return identity?.role === "admin" ? identity : null;
+    };
+
+    this.app.get("/api/auth/users", (c) => {
+      if (!requireAdmin(c)) {
+        return c.json({ code: "POLICY_DENIED", error: "Admin access required" }, 403);
+      }
+      return c.json({ items: this.auth.listUsers() });
+    });
+
+    this.app.post("/api/auth/users", async (c) => {
+      if (!requireAdmin(c)) {
+        return c.json({ code: "POLICY_DENIED", error: "Admin access required" }, 403);
+      }
+      const body = CreateUserRequestSchema.safeParse(await c.req.json().catch(() => null));
+      if (!body.success) {
+        return c.json(
+          { code: "INVALID_STATE", error: body.error.issues[0]?.message ?? "Invalid user" },
+          400,
+        );
+      }
+      try {
+        return c.json({ item: this.auth.createUser(body.data) }, 201);
+      } catch (err) {
+        return c.json(
+          { code: "INVALID_STATE", error: err instanceof Error ? err.message : String(err) },
+          409,
+        );
+      }
+    });
+
+    this.app.patch("/api/auth/users/:userId", async (c) => {
+      if (!requireAdmin(c)) {
+        return c.json({ code: "POLICY_DENIED", error: "Admin access required" }, 403);
+      }
+      const body = UpdateUserRequestSchema.safeParse(await c.req.json().catch(() => null));
+      if (!body.success) {
+        return c.json(
+          { code: "INVALID_STATE", error: body.error.issues[0]?.message ?? "Invalid update" },
+          400,
+        );
+      }
+      try {
+        return c.json({ item: this.auth.updateUser(c.req.param("userId"), body.data) });
+      } catch (err) {
+        const status = isNangoError(err) && err.code === "NOT_FOUND" ? 404 : 400;
+        return c.json(
+          {
+            code: isNangoError(err) ? err.code : "INVALID_STATE",
+            error: err instanceof Error ? err.message : String(err),
+          },
+          status,
+        );
+      }
+    });
+
+    this.app.post("/api/auth/users/:userId/reset-password", async (c) => {
+      if (!requireAdmin(c)) {
+        return c.json({ code: "POLICY_DENIED", error: "Admin access required" }, 403);
+      }
+      const body = ResetPasswordRequestSchema.safeParse(await c.req.json().catch(() => null));
+      if (!body.success) {
+        return c.json(
+          { code: "INVALID_STATE", error: body.error.issues[0]?.message ?? "Invalid password" },
+          400,
+        );
+      }
+      try {
+        return c.json({
+          item: this.auth.resetPassword(c.req.param("userId"), body.data.tempPassword),
+        });
+      } catch (err) {
+        const status = isNangoError(err) && err.code === "NOT_FOUND" ? 404 : 400;
+        return c.json(
+          {
+            code: isNangoError(err) ? err.code : "INVALID_STATE",
+            error: err instanceof Error ? err.message : String(err),
+          },
+          status,
+        );
+      }
+    });
+
+    this.app.delete("/api/auth/users/:userId", (c) => {
+      const admin = requireAdmin(c);
+      if (!admin) {
+        return c.json({ code: "POLICY_DENIED", error: "Admin access required" }, 403);
+      }
+      try {
+        this.auth.deleteUser(c.req.param("userId"), admin.userId);
+        return c.json({ ok: true });
+      } catch (err) {
+        const status = isNangoError(err) && err.code === "NOT_FOUND" ? 404 : 400;
+        return c.json(
+          {
+            code: isNangoError(err) ? err.code : "INVALID_STATE",
+            error: err instanceof Error ? err.message : String(err),
+          },
+          status,
+        );
+      }
     });
 
     const routeCtx: GatewayRouteContext = {
@@ -450,6 +634,7 @@ export class RuntimeGateway {
       memory: this.memory,
       marketCatalog: this.marketCatalog,
       getRequestUserId: (c) => this.getRequestUserId(c),
+      getRequestIdentity: (c) => this.getRequestIdentity(c),
       redactExternal: (v) => this.redactExternal(v),
     };
     registerWorkspaceRoutes(this.app, routeCtx);
@@ -502,17 +687,31 @@ export class RuntimeGateway {
       return c.json(this.sandboxRuntime.getStatus());
     });
 
+    // SECURITY (G-2): Never accept long-lived bearer tokens in WS query strings; allow Bearer header,
+    // same-origin HttpOnly session cookie, or short-lived single-use ?ticket= from /api/auth/ws-ticket.
     this.app.use("/ws", async (c, next) => {
-      if (!this.auth.verifyToken(this.extractToken(c))) {
+      const ticket = c.req.query("ticket");
+      const identity = ticket ? this.auth.consumeWsTicket(ticket) : this.getRequestIdentity(c);
+      if (!identity) {
         return c.json({ code: "UNAUTHORIZED", error: "Authentication required" }, 401);
       }
+      if (identity.mustChangePassword) {
+        return c.json(
+          {
+            code: "PASSWORD_CHANGE_REQUIRED",
+            error: "You must change your temporary password before continuing",
+          },
+          403,
+        );
+      }
+      this.wsIdentities.set(c.req.raw, identity);
       await next();
     });
 
     this.app.get(
       "/ws",
       upgradeWebSocket((c) => {
-        const userId = this.getRequestUserId(c);
+        const userId = this.wsIdentities.get(c.req.raw)?.userId ?? DEFAULT_USER_ID;
         return {
           onOpen: (_evt, ws) => {
             this.sockets.add(ws);

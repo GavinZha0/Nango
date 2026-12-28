@@ -15,7 +15,7 @@ import type {
   WsClientMessage,
   WsServerMessage,
 } from "@nango/shared";
-import { api, getStoredToken, type McpServerHealthDto } from "../lib/api";
+import { api, type McpServerHealthDto } from "../lib/api";
 import { useWorkbenchStore } from "../store/workbench";
 
 export interface InteractionDecisionPayload {
@@ -508,11 +508,20 @@ export function useNangoChat(opts: UseNangoChatOptions) {
     let closed = false;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const connect = () => {
+    const connect = async () => {
       if (closed) return;
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
-      const token = getStoredToken();
-      const qs = token ? `?token=${encodeURIComponent(token)}` : "";
+      let qs = "";
+      try {
+        const { ticket } = await api.authIssueWsTicket();
+        if (closed) return;
+        qs = `?ticket=${encodeURIComponent(ticket)}`;
+      } catch {
+        if (!closed) {
+          reconnectTimer = setTimeout(() => void connect(), 2000);
+        }
+        return;
+      }
       const ws = new WebSocket(`${proto}//${location.host}/ws${qs}`);
       wsRef.current = ws;
 

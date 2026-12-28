@@ -138,13 +138,13 @@ To avoid duplicating OAuth refresh logic or header formatting across MCP Hub, Op
 ### Already Implemented
 - `CredentialVault` with AES-256-GCM selective field encryption, `0600` atomic persistence, `keyPreview` masking, `MasterKeyProvider` interface + `FileMasterKeyProvider`, fail-closed `ownerUserId` isolation, and `allowedServiceTypes` filtering ([packages/runtime/src/credentials/vault.ts](../../packages/runtime/src/credentials/vault.ts)).
 - `AuthResolver` for `none`, `api_key`, `bearer_token`, `basic_auth`, `oauth_client`, `oauth2_pkce` (stored token + refresh), and `token_server`, with per-credential single-flight token cache; `sanitizeExternalOutput()` secret/control-tag scrubber ([packages/runtime/src/credentials/auth-resolver.ts](../../packages/runtime/src/credentials/auth-resolver.ts)).
-- Password-gated unlock endpoint (`POST /api/credentials/unlock`) returning `ttlSec: 300`, re-verified via `LocalAuthManager.login()` ([packages/runtime/src/gateway/routes/credentials.ts](../../packages/runtime/src/gateway/routes/credentials.ts)).
+- Password-gated unlock endpoint (`POST /api/credentials/unlock`) returning `ttlSec: 300`, re-verified per user via `LocalAuthManager.verifyPassword(password, userId)`: `admin` unlocks shared + own personal credentials, while `member` unlocks only own personal credentials. Shared credential create/update/delete routes are restricted to `admin` ([packages/runtime/src/gateway/routes/credentials.ts](../../packages/runtime/src/gateway/routes/credentials.ts)).
 - Server-side LLM connectivity probe (`POST /api/credentials/probe`) and stored-credential model listing (`GET /api/credentials/:id/models`) without logging secrets.
 
 ### Follow-Up Work (P1.4 – P4)
 1. **P1.4 (Desktop Security Hardening)**:
    - Implement `OsKeychainMasterKeyProvider` in `apps/desktop` (Electron `safeStorage`).
-   - Add `LocalAuthManager.verifyPassword()` (avoid minting an unused session token during unlock) and single-credential reveal (`POST /api/credentials/:id/reveal`).
+   - Add single-credential reveal (`POST /api/credentials/:id/reveal`).
    - Wire secret redaction into logger and error envelopes.
 2. **P2 (Multi-Protocol `AuthResolver`)**:
    - Expand `CredentialServiceTypeSchema` (`storage`, `sandbox`) and `CredentialAuthTypeSchema` (`aws_sigv4`, `exec_auth`); resolve `mtls`.

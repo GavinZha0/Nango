@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { PublicUserRecord, UserRole } from "@nango/shared";
 import { CenterPanel } from "./components/CenterPanel";
 import { ChatPanel } from "./components/ChatPanel";
 import { Header } from "./components/Header";
@@ -23,11 +24,16 @@ export function App() {
     loading: boolean;
     initialized: boolean;
     authenticated: boolean;
+    mustChangePassword: boolean;
+    userId?: string;
+    email?: string;
     displayName?: string;
+    role?: UserRole;
   }>({
     loading: true,
     initialized: true,
     authenticated: false,
+    mustChangePassword: false,
   });
   const [leftWidth, setLeftWidth] = useState(LEFT_DEFAULT_PX);
   const [rightWidth, setRightWidth] = useState(RIGHT_DEFAULT_PX);
@@ -89,17 +95,38 @@ export function App() {
       .authStatus()
       .then((status) => {
         if (!active) return;
-        setLastUsername(status.displayName);
+        setLastUsername(status.email);
+        const ready = status.authenticated && !status.mustChangePassword;
+        useWorkbenchStore.getState().setCurrentUser(
+          ready && status.userId && status.email && status.displayName && status.role
+            ? {
+                userId: status.userId,
+                email: status.email,
+                displayName: status.displayName,
+                role: status.role,
+              }
+            : null,
+        );
         setAuthState({
           loading: false,
           initialized: status.initialized,
           authenticated: status.authenticated,
+          mustChangePassword: Boolean(status.mustChangePassword),
+          userId: status.userId,
+          email: status.email,
           displayName: status.displayName,
+          role: status.role,
         });
       })
       .catch(() => {
         if (!active) return;
-        setAuthState({ loading: false, initialized: true, authenticated: false });
+        useWorkbenchStore.getState().setCurrentUser(null);
+        setAuthState({
+          loading: false,
+          initialized: true,
+          authenticated: false,
+          mustChangePassword: false,
+        });
       });
     return () => {
       active = false;
@@ -112,22 +139,18 @@ export function App() {
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
+  const readyForWorkbench = authState.authenticated && !authState.mustChangePassword;
+
   useEffect(() => {
-    if (!authState.authenticated) return;
+    if (!readyForWorkbench) return;
     void refreshWorkspace();
     void refreshBoard();
     void refreshSchedules();
     void refreshExternalAgents();
-  }, [
-    authState.authenticated,
-    refreshWorkspace,
-    refreshBoard,
-    refreshSchedules,
-    refreshExternalAgents,
-  ]);
+  }, [readyForWorkbench, refreshWorkspace, refreshBoard, refreshSchedules, refreshExternalAgents]);
 
   const chat = useNangoChat({
-    enabled: authState.authenticated,
+    enabled: readyForWorkbench,
     getWorkspaceContext: () => {
       const editorCtx = useCoeditingStore.getState().workspaceContext;
       const wb = useWorkbenchStore.getState();
@@ -143,7 +166,32 @@ export function App() {
 
   async function handleLogout() {
     await api.authLogout();
-    setAuthState((s) => ({ ...s, authenticated: false }));
+    useWorkbenchStore.getState().setCurrentUser(null);
+    setAuthState((s) => ({ ...s, authenticated: false, mustChangePassword: false }));
+  }
+
+  function handleAuthenticated(user: PublicUserRecord) {
+    const ready = !user.mustChangePassword;
+    useWorkbenchStore.getState().setCurrentUser(
+      ready
+        ? {
+            userId: user.userId,
+            email: user.email,
+            displayName: user.displayName,
+            role: user.role,
+          }
+        : null,
+    );
+    setAuthState({
+      loading: false,
+      initialized: true,
+      authenticated: true,
+      mustChangePassword: user.mustChangePassword,
+      userId: user.userId,
+      email: user.email,
+      displayName: user.displayName,
+      role: user.role,
+    });
   }
 
   if (authState.loading) {
@@ -154,14 +202,14 @@ export function App() {
     );
   }
 
-  if (!authState.authenticated) {
+  if (!authState.authenticated || authState.mustChangePassword) {
     return (
       <LoginPage
         initialized={authState.initialized}
-        initialDisplayName={authState.displayName}
-        onAuthenticated={(displayName) =>
-          setAuthState({ loading: false, initialized: true, authenticated: true, displayName })
-        }
+        mustChangePassword={authState.mustChangePassword}
+        initialEmail={authState.email}
+        onAuthenticated={handleAuthenticated}
+        onLogout={authState.mustChangePassword ? () => void handleLogout() : undefined}
       />
     );
   }

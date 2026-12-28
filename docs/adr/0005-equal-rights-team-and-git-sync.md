@@ -1,6 +1,6 @@
 # ADR-0005: Equal-Rights Small-Team Shared Workbench & Git Asset Sync
 
-> **Status note (2026-12-28)**: Decision 4 is superseded — there is no `deploymentMode`; host capabilities are purely configuration-driven (`host.shell.enabled`, `host.authorized_paths`, `sandbox.mode`, …), and Git sync is optional rather than assumed. The shared workspace now lives at `~/Nango/space/`. Multi-user `auth.json`, the Server Switcher, and the P2.5 team MVP are not yet implemented.
+> **Status note (2026-12-28)**: Decision 4 is superseded — there is no `deploymentMode`; host capabilities are purely configuration-driven (`host.shell.enabled`, `host.authorized_paths`, `sandbox.mode`, …), and Git sync is optional rather than assumed. The shared workspace now lives at `~/Nango/space/`. Gate G is now implemented: `auth.json` v2 stores email-keyed `users[]` with minimal `admin` / `member` roles (`admin` manages users, shared credentials, and `PATCH /api/config`; workspace assets remain equal-rights; pre-created/reset users must change temporary passwords before accessing `/api/*` or `/ws`; WS uses Bearer header, cookie, or single-use `?ticket=`). The Server Switcher and remaining P2.5 items are still pending.
 
 - **Status**: Accepted
 - **Date**: 2026-12-22

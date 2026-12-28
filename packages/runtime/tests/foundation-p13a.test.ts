@@ -60,7 +60,11 @@ describe("P1.3A foundation: config, credentials, session history, ToolRegistry, 
     const { url } = await gw.start(0);
 
     try {
-      const token = auth.setup("secret-123", "Gavin");
+      const { token, user } = auth.setup({
+        email: "gavin@example.com",
+        displayName: "Gavin",
+        password: "secret-123",
+      });
       const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
 
       // 1. Config GET & PATCH persisted to ~/NangoSpace/config/settings.yaml
@@ -198,7 +202,7 @@ describe("P1.3A foundation: config, credentials, session history, ToolRegistry, 
       expect(resolvedAnthropic.provider).toBe("anthropic.messages");
 
       // 3. Session history persistence query
-      const ses = kernel.createSession();
+      const ses = kernel.createSession({ userId: user.userId });
       kernel.store.appendRunEvent(
         kernel.store.createRun({
           taskId: kernel.store.createTask({ sessionId: ses.id, title: "Hi", goal: "Hello" }).id,

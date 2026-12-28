@@ -117,20 +117,65 @@ export type WsServerMessage =
     }
   | { type: "error"; code: string; message: string };
 
-// --- Local Single-User Auth REST contracts ---
+// --- Local & Small-Team Auth REST contracts ---
+export const UserRoleSchema = z.enum(["admin", "member"]);
+export type UserRole = z.infer<typeof UserRoleSchema>;
+
+export interface PublicUserRecord {
+  userId: string;
+  email: string;
+  displayName: string;
+  role: UserRole;
+  mustChangePassword: boolean;
+  disabled: boolean;
+  createdAt: string;
+}
+
 export const AuthSetupRequestSchema = z.object({
+  email: z.string().trim().email("Valid email is required").max(120),
   displayName: z.string().trim().min(1, "Name is required").max(60),
   password: z.string().min(6, "Password must be at least 6 characters"),
 });
 export type AuthSetupRequest = z.infer<typeof AuthSetupRequestSchema>;
 
 export const AuthLoginRequestSchema = z.object({
+  email: z.string().trim().email("Valid email is required").max(120),
   password: z.string().min(1, "Password is required"),
 });
 export type AuthLoginRequest = z.infer<typeof AuthLoginRequestSchema>;
 
+export const ChangePasswordRequestSchema = z.object({
+  currentPassword: z.string().min(1, "Current password is required"),
+  newPassword: z.string().min(6, "New password must be at least 6 characters"),
+});
+export type ChangePasswordRequest = z.infer<typeof ChangePasswordRequestSchema>;
+
+export const CreateUserRequestSchema = z.object({
+  email: z.string().trim().email("Valid email is required").max(120),
+  displayName: z.string().trim().min(1, "Name is required").max(60),
+  tempPassword: z.string().min(6, "Temporary password must be at least 6 characters"),
+  role: UserRoleSchema.optional(),
+});
+export type CreateUserRequest = z.infer<typeof CreateUserRequestSchema>;
+
+export const UpdateUserRequestSchema = z.object({
+  displayName: z.string().trim().min(1).max(60).optional(),
+  role: UserRoleSchema.optional(),
+  disabled: z.boolean().optional(),
+});
+export type UpdateUserRequest = z.infer<typeof UpdateUserRequestSchema>;
+
+export const ResetPasswordRequestSchema = z.object({
+  tempPassword: z.string().min(6, "Temporary password must be at least 6 characters"),
+});
+export type ResetPasswordRequest = z.infer<typeof ResetPasswordRequestSchema>;
+
 export interface AuthStatusResponse {
   initialized: boolean;
   authenticated: boolean;
+  userId?: string;
+  email?: string;
   displayName?: string;
+  role?: UserRole;
+  mustChangePassword?: boolean;
 }

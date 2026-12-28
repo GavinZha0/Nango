@@ -8,7 +8,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import {
   BuiltinExecutor,
+  ConfigStore,
+  CredentialVault,
   LocalAuthManager,
+  MemoryStore,
   RuntimeGateway,
   WorkspaceManager,
   createReactStrategy,
@@ -82,28 +85,38 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
       };
       expect(statusBefore).toEqual({ initialized: false, authenticated: false });
 
-      // 2. First-time setup & password login
+      // 2. First-time setup & password login (first account is admin)
       const setupRes = await fetch(`${url}/api/auth/setup`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ displayName: "Gavin", password: "my-secret-pass" }),
+        body: JSON.stringify({
+          email: "gavin@example.com",
+          displayName: "Gavin",
+          password: "my-secret-pass",
+        }),
       });
       expect(setupRes.status).toBe(200);
-      expect(((await setupRes.json()) as { displayName?: string }).displayName).toBe("Gavin");
+      const setupBody = (await setupRes.json()) as {
+        displayName?: string;
+        user: { userId: string; role: string };
+      };
+      expect(setupBody.displayName).toBe("Gavin");
+      expect(setupBody.user.role).toBe("admin");
+      const adminUserId = setupBody.user.userId;
 
       // Wrong password fails
       const badLogin = await fetch(`${url}/api/auth/login`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ password: "wrong-password" }),
+        body: JSON.stringify({ email: "gavin@example.com", password: "wrong-password" }),
       });
       expect(badLogin.status).toBe(401);
 
-      // Correct password succeeds & returns Bearer token + 7-day persistent HttpOnly cookie
+      // Correct email + password succeeds & returns Bearer token + 7-day persistent HttpOnly cookie
       const loginRes = await fetch(`${url}/api/auth/login`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ password: "my-secret-pass" }),
+        body: JSON.stringify({ email: "gavin@example.com", password: "my-secret-pass" }),
       });
       expect(loginRes.status).toBe(200);
       expect(loginRes.headers.get("set-cookie") ?? "").toContain("Max-Age=604800");
@@ -116,8 +129,10 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
       expect(anonStatus.displayName).toBeUndefined();
       const authStatus = (await (
         await fetch(`${url}/api/auth/status`, { headers: { authorization: `Bearer ${token}` } })
-      ).json()) as { displayName?: string };
+      ).json()) as { displayName?: string; role?: string; userId?: string };
       expect(authStatus.displayName).toBe("Gavin");
+      expect(authStatus.role).toBe("admin");
+      expect(authStatus.userId).toBe(adminUserId);
 
       // Authenticated REST succeeds
       const wsInfo = await fetch(`${url}/api/workspace`, {
@@ -125,15 +140,27 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
       });
       expect(wsInfo.status).toBe(200);
 
-      // 3. Unauthenticated WS rejected
+      // 3. Unauthenticated WS and ?token= query param are both rejected (G-2)
       const unauthWsStatus = await new Promise<number>((resolve) => {
         const badWs = new WebSocket(wsUrl);
         badWs.once("unexpected-response", (_req, res) => resolve(res.statusCode ?? 0));
       });
       expect(unauthWsStatus).toBe(401);
 
-      // 4. Authenticated WS: session.create + run.start + streaming events + client_tool RPC
-      const ws = new WebSocket(`${wsUrl}?token=${encodeURIComponent(token)}`);
+      const queryTokenWsStatus = await new Promise<number>((resolve) => {
+        const badWs = new WebSocket(`${wsUrl}?token=${encodeURIComponent(token)}`);
+        badWs.once("unexpected-response", (_req, res) => resolve(res.statusCode ?? 0));
+      });
+      expect(queryTokenWsStatus).toBe(401);
+
+      // 4. Authenticated WS via one-time ticket: session.create + run.start + events + client_tool RPC
+      const ticketRes = await fetch(`${url}/api/auth/ws-ticket`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(ticketRes.status).toBe(200);
+      const { ticket } = (await ticketRes.json()) as { ticket: string };
+      const ws = new WebSocket(`${wsUrl}?ticket=${encodeURIComponent(ticket)}`);
       await new Promise<void>((resolve, reject) => {
         ws.once("open", () => resolve());
         ws.once("error", reject);
@@ -239,9 +266,9 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
       expect(restartedAuth.verifyToken(token)).toBe(false);
 
       // 6. Multi-socket session scoping: events and client_tool.request route strictly to owning socket
-      const token2 = restartedAuth.login("my-secret-pass");
+      const { token: token2 } = restartedAuth.login("gavin@example.com", "my-secret-pass");
       const openWs = async () => {
-        const s = new WebSocket(`${wsUrl}?token=${encodeURIComponent(token2)}`);
+        const s = new WebSocket(wsUrl, { headers: { authorization: `Bearer ${token2}` } });
         const msgs: Array<Record<string, unknown>> = [];
         s.on("message", (d) => msgs.push(JSON.parse(d.toString()) as Record<string, unknown>));
         await new Promise<void>((res, rej) => {
@@ -391,7 +418,7 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
       b.s.close();
 
       // 7. K-9: Outbox notifications deliver offline (readable on reconnect + read_at persists) and live over WS
-      const bgSes = kernel.createSession({ userId: "local", kind: "internal" });
+      const bgSes = kernel.createSession({ userId: adminUserId, kind: "internal" });
       const bgTask = kernel.submitTask({
         sessionId: bgSes.id,
         title: "Offline notify task",
@@ -490,6 +517,289 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
       } finally {
         await gwWithMcp.close();
       }
+    } finally {
+      await gw.close();
+      await kernel.shutdown();
+      workspace.stop();
+    }
+  });
+
+  it("enforces admin/member roles, mandatory temp-password change, per-user isolation, and one-time WS tickets (G-1, G-2)", async () => {
+    const root = makeTemp();
+    const dataDir = join(root, "data");
+    const spaceDir = join(root, "NangoSpace");
+
+    const kernel = new NangoKernel({ dataDir });
+    const workspace = new WorkspaceManager(spaceDir);
+    const auth = new LocalAuthManager(dataDir);
+    const config = new ConfigStore(spaceDir);
+    const vault = new CredentialVault(dataDir);
+    const memory = new MemoryStore(spaceDir);
+
+    const exec = new BuiltinExecutor();
+    exec.registerStrategy(
+      createReactStrategy({
+        store: kernel.store,
+        inbox: kernel.inbox,
+        resolveModel: () => makeTextModel("OK"),
+      }),
+    );
+    kernel.registerExecutor(exec);
+    kernel.boot();
+
+    const gw = new RuntimeGateway({ kernel, workspace, auth, config, vault, memory });
+    const { url, wsUrl } = await gw.start(0);
+
+    try {
+      // 1. Alice initializes as first admin and pre-creates Bob with a temporary password.
+      const aliceSetup = await fetch(`${url}/api/auth/setup`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          email: "alice@team.local",
+          displayName: "Alice",
+          password: "alice-password-1",
+        }),
+      });
+      expect(aliceSetup.status).toBe(200);
+      const { token: aliceToken, user: alice } = (await aliceSetup.json()) as {
+        token: string;
+        user: { userId: string; role: string };
+      };
+      expect(alice.role).toBe("admin");
+
+      const createBob = await fetch(`${url}/api/auth/users`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${aliceToken}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          email: "bob@team.local",
+          displayName: "Bob",
+          tempPassword: "temp-pass-123",
+        }),
+      });
+      expect(createBob.status).toBe(201);
+      const { item: bob } = (await createBob.json()) as {
+        item: { userId: string; role: string; mustChangePassword: boolean };
+      };
+      expect(bob.role).toBe("member");
+      expect(bob.mustChangePassword).toBe(true);
+
+      // 2. Bob logs in with temp password -> blocked from /api/* and /ws until password changed.
+      const bobTempLogin = await fetch(`${url}/api/auth/login`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: "bob@team.local", password: "temp-pass-123" }),
+      });
+      expect(bobTempLogin.status).toBe(200);
+      const { token: bobTempToken, mustChangePassword } = (await bobTempLogin.json()) as {
+        token: string;
+        mustChangePassword: boolean;
+      };
+      expect(mustChangePassword).toBe(true);
+
+      const blockedApi = await fetch(`${url}/api/workspace`, {
+        headers: { authorization: `Bearer ${bobTempToken}` },
+      });
+      expect(blockedApi.status).toBe(403);
+      expect(((await blockedApi.json()) as { code: string }).code).toBe("PASSWORD_CHANGE_REQUIRED");
+
+      const blockedWs = await new Promise<number>((resolve) => {
+        const s = new WebSocket(wsUrl, { headers: { authorization: `Bearer ${bobTempToken}` } });
+        s.once("unexpected-response", (_req, res) => resolve(res.statusCode ?? 0));
+      });
+      expect(blockedWs).toBe(403);
+
+      // Bob changes password -> old temp token invalidated, new token works.
+      const changeRes = await fetch(`${url}/api/auth/change-password`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${bobTempToken}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          currentPassword: "temp-pass-123",
+          newPassword: "bob-real-password-2",
+        }),
+      });
+      expect(changeRes.status).toBe(200);
+      const { token: bobToken } = (await changeRes.json()) as { token: string };
+      expect(
+        (
+          await fetch(`${url}/api/workspace`, {
+            headers: { authorization: `Bearer ${bobTempToken}` },
+          })
+        ).status,
+      ).toBe(401);
+      expect(
+        (await fetch(`${url}/api/workspace`, { headers: { authorization: `Bearer ${bobToken}` } }))
+          .status,
+      ).toBe(200);
+
+      // 3. Role boundaries: member cannot manage users, patch config, or mutate/unlock shared credentials.
+      expect(
+        (await fetch(`${url}/api/auth/users`, { headers: { authorization: `Bearer ${bobToken}` } }))
+          .status,
+      ).toBe(403);
+      expect(
+        (
+          await fetch(`${url}/api/config`, {
+            method: "PATCH",
+            headers: { authorization: `Bearer ${bobToken}`, "content-type": "application/json" },
+            body: JSON.stringify({ "host.shell.enabled": true }),
+          })
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await fetch(`${url}/api/config`, {
+            method: "PATCH",
+            headers: { authorization: `Bearer ${aliceToken}`, "content-type": "application/json" },
+            body: JSON.stringify({ "host.shell.enabled": false }),
+          })
+        ).status,
+      ).toBe(200);
+
+      // Alice creates shared credential + own personal credential; Bob creates only personal credential.
+      const sharedCredRes = await fetch(`${url}/api/credentials`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${aliceToken}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "team-openai",
+          serviceType: "llm",
+          authType: "api_key",
+          provider: "openai",
+          payload: { key: "sk-shared-secret-111" },
+        }),
+      });
+      expect(sharedCredRes.status).toBe(201);
+      const sharedCredId = ((await sharedCredRes.json()) as { item: { id: string } }).item.id;
+
+      // Bob cannot create, update, or delete shared credentials.
+      expect(
+        (
+          await fetch(`${url}/api/credentials`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${bobToken}`, "content-type": "application/json" },
+            body: JSON.stringify({
+              name: "bob-shared-attempt",
+              serviceType: "llm",
+              authType: "api_key",
+              provider: "openai",
+              payload: { key: "sk-nope-111" },
+            }),
+          })
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await fetch(`${url}/api/credentials/${sharedCredId}`, {
+            method: "DELETE",
+            headers: { authorization: `Bearer ${bobToken}` },
+          })
+        ).status,
+      ).toBe(403);
+
+      // Bob CAN create his own personal credential and read masked shared credentials.
+      const bobCredRes = await fetch(`${url}/api/credentials`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${bobToken}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "bob-personal-gh",
+          serviceType: "mcp",
+          authType: "bearer_token",
+          provider: "github",
+          payload: { token: "ghp-bob-secret-222" },
+          metadata: { ownerUserId: bob.userId },
+        }),
+      });
+      expect(bobCredRes.status).toBe(201);
+      const bobCredId = ((await bobCredRes.json()) as { item: { id: string } }).item.id;
+
+      const bobCredList = (await (
+        await fetch(`${url}/api/credentials`, { headers: { authorization: `Bearer ${bobToken}` } })
+      ).json()) as { items: Array<{ id: string }> };
+      expect(bobCredList.items.some((i) => i.id === sharedCredId)).toBe(true);
+      expect(bobCredList.items.some((i) => i.id === bobCredId)).toBe(true);
+
+      // Unlock uses each user's own password; member unlock excludes shared secrets.
+      expect(
+        (
+          await fetch(`${url}/api/credentials/unlock`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${bobToken}`, "content-type": "application/json" },
+            body: JSON.stringify({ password: "alice-password-1" }),
+          })
+        ).status,
+      ).toBe(401);
+      const bobUnlock = (await (
+        await fetch(`${url}/api/credentials/unlock`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${bobToken}`, "content-type": "application/json" },
+          body: JSON.stringify({ password: "bob-real-password-2" }),
+        })
+      ).json()) as { secrets: Record<string, Record<string, string>> };
+      expect(bobUnlock.secrets[bobCredId]?.token).toBe("ghp-bob-secret-222");
+      expect(bobUnlock.secrets[sharedCredId]).toBeUndefined();
+
+      const aliceUnlock = (await (
+        await fetch(`${url}/api/credentials/unlock`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${aliceToken}`, "content-type": "application/json" },
+          body: JSON.stringify({ password: "alice-password-1" }),
+        })
+      ).json()) as { secrets: Record<string, Record<string, string>> };
+      expect(aliceUnlock.secrets[sharedCredId]?.key).toBe("sk-shared-secret-111");
+      expect(aliceUnlock.secrets[bobCredId]).toBeUndefined();
+
+      // 4. Per-user memory (USER.md) and session/WS notification isolation.
+      await fetch(`${url}/api/memory`, {
+        method: "PUT",
+        headers: { authorization: `Bearer ${aliceToken}`, "content-type": "application/json" },
+        body: JSON.stringify({ target: "user", content: "Alice private note" }),
+      });
+      await fetch(`${url}/api/memory`, {
+        method: "PUT",
+        headers: { authorization: `Bearer ${bobToken}`, "content-type": "application/json" },
+        body: JSON.stringify({ target: "user", content: "Bob private note" }),
+      });
+      const aliceMem = (await (
+        await fetch(`${url}/api/memory`, { headers: { authorization: `Bearer ${aliceToken}` } })
+      ).json()) as { user: { content: string } };
+      const bobMem = (await (
+        await fetch(`${url}/api/memory`, { headers: { authorization: `Bearer ${bobToken}` } })
+      ).json()) as { user: { content: string } };
+      expect(aliceMem.user.content).toContain("Alice private note");
+      expect(aliceMem.user.content).not.toContain("Bob private note");
+      expect(bobMem.user.content).toContain("Bob private note");
+      expect(bobMem.user.content).not.toContain("Alice private note");
+
+      // 5. G-2: One-time WS ticket works once, then replay is rejected.
+      const tRes = await fetch(`${url}/api/auth/ws-ticket`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${bobToken}` },
+      });
+      const { ticket } = (await tRes.json()) as { ticket: string };
+      const bobWs = new WebSocket(`${wsUrl}?ticket=${encodeURIComponent(ticket)}`);
+      await new Promise<void>((res, rej) => {
+        bobWs.once("open", () => res());
+        bobWs.once("error", rej);
+      });
+      bobWs.close();
+
+      const replayStatus = await new Promise<number>((resolve) => {
+        const s = new WebSocket(`${wsUrl}?ticket=${encodeURIComponent(ticket)}`);
+        s.once("unexpected-response", (_req, res) => resolve(res.statusCode ?? 0));
+      });
+      expect(replayStatus).toBe(401);
+
+      // 6. Admin reset-password invalidates Bob's active token and re-enables mustChangePassword.
+      const resetRes = await fetch(`${url}/api/auth/users/${bob.userId}/reset-password`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${aliceToken}`, "content-type": "application/json" },
+        body: JSON.stringify({ tempPassword: "reset-temp-999" }),
+      });
+      expect(resetRes.status).toBe(200);
+      expect(
+        (await fetch(`${url}/api/workspace`, { headers: { authorization: `Bearer ${bobToken}` } }))
+          .status,
+      ).toBe(401);
     } finally {
       await gw.close();
       await kernel.shutdown();
