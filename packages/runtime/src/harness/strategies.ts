@@ -5,6 +5,7 @@ import type {
   PlanStep,
   RunContext,
   StrategyResult,
+  TaskRecord,
   ToolRiskLevel,
 } from "@nango/shared";
 import { isTerminalTaskStatus } from "@nango/shared";
@@ -13,6 +14,23 @@ import { tool } from "ai";
 import { z } from "zod";
 import type { ToolInvoker } from "../tools/invoker.js";
 import { runAgentLoop } from "./agent-loop.js";
+import type { ResolvedSubmissionTarget } from "./target-resolver.js";
+
+const MAX_DELEGATION_DEPTH = 3;
+const MAX_ACTIVE_CHILDREN_PER_ROOT = 8;
+const MAX_DELEGATION_ROUNDS = 6;
+
+const DelegationBriefSchema = z.object({
+  targetAgentId: z.string().min(1),
+  title: z.string().min(1),
+  goal: z.string().min(1),
+  constraints: z.array(z.string()).optional(),
+  expectedResult: z.string().optional(),
+  evidenceRefs: z.array(z.string()).optional(),
+  reason: z.string().optional(),
+});
+
+type DelegationBrief = z.infer<typeof DelegationBriefSchema>;
 
 export interface ResolvedToolBundle {
   tools: ToolSet;
@@ -36,6 +54,7 @@ export interface StrategyDeps {
     agentId: string,
     ctx: RunContext,
   ) => { maxSteps?: number; maxConsecutiveToolErrors?: number } | undefined;
+  resolveDelegateTarget?: (targetId: string) => ResolvedSubmissionTarget;
   resolveCallToolMeta?: (
     toolName: string,
   ) => { isWrite?: boolean; riskLevel?: ToolRiskLevel } | undefined;
@@ -43,9 +62,77 @@ export interface StrategyDeps {
   redactText?: (text: string) => string;
 }
 
+function getRootTaskAndDepth(
+  store: KernelStore,
+  taskId: string,
+): { rootTaskId: string; depth: number } {
+  let current = store.getTask(taskId);
+  let depth = 0;
+  let rootTaskId = taskId;
+  while (current?.parentTaskId && depth < 32) {
+    rootTaskId = current.parentTaskId;
+    current = store.getTask(current.parentTaskId);
+    depth++;
+  }
+  return { rootTaskId, depth };
+}
+
+function countActiveDescendants(store: KernelStore, rootTaskId: string): number {
+  const queue: string[] = [rootTaskId];
+  let active = 0;
+  while (queue.length > 0) {
+    const parentId = queue.shift()!;
+    const children = store.listTasks({ parentTaskId: parentId });
+    for (const child of children) {
+      if (!isTerminalTaskStatus(child.status)) active++;
+      queue.push(child.id);
+    }
+  }
+  return active;
+}
+
+// CONTRACT: Children receive only a structured brief (never parent transcript or credentials).
+function formatBriefGoal(brief: DelegationBrief): string {
+  const parts: string[] = [brief.goal];
+  if (brief.constraints && brief.constraints.length > 0) {
+    parts.push(`Constraints:\n${brief.constraints.map((c) => `- ${c}`).join("\n")}`);
+  }
+  if (brief.expectedResult) {
+    parts.push(`Expected result: ${brief.expectedResult}`);
+  }
+  if (brief.evidenceRefs && brief.evidenceRefs.length > 0) {
+    parts.push(`Evidence references: ${brief.evidenceRefs.join(", ")}`);
+  }
+  return parts.join("\n\n");
+}
+
+function formatChildOutcomesTurnContext(
+  store: KernelStore,
+  parentTaskId: string,
+  groupId?: string,
+): string | undefined {
+  const allChildren = store.listTasks({ parentTaskId });
+  const relevant: TaskRecord[] = groupId
+    ? allChildren.filter((c) => c.joinGroupId === groupId)
+    : allChildren.filter((c) => isTerminalTaskStatus(c.status));
+  if (relevant.length === 0) return undefined;
+  const lines = relevant.map((c) =>
+    JSON.stringify({
+      taskId: c.id,
+      title: c.title,
+      agentId: c.agentId,
+      status: c.status,
+      outcomeSummary: c.outcomeSummary,
+      error: c.error,
+    }),
+  );
+  return `## Delegated Subtask Outcomes\n${lines.join("\n")}`;
+}
+
 export function createReactStrategy(deps: StrategyDeps): OrchestrationStrategy {
   return {
     id: "react",
+    version: "1",
     async execute(ctx, signal): Promise<StrategyResult> {
       const resolved = await deps.resolveTools?.(ctx.agentId, ctx, signal);
       const limits = deps.resolveLimits?.(ctx.agentId, ctx);
@@ -83,11 +170,213 @@ export function createReactStrategy(deps: StrategyDeps): OrchestrationStrategy {
 export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrategy {
   return {
     id: "supervisor",
+    version: "1",
     async execute(ctx, signal): Promise<StrategyResult> {
       const resolved = await deps.resolveTools?.(ctx.agentId, ctx, signal);
       const limits = deps.resolveLimits?.(ctx.agentId, ctx);
+
+      // Count prior delegation rounds persisted as distinct join groups / ungrouped children.
+      const existingChildren = deps.store.listTasks({ parentTaskId: ctx.task.id });
+      const seenGroups = new Set<string>();
+      let delegationRounds = 0;
+      for (const c of existingChildren) {
+        if (c.joinGroupId) {
+          if (!seenGroups.has(c.joinGroupId)) {
+            seenGroups.add(c.joinGroupId);
+            delegationRounds++;
+          }
+        } else {
+          delegationRounds++;
+        }
+      }
+
+      const validateAndResolve = (
+        briefs: readonly DelegationBrief[],
+      ):
+        | { ok: true; targets: ResolvedSubmissionTarget[] }
+        | { ok: false; error: { isError: true; status: "denied"; message: string } } => {
+        if (briefs.length === 0) {
+          return {
+            ok: false,
+            error: { isError: true, status: "denied", message: "At least one task is required" },
+          };
+        }
+        const { rootTaskId, depth } = getRootTaskAndDepth(deps.store, ctx.task.id);
+        if (depth >= MAX_DELEGATION_DEPTH) {
+          return {
+            ok: false,
+            error: {
+              isError: true,
+              status: "denied",
+              message: `Delegation depth limit reached (max ${MAX_DELEGATION_DEPTH})`,
+            },
+          };
+        }
+        if (delegationRounds >= MAX_DELEGATION_ROUNDS) {
+          return {
+            ok: false,
+            error: {
+              isError: true,
+              status: "denied",
+              message: `Delegation round limit reached (max ${MAX_DELEGATION_ROUNDS})`,
+            },
+          };
+        }
+        const activeCount = countActiveDescendants(deps.store, rootTaskId);
+        if (activeCount + briefs.length > MAX_ACTIVE_CHILDREN_PER_ROOT) {
+          return {
+            ok: false,
+            error: {
+              isError: true,
+              status: "denied",
+              message: `Active child limit exceeded (${activeCount} active + ${briefs.length} > max ${MAX_ACTIVE_CHILDREN_PER_ROOT})`,
+            },
+          };
+        }
+        const targets: ResolvedSubmissionTarget[] = [];
+        for (const brief of briefs) {
+          if (brief.targetAgentId === ctx.agentId) {
+            return {
+              ok: false,
+              error: {
+                isError: true,
+                status: "denied",
+                message: `Self-delegation to '${ctx.agentId}' is not allowed`,
+              },
+            };
+          }
+          if (deps.resolveDelegateTarget) {
+            try {
+              targets.push(deps.resolveDelegateTarget(brief.targetAgentId));
+            } catch (err) {
+              return {
+                ok: false,
+                error: {
+                  isError: true,
+                  status: "denied",
+                  message: err instanceof Error ? err.message : String(err),
+                },
+              };
+            }
+          } else {
+            targets.push({
+              agentId: brief.targetAgentId,
+              executorKind: "builtin",
+              strategy: "react",
+              approvalMode: null,
+              approvalModeSource: null,
+            });
+          }
+        }
+        return { ok: true, targets };
+      };
+
       const orchTools: ToolSet = {
         ...(resolved?.tools ?? {}),
+        delegate: tool({
+          description:
+            "Delegate a bounded brief to a specialist agent in sync, background_notify, or background_synthesis mode.",
+          inputSchema: DelegationBriefSchema.extend({
+            mode: z.enum(["sync", "background_notify", "background_synthesis"]).default("sync"),
+          }),
+          execute: async (input) => {
+            const check = validateAndResolve([input]);
+            if (!check.ok) return check.error;
+            const target = check.targets[0]!;
+            delegationRounds++;
+            const briefPayload = {
+              brief: {
+                goal: input.goal,
+                ...(input.constraints ? { constraints: input.constraints } : {}),
+                ...(input.expectedResult ? { expectedResult: input.expectedResult } : {}),
+                ...(input.evidenceRefs ? { evidenceRefs: input.evidenceRefs } : {}),
+              },
+              ...(input.reason ? { reason: input.reason } : {}),
+              mode: input.mode,
+            };
+
+            if (input.mode === "background_notify") {
+              const child = await ctx.primitives.spawn({
+                title: input.title,
+                goal: formatBriefGoal(input),
+                agentId: target.agentId,
+                executorKind: target.executorKind,
+                strategy: target.strategy,
+                deliveryMode: "notify",
+                input: briefPayload,
+              });
+              return {
+                taskId: child.id,
+                targetAgentId: target.agentId,
+                status: child.status,
+                mode: "background_notify",
+              };
+            }
+
+            // sync & background_synthesis: atomically spawn child + sleep parent (releasing slot).
+            const [child] = await ctx.primitives.spawnBatch(
+              [
+                {
+                  title: input.title,
+                  goal: formatBriefGoal(input),
+                  agentId: target.agentId,
+                  executorKind: target.executorKind,
+                  strategy: target.strategy,
+                  input: briefPayload,
+                },
+              ],
+              { waitForJoin: true, label: input.mode },
+            );
+            return {
+              sleeping: true,
+              taskId: child?.id,
+              joinGroupId: child?.joinGroupId,
+              targetAgentId: target.agentId,
+              mode: input.mode,
+            };
+          },
+        }),
+        delegate_parallel: tool({
+          description:
+            "Delegate a bounded batch of independent briefs in parallel and wait for the exact group to finish.",
+          inputSchema: z.object({
+            tasks: z.array(DelegationBriefSchema).min(1).max(MAX_ACTIVE_CHILDREN_PER_ROOT),
+            label: z.string().optional(),
+          }),
+          execute: async ({ tasks, label }) => {
+            const check = validateAndResolve(tasks);
+            if (!check.ok) return check.error;
+            delegationRounds++;
+            const children = await ctx.primitives.spawnBatch(
+              tasks.map((t, idx) => {
+                const target = check.targets[idx]!;
+                return {
+                  title: t.title,
+                  goal: formatBriefGoal(t),
+                  agentId: target.agentId,
+                  executorKind: target.executorKind,
+                  strategy: target.strategy,
+                  input: {
+                    brief: {
+                      goal: t.goal,
+                      ...(t.constraints ? { constraints: t.constraints } : {}),
+                      ...(t.expectedResult ? { expectedResult: t.expectedResult } : {}),
+                      ...(t.evidenceRefs ? { evidenceRefs: t.evidenceRefs } : {}),
+                    },
+                    ...(t.reason ? { reason: t.reason } : {}),
+                    mode: "parallel",
+                  },
+                };
+              }),
+              { waitForJoin: true, label },
+            );
+            return {
+              sleeping: true,
+              joinGroupId: children[0]?.joinGroupId,
+              taskIds: children.map((c) => c.id),
+            };
+          },
+        }),
         spawn: tool({
           description: "Spawn a child task (background or joined group).",
           inputSchema: z.object({
@@ -145,6 +434,17 @@ export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrat
         }),
       };
 
+      const wakeGroupId =
+        ctx.wakeEvent?.eventType === "join_group.completed"
+          ? String((ctx.wakeEvent.payload as { groupId?: string } | null)?.groupId ?? "") ||
+            undefined
+          : undefined;
+      const childOutcomesCtx = ctx.resumeFromSleep
+        ? formatChildOutcomesTurnContext(deps.store, ctx.task.id, wakeGroupId)
+        : undefined;
+      const baseTurnCtx = deps.resolveTurnContext?.(ctx.agentId, ctx);
+      const turnContext = [baseTurnCtx, childOutcomesCtx].filter(Boolean).join("\n\n") || undefined;
+
       const out = await runAgentLoop(
         ctx,
         {
@@ -153,7 +453,7 @@ export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrat
           invoker: deps.invoker,
           model: deps.resolveModel(ctx.agentId, ctx),
           system: deps.resolveSystem?.(ctx.agentId, ctx),
-          turnContext: deps.resolveTurnContext?.(ctx.agentId, ctx),
+          turnContext,
           tools: orchTools,
           writeTools: resolved?.writeTools,
           toolRisks: resolved?.toolRisks,
@@ -180,6 +480,7 @@ export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrat
 export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStrategy {
   return {
     id: "plan_execute",
+    version: "1",
     async execute(ctx, signal): Promise<StrategyResult> {
       const task = deps.store.getTaskOrThrow(ctx.task.id);
 
@@ -302,22 +603,6 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
         payload: { steps },
       });
       return { status: "waiting" };
-    },
-  };
-}
-
-// Router: classify once -> runtime handoff to target agent -> continue in react loop.
-export function createRouterStrategy(
-  deps: StrategyDeps,
-  classify: (goal: string) => Promise<{ targetAgentId: string; summary: string }>,
-): OrchestrationStrategy {
-  return {
-    id: "router",
-    async execute(ctx, signal): Promise<StrategyResult> {
-      const route = await classify(ctx.task.goal);
-      await ctx.primitives.handoff(route.targetAgentId, route.summary);
-      const nextCtx: RunContext = { ...ctx, agentId: route.targetAgentId };
-      return createReactStrategy(deps).execute(nextCtx, signal);
     },
   };
 }

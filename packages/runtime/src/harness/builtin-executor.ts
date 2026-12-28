@@ -20,29 +20,43 @@ export class BuiltinExecutor implements Executor {
   }
 
   start(ctx: RunContext, signal: AbortSignal): AsyncIterable<CanonicalEvent, RunOutcome> {
-    const strategy = this.strategies.get(ctx.task.strategy) ?? this.strategies.get("react");
+    const strategy = this.strategies.get(ctx.task.strategy);
     if (!strategy) {
-      throw new NangoError("NOT_FOUND", `No strategy registered for '${ctx.task.strategy}'`);
+      throw new NangoError(
+        "INVALID_STATE",
+        `Unknown orchestration strategy: '${ctx.task.strategy}'`,
+      );
     }
+    const strategyId = strategy.id;
+    const strategyVersion = strategy.version ?? "1";
     return {
       [Symbol.asyncIterator]: () => ({
         next: async () => {
+          const startedAt = Date.now();
           const result = await strategy.execute(ctx, signal);
+          const metrics = {
+            strategyId,
+            strategyVersion,
+            durationMs: Math.max(0, Date.now() - startedAt),
+            ...(result.metrics ?? {}),
+          };
           const outcome: RunOutcome =
             result.status === "completed"
-              ? { status: "completed", summary: result.summary, usage: result.usage }
+              ? { status: "completed", summary: result.summary, usage: result.usage, metrics }
               : result.status === "failed"
                 ? {
                     status: "failed",
                     error: result.error ?? "strategy_failed",
                     ...(result.errorDetail ? { errorDetail: result.errorDetail } : {}),
                     ...(result.usage ? { usage: result.usage } : {}),
+                    metrics,
                   }
                 : result.status === "cancelled"
                   ? {
                       status: "cancelled",
                       error: result.error ?? "cancelled",
                       ...(result.usage ? { usage: result.usage } : {}),
+                      metrics,
                     }
                   : result.status === "interrupted"
                     ? { status: "interrupted" }

@@ -6,7 +6,6 @@ import {
   BuiltinExecutor,
   createPlanExecuteStrategy,
   createReactStrategy,
-  createRouterStrategy,
   createSupervisorStrategy,
   type StrategyDeps,
 } from "../../../packages/runtime/src/index.js";
@@ -172,6 +171,22 @@ const deps: StrategyDeps = {
           return { stream: textStream("Dataset C retried and OK") };
         }
 
+        // Supervisor handoff check (replaces deleted router strategy)
+        if (ctx.task.title === "SQLQuestion") {
+          const hasHandoff = kernel.store
+            .listTaskEvents(ctx.task.id)
+            .some((e) => e.eventType === "handoff.completed");
+          if (!hasHandoff) {
+            return {
+              stream: toolCallStream("tc_handoff_sql", "handoff", {
+                targetAgentId: "sql-expert",
+                summary: "Routed SQL query to specialist",
+              }),
+            };
+          }
+          return { stream: textStream("HANDOFF_TO_SQL_EXPERT_OK") };
+        }
+
         return { stream: textStream("OK") };
       },
     }),
@@ -181,12 +196,6 @@ const exec = new BuiltinExecutor();
 exec.registerStrategy(createReactStrategy(deps));
 exec.registerStrategy(createSupervisorStrategy(deps));
 exec.registerStrategy(createPlanExecuteStrategy(deps));
-exec.registerStrategy(
-  createRouterStrategy(deps, async () => ({
-    targetAgentId: "sql-expert",
-    summary: "Routed SQL query to specialist",
-  })),
-);
 kernel.registerExecutor(exec);
 
 const recovery = kernel.boot();
@@ -245,12 +254,12 @@ rl.on("line", async (line) => {
         inbox: kernel.store.listInbox().filter((i) => i.eventType === "join_group.completed"),
       });
     } else if (cmd.op === "router_handoff") {
-      const ses = kernel.createSession({ activeAgentId: "router" });
+      const ses = kernel.createSession({ activeAgentId: "supervisor" });
       const task = kernel.submitTask({
         sessionId: ses.id,
         title: "SQLQuestion",
         goal: "Write an index for users table",
-        strategy: "router",
+        strategy: "supervisor",
       });
       await kernel.waitForIdle();
       sendMsg({

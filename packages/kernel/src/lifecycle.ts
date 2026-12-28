@@ -3,6 +3,7 @@ import {
   DEFAULT_USER_ID,
   isTerminalTaskStatus,
   type CanonicalEvent,
+  type RunMetrics,
   type TaskRecord,
   type TokenUsage,
 } from "@nango/shared";
@@ -18,6 +19,7 @@ export interface FinishRunInput {
   error?: string;
   errorDetail?: Record<string, unknown>;
   usage?: TokenUsage;
+  metrics?: Partial<RunMetrics>;
   emitTerminalEvent?: boolean;
 }
 
@@ -140,11 +142,40 @@ export function finishRun(deps: LifecycleDeps, input: FinishRunInput): FinishRun
     let terminalEvent: CanonicalEvent | undefined;
     if (targetRun && input.emitTerminalEvent !== false) {
       const stepNo = input.stepNo ?? targetRun.stepCursor;
+      const toolRow = store.db.sqlite
+        .prepare(
+          `SELECT COUNT(*) AS cnt FROM run_event re
+           JOIN run r ON r.id = re.run_id
+           WHERE r.task_id = ? AND re.event_type = 'tool.call'`,
+        )
+        .get(task.id) as { cnt: number };
+      const intRow = store.db.sqlite
+        .prepare(`SELECT COUNT(*) AS cnt FROM interaction WHERE task_id = ?`)
+        .get(task.id) as { cnt: number };
+      const childRow = store.db.sqlite
+        .prepare(`SELECT COUNT(*) AS cnt FROM task WHERE parent_task_id = ?`)
+        .get(task.id) as { cnt: number };
+      const startedMs = new Date(task.createdAt).getTime();
+      const computedMetrics: RunMetrics = {
+        strategyId: input.metrics?.strategyId ?? task.strategy,
+        strategyVersion: input.metrics?.strategyVersion ?? "1",
+        durationMs:
+          input.metrics?.durationMs ??
+          (Number.isFinite(startedMs) ? Math.max(0, Date.now() - startedMs) : 0),
+        tokens: input.metrics?.tokens ??
+          input.usage ??
+          targetRun.usage ?? { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+        toolCallCount: input.metrics?.toolCallCount ?? Number(toolRow.cnt),
+        interventionCount: input.metrics?.interventionCount ?? Number(intRow.cnt),
+        childTaskCount: input.metrics?.childTaskCount ?? Number(childRow.cnt),
+      };
+
       if (input.status === "completed") {
         const payload = {
           status: "completed" as const,
           ...(input.summary !== undefined ? { summary: input.summary } : {}),
           ...(input.usage ? { usage: input.usage } : {}),
+          metrics: computedMetrics,
         };
         const evt = store.appendRunEvent(targetRun.id, stepNo, "run.finished", payload);
         terminalEvent = {
@@ -162,6 +193,7 @@ export function finishRun(deps: LifecycleDeps, input: FinishRunInput): FinishRun
         const payload = {
           ...(input.errorDetail ?? {}),
           error: input.error ?? input.status,
+          metrics: computedMetrics,
         };
         const evt = store.appendRunEvent(targetRun.id, stepNo, "run.failed", payload);
         terminalEvent = {

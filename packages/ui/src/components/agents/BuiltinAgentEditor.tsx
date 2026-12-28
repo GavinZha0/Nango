@@ -501,7 +501,6 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
                 <option value="react">react</option>
                 <option value="plan_execute">plan_execute</option>
                 <option value="supervisor">supervisor</option>
-                <option value="router">router</option>
               </select>
             </div>
 

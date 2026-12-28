@@ -597,6 +597,7 @@ export class NangoKernel extends EventEmitter {
             stepNo: currentStep,
             summary: outcome.summary ?? finishedSummary,
             usage: outcome.usage ?? finishedUsage,
+            metrics: outcome.metrics,
           });
         } else if (outcome?.status === "failed") {
           this.finishRun({
@@ -607,6 +608,7 @@ export class NangoKernel extends EventEmitter {
             error: outcome.error,
             errorDetail: outcome.errorDetail,
             usage: outcome.usage ?? finishedUsage,
+            metrics: outcome.metrics,
           });
         } else if (outcome?.status === "cancelled") {
           this.finishRun({
@@ -616,6 +618,7 @@ export class NangoKernel extends EventEmitter {
             stepNo: currentStep,
             error: outcome.error ?? "cancelled",
             usage: outcome.usage ?? finishedUsage,
+            metrics: outcome.metrics,
           });
         } else if (outcome?.status === "suspended") {
           const latestTask = this.store.getTaskOrThrow(task.id);

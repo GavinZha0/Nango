@@ -17,13 +17,7 @@ export type TaskStatus =
   | "failed"
   | "cancelled";
 
-export type TaskStrategy =
-  | "react"
-  | "plan_execute"
-  | "router"
-  | "supervisor"
-  | "workflow"
-  | "external";
+export type TaskStrategy = "react" | "plan_execute" | "supervisor" | "workflow" | "external";
 
 export type DeliveryMode = "notify" | "continue" | "join_all";
 

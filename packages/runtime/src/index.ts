@@ -3,6 +3,7 @@ export * from "./harness/transcript.js";
 export * from "./harness/prompt-composer.js";
 export * from "./harness/agent-loop.js";
 export * from "./harness/strategies.js";
+export * from "./harness/target-resolver.js";
 export * from "./harness/builtin-executor.js";
 export * from "./workspace/loader.js";
 export * from "./workspace/watcher.js";

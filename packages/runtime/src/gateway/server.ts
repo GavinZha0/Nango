@@ -33,6 +33,7 @@ import type { ConfigStore } from "../config/store.js";
 import { sanitizeExternalOutput } from "../credentials/auth-resolver.js";
 import type { CredentialVault } from "../credentials/vault.js";
 import type { MemoryStore } from "../memory/store.js";
+import { resolveSubmissionTarget, type ExternalAgentRef } from "../harness/target-resolver.js";
 import { ToolInvoker } from "../tools/invoker.js";
 import type { WorkspaceManager } from "../workspace/watcher.js";
 import type { AuthIdentity, LocalAuthManager } from "./auth.js";
@@ -886,20 +887,25 @@ export class RuntimeGateway {
         if (validatedWorkingDir !== undefined && validatedWorkingDir !== session.workingDir) {
           this.kernel.store.updateSession(msg.sessionId, { workingDir: validatedWorkingDir });
         }
-        const agent = this.workspace.getSnapshot().agents.get(session.activeAgentId);
-        const effectiveApprovalMode = msg.approvalMode ?? agent?.approvalMode ?? null;
+        const resolvedTarget = resolveSubmissionTarget({
+          workspace: this.workspace.getSnapshot(),
+          externalAgents: (this.externalHub?.getAgents() ?? []) as ExternalAgentRef[],
+          targetId: session.activeAgentId,
+          requestedStrategy: msg.strategy,
+        });
+        const effectiveApprovalMode = msg.approvalMode ?? resolvedTarget.approvalMode;
         const effectiveApprovalSource = msg.approvalMode
           ? ("chat_override" as const)
-          : effectiveApprovalMode
-            ? ("agent" as const)
-            : null;
+          : resolvedTarget.approvalModeSource;
         const task = this.kernel.submitTask({
           sessionId: msg.sessionId,
           userId,
+          agentId: resolvedTarget.agentId,
+          executorKind: resolvedTarget.executorKind,
           title: msg.title ?? (msg.goal.trim() || fallbackTitle).slice(0, 60),
           goal: msg.goal,
           input: attachments.length > 0 ? { attachments } : undefined,
-          strategy: msg.strategy ?? "react",
+          strategy: resolvedTarget.strategy,
           workingDir: validatedWorkingDir,
           approvalMode: effectiveApprovalMode,
           approvalModeSource: effectiveApprovalSource,

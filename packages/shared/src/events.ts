@@ -59,6 +59,7 @@ export type CanonicalEvent =
         status: "completed" | "waiting" | "sleeping" | "interrupted";
         summary?: string;
         usage?: TokenUsage;
+        metrics?: RunMetrics;
       }
     >
   | EventEnvelope<
@@ -71,6 +72,7 @@ export type CanonicalEvent =
         statusCode?: number;
         retryable?: boolean;
         details?: string;
+        metrics?: RunMetrics;
       }
     >
   | EventEnvelope<"custom", { name: string; data: unknown }>;
@@ -95,6 +97,16 @@ export interface TokenUsage {
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;
+}
+
+export interface RunMetrics {
+  strategyId: string;
+  strategyVersion: string;
+  durationMs: number;
+  tokens: TokenUsage;
+  toolCallCount: number;
+  interventionCount: number;
+  childTaskCount: number;
 }
 
 export interface PlanStep {

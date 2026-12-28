@@ -13,7 +13,7 @@ import type {
   ToolRiskLevel,
   WaitForCondition,
 } from "./contracts.js";
-import type { CanonicalEvent, PlanStep, TokenUsage } from "./events.js";
+import type { CanonicalEvent, PlanStep, RunMetrics, TokenUsage } from "./events.js";
 
 export interface ResumedInteraction {
   id: string;
@@ -50,9 +50,15 @@ export interface ExecutorCapabilities {
 }
 
 export type RunOutcome =
-  | { status: "completed"; summary?: string; usage?: TokenUsage }
-  | { status: "failed"; error: string; errorDetail?: Record<string, unknown>; usage?: TokenUsage }
-  | { status: "cancelled"; error?: string; usage?: TokenUsage }
+  | { status: "completed"; summary?: string; usage?: TokenUsage; metrics?: Partial<RunMetrics> }
+  | {
+      status: "failed";
+      error: string;
+      errorDetail?: Record<string, unknown>;
+      usage?: TokenUsage;
+      metrics?: Partial<RunMetrics>;
+    }
+  | { status: "cancelled"; error?: string; usage?: TokenUsage; metrics?: Partial<RunMetrics> }
   | { status: "suspended" }
   | { status: "interrupted" };
 
@@ -114,11 +120,13 @@ export interface StrategyResult {
   error?: string;
   errorDetail?: Record<string, unknown>;
   usage?: TokenUsage;
+  metrics?: Partial<RunMetrics>;
 }
 
 // 2. OrchestrationStrategy
 export interface OrchestrationStrategy {
   readonly id: string;
+  readonly version?: string;
   execute(ctx: RunContext, signal: AbortSignal): Promise<StrategyResult>;
 }
 

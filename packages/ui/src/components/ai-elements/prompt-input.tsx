@@ -53,7 +53,6 @@ const STRATEGIES: ReadonlyArray<{ id: TaskStrategy; label: string; description: 
   { id: "react", label: "ReAct", description: "Step-by-step tool loop" },
   { id: "plan_execute", label: "Plan", description: "Draft plan then execute steps" },
   { id: "supervisor", label: "Supervisor", description: "Delegate across specialist agents" },
-  { id: "router", label: "Router", description: "Route to the best matching agent" },
 ];
 
 const APPROVAL_MODES: ReadonlyArray<{

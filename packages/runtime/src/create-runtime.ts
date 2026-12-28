@@ -32,6 +32,7 @@ import { resolveSshAuthFromVault } from "./gateway/routes/ssh.js";
 import { RuntimeGateway } from "./gateway/server.js";
 import { registerDefaultGuards } from "./guardrails/index.js";
 import { BuiltinExecutor } from "./harness/builtin-executor.js";
+import { resolveSubmissionTarget, type ExternalAgentRef } from "./harness/target-resolver.js";
 import {
   createPlanExecuteStrategy,
   createReactStrategy,
@@ -447,6 +448,12 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
       if (!wsCtx) return undefined;
       return `## Active Workspace Context (read-only)\n${JSON.stringify(wsCtx)}`;
     },
+    resolveDelegateTarget: (targetId: string) =>
+      resolveSubmissionTarget({
+        workspace: workspace.getSnapshot(),
+        externalAgents: externalHub.getAgents() as ExternalAgentRef[],
+        targetId,
+      }),
   };
 
   const exec = new BuiltinExecutor();
@@ -469,6 +476,13 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
   const scheduleTrigger = new ScheduleTrigger({
     kernel,
     getSchedules: () => [...workspace.getSnapshot().schedules.values()],
+    resolveTarget: (sched) =>
+      resolveSubmissionTarget({
+        workspace: workspace.getSnapshot(),
+        externalAgents: externalHub.getAgents() as ExternalAgentRef[],
+        targetType: sched.targetType,
+        targetId: sched.targetId,
+      }),
   });
 
   const gateway = new RuntimeGateway({

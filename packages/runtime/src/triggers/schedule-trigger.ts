@@ -8,6 +8,7 @@ import {
   type ScheduleIntervalUnit,
   type TaskRecord,
 } from "@nango/shared";
+import type { ResolvedSubmissionTarget } from "../harness/target-resolver.js";
 
 const VALID_UNITS: readonly ScheduleIntervalUnit[] = ["minute", "hour", "day", "week", "month"];
 const IANA_TIMEZONES: ReadonlySet<string> = new Set(Intl.supportedValuesOf("timeZone"));
@@ -233,12 +234,14 @@ export function nextFireAt(
 export interface ScheduleTriggerOptions {
   kernel: NangoKernel;
   getSchedules: () => ScheduleConfig[];
+  resolveTarget?: (sched: ScheduleConfig) => ResolvedSubmissionTarget;
   tickIntervalMs?: number;
 }
 
 export class ScheduleTrigger {
   private readonly kernel: NangoKernel;
   private readonly getSchedules: () => ScheduleConfig[];
+  private readonly resolveTarget?: (sched: ScheduleConfig) => ResolvedSubmissionTarget;
   private readonly tickIntervalMs: number;
   private timer: ReturnType<typeof setInterval> | null = null;
   private ticking = false;
@@ -246,6 +249,7 @@ export class ScheduleTrigger {
   constructor(opts: ScheduleTriggerOptions) {
     this.kernel = opts.kernel;
     this.getSchedules = opts.getSchedules;
+    this.resolveTarget = opts.resolveTarget;
     this.tickIntervalMs = opts.tickIntervalMs ?? 5_000;
   }
 
@@ -313,25 +317,46 @@ export class ScheduleTrigger {
   ): TaskRecord | null {
     const effectiveUserId = userId ?? DEFAULT_USER_ID;
     try {
-      const isWorkflow = sched.targetType === "workflow";
-      const isTestSuite = sched.targetType === "test_suite";
+      const resolved = this.resolveTarget
+        ? this.resolveTarget(sched)
+        : sched.targetType === "agent"
+          ? {
+              agentId: sched.targetId,
+              executorKind: "builtin",
+              strategy: "react" as const,
+              approvalMode: null,
+              approvalModeSource: null,
+            }
+          : (() => {
+              throw new NangoError(
+                "INVALID_STATE",
+                `Unsupported schedule target type '${sched.targetType}'`,
+              );
+            })();
       // CONTRACT: Persist session, task, and schedule watermark atomically before scheduling
       // so a mid-dispatch crash can never fire the same time slot twice on boot.
       const task = this.kernel.db.tx(() => {
         const session = this.kernel.store.createSession({
           userId: effectiveUserId,
           kind: "internal",
-          activeAgentId: sched.targetType === "agent" ? sched.targetId : this.kernel.defaultAgentId,
+          activeAgentId: resolved.agentId,
         });
         const created = this.kernel.store.createTask({
           sessionId: session.id,
           scheduleId: sched.id,
           title: `[Schedule] ${sched.name}`,
           goal: sched.goal || `Run scheduled ${sched.targetType}: ${sched.targetId}`,
-          agentId: sched.targetType === "agent" ? sched.targetId : null,
-          executorKind: isWorkflow ? "workflow" : isTestSuite ? "test_suite" : null,
-          strategy: isWorkflow ? "workflow" : "react",
-          input: { scheduleId: sched.id, ...(sched.inputs ? { inputs: sched.inputs } : {}) },
+          agentId: resolved.agentId,
+          executorKind: resolved.executorKind,
+          strategy: resolved.strategy,
+          approvalMode: resolved.approvalMode,
+          approvalModeSource: resolved.approvalModeSource,
+          input: {
+            scheduleId: sched.id,
+            targetType: sched.targetType,
+            targetId: sched.targetId,
+            ...(sched.inputs ? { inputs: sched.inputs } : {}),
+          },
           deliveryMode: "notify",
           unattended: true,
           status: "queued",

@@ -77,7 +77,7 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
         const groupId = createId("grp");
         const waitFor: WaitForCondition = {
           eventTypes: ["join_group.completed"],
-          meta: { groupId, ...(opts.label ? { label: opts.label } : {}) },
+          meta: { groupId },
           ...(opts.timeoutAt ? { timeoutAt: opts.timeoutAt } : {}),
         };
         const { children, seq } = store.db.tx(() => {
