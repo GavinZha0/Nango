@@ -29,6 +29,7 @@ import type { ConfigStore } from "../config/store.js";
 import { sanitizeExternalOutput } from "../credentials/auth-resolver.js";
 import type { CredentialVault } from "../credentials/vault.js";
 import type { MemoryStore } from "../memory/store.js";
+import { ToolInvoker } from "../tools/invoker.js";
 import type { WorkspaceManager } from "../workspace/watcher.js";
 import type { LocalAuthManager } from "./auth.js";
 import { registerCredentialRoutes } from "./routes/credentials.js";
@@ -103,6 +104,7 @@ export interface GatewayRouteContext {
   kernel: NangoKernel;
   workspace: WorkspaceManager;
   auth: LocalAuthManager;
+  invoker: ToolInvoker;
   config?: ConfigStore;
   vault?: CredentialVault;
   mcpHub?: McpHubGatewayBridge;
@@ -118,6 +120,7 @@ export interface RuntimeGatewayOptions {
   kernel: NangoKernel;
   workspace: WorkspaceManager;
   auth: LocalAuthManager;
+  invoker?: ToolInvoker;
   config?: ConfigStore;
   vault?: CredentialVault;
   mcpHub?: McpHubGatewayBridge;
@@ -141,6 +144,7 @@ export class RuntimeGateway {
   private readonly kernel: NangoKernel;
   private readonly workspace: WorkspaceManager;
   private readonly auth: LocalAuthManager;
+  private readonly invoker: ToolInvoker;
   private readonly config?: ConfigStore;
   private readonly vault?: CredentialVault;
   private readonly mcpHub?: McpHubGatewayBridge;
@@ -169,6 +173,16 @@ export class RuntimeGateway {
     this.config = opts.config;
     this.vault = opts.vault;
     this.mcpHub = opts.mcpHub;
+    this.invoker =
+      opts.invoker ??
+      new ToolInvoker({
+        security: opts.kernel.security,
+        blobs: opts.kernel.blobs,
+        sanitizeOutput: (_name, out, { origin }) =>
+          origin === "inspector"
+            ? this.redactExternal(out)
+            : sanitizeExternalOutput(out, this.vault?.getActiveSecrets() ?? []),
+      });
     this.externalHub = opts.externalHub;
     this.scheduleTrigger = opts.scheduleTrigger;
     this.memory = opts.memory;
@@ -427,6 +441,7 @@ export class RuntimeGateway {
       kernel: this.kernel,
       workspace: this.workspace,
       auth: this.auth,
+      invoker: this.invoker,
       config: this.config,
       vault: this.vault,
       mcpHub: this.mcpHub,

@@ -446,6 +446,50 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
       );
       expect((pushed.notification as { taskId: string }).taskId).toBe(liveTask.id);
       liveWs.s.close();
+
+      // 8. I-1: MCP Inspector /api/mcp/invoke routes through ToolInvoker (Layer 1 deny + real manualRequestId)
+      const gwWithMcp = new RuntimeGateway({
+        kernel,
+        workspace,
+        auth,
+        mcpHub: {
+          getServerHealth: () => [],
+          discoverServer: async () => ({}),
+          invokeDirect: async (_toolName, _args, execCtx) => ({ seenTaskId: execCtx.taskId }),
+        },
+      });
+      const mcpSrv = await gwWithMcp.start(0);
+      try {
+        kernel.security.addRule({
+          toolPattern: /^blocked_mcp_tool$/,
+          action: "deny",
+          reason: "Blocked by Layer 1 policy",
+        });
+        const deniedInspect = await fetch(`${mcpSrv.url}/api/mcp/invoke`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${token2}`, "content-type": "application/json" },
+          body: JSON.stringify({ toolName: "blocked_mcp_tool", args: {} }),
+        });
+        expect(deniedInspect.status).toBe(403);
+
+        const okInspect = await fetch(`${mcpSrv.url}/api/mcp/invoke`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${token2}`, "content-type": "application/json" },
+          body: JSON.stringify({ toolName: "allowed_mcp_tool", args: {} }),
+        });
+        expect(okInspect.status).toBe(200);
+        const inspectBody = (await okInspect.json()) as {
+          ok: boolean;
+          manualRequestId: string;
+          result: { seenTaskId: string };
+        };
+        expect(inspectBody.ok).toBe(true);
+        expect(inspectBody.manualRequestId).toMatch(/^req_/);
+        expect(inspectBody.result.seenTaskId).toBe(inspectBody.manualRequestId);
+        expect(inspectBody.result.seenTaskId).not.toBe("inspector");
+      } finally {
+        await gwWithMcp.close();
+      }
     } finally {
       await gw.close();
       await kernel.shutdown();

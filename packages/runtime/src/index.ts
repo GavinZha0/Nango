@@ -10,6 +10,8 @@ export * from "./credentials/vault.js";
 export * from "./credentials/auth-resolver.js";
 export * from "./llm/provider.js";
 export * from "./tools/registry.js";
+export * from "./tools/results.js";
+export * from "./tools/invoker.js";
 export * from "./skills/provider.js";
 export * from "./skills/importer.js";
 export * from "./kb/writer.js";

@@ -622,6 +622,27 @@ export class KernelStore {
     return rows.map(mapRunEvent);
   }
 
+  // SECURITY: Verify that a BlobStore path was produced by a tool.result owned by this userId.
+  hasUserBlobRef(userId: string, blobPath: string): boolean {
+    const row = this.db.sqlite
+      .prepare(
+        `SELECT 1 AS found FROM run_event re
+         JOIN run r ON r.id = re.run_id
+         JOIN task t ON t.id = r.task_id
+         JOIN session s ON s.id = t.session_id
+         WHERE s.user_id = ?
+           AND re.event_type = 'tool.result'
+           AND (
+             json_extract(re.payload_json, '$.result.blobRef') = ?
+             OR json_extract(re.payload_json, '$.result.__blobRef.path') = ?
+             OR json_extract(re.payload_json, '$.blobRef.path') = ?
+           )
+         LIMIT 1`,
+      )
+      .get(userId, blobPath, blobPath, blobPath);
+    return Boolean(row);
+  }
+
   listTaskEvents(taskId: string): RunEventRecord[] {
     const rows = this.db.sqlite
       .prepare(

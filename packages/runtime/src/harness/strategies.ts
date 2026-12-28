@@ -11,6 +11,7 @@ import { isTerminalTaskStatus } from "@nango/shared";
 import type { LanguageModel, ToolSet } from "ai";
 import { tool } from "ai";
 import { z } from "zod";
+import type { ToolInvoker } from "../tools/invoker.js";
 import { runAgentLoop } from "./agent-loop.js";
 
 export interface ResolvedToolBundle {
@@ -22,6 +23,7 @@ export interface ResolvedToolBundle {
 export interface StrategyDeps {
   store: KernelStore;
   inbox: InboxManager;
+  invoker?: ToolInvoker;
   resolveModel: (agentId: string, ctx: RunContext) => LanguageModel;
   resolveTools?: (
     agentId: string,
@@ -51,6 +53,7 @@ export function createReactStrategy(deps: StrategyDeps): OrchestrationStrategy {
         {
           store: deps.store,
           inbox: deps.inbox,
+          invoker: deps.invoker,
           model: deps.resolveModel(ctx.agentId, ctx),
           system: deps.resolveSystem?.(ctx.agentId, ctx),
           tools: resolved?.tools,
@@ -144,6 +147,7 @@ export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrat
         {
           store: deps.store,
           inbox: deps.inbox,
+          invoker: deps.invoker,
           model: deps.resolveModel(ctx.agentId, ctx),
           system: deps.resolveSystem?.(ctx.agentId, ctx),
           tools: orchTools,
@@ -268,6 +272,7 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
         {
           store: deps.store,
           inbox: deps.inbox,
+          invoker: deps.invoker,
           model: deps.resolveModel(ctx.agentId, ctx),
           system:
             'Respond with a JSON array of plan steps: [{"id":"s1","title":"...","status":"pending"}].',

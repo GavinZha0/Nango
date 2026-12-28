@@ -42,7 +42,9 @@ import { resolveLanguageModel } from "./llm/provider.js";
 import { MemoryToolProvider } from "./memory/provider.js";
 import { MemoryStore } from "./memory/store.js";
 import { SkillToolProvider, formatAvailableSkillsPrompt } from "./skills/provider.js";
+import { ToolInvoker } from "./tools/invoker.js";
 import { ToolRegistry } from "./tools/registry.js";
+import { OutputReaderToolProvider } from "./tools/results.js";
 import { AsyncJobPoller } from "./triggers/async-poller.js";
 import { ScheduleToolProvider } from "./triggers/schedule-tools.js";
 import { ScheduleTrigger } from "./triggers/schedule-trigger.js";
@@ -262,12 +264,31 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
       getAgentMemoryScope: (agentId) => workspace.getSnapshot().agents.get(agentId)?.memoryScope,
     }),
   );
+  tools.register(
+    new OutputReaderToolProvider({
+      store: kernel.store,
+      blobs: kernel.blobs,
+    }),
+  );
+
+  // Single shared ToolInvoker across agent loop, HITL resume, and MCP Inspector (I-1).
+  const invoker = new ToolInvoker({
+    security: kernel.security,
+    blobs: kernel.blobs,
+    resolveCallToolMeta: (toolName) => mcpHub.getToolMetadata(toolName),
+    sanitizeOutput: (_toolName, out, { origin }) =>
+      sanitizeExternalOutput(out, vault.getActiveSecrets(), {
+        redactSecrets: true,
+        stripControlTags: origin !== "inspector",
+      }),
+  });
 
   const gatewayRef: { current: RuntimeGateway | null } = { current: null };
 
   const deps = {
     store: kernel.store,
     inbox: kernel.inbox,
+    invoker,
     resolveModel: (agentId: string, ctx: { userId: string }) =>
       resolveLanguageModel({
         agent: workspace.getSnapshot().agents.get(agentId),
@@ -453,6 +474,7 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
     kernel,
     workspace,
     auth,
+    invoker,
     config,
     vault,
     mcpHub,

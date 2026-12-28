@@ -1,4 +1,4 @@
-import { NangoError, type ToolExecContext } from "@nango/shared";
+import { NangoError, createId, type ToolExecContext } from "@nango/shared";
 import type { Hono } from "hono";
 import {
   commitStagedSkills,
@@ -89,50 +89,65 @@ export function registerMcpRoutes(app: Hono, ctx: GatewayRouteContext): void {
       return c.json({ code: "INVALID_STATE", error: "toolName is required" }, 400);
     }
     const controller = new AbortController();
-    const started = Date.now();
+    const manualRequestId = createId("req");
     let kind: "result" | "task" = "result";
-    let result: unknown;
     let task: unknown;
-    let isError = false;
-    const execCtx: ToolExecContext = {
-      sessionId: "inspector",
-      userId,
-      taskId: "inspector",
-      runId: "inspector",
-      agentId: "inspector",
-      workingDir: null,
-      unattended: false,
-      signal: controller.signal,
-    };
-    try {
-      if (body.serverId && ctx.mcpHub.callTool) {
-        const outcome = await ctx.mcpHub.callTool(
-          body.serverId,
-          body.toolName,
-          body.args ?? {},
-          execCtx,
-        );
-        if (outcome.kind === "task") {
-          kind = "task";
-          task = outcome.task;
-          result = outcome.task;
-        } else {
-          result = outcome.result;
+    // I-1: Route Inspector invocation through ToolInvoker with real manualRequestId (no fake taskId).
+    const outcome = await ctx.invoker.invoke(
+      {
+        toolCallId: manualRequestId,
+        name: body.toolName,
+        args: body.args ?? {},
+      },
+      {
+        origin: "inspector",
+        userId,
+        agentId: "inspector",
+        manualRequestId,
+        workingDir: null,
+        unattended: false,
+        suspendPolicy: "deny",
+        signal: controller.signal,
+      },
+      async (args, execSignal) => {
+        const execCtx: ToolExecContext = {
+          sessionId: manualRequestId,
+          userId,
+          taskId: manualRequestId,
+          runId: manualRequestId,
+          agentId: "inspector",
+          workingDir: null,
+          unattended: false,
+          signal: execSignal,
+        };
+        if (body.serverId && ctx.mcpHub!.callTool) {
+          const callOutcome = await ctx.mcpHub!.callTool(
+            body.serverId,
+            body.toolName!,
+            args,
+            execCtx,
+          );
+          if (callOutcome.kind === "task") {
+            kind = "task";
+            task = ctx.redactExternal(callOutcome.task);
+            return callOutcome.task;
+          }
+          return callOutcome.result;
         }
-      } else {
-        result = await ctx.mcpHub.invokeDirect(body.toolName, body.args ?? {}, execCtx);
-      }
-      if (result && typeof result === "object" && (result as { isError?: boolean }).isError) {
-        isError = true;
-      }
-    } catch (err) {
-      isError = true;
-      result = { isError: true, message: err instanceof Error ? err.message : String(err) };
+        return ctx.mcpHub!.invokeDirect(body.toolName!, args, execCtx);
+      },
+    );
+
+    if (outcome.kind === "denied" || outcome.kind === "needs_approval") {
+      const durationMs = outcome.kind === "denied" ? outcome.durationMs : 0;
+      const result = { isError: true, status: "denied", message: outcome.reason };
+      return c.json(
+        { ok: false, kind: "result", result, isError: true, durationMs, manualRequestId },
+        403,
+      );
     }
-    // SECURITY: Redact vault secrets before returning or persisting to SQLite, while keeping raw tags for debugging.
-    result = ctx.redactExternal(result);
-    if (task) task = ctx.redactExternal(task);
-    const durationMs = Date.now() - started;
+
+    const { output: result, isError, durationMs } = outcome;
     const historyItem = body.serverId
       ? ctx.kernel.store.saveMcpToolHistory({
           userId,
@@ -144,7 +159,16 @@ export function registerMcpRoutes(app: Hono, ctx: GatewayRouteContext): void {
           durationMs,
         })
       : undefined;
-    return c.json({ ok: !isError, kind, result, task, isError, durationMs, historyItem });
+    return c.json({
+      ok: !isError,
+      kind,
+      result,
+      task,
+      isError,
+      durationMs,
+      manualRequestId,
+      historyItem,
+    });
   });
 
   app.post("/api/mcp/servers/:id/resources/read", async (c) => {

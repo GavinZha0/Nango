@@ -52,8 +52,8 @@ export class BlobStore {
   private writeBuffer(buf: Uint8Array, contentType: string, preview: string): BlobRef {
     const sha256 = createHash("sha256").update(buf).digest("hex");
     const month = new Date().toISOString().slice(0, 7);
-    const relPath = join(month, sha256);
-    const absPath = join(this.rootDir, relPath);
+    const relPath = `${month}/${sha256}`;
+    const absPath = join(this.rootDir, month, sha256);
     if (!existsSync(absPath)) {
       mkdirSync(join(this.rootDir, month), { recursive: true, mode: 0o700 });
       const tmpPath = `${absPath}.${process.pid}.${createId()}.tmp`;

@@ -18,12 +18,14 @@ import {
   type ToolSet,
 } from "ai";
 import { formatLlmError } from "../llm/provider.js";
+import { ToolInvoker, type InvokeContext } from "../tools/invoker.js";
 import { compactMessages } from "./compaction.js";
 
 export interface AgentLoopConfig {
   store: KernelStore;
   inbox: InboxManager;
   model: LanguageModel;
+  invoker?: ToolInvoker;
   system?: string;
   tools?: ToolSet;
   writeTools?: ReadonlySet<string>;
@@ -336,6 +338,30 @@ export async function runAgentLoop(
 
   const rawTools = cfg.tools ?? {};
   const sanitize = cfg.sanitizeToolOutput;
+  const invoker =
+    cfg.invoker ??
+    new ToolInvoker({
+      security: ctx.security,
+      blobs: store.blobs,
+      resolveCallToolMeta: cfg.resolveCallToolMeta,
+      sanitizeOutput: sanitize ? (name, out) => sanitize(name, out) : undefined,
+    });
+
+  const baseInvokeCtx = (overrides?: Partial<InvokeContext>): InvokeContext => ({
+    origin: ctx.unattended ? "automation" : "agent",
+    userId: ctx.userId,
+    agentId: ctx.agentId,
+    sessionId: ctx.sessionId,
+    taskId: ctx.task.id,
+    runId: ctx.run.id,
+    workingDir: ctx.workingDir,
+    unattended: ctx.unattended,
+    approvalMode: ctx.task.approvalMode ?? undefined,
+    approvalModeSource: ctx.task.approvalModeSource ?? undefined,
+    suspendPolicy: "interaction",
+    signal,
+    ...overrides,
+  });
 
   const emitPersisted = (
     type: CanonicalEvent["type"],
@@ -376,35 +402,78 @@ export async function runAgentLoop(
 
       let toolOutput: unknown;
       let isError = false;
-      const startMs = Date.now();
+      let durationMs = 0;
+      let blobRef: unknown;
       if (approved && targetTool?.execute) {
-        // CONTRACT: Record interaction.resolved + tool.call atomically before executing so a mid-tool crash backfills.
-        store.db.tx(() => {
-          store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "interaction.resolved", {
-            interactionId: r.id,
-            approved,
-            decision: r.decision,
-          });
-          store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "tool.call", {
+        // I-1: Route HITL approval resume through ToolInvoker so Layer 1 & current deny rules
+        // are rechecked after the wait, and timeout/redaction/output-bounding match normal calls.
+        const execTool = targetTool.execute;
+        const outcome = await invoker.invoke(
+          {
             toolCallId: r.toolCallId,
-            toolName,
+            name: toolName,
             args: frozen.args ?? {},
-          });
-        });
-        try {
-          const rawOut = await targetTool.execute(frozen.args ?? {}, {
-            toolCallId: r.toolCallId,
-            messages,
-            abortSignal: signal,
-          });
-          toolOutput = sanitize ? sanitize(toolName, rawOut) : rawOut;
-          isError = isToolOutputError(toolOutput);
-        } catch (err) {
+            isWrite: cfg.writeTools?.has(toolName) ?? false,
+            riskLevel: cfg.toolRisks?.get(toolName),
+          },
+          baseInvokeCtx({
+            approvalReceipt: { interactionId: r.id, toolName },
+          }),
+          async (args, execSignal) =>
+            execTool(args, {
+              toolCallId: r.toolCallId!,
+              messages,
+              abortSignal: execSignal,
+            }),
+          {
+            onBeforeExecute: () => {
+              // CONTRACT: Record interaction.resolved + tool.call atomically before executing so a mid-tool crash backfills.
+              store.db.tx(() => {
+                store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "interaction.resolved", {
+                  interactionId: r.id,
+                  approved,
+                  decision: r.decision,
+                });
+                store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "tool.call", {
+                  toolCallId: r.toolCallId,
+                  toolName,
+                  args: frozen.args ?? {},
+                });
+              });
+            },
+          },
+        );
+        if (outcome.kind === "denied") {
           isError = true;
-          toolOutput = {
-            status: "error",
-            message: err instanceof Error ? err.message : String(err),
-          };
+          durationMs = outcome.durationMs;
+          toolOutput = { isError: true, status: "denied", message: outcome.reason };
+          const deniedEvt = store.db.tx(() => {
+            store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "interaction.resolved", {
+              interactionId: r.id,
+              approved,
+              decision: r.decision,
+            });
+            return store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "policy.denied", {
+              toolCallId: r.toolCallId,
+              toolName,
+              reason: outcome.reason,
+            });
+          });
+          emitPersisted(
+            "policy.denied",
+            deniedEvt.stepNo,
+            deniedEvt.seq,
+            deniedEvt.payload,
+            deniedEvt.createdAt,
+          );
+        } else if (outcome.kind === "result") {
+          toolOutput = outcome.output;
+          isError = outcome.isError;
+          durationMs = outcome.durationMs;
+          blobRef = outcome.blobRef;
+        } else {
+          isError = true;
+          toolOutput = { isError: true, status: "denied", message: outcome.reason };
         }
       } else {
         store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "interaction.resolved", {
@@ -418,13 +487,13 @@ export async function runAgentLoop(
           : { status: "denied", message: "Tool call denied by user" };
       }
 
-      const durationMs = Date.now() - startMs;
       const resEvt = store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "tool.result", {
         toolCallId: r.toolCallId,
         toolName,
         result: toolOutput,
         isError,
         durationMs,
+        ...(blobRef ? { blobRef } : {}),
       });
       emitPersisted("tool.result", resEvt.stepNo, resEvt.seq, resEvt.payload, resEvt.createdAt);
       messages.push({
@@ -486,6 +555,7 @@ export async function runAgentLoop(
     if (typeof t.execute === "function") {
       const origExecute = t.execute;
       const isWrite = cfg.writeTools?.has(name) ?? false;
+      const riskLevel = cfg.toolRisks?.get(name);
       tools[name] = {
         ...def,
         execute: async (input: unknown, opts: { toolCallId: string }) => {
@@ -496,28 +566,43 @@ export async function runAgentLoop(
             if (checkRunSuspended()) {
               return { isError: true, status: "skipped", message: "Task already suspended" };
             }
-            if (opts?.toolCallId) {
-              toolStartTimes.set(opts.toolCallId, Date.now());
-              if (!persistedToolCallIds.has(opts.toolCallId)) {
-                const tcEvt = store.appendRunEvent(ctx.run.id, stepCounter + 1, "tool.call", {
-                  toolCallId: opts.toolCallId,
-                  toolName: name,
-                  args: input,
-                });
-                persistedToolCallIds.add(opts.toolCallId);
-                emitPersisted("tool.call", tcEvt.stepNo, tcEvt.seq, tcEvt.payload, tcEvt.createdAt);
-              }
-            }
-            try {
-              const rawOut = await origExecute(input, opts);
-              checkRunSuspended();
-              return sanitize ? sanitize(name, rawOut) : rawOut;
-            } catch (err) {
-              checkRunSuspended();
-              const msg = err instanceof Error ? err.message : String(err);
-              const safeMsg = sanitize ? String(sanitize(name, msg)) : msg;
-              return { isError: true, status: "error", message: safeMsg };
-            }
+            const outcome = await invoker.invoke(
+              {
+                toolCallId: opts?.toolCallId ?? createId("tc"),
+                name,
+                args: input,
+                isWrite,
+                riskLevel,
+              },
+              baseInvokeCtx(),
+              async (args) => await origExecute(args, opts),
+              {
+                skipPolicyCheck: true,
+                onBeforeExecute: () => {
+                  if (opts?.toolCallId) {
+                    toolStartTimes.set(opts.toolCallId, Date.now());
+                    if (!persistedToolCallIds.has(opts.toolCallId)) {
+                      const tcEvt = store.appendRunEvent(ctx.run.id, stepCounter + 1, "tool.call", {
+                        toolCallId: opts.toolCallId,
+                        toolName: name,
+                        args: input,
+                      });
+                      persistedToolCallIds.add(opts.toolCallId);
+                      emitPersisted(
+                        "tool.call",
+                        tcEvt.stepNo,
+                        tcEvt.seq,
+                        tcEvt.payload,
+                        tcEvt.createdAt,
+                      );
+                    }
+                  }
+                },
+              },
+            );
+            checkRunSuspended();
+            if (outcome.kind === "result") return outcome.output;
+            return { isError: true, status: "denied", message: outcome.reason };
           };
           let effectiveIsWrite = isWrite;
           if (name === "call_tool" && input && typeof input === "object") {
@@ -539,38 +624,22 @@ export async function runAgentLoop(
       deniedToolCalls.set(toolCall.toolCallId, "Task already suspended");
       return { type: "denied", reason: "Task already suspended" };
     }
-    // SECURITY: Unwrap Smart Mode call_tool so SecurityGateway evaluates the real underlying tool & args.
-    let effectiveName = toolCall.toolName;
-    let effectiveArgs: unknown = toolCall.input;
-    let metaOverride: { isWrite?: boolean; riskLevel?: ToolRiskLevel } | undefined;
-    if (toolCall.toolName === "call_tool" && toolCall.input && typeof toolCall.input === "object") {
-      const wrapped = toolCall.input as { toolName?: unknown; args?: unknown };
-      if (typeof wrapped.toolName === "string" && wrapped.toolName.length > 0) {
-        effectiveName = wrapped.toolName;
-        effectiveArgs = wrapped.args ?? {};
-        metaOverride = cfg.resolveCallToolMeta?.(effectiveName);
-      }
-    }
-    const isWrite = metaOverride?.isWrite ?? cfg.writeTools?.has(effectiveName) ?? false;
-    const riskLevel = metaOverride?.riskLevel ?? cfg.toolRisks?.get(effectiveName);
-    const verdict = ctx.security.evaluateToolCall({
-      toolName: effectiveName,
-      args: effectiveArgs,
-      agentId: ctx.agentId,
-      userId: ctx.userId,
-      taskId: ctx.task.id,
-      unattended: ctx.unattended,
-      workingDir: ctx.workingDir,
-      isWrite,
-      riskLevel,
-      approvalMode: ctx.task.approvalMode ?? undefined,
-      approvalModeSource: ctx.task.approvalModeSource ?? undefined,
-    });
+    const pre = invoker.preflight(
+      {
+        toolCallId: toolCall.toolCallId,
+        name: toolCall.toolName,
+        args: toolCall.input,
+        isWrite: cfg.writeTools?.has(toolCall.toolName) ?? false,
+        riskLevel: cfg.toolRisks?.get(toolCall.toolName),
+      },
+      baseInvokeCtx(),
+    );
+    const verdict = pre.decision;
     if (verdict.action === "deny") {
       deniedToolCalls.set(toolCall.toolCallId, verdict.reason);
       const deniedEvt = store.appendRunEvent(ctx.run.id, stepCounter + 1, "policy.denied", {
         toolCallId: toolCall.toolCallId,
-        toolName: effectiveName,
+        toolName: pre.effectiveName,
         reason: verdict.reason,
       });
       emitPersisted(
