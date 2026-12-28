@@ -1,5 +1,7 @@
 # ADR-0003: Replace CopilotKit with `useNangoChat` + WebSocket `client_tool` RPC
 
+> **Status note (2026-12-28)**: Implemented — `useNangoChat` and `client_tool` co-editing (`propose_page_edit` / `discard_page_edit`) ship in `packages/ui`; the self-owned A2UI v1.0 renderer is not yet built.
+
 - **Status**: Accepted (Implementation scheduled for P1)
 - **Date**: 2026-12-20
 

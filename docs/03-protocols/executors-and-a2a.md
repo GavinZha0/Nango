@@ -1,19 +1,19 @@
 # External Agent Executors & A2A v1.0+ Integration
 
-> **Scope**: Unified `Executor` contract for external agents (`a2a`, `agui`, `rest`, `cli`, `acp`), file-first endpoint configuration, A2A v1.0+ two-stage discovery & lifecycle, AG-UI native SSE passthrough, REST/CLI/ACP adapters, sleep-and-wake long-running execution, HITL suspension, cancellation, and crash recovery.  
+> **Scope**: Unified `Executor` contract for external agents (`a2a`, `agui`, `rest`, `cli` implemented; `acp` planned), file-first endpoint configuration, A2A v1.0+ two-stage discovery & lifecycle, AG-UI native SSE passthrough, REST/CLI adapters (ACP planned), sleep-and-wake long-running execution, HITL suspension, cancellation, and crash recovery.  
 > **Related Specs**: [Long-Running Tasks](../02-kernel/long-running-tasks.md) · [Protocol & Gateway](../01-architecture/protocol-and-gateway.md) · [Credentials & Auth](../01-architecture/credentials-and-auth.md) · [Safety Guardrails](../01-architecture/security-and-guardrails.md)
 
 ---
 
 ## 1. Design Principles & V2 Simplifications
 
-All external agent platforms (A2A, AG-UI, Agno/Mastra/Dify REST) and local CLI/coding agents (CLI, ACP) are treated as **first-class peers** to built-in agents. There is no separate "external runner" or "coding agent subsystem":
+All external agent platforms (A2A, AG-UI, Agno/Mastra/Dify REST) and local CLI/coding agents (CLI; ACP planned) are treated as **first-class peers** to built-in agents. There is no separate "external runner" or "coding agent subsystem":
 
 1. **One Backbone**: Every external execution creates a standard `task` and `run`, emits normalized `CanonicalEvent` frames (preserving `raw`), suspends durably to `interaction` or `sleeping`, and delivers notifications via `outbox`.
 2. **Uniform Template Addressing (A2A & AG-UI)**: Both `a2a` and `agui` use a single addressing rule—**URL template with `{agentId}` + explicit `agentIds: string[]`** (no single-agent `"default"` fallback branch). An agent's canonical ID strictly equals its entry in `agentIds`.
 3. **Single-Path Stateless Resume**: `Executor.respond()` is removed. All HITL resumption flows through `start(ctx)` reading persisted `ctx.resumeInteractions` and `run.externalRef` from SQLite—zero in-memory promises, fully restart-safe.
 4. **Control Plane vs. Data Plane Separation**: Capability discovery (`discoverCapabilities`) runs on demand in the control plane and refreshes an immutable in-memory catalog snapshot; hot-path task dispatch never performs discovery round-trips.
-5. **No CopilotKit / RxJS / Placeholder Baggage**: Native `fetch` + WHATWG SSE + lightweight JSON-RPC 2.0 + `@agentclientprotocol/sdk` replace V1's `HttpAgent`, RxJS `Observable`, dual client/server registries, and `"empty"/"none"` credential placeholders (`CredentialVault` natively supports `authType: "none"`).
+5. **No CopilotKit / RxJS / Placeholder Baggage**: Native `fetch` + WHATWG SSE + lightweight JSON-RPC 2.0 (plus `@agentclientprotocol/sdk` for planned ACP) replace V1's `HttpAgent`, RxJS `Observable`, dual client/server registries, and `"empty"/"none"` credential placeholders (`CredentialVault` natively supports `authType: "none"`).
 
 ---
 
@@ -21,34 +21,34 @@ All external agent platforms (A2A, AG-UI, Agno/Mastra/Dify REST) and local CLI/c
 
 ```mermaid
 flowchart TD
-    Kernel["NangoKernel (packages/kernel)"] -->|"Executor.start / cancel / resume"| Reg["ExecutorRegistry (packages/domains/executors)"]
+    Kernel["NangoKernel (packages/kernel)"] -->|"Executor.start / cancel"| Reg["ExternalAgentHub (packages/domains/executors)"]
 
     subgraph Executors["packages/domains/executors/src/"]
-        Reg --> A2A["A2aExecutor (@a2a-js/sdk · v1.0+)"]
+        Reg --> A2A["A2aExecutor (native JSON-RPC · v1.0+)"]
         Reg --> AGUI["AguiExecutor (Native fetch + SSE)"]
-        Reg --> REST["RestExecutor (Agno / Mastra / Dify / Async Job)"]
+        Reg --> REST["RestExecutor (Agno / Mastra / Dify / Generic)"]
         Reg --> CLI["CliExecutor (Local subprocess + tree kill)"]
-        Reg --> ACP["AcpExecutor (@agentclientprotocol/sdk · P4)"]
-        Kit["shared/sse.ts + ssrf.ts + normalizer.ts"]
+        Reg --> ACP["AcpExecutor (@agentclientprotocol/sdk · planned P4)"]
+        Kit["shared/sse.ts + shared/url.ts"]
     end
 
-    A2A & AGUI & REST --> Auth["AuthResolver (Static / OAuth 2.1 / Token Server / mTLS)"]
-    A2A & AGUI & REST --> SSRF["SSRF Guard (IP & Redirect Validation)"]
-    A2A & REST --> Poller["AsyncJobPoller (Trigger) + Optional Push Webhook"]
+    A2A & AGUI & REST --> Auth["AuthResolver (Static / OAuth / Token Server)"]
+    A2A & AGUI & REST --> SSRF["SSRF Guard (scheme + metadata host)"]
+    A2A --> Poller["AsyncJobPoller (Push Webhook planned)"]
     Poller -->|"dedupe_key"| Inbox["Event Inbox (SQLite)"]
     Executors -->|"CanonicalEvent + Redact + BlobStore"| Kernel
 ```
 
-### Target Module Structure (`packages/domains/executors/src/`)
-- `index.ts` — Exports all executor classes and registration helpers.
+### Module Structure (`packages/domains/executors/src/`)
+- `index.ts` — Exports all executor classes and helpers.
+- `hub.ts` — `ExternalAgentHub`: endpoint registry, on-demand discovery (15 s timeout), health status (`connected` / `error` / `idle` / `disabled`), catalog prompt, and `getExecutors()`. Agent keys are `ext:<endpointId>:<agentId>`; the kernel's `resolveExecutorKind` maps them to the endpoint's executor.
 - `shared/sse.ts` — Lightweight WHATWG SSE parser (`event:` + `data:` framing, abort-safe).
-- `shared/template.ts` — Uniform `{agentId}` URL template validator and encoder (`encodeURIComponent`).
-- `shared/ssrf.ts` — Hostname DNS resolution check (blocks private/link-local/metadata IPs when configured) + per-hop redirect validation.
-- `a2a/executor.ts` & `a2a/discovery.ts` — A2A v1.0+ client, two-stage AgentCard discovery, streaming + `GetTask` polling + `CancelTask` + artifact ingestion.
+- `shared/url.ts` — `{agentId}` URL template resolution (`resolveTemplateUrl`, `encodeURIComponent`) and SSRF guard (`assertSafeOutboundUrl`, `assertSafeResponseUrl` for post-redirect URLs). No DNS resolution.
+- `a2a/executor.ts` & `a2a/discovery.ts` — A2A v1.0+ client, two-stage AgentCard discovery, streaming + `tasks/get` polling + `tasks/cancel`.
 - `agui/executor.ts` — Native AG-UI HTTP+SSE client and event mapper.
-- `rest/executor.ts` — Platform presets (`agno`, `mastra`, `dify`) and generic async REST job adapter (`POST /jobs` + `GET /jobs/:id`).
-- `cli/executor.ts` — Local CLI subprocess executor scoped to `task.workingDir` with process-tree cleanup.
-- `acp/executor.ts` *(P4)* — ACP `stdio` coding agent adapter (`workingDir` / `gitWorktree`).
+- `rest/executor.ts` — Platform presets (`agno`, `mastra`, `dify`, `generic`). Planned: async REST job adapter (`POST /jobs` + `GET /jobs/:id`).
+- `cli/executor.ts` — Local CLI subprocess executor scoped to the task/session `workingDir` with process-tree cleanup.
+- Planned: `acp/executor.ts` *(P4)* — ACP `stdio` coding agent adapter (`workingDir` / `gitWorktree`).
 
 ---
 
@@ -57,14 +57,15 @@ flowchart TD
 ### 3.1 `Executor` Interface (`@nango/shared`)
 
 ```ts
-export type ExternalExecutorKind = "a2a" | "agui" | "rest" | "cli" | "acp";
+export type ExternalExecutorKind = "a2a" | "agui" | "rest" | "cli" | "acp"; // acp: schema only
 
 export interface ExternalRunRef {
-  readonly kind: ExternalExecutorKind;
+  readonly kind: string;
   readonly remoteTaskId: string;
   readonly endpoint: string;
   readonly contextId?: string;
   readonly cursor?: string;
+  readonly pollEventType?: string; // enables sleep-on-recovery + AsyncJobPoller wake
   readonly meta?: Record<string, unknown>;
 }
 
@@ -77,6 +78,7 @@ export interface ExecutorCapabilities {
   extendedAgentCard?: boolean;
 }
 
+// Abridged; the actual type also carries key, endpointId, endpointName, discoveryUrl, protocolVersion, raw.
 export interface DiscoveredExternalAgent {
   id: string; // Strictly equals configured agentIds[i]
   executorKind: ExternalExecutorKind;
@@ -110,9 +112,9 @@ export interface Executor {
 }
 ```
 
-### 3.2 File-First Configuration (`~/NangoSpace/config/external-agents.yaml`)
+### 3.2 File-First Configuration (`~/Nango/space/config/external-agents.yaml`)
 
-External endpoints are declared declaratively in `~/NangoSpace/config/external-agents.yaml` (reloaded atomically by `WorkspaceManager`). Secrets are **never** stored here—only stable logical `credentialRef` names (e.g., `team-a2a-token`) resolved by `AuthResolver` (`serviceType: "agent"`).
+External endpoints are declared declaratively in `~/Nango/space/config/external-agents.yaml` (reloaded atomically by `WorkspaceManager`). Secrets are **never** stored here—only stable logical `credentialRef` names (e.g., `team-a2a-token`) resolved by `AuthResolver` (`serviceType: "agent"`).
 
 ```yaml
 endpoints:
@@ -138,7 +140,7 @@ endpoints:
 
   - id: dify-legacy
     kind: rest
-    preset: dify                       # agno | mastra | dify | async_job
+    preset: dify                       # agno | mastra | dify | generic (async_job planned)
     enabled: true
     urlTemplate: "https://dify.internal/v1/chat-messages"
     agentIds:
@@ -153,6 +155,8 @@ endpoints:
     workingDir: "/path/to/project"     # Optional default; overridden by session/task workingDir
     syncTimeoutSec: 600
 ```
+
+Other endpoint fields: `name`, `description`, `args`, `asyncTimeoutSec` (optional), `syncTimeoutSec` (default `300`, max `3600`), `sendFullHistory` (default `true`). `rest` endpoints require `urlTemplate`; `cli` endpoints require `command`.
 
 > **Boundary for External Coding Agents (`cli` / `acp`)**: Nango acts strictly as a **thin UI & protocol bridge** to locally installed coding agents (streaming events, passing task `workingDir`, and surfacing approvals). Nango deliberately does **not** build a heavy coding-fleet SOP orchestrator on top of them; deterministic exit-code or test verification belongs in ops Skills or the testing platform rather than `packages/kernel`.
 
@@ -169,8 +173,8 @@ Built directly on native `fetch` + JSON-RPC 2.0 + WHATWG SSE (zero heavy third-p
 
 ### 4.1 Transport & Scope Boundaries
 - **HTTP Bindings Only**: Supports `HTTP+JSON` / JSON-RPC 2.0 over HTTP/HTTPS POST and SSE (`text/event-stream`). When inspecting `supportedInterfaces[]`, gRPC bindings are skipped and surfaced as informational badges in the UI.
-- **Authentication**: Delegated to `AuthResolver` (supports `none`, `bearer_token`, `api_key`, `oauth2_pkce`, `oauth2_client_credentials`, `token_server`, `mtls`). Declared `securitySchemes` on the remote `AgentCard` are displayed in the UI for operator visibility.
-- **Signatures & Extensions**: `AgentCard.signatures` and `capabilities.extensions` are preserved as read-only audit metadata in `DiscoveredExternalAgent`.
+- **Authentication**: Delegated to `AuthResolver` (supports `none`, `api_key`, `bearer_token`, `basic_auth`, `oauth_client`, `oauth2_pkce` (refresh only), `token_server`; `mtls` planned). Declared `securitySchemes` on the remote `AgentCard` are displayed in the UI for operator visibility.
+- **Signatures & Extensions**: The full card is preserved as read-only audit metadata in `DiscoveredExternalAgent.raw`.
 
 ### 4.2 Two-Stage Discovery & Extended AgentCard Switching
 
@@ -190,7 +194,7 @@ sequenceDiagram
         opt card.capabilities.extendedAgentCard === true && credentialRef present
             Disc->>Auth: resolveHeaders(credentialRef, serviceType="agent")
             Auth-->>Disc: Auth Headers (omitted if authType="none")
-            Disc->>Remote: GetExtendedAgentCard (authenticated)
+            Disc->>Remote: agent/getAuthenticatedExtendedCard (authenticated)
             Remote-->>Disc: Extended AgentCard (unlocked skills + private HTTP endpoint)
             Note over Disc: Replace public card per A2A spec; validate new endpoint via SSRF guard
         end
@@ -211,25 +215,25 @@ sequenceDiagram
 
     Kernel->>A2A: start(ctx, signal)
     alt Fresh invocation (no resumeInteractions)
-        A2A->>Remote: SendStreamingMessage (if streaming) or SendMessage
+        A2A->>Remote: message/stream (if streaming) or message/send
     else Resuming from HITL (ctx.resumeInteractions + run.externalRef)
-        A2A->>Remote: SendMessage(taskId=ref.remoteTaskId, answer=decision)
+        A2A->>Remote: message/send (taskId=ref.remoteTaskId, answer text)
     end
 
     alt Direct Message returned
-        Remote-->>A2A: Message (TextPart / FilePart / DataPart)
-        A2A->>Kernel: Emit text.message + ingest artifacts → completed
+        Remote-->>A2A: Message (text parts)
+        A2A->>Kernel: Emit text.message → completed
     else Stateful Task returned
         Remote-->>A2A: Task { id: remoteTaskId, state }
-        A2A->>Kernel: Persist run.external_ref_json { kind: "a2a", remoteTaskId, endpoint }
+        A2A->>Kernel: Persist run.external_ref_json { kind: "a2a", remoteTaskId, endpoint, contextId, pollEventType: "a2a.task.updated" }
 
         alt Stream stays working or non-streaming long task
-            A2A->>Kernel: primitives.waitFor({ eventTypes: ["a2a.task.updated"], meta: { remoteTaskId } })
+            A2A->>Kernel: primitives.waitFor({ eventTypes: ["a2a.task.updated"], meta: { kind: "a2a", remoteTaskId }, timeoutAt })
             Note over Kernel: task=sleeping, run=sleeping; slot & socket released
-            Poller->>Remote: GetTask(remoteTaskId) [or receive signed Push Webhook]
+            Poller->>Remote: tasks/get(remoteTaskId) [signed Push Webhook planned]
             Remote-->>Poller: state = INPUT_REQUIRED | AUTH_REQUIRED | COMPLETED | FAILED
-            Poller->>Kernel: submitInboxEvent(dedupeKey="a2a:<remoteTaskId>:<state>:<seq>")
-            Kernel->>A2A: Schedule resumed Run
+            Poller->>Kernel: submitInboxEvent(dedupeKey="a2a:<remoteTaskId>:a<attempt>:<state>")
+            Kernel->>A2A: Schedule resumed Run (still running on timeout wake → tasks/cancel + fail)
         end
 
         alt State is TASK_STATE_INPUT_REQUIRED or AUTH_REQUIRED
@@ -237,10 +241,9 @@ sequenceDiagram
             A2A->>Kernel: primitives.ask({ kind: "question", title, payload: { remoteTaskId, prompt, state } })
             Note over Kernel: task=waiting_interaction, outbox=desktop; zero memory held
         else State is TASK_STATE_COMPLETED
-            A2A->>A2A: Ingest FilePart & Task.artifacts → BlobStore / ArtifactStorage
-            A2A->>Kernel: Commit text.message + artifact refs + taskStatus="completed"
+            A2A->>Kernel: Commit text.message (status message + text artifacts) + taskStatus="completed"
         else State is FAILED / CANCELED / REJECTED
-            A2A->>Kernel: Commit run.failed + taskStatus="failed"
+            A2A->>Kernel: Throw → kernel commits run.failed + taskStatus="failed"
         end
     end
 ```
@@ -248,45 +251,48 @@ sequenceDiagram
 ### 4.4 Key A2A Invariants
 1. **Safe Status Text Extraction**: `TaskStatus.message` is a structured A2A `Message` with `parts[]`, never a raw string. Always extract text from `parts` (`part.text`) to avoid `[object Object]` corruption.
 2. **Multi-Turn `contextId` Policy**:
-   - Direct 1:1 chat (`session.kind === "chat"` and `task.parentTaskId === null`): pass `contextId = ctx.sessionId` so the remote A2A agent maintains multi-turn affinity.
-   - Supervisor delegated subtasks (`task.parentTaskId !== null`): omit `contextId` so each delegated task runs in a clean, self-contained context.
-3. **Dual-Path Wake (Desktop Reality)**: Outbound `GetTask` polling via `AsyncJobPoller` (backoff `1s → 2s → 5s → 10s`) is the mandatory default (NAT/firewall safe). Signed Push Webhooks (`POST /api/webhooks/a2a/:taskId` verified via HMAC token) are optional for LAN/VPN servers. Both use the identical `dedupeKey` (`a2a:<remoteTaskId>:<state>:<seq>`) for exact-once wakeup.
-4. **Artifact Ingestion**: `TextPart` maps to `text.delta` / `text.message`; `FilePart` (inline base64 or URI) and `Task.artifacts` are persisted into `BlobStore` / `ArtifactStorage` and emitted as `custom` (`artifact.created`) events so they appear in the Outcomes panel and Task Board.
-5. **Remote Cancellation**: `cancel(runId, ref)` calls `a2aClient.cancelTask(ref.remoteTaskId)` on user stop, timeout, or parent cascade cancel.
+   - Reuse the `contextId` from the task's previous external ref, else from the session's previous ref for the same agent.
+   - Otherwise, top-level tasks (`task.parentTaskId === null`) pass `contextId = ctx.sessionId` so the remote A2A agent maintains multi-turn affinity; delegated subtasks omit it so each runs in a clean, self-contained context.
+3. **Dual-Path Wake (Desktop Reality)**: Outbound `tasks/get` polling via `AsyncJobPoller` (doubling backoff `1s → 10s` cap) is the implemented default (NAT/firewall safe). The sleep timeout is `max(asyncTimeoutSec ?? 1800, syncTimeoutSec)`. Planned: signed Push Webhooks (`POST /api/webhooks/a2a/:taskId` verified via HMAC token) for LAN/VPN servers, using the identical `dedupeKey` (`a2a:<remoteTaskId>:a<attempt>:<state>`) for exact-once wakeup.
+4. **Artifact Handling**: Text parts map to `text.delta` / `text.message` (artifact-update frames honor append semantics); reasoning text maps to `reasoning.*`. Planned: `FilePart` (inline base64 or URI) and non-text `Task.artifacts` persisted into `BlobStore` / `ArtifactStorage` and emitted as `custom` (`artifact.created`) events.
+5. **Remote Cancellation**: `cancel(runId, ref)` sends `tasks/cancel(ref.remoteTaskId)` on user stop or parent cascade cancel.
 
 ---
 
-## 5. AG-UI, REST, CLI & ACP Executors
+## 5. AG-UI, REST, CLI & ACP (Planned) Executors
 
 ### 5.1 `AguiExecutor` (Native HTTP + SSE Passthrough)
 - Connects directly to any AG-UI-native server (Agno `AGUI()`, Mastra `@ag-ui/mastra`, LangGraph, PydanticAI) using `resolveTemplateUrl(urlTemplate, agentId)` + `AuthResolver` headers.
-- Sends standard AG-UI run payload (`threadId: ctx.sessionId`, `runId: ctx.run.id`, `messages` reconstructed from SQLite when `sendFullHistory: true`).
+- Sends standard AG-UI run payload (`threadId: ctx.sessionId`, `runId: ctx.run.id`, `messages` reconstructed from SQLite when `sendFullHistory: true`, empty `tools` / `context` / `state` / `forwardedProps`).
 - Parses SSE frames directly via `shared/sse.ts` and maps events to `CanonicalEvent` (preserving `raw`):
-  - `TEXT_MESSAGE_CONTENT` → `text.delta` (and assembled `text.message` on `TEXT_MESSAGE_END`)
+  - `TEXT_MESSAGE_CONTENT` → `text.delta` (one assembled `text.message` emitted when the stream ends)
+  - `THINKING_*` / `REASONING_*` content → `reasoning.delta` (+ assembled `reasoning.message`)
   - `TOOL_CALL_START` / `_ARGS` / `_END` → `tool.call`
   - `TOOL_CALL_RESULT` → `tool.result`
-  - `RUN_ERROR` → `run.failed`
-  - AG-UI Interrupt event → `primitives.ask(...)` (`waiting_interaction`)
+  - `RUN_ERROR` → thrown error (kernel commits `run.failed`)
+  - Planned: AG-UI Interrupt event → `primitives.ask(...)` (`waiting_interaction`)
 - **Cancellation**: `AbortController` immediately aborts the upstream `fetch` stream.
 
-### 5.2 `RestExecutor` (Platform Presets + Generic Async Job)
-- **Platform Presets (`agno` | `mastra` | `dify`)**: Thin SSE-to-`CanonicalEvent` mappers over `shared/sse.ts` for legacy non-A2A/non-AG-UI deployments:
-  - `agno`: maps `*Delta`/`*Step` chunks, filters internal framework noise.
-  - `mastra`: deduplicates repeated tool-call frames.
-  - `dify`: persists remote `conversation_id` in `run.external_ref_json` for multi-turn continuity.
-- **Generic Async Job Preset (`async_job`)**:
+### 5.2 `RestExecutor` (Platform Presets; Async Job Planned)
+- **Platform Presets (`agno` | `mastra` | `dify` | `generic`)**: Thin SSE-to-`CanonicalEvent` mappers over `shared/sse.ts` (with a non-streaming JSON fallback) for legacy non-A2A/non-AG-UI deployments:
+  - `agno`: discovery via `/agents`, runs via `/agents/:id/runs` (form, streaming); maps `RunContent` to text and `ToolCallStarted` / `ToolCallCompleted` to tool events; `RunError` throws.
+  - `mastra`: discovery via `/api/agents`, runs via `/api/agents/:id/stream`.
+  - `dify`: `/chat-messages` streaming; persists remote `conversation_id` as `run.external_ref_json.contextId` for multi-turn continuity.
+  - `generic`: `POST { message, sessionId }` to the template URL.
+- Cancellation aborts the HTTP stream.
+- Planned: **Generic Async Job Preset (`async_job`)**:
   - `POST <submitUrl>` → extracts `jobId` → persists `run.external_ref_json` → `primitives.waitFor({ eventTypes: ["rest.job.completed"], meta: { jobId } })` → `AsyncJobPoller` polls `GET <statusUrl>` → wakes task on terminal state → `DELETE <cancelUrl>` on cancel.
 
 ### 5.3 `CliExecutor` (Local Subprocess Bridge — Gated by `host.shell.enabled`)
 - Governed by configuration (`host.shell.enabled`, default `false`) — no hardcoded `local` vs `team` mode split.
-- Resolves working directory in order: `task.workingDir` → `session.workingDir` → `endpoint.workingDir` → workspace root, and validates the resolved `cwd` against `SecurityGateway` Layer 1 path jail before spawning.
+- Resolves working directory in order: `task.workingDir` → `session.workingDir` → `endpoint.workingDir` → workspace root, and validates the resolved `cwd` against `SecurityGateway` Layer 1 path jail (`evaluateToolCall("cli_executor", { cwd })`) before spawning. The process timeout is `syncTimeoutSec`.
 - Supports 5 presets (`generic`, `antigravity`, `claude`, `codex`, `kimi`):
   - `generic`: streams raw stdout chunks with `{{goal}}`, `{{sessionId}}`, `{{workingDir}}` arg substitution.
   - Structured presets (`antigravity`, `claude`, `codex`, `kimi`): parse JSONL events (`text.delta`, `reasoning.delta`, `tool.call`, `tool.result`, `usage`) and persist remote session/conversation IDs for native multi-turn resume (`--conversation` / `--resume` / `exec resume` / `--session`).
-- Runs with a **stripped allowlisted environment** (`buildSafeCliEnv`, never inherits daemon secrets), closed `stdin`, Windows `.exe`/`.cmd` shim unwrapping without `cmd.exe` shell injection, and full process-tree termination on abort/timeout (`taskkill /T /F` on Windows, process-group `SIGTERM` → `SIGKILL` on macOS/Linux). `stderr` is buffered (capped at 8 KB) for exit diagnostics; large assistant messages (> 8 KB) are auto-externalized by the kernel's `BlobStore`.
+- Runs with a **stripped allowlisted environment** (`buildSafeCliEnv`, never inherits daemon secrets), closed `stdin`, Windows `.exe`/`.cmd` shim unwrapping without `cmd.exe` shell injection, and full process-tree termination on abort/timeout (`taskkill /T /F` on Windows, process-group `SIGTERM` → `SIGKILL` on macOS/Linux). `stderr` is buffered (capped at 8 KB) for exit diagnostics.
 
-### 5.4 `AcpExecutor` *(P4 — Local Workbench Coding Agent Slot)*
-- Disabled by default when `deploymentMode === "team"` (local desktop workbench only).
+### 5.4 `AcpExecutor` *(Planned, P4 — Local Workbench Coding Agent Slot)*
+- Disabled by default unless enabled by configuration (like `cli`, gated by `host.shell.enabled`).
 - Integrates OpenCode, Goose, Pi, etc. via official `@agentclientprotocol/sdk` over `stdio`.
 - Binds strictly to `task.workingDir` (or optional `gitWorktree` isolation directory).
 - Maps ACP permission requests directly to `primitives.ask({ kind: "approval", ... })`; maps file diffs and terminal output to `custom` (`artifact.diff`, `terminal.chunk`) with `raw` preserved.
@@ -299,36 +305,38 @@ sequenceDiagram
 
 | Executor Kind | Has `run.external_ref_json`? | Behavior on `NangoKernel.boot()` |
 |---|---|---|
-| `a2a` / `rest(async_job)` | Yes (`remoteTaskId` / `jobId`) | Call `executor.resume(run)`: query `GetTask` / `GET /jobs/:id`. If still running → transition to `sleeping` for `AsyncJobPoller`; if `input_required` → create `interaction`; if terminal → finalize task. |
-| `a2a` / `rest` / `agui` | No (crashed before handle persisted) | Mark `run = crashed`, `task = failed(process_crashed)`. **Never blindly resend initial request** (prevents duplicate remote side effects). |
-| `cli` / `acp` | N/A (local child died with daemon) | Mark `run = crashed`, `task = failed(process_crashed)` and report interruption; user/Supervisor decides whether to retry. |
+| `a2a` | Yes, with `remoteTaskId` + `pollEventType` | Move run and task to `sleeping` (`waitFor` on `a2a.task.updated`, 30-minute `timeoutAt`); `AsyncJobPoller` then queries `tasks/get` and wakes the task, which resumes via `start()`. Same on graceful shutdown. Planned: `executor.resume(run)` and `rest(async_job)`. |
+| `a2a` / `rest` / `agui` | No poll-able handle (crashed before handle persisted, or `dify` ref without `pollEventType`) | Mark `run = crashed`, `task = failed(process_crashed)`. **Never blindly resend initial request** (prevents duplicate remote side effects). |
+| `cli` / `acp` (planned) | N/A (local child died with daemon) | Mark `run = crashed`, `task = failed(process_crashed)` and report interruption; user/Supervisor decides whether to retry. |
 
 ### 6.2 Security Invariants
 1. **Late-Bound Auth Only**: `AuthResolver` injects headers only inside the executor's `fetch` call (`serviceType: "agent"`). Plaintext tokens never enter `run_event`, `external_ref_json`, logs, or LLM context.
-2. **SSRF Protection**: Every resolved URL (including dynamically switched A2A `GetExtendedAgentCard` endpoints) passes `shared/url.ts`, blocking non-HTTP(S) schemes and cloud metadata endpoints (`169.254.169.254`, `metadata.google.internal`, `100.100.100.200`, `fd00:ec2::*`) while allowing localhost and private LAN services.
-3. **Output Redaction & Untrusted Framing**: All external executor outputs run through `SecretRedactor` before persistence or streaming. When an external subtask wakes a parent Supervisor via `inbox`, its summary is wrapped by `formatInboxAsData()` as untrusted data.
+2. **SSRF Protection**: Every resolved URL (including dynamically switched A2A extended-card endpoints and post-redirect response URLs) passes `shared/url.ts`, blocking non-HTTP(S) schemes and cloud metadata endpoints (`169.254.169.254`, `metadata.google.internal`, `metadata.goog`, `100.100.100.200`, `fd00:ec2::*`) while allowing localhost and private LAN services.
+3. **Output Redaction & Untrusted Framing**: A2A, AG-UI, and REST text and tool outputs run through the injected `redact` hook (`sanitizeExternalOutput` with active vault secrets) before persistence or streaming. When an external subtask wakes a parent Supervisor via `inbox`, its summary is wrapped by `formatInboxAsData()` as untrusted data.
 
 ---
 
 ## 7. Implementation & Verification Checklist (P2 / P4)
 
+> Status: Phase 2A/2B are implemented except `executor.resume`, the push webhook route, and the async REST job preset (planned). Phase 4 (ACP) is planned.
+
 ### Phase 2A — Kernel & Shared Contract Updates
 1. Remove unused `Executor.respond()` and add `ExternalRunRef` / `discover?()` to [packages/shared/src/extensions.ts](../../packages/shared/src/extensions.ts).
-2. Add `external_ref_json` column to `run` table (`MIGRATIONS` v3 in [packages/kernel/src/db/schema.ts](../../packages/kernel/src/db/schema.ts); v2 is `session.user_id`) and `store.setRunExternalRef(runId, ref)`.
-3. Wire `executor.resume(run)` into [packages/kernel/src/recovery.ts](../../packages/kernel/src/recovery.ts) / `NangoKernel.boot()` and pass `ref` to `executor.cancel(runId, ref)`.
+2. Add `external_ref_json` column to `run` table (`MIGRATIONS` v6 in [packages/kernel/src/db/schema.ts](../../packages/kernel/src/db/schema.ts)) and `store.setRunExternalRef(runId, ref)`.
+3. Pass `ref` to `executor.cancel(runId, ref)` (done); recovery re-sleeps poll-able refs (done). Planned: wire `executor.resume(run)` into [packages/kernel/src/recovery.ts](../../packages/kernel/src/recovery.ts) / `NangoKernel.boot()`.
 4. Add `ExternalAgentsConfigSchema` (enforcing `{agentId}` + non-empty `agentIds` for `a2a`/`agui`) to `WorkspaceManager` loader.
 
 ### Phase 2B — Executors & Poller Implementation
-5. Create `packages/domains/executors/` with `shared/{sse,template,ssrf}.ts`, `A2aExecutor`, `AguiExecutor`, `RestExecutor`, and `CliExecutor`.
-6. Implement unified `AsyncJobPoller` (`Trigger`) in `packages/runtime/src/triggers/async-poller.ts` and optional signed webhook route `POST /api/webhooks/a2a/:taskId` in `RuntimeGateway`.
-7. Add control-plane endpoint `GET/POST /api/external-agents/discover` to inspect discovered A2A AgentCards and skills in UI.
+5. Create `packages/domains/executors/` with `shared/{sse,url}.ts`, `A2aExecutor`, `AguiExecutor`, `RestExecutor`, and `CliExecutor`.
+6. Implement unified `AsyncJobPoller` in `packages/runtime/src/triggers/async-poller.ts` (done) and optional signed webhook route `POST /api/webhooks/a2a/:taskId` in `RuntimeGateway` (planned).
+7. Add control-plane endpoints `GET /api/external-agents` and `POST /api/external-agents/discover` to inspect discovered A2A AgentCards and skills in UI.
 
 ### Phase 4 — ACP Coding Agent
 8. Add `AcpExecutor` (`@agentclientprotocol/sdk`) with `workingDir` / `gitWorktree` binding and Diff/Terminal UI renderers.
 
 ### Verification Gate
 - **Template validation test**: `a2a` / `agui` configs without `{agentId}` or with empty `agentIds` are rejected cleanly at load time.
-- **A2A two-stage discovery test**: Public card → `GetExtendedAgentCard` switches active endpoint and exposes private skills; SSRF guard blocks disallowed redirect targets.
-- **A2A sleep + HITL + restart test**: Mock A2A server returns `working` → task sleeps → daemon restarts → `AsyncJobPoller` resumes via `external_ref_json` → hits `TASK_STATE_INPUT_REQUIRED` → persists `interaction` → user answers → `SendMessage` completes task and ingests `FilePart` artifact.
-- **Deduplication & cancel test**: Simultaneous `GetTask` poll and Push Webhook emit the same `dedupeKey` (exact-once wake); `kernel.cancelTask()` forwards `CancelTask` to remote A2A server.
+- **A2A two-stage discovery test**: Public card → authenticated extended card switches active endpoint and exposes private skills; SSRF guard blocks disallowed redirect targets.
+- **A2A sleep + HITL + restart test**: Mock A2A server returns `working` → task sleeps → daemon restarts → `AsyncJobPoller` resumes via `external_ref_json` → hits `TASK_STATE_INPUT_REQUIRED` → persists `interaction` → user answers → `message/send` completes task (FilePart artifact ingestion planned).
+- **Deduplication & cancel test**: Repeated `tasks/get` polls (and, once implemented, Push Webhook) emit the same `dedupeKey` (exact-once wake); `kernel.cancelTask()` forwards `tasks/cancel` to remote A2A server.
 - **AG-UI & CLI tests**: AG-UI SSE chunks normalize to `CanonicalEvent` and abort cleanly on cancel; `CliExecutor` strips secrets from env and kills process tree on timeout.

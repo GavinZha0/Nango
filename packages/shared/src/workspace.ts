@@ -4,6 +4,7 @@ import { z } from "zod";
 export const DEFAULT_NANGO_HOME_DIR_NAME = "Nango";
 export const DEFAULT_SPACE_SUBDIR = "space";
 export const DEFAULT_DATA_SUBDIR = "data";
+export const DEFAULT_MAX_STEPS = 30;
 
 // CONTRACT: Standard alphabetical comparison with numeric value support across frontend and backend.
 export function alphabeticCompare(a: string, b: string): number {
@@ -31,14 +32,23 @@ export const AgentDefinitionSchema = z.object({
   credentialId: z.string().min(1).optional(),
   strategy: z.enum(["react", "plan_execute", "router", "supervisor"]).default("react"),
   temperature: z.number().min(0).max(2).default(0.3),
-  maxSteps: z.number().int().positive().max(200).default(30),
+  maxSteps: z.number().int().positive().max(200).default(DEFAULT_MAX_STEPS),
   toolTimeoutSec: z.number().int().min(10).max(600).default(60),
   allowedTools: z.array(z.string()).optional(),
   deniedTools: z.array(z.string()).optional(),
   allowWrites: z.boolean().default(false),
   approvalMode: z.enum(["auto", "never"]).default("auto"),
   memoryScope: z.enum(["shared", "per_agent"]).optional(),
-  mcpServers: z.array(z.string()).default([]),
+  mcpServers: z
+    .array(
+      z
+        .string()
+        .min(1)
+        .refine((s) => s.trim() !== "*", {
+          message: "Wildcard '*' is not allowed in mcpServers; list server IDs explicitly",
+        }),
+    )
+    .default([]),
   toolGroups: z.array(z.string()).default([]),
   toolDiscoveryMode: z.enum(["direct", "smart"]).default("direct"),
   skills: z.array(z.string()).default([]),

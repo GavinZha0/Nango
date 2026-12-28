@@ -170,7 +170,21 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
         existingChildren.length > 0 &&
         existingChildren.every((c) => isTerminalTaskStatus(c.status));
       if (joinEvent || allChildrenDone) {
-        const currentPlan = task.plan?.map((s) => ({ ...s, status: "done" as const })) ?? null;
+        const childById = new Map(existingChildren.map((c) => [c.id, c]));
+        const currentPlan =
+          task.plan?.map((s) => {
+            const child = s.taskId ? childById.get(s.taskId) : undefined;
+            if (!child) return s;
+            const status: PlanStep["status"] =
+              child.status === "completed"
+                ? "done"
+                : child.status === "failed"
+                  ? "failed"
+                  : child.status === "cancelled"
+                    ? "skipped"
+                    : s.status;
+            return { ...s, status };
+          }) ?? null;
         if (currentPlan) await ctx.primitives.updatePlan(currentPlan);
         const out = await runAgentLoop(
           ctx,

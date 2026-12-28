@@ -1,6 +1,7 @@
 # Data Sources, DuckDB/Parquet Cache & Code-Mode Deterministic Workflow
 
-> **Scope**: Multi-source database adapters (`postgres`, `mysql`, `mariadb`, `vertica`), embedded DuckDB 2.0 + immutable Parquet generation caching (`packages/domains/datasource`), and deterministic **Code-as-Workflow** execution inside a QuickJS WASM sandbox with host-mediated primitives (`nango.sql`, `nango.python`, `nango.mcp`, `nango.chart`), automatic DAG lineage visualization, async cancellable refresh, and explicit snapshots (`packages/domains/workflow`).  
+> **Scope**: Multi-source database adapters (`postgres`, `mysql`, `mariadb`, `sqlite`; planned `vertica`), embedded DuckDB 2.0 + immutable Parquet generation caching (`packages/domains/datasource`), and deterministic **Code-as-Workflow** execution inside a QuickJS WASM sandbox with host-mediated primitives (`nango.sql`, `nango.python`, `nango.mcp`, `nango.chart`), automatic DAG lineage visualization, async cancellable refresh, and explicit snapshots (planned `packages/domains/workflow`).  
+> **Status**: Implemented — `datasources.yaml`, native drivers (`pg`, `mysql2`, `node:sqlite`), SQL AST guards, embedded DuckDB 2.0 → Parquet per-user slot cache, tools `list_data_sources` / `describe_data_source` / `extract_dataset_by_sql` / `run_skill_sql_script`, DataSource UI. Planned — Vertica, immutable workflow generations & GC, `TableData` contract, the entire Code-Mode Workflow engine (`packages/domains/workflow`, `nango.*` bridges, lineage, authoring tools, Refresh/Snapshot UI).  
 > **Related Specs**: [Local Tools, SSH & Sandbox](./local-tools-ssh-sandbox.md) · [Credentials & Auth](../01-architecture/credentials-and-auth.md) · [Safety Guardrails](../01-architecture/security-and-guardrails.md)
 
 ---
@@ -9,11 +10,11 @@
 
 Nango separates **exploration** (LLM writes SQL/Python and authors a workflow file) from **deterministic execution** (the workflow engine re-runs with zero LLM calls whenever the user adjusts filters, clicks Refresh, or fires a Schedule).
 
-Instead of forcing every 3-line data-glue transform (date formatting, precision rounding, enum mapping, conditional follow-up queries) into rigid JSON DAG nodes, V2 adopts **Code-Mode Deterministic Workflows**: each workflow is a readable `~/NangoSpace/workflows/<name>.workflow.js` file executed inside a zero-I/O **QuickJS WASM** sandbox (reusing the same QuickJS engine used by the testing platform) that interacts with external systems exclusively through typed host primitives.
+Instead of forcing every 3-line data-glue transform (date formatting, precision rounding, enum mapping, conditional follow-up queries) into rigid JSON DAG nodes, V2 adopts **Code-Mode Deterministic Workflows**: each workflow is a readable `~/Nango/space/workflows/<name>.workflow.js` file executed inside a zero-I/O **QuickJS WASM** sandbox (reusing the same QuickJS engine used by the testing platform) that interacts with external systems exclusively through typed host primitives.
 
 ```mermaid
 flowchart TD
-    File["~/NangoSpace/workflows/*.workflow.js<br/>(export meta.inputs + async run(inputs, nango))"] --> Static["Static Parser<br/>(Filter UI Schema + Static Preview Graph)"]
+    File["~/Nango/space/workflows/*.workflow.js<br/>(export meta.inputs + async run(inputs, nango))"] --> Static["Static Parser<br/>(Filter UI Schema + Static Preview Graph)"]
     File --> Exec["WorkflowExecutor (Kernel Executor)<br/>Async Cancellable Task + Single-Flight per Artifact"]
 
     Exec --> QJS["QuickJS WASM Orchestrator<br/>(Zero FS / Zero Net / Zero Secrets / Memory & Step Cap)"]
@@ -31,46 +32,52 @@ flowchart TD
 
 ## 2. Multi-Source Data Sources & DuckDB/Parquet Cache (`packages/domains/datasource`)
 
-### 2.1 File-First Configuration (`~/NangoSpace/config/datasources.yaml`)
+### 2.1 File-First Configuration (`~/Nango/space/config/datasources.yaml`)
 
 ```yaml
 sources:
-  - name: prod_pg                          # ^[a-z][a-z0-9_-]{0,62}$
+  - id: prod_pg
+    name: prod_pg
     description: "Production orders & billing PostgreSQL replica"
-    provider: postgres                     # postgres | mysql | mariadb | vertica
+    enabled: true
+    kind: database                         # only "database" today
+    provider: postgres                     # postgres | mysql | mariadb | sqlite (planned: vertica)
     host: "10.0.8.20"
     port: 5432
-    database: analytics
-    credentialRef: "prod-pg-ro"             # Logical name, serviceType="datasource" (basic_auth | mtls)
-    readOnly: true
+    database: analytics                    # file path for sqlite (path-jail checked)
+    credentialRef: "prod-pg-ro"             # Logical vault name (basic_auth: username + password)
+    ssl: false
+    readOnly: true                         # default true
     tableAllowlist: ["orders", "customers", "tickets"]
     tableDenylist: ["users_pii"]
-    maxRows: 500000
-    timeoutSec: 60
+    maxRows: 500000                        # default 500000 (max 5,000,000)
+    timeoutSec: 60                         # default 60 (max 600)
 ```
 
 ### 2.2 Dialect Consistency & True Source-Side Pushdown (Resolves V1 RV-1)
 In V1, Postgres/MySQL queries went through DuckDB `ATTACH`, causing dialect mismatches between SQL AST policy validation and DuckDB execution and risking full-table pulls for `GROUP BY`/`JOIN`.
 
 In V2:
-- **Native Driver Execution First**: `postgres` (`pg`), `mysql`/`mariadb` (`mysql2`) execute parameterized read-only SQL **directly on the source database**—guaranteeing true source-side `WHERE`/`GROUP BY`/`JOIN` pushdown and 100% dialect parity with the SQL AST PreCheck hook.
-- **Streaming to Embedded DuckDB 2.0 → Parquet**: Native driver row batches stream into embedded DuckDB 2.0 to emit typed Parquet files (`ROW_GROUP_SIZE 100000`) under `~/.nango/cache/datasource/`.
-- **Vertica Bound**: `vertica-nodejs` enforces an explicit server-side `maxRows` / byte cap before converting to Parquet so V8 heap usage stays bounded.
+- **Native Driver Execution First**: `postgres` (`pg` + `pg-cursor`), `mysql`/`mariadb` (`mysql2`), and `sqlite` (`node:sqlite`) execute parameterized read-only SQL **directly on the source database**—guaranteeing true source-side `WHERE`/`GROUP BY`/`JOIN` pushdown and 100% dialect parity with the SQL AST PreCheck hook.
+- **Streaming to Embedded DuckDB 2.0 → Parquet**: Native driver row batches stream into embedded DuckDB 2.0 to emit typed Parquet files (ZSTD, `ROW_GROUP_SIZE 100000`) under `~/Nango/data/cache/datasource/`.
+- **Vertica Bound (Planned)**: `vertica-nodejs` enforces an explicit server-side `maxRows` / byte cap before converting to Parquet so V8 heap usage stays bounded.
 
 ### 2.3 Two-Tier Parquet Cache Layout & GC (Resolves V1 RV-4)
-- **Chat Exploration Slots (`~/.nango/cache/datasource/slots/<userId>/<datasetName>/`)**:
-  - Per-user variable/slot semantics: prevents two teammates on a shared Linux server from overwriting each other's identically named exploration tables (e.g. `orders`). Re-extracting under the same `(userId, datasetName)` with a new `queryHash` atomically swaps via `tmp → rename` (`replaced_prior: true`); identical `queryHash` within TTL is an instant cache hit.
-- **Immutable Workflow Generations (`~/.nango/cache/datasource/gen/<runId>/<stepId>/`)**:
+- **Chat Exploration Slots (`~/Nango/data/cache/datasource/slots/<userId>/<datasetName>/part-001.parquet`)**:
+  - Per-user variable/slot semantics: prevents two teammates on a shared Linux server from overwriting each other's identically named exploration tables (e.g. `orders`). Re-extracting under the same `(userId, datasetName)` with a new `queryHash` atomically swaps via `tmp → rename` (`replacedPrior: true`); identical `queryHash` within the TTL (default 3600s) is an instant cache hit unless `forceRefresh`.
+- **Immutable Workflow Generations (Planned, `~/Nango/data/cache/datasource/gen/<runId>/<stepId>/`)**:
   - Every workflow run writes to an immutable generation directory so concurrent refreshes or in-flight sandbox readers can never observe overwritten files. Saved Workflows and `ArtifactSnapshot`s are equal-rights shared team assets.
-- **Bounded Disk Lifecycle**: Boot-time sweep removes orphaned `.tmp-*` and stale generations; lazy TTL GC keeps disk usage bounded without a heavy background daemon.
+- **Bounded Disk Lifecycle (Planned)**: Boot-time sweep removes orphaned `.tmp-*` and stale generations; lazy TTL GC keeps disk usage bounded without a heavy background daemon.
 
 ### 2.4 DataSource Agent Tools
-- `extract_dataset_by_sql(data_source_name, dataset_name, sql_text, row_limit?, force_refresh?)`: Validates single-statement read-only SQL via AST PreCheck, writes Parquet, and returns a **`PreviewData` projection** (schema, `total_rows`, `returned_rows` ≤ 5 default / 200 max, `truncated`, and virtual mount handle `./tmp/data/<dataset_name>/`).
-- `run_skill_sql_script`: Reads reviewed `.sql` from `~/NangoSpace/skills/` and reuses the exact same extraction service (see [skills-and-kb.md](./skills-and-kb.md)).
+Mounted only for data sources bound to the agent (`dataSources: [...]`), whose summaries are injected under `## Bound Data Sources`.
+- `list_data_sources` / `describe_data_source`: List bound sources and inspect tables/columns.
+- `extract_dataset_by_sql(dataSourceId, datasetName, sql, previewLimit?, forceRefresh?)`: Validates single-statement read-only SQL via the `sql-hard` / `sql-policy` guards, writes Parquet, and returns a bounded preview (`columns`, `totalRows`, `returnedRows` — default 10 / max 200, `rows`, `truncated`, `cacheHit`, `replacedPrior`, and virtual mount path `./tmp/data/<datasetName>/`).
+- `run_skill_sql_script`: Reads reviewed `.sql` from `~/Nango/space/skills/` and reuses the exact same extraction service (see [skills-and-kb.md](./skills-and-kb.md)).
 
 ---
 
-## 3. Unified Data Contract: `TableData` vs. `PreviewData`
+## 3. Unified Data Contract: `TableData` vs. `PreviewData` (Planned)
 
 Underlying services produce authoritative `TableData` and project bounded views for each consumer:
 
@@ -100,15 +107,17 @@ export type TableData =
 1. **Strict Separation**: `PreviewData` (returned to Chat LLMs) is **never** bindable to `nango.chart()` or downstream `nango.python()` inputs—preventing truncated 5-row previews from being plotted as complete data.
 2. **Handle Bypass (Resolves V1 RV-6)**: Chat chart tools return only a lightweight handle + summary to LLM history; the UI fetches the complete chart payload from the daemon by handle.
 3. **Explicit Budgets**:
-   - LLM preview: default 5 rows (max 200 rows / 50 KB).
+   - LLM preview: default 10 rows (max 200 rows) today; planned 50 KB byte cap.
    - Workflow inline table: ≤ 1,000 rows and ≤ 1 MB (larger tables automatically use `storage: "dataset"` Parquet).
    - Python `nango.emit(values)`: ≤ 64 KB structured JSON; large tables written directly to Parquet in the run's output staging dir and promoted by the host into `TableData`.
 
 ---
 
-## 4. Code-Mode Deterministic Workflow (`packages/domains/workflow`)
+## 4. Code-Mode Deterministic Workflow (`packages/domains/workflow`, Planned)
 
-### 4.1 File Format (`~/NangoSpace/workflows/<slug>.workflow.js`)
+> Not implemented yet: no workflow package, executor, tools, or UI exist. The kernel routes `strategy: "workflow"` tasks (and schedules with `targetType: workflow`) to a `workflow` executor, but none is registered, so such tasks fail with `No executor registered`. The QuickJS engine (`runQuickJsScript` in `packages/domains/sandbox/src/quickjs.ts`) is available for reuse.
+
+### 4.1 File Format (`~/Nango/space/workflows/<slug>.workflow.js`)
 Every workflow file exports a static `meta` object (parsed without executing `run()` to render UI Filter controls) and an `async function run(inputs, nango)`:
 
 ```js
@@ -128,7 +137,7 @@ export async function run(inputs, nango) {
       start: inputs.startDate,
       region: inputs.region,
     }),
-    nango.sql("vertica_dw", "SELECT month, target FROM targets WHERE region = :region", {
+    nango.sql("analytics_mysql", "SELECT month, target FROM targets WHERE region = :region", {
       region: inputs.region,
     }),
   ]);
@@ -185,14 +194,14 @@ Users still get a rich visual Workflow Graph without hand-authoring JSON edges:
 
 ### 4.4 Agent Authoring Tools
 Instead of fragile chat-history lineage guessing, Data Agents author workflows directly using 4 first-class tools:
-- `create_workflow(slug, code)` — Validates `meta.inputs` + static AST checks and writes `~/NangoSpace/workflows/<slug>.workflow.js`.
+- `create_workflow(slug, code)` — Validates `meta.inputs` + static AST checks and writes `~/Nango/space/workflows/<slug>.workflow.js`.
 - `patch_workflow(slug, patch)` — Updates an existing workflow cleanly.
 - `validate_workflow(slug)` — Runs static checks (QuickJS syntax, `meta.inputs` schema, referenced data sources exist, SQL AST check, Python static scan) without executing external queries.
 - `test_run_workflow(slug, inputs)` — Runs the workflow via `WorkflowExecutor` and returns bounded diagnostics, lineage summary, and preview handle.
 
 ---
 
-## 5. Async Refresh, Cancellation & Explicit Snapshot Semantics (Resolves RV-7 & RV-8)
+## 5. Async Refresh, Cancellation & Explicit Snapshot Semantics (Planned, Resolves RV-7 & RV-8)
 
 - **Async Kernel Task Execution**: Clicking **Refresh** or applying new Filter values submits a micro-kernel `task` (`executorKind: "workflow"`), immediately returning `runId` and streaming step progress via `CanonicalEvent` over WebSocket.
 - **Single-Flight Cancellation**: Starting a new Refresh/Apply on the same Artifact automatically calls `kernel.cancelTask(previousRunId)`, propagating `AbortSignal` to QuickJS, active SQL queries, and sandbox child processes.
@@ -203,11 +212,11 @@ Instead of fragile chat-history lineage guessing, Data Agents author workflows d
 
 ## 6. Implementation & Verification Checklist (P3)
 
-1. **`packages/domains/datasource/`**:
-   - `datasources.yaml` loader, SQL AST PreCheck hook (dialect-matched), native adapters (`pg`, `mysql2`, `vertica-nodejs`), embedded DuckDB 2.0 Parquet writer, slot + immutable generation cache with boot sweep / TTL GC, and `extract_dataset_by_sql` tool.
-2. **`packages/domains/workflow/`**:
+1. **`packages/domains/datasource/`** (implemented except where noted):
+   - `datasources.yaml` loader, SQL AST guards (`node-sql-parser`), native adapters (`pg`, `mysql2`, `node:sqlite`; planned `vertica-nodejs`), embedded DuckDB 2.0 Parquet writer, per-user slot cache with TTL (planned: immutable generations, boot sweep / GC), and `extract_dataset_by_sql` tool.
+2. **`packages/domains/workflow/`** (planned):
    - QuickJS WASM async host bridge (`quickjs-emscripten`), `nango.{sql, python, mcp, chart}` bindings, automatic lineage recorder, static `meta.inputs` + AST preview parser, `WorkflowExecutor` (implementing `Executor`), and the 4 authoring tools (`create_workflow`, `patch_workflow`, `validate_workflow`, `test_run_workflow`).
-3. **UI Integration (`packages/ui`)**:
+3. **UI Integration (`packages/ui`)** (planned; only the DataSource list/editor exists today):
    - Filter panel auto-rendered from `meta.inputs`, dynamic DAG lineage graph viewer, async Refresh/Cancel controls, and explicit **Save Snapshot** action.
 
 ### Verification Gate

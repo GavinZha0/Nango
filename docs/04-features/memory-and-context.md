@@ -1,6 +1,7 @@
 # Cross-Session Memory & Two-Tier Context Compaction
 
-> **Scope**: File-first cross-session Memory (`~/Nango/space/users/<userId>/USER.md` for per-user preferences + shared `~/Nango/space/memory/MEMORY.md`, frozen session snapshots, character-budgeted `memory` tool, injection/secret defense) and Two-Tier Context Compaction (`BlobStore` externalization + watermark-based rolling semantic summaries decoupled from Handoff summaries).  
+> **Scope**: File-first cross-session Memory (`~/Nango/space/users/<userId>/USER.md` for per-user preferences + shared `~/Nango/space/memory/MEMORY.md`, frozen session snapshots, character-budgeted `memory` tool, injection/secret defense) and Two-Tier Context Compaction (`BlobStore` externalization + inline truncation + watermark-based rolling summaries decoupled from Handoff summaries).  
+> **Status**: Implemented — file-first memory, `memory` / `search_sessions` / `read_session_context` tools, Memory UI, BlobStore externalization, inline tool-result truncation, non-LLM digest compaction with watermark. Planned — LLM semantic summarization and model-window-aware thresholds.  
 > **Related Specs**: [Agent Loop & Context](../02-kernel/agent-loop-and-context.md) · [Agents, Prompts & Orchestration](./agents-orchestration-teams.md) · [Safety Guardrails](../01-architecture/security-and-guardrails.md)
 
 ---
@@ -9,22 +10,22 @@
 
 | Mechanism | Purpose | Lifespan | Storage |
 |---|---|---|---|
-| **Memory** | Per-user preferences/profile (`users/<userId>/USER.md`, gitignored) and shared agent self-improvement notes (`memory/MEMORY.md`) | Across all sessions | Plain Markdown under `~/NangoSpace/` |
-| **KB (LLM Wiki)** | Structured domain documentation, architecture notes, runbooks | Long-lived workspace asset | Folder tree in `~/NangoSpace/kb/` |
-| **Context Compaction** | Keeps a long-running session within the model's context window | Within one session | `BlobStore` + `session.compaction_summary` + watermark |
+| **Memory** | Per-user preferences/profile (`users/<userId>/USER.md`) and shared agent self-improvement notes (`memory/MEMORY.md`) | Across all sessions | Plain Markdown under `~/Nango/space/` |
+| **KB (LLM Wiki)** | Structured domain documentation, architecture notes, runbooks | Long-lived workspace asset | Folder tree in `~/Nango/space/kb/` |
+| **Context Compaction** | Keeps a long-running session within the model's context window | Within one session | `~/Nango/data/blobs/` + `session.compaction_summary` + watermark |
 
 ---
 
 ## 2. File-First Cross-Session Memory
 
-### 2.1 Filesystem Layout (`~/NangoSpace/users/` & `~/NangoSpace/memory/`)
+### 2.1 Filesystem Layout (`~/Nango/space/users/` & `~/Nango/space/memory/`)
 Replaces V1's proposed `user_memory_entry` / `user_memory_quota` DB tables with transparent, Git-friendly, human-editable Markdown files:
 
 ```text
-~/NangoSpace/
+~/Nango/space/
 ├── users/
 │   └── <userId>/
-│       └── USER.md            # Per-user profile, preferences, workflow habits (gitignored, isolated by ctx.userId)
+│       └── USER.md            # Per-user profile, preferences, workflow habits (isolated by ctx.userId)
 └── memory/
     ├── MEMORY.md              # Shared agent self-improvement notes, recurring gotchas & verified patterns (Git-friendly)
     └── agents/
@@ -32,7 +33,7 @@ Replaces V1's proposed `user_memory_entry` / `user_memory_quota` DB tables with 
 ```
 
 ### 2.2 Frozen Session Snapshot (Preserving Prompt Cache)
-- **Session Start**: `PromptComposer` reads `users/<ctx.userId>/USER.md` + shared `memory/MEMORY.md` (or `memory/agents/<id>.md`) once and injects a frozen snapshot into the stable system prompt prefix.
+- **Session Start**: `MemoryStore.getFrozenSnapshot()` (called from `resolveSystem`) reads `users/<ctx.userId>/USER.md` + shared `memory/MEMORY.md` (or `memory/agents/<id>.md`) once, caches it per session, and injects it right after the agent `systemPrompt` under `## Cross-Session Memory (Frozen Snapshot)`.
 - **Mid-Session Writes**: Calling the `memory` tool writes atomically to disk immediately, **without mutating the active session's system prompt**—keeping LLM Prompt Cache warm. The agent can call `memory(action: "read")` if it needs live state mid-session.
 - **Next Session**: Fresh snapshot loaded from disk.
 
@@ -50,7 +51,7 @@ memory({
 ```
 
 - **Hard Character Budgets (No Silent Auto-Eviction)**: Default caps `USER.md <= 2,000 chars`, `MEMORY.md <= 4,000 chars`. If an `add` or `replace` exceeds the budget, the tool **refuses the write** and returns `{ ok: false, error: "MEMORY_BUDGET_EXCEEDED", currentChars, budgetLimit, entries }` so the agent explicitly compresses or removes stale entries rather than silently losing critical facts.
-- **Security Scanning**: Every write runs through `SecretRedactor` (rejecting API keys, tokens, passwords) and control-tag neutralization (preventing persisted prompt-injection payloads). Users can inspect or edit memory files anytime in the UI or any IDE.
+- **Security Scanning**: Every write is rejected if it contains prompt-control tags (`<system-reminder>`, `<system>`, `<|im_start|>`, …), secret-looking keys/tokens, or any active vault secret (preventing persisted secrets and prompt-injection payloads). Users can inspect or edit memory files anytime in the UI or any IDE.
 
 ---
 
@@ -58,23 +59,24 @@ memory({
 
 Long-running tasks (dozens of tool steps or multi-hour sessions) stay within model context limits through two cleanly separated tiers:
 
-### Tier 1 — Tool Output Externalization (`BlobStore`)
-- Any `tool.result` exceeding `8 KB` is automatically spilled to content-addressed `~/.nango/blobs/<YYYY-MM>/<sha256>` at checkpoint commit time.
-- Only a bounded preview + `blobRef` enters `run_event` and LLM context; the agent can inspect the full payload on demand if needed.
+### Tier 1 — Tool Output Externalization & Inline Truncation
+- **Persistence (`BlobStore`, kernel)**: Any `tool.result` larger than `8 KB` is spilled to content-addressed `~/Nango/data/blobs/<YYYY-MM>/<sha256>` when the event is persisted; `run_event` keeps only a 400-char preview + `blobRef`.
+- **In-context truncation (`compactMessages`, `packages/runtime/src/harness/compaction.ts`)**: On every step, each tool-result in the model context longer than `2,000` chars is truncated inline with a `[compacted, N chars; full output in BlobStore]` marker. Planned: an on-demand tool to read the full blob payload.
 
-### Tier 2 — Watermark-Based Rolling Semantic Compaction
+### Tier 2 — Watermark-Based Rolling Compaction
 Fixes two structural gaps from the P0 prototype (overwriting `session.summary` used by Handoff, and reloading/re-compacting full `run_event` history from scratch on every new run):
 
 1. **Dedicated Session Columns (`MIGRATIONS` v3 — v2 is `session.user_id`)**:
    - Split `session.summary` cleanly into:
-     - `handoff_summary`: structured handoff note written by `primitives.handoff()`.
-     - `compaction_summary`: rolling summary of compacted earlier turns.
-     - `compacted_before_event_id`: watermark event ID so `reconstructHistory()` loads **only events strictly after the watermark** (bounded O(recent) DB read instead of unbounded full-session scans).
+     - `handoff_summary`: structured handoff note written by `primitives.handoff()` (injected as `## Handoff Summary`).
+     - `compaction_summary`: rolling summary of compacted earlier turns (injected as `## Earlier Context Summary`).
+     - `compacted_before_event_id`: watermark event ID so history reconstruction (`listMainSessionEvents`) loads **only events strictly after the watermark** (bounded O(recent) DB read instead of unbounded full-session scans).
 2. **Tool-Boundary-Safe Splitting**:
-   - Triggered in `prepareStep` when estimated context exceeds the model threshold (default ~70% of window or `maxContextChars`).
-   - Preserves the most recent `keepRecent` messages and aligns the split index so an `assistant` `tool-call` and its `tool` `tool-result` are never separated.
-3. **Semantic Summarization via `resolveFastModel()`**:
-   - Uses `resolveFastModel()` (falling back to a deterministic digest if no fast model is configured) to produce a concise structured summary preserving: user goals, key decisions, active `task.plan`, file paths/dataset refs, and unresolved blockers.
+   - Triggered in `prepareStep` when the estimated context exceeds `32,000` chars (images/files weighted as 1,000 chars each).
+   - Preserves the most recent `keepRecent = 8` messages and moves the split backward so the recent window never starts with an orphaned `tool` result.
+3. **Deterministic Digest (current)**:
+   - Older messages are replaced by a single `[Compacted earlier context — N messages]` digest with each message truncated to 160 chars; the digest is persisted as `compaction_summary` and the watermark advances.
+   - Planned: semantic summarization via a fast model (falling back to the deterministic digest) preserving user goals, key decisions, active `task.plan`, file paths/dataset refs, and unresolved blockers, with thresholds derived from the model context window.
 
 ---
 
@@ -84,10 +86,11 @@ Fixes two structural gaps from the P0 prototype (overwriting `session.summary` u
 - `MemoryStore` (`packages/runtime/src/memory/store.ts`) & `MemoryToolProvider` (`packages/runtime/src/memory/provider.ts`): file-first `users/<userId>/USER.md`, shared `memory/MEMORY.md`, and optional `memory/agents/<agentId>.md` (`memoryScope: "per_agent"`), hard char budgets (`2,000` / `4,000`), secret & control-tag rejection, atomic writes, and per-session frozen snapshot caching wired into `resolveSystem`.
 - Cross-session episodic recall (`search_sessions` & `read_session_context` tools): SQLite `FTS5` `trigram` virtual table (`session_message_fts`, Migration v8) indexing only `text.message` (`user`/`assistant`, excluding `tool.result` errors), scoped strictly by `session.user_id`, with short-token fallback and disposable rebuild (`rebuildSessionSearchIndex()`).
 - REST endpoints (`GET /api/memory`, `PUT /api/memory`) and full-height UI `Memory` editor (`packages/ui/src/components/MemoryView.tsx`).
-- Watermark-based `handoff_summary`, `compaction_summary`, `compacted_before_event_id` columns and tool-boundary-safe `compactMessages` (with fixed image-part weighting).
+- Watermark-based `handoff_summary`, `compaction_summary`, `compacted_before_event_id` columns and tool-boundary-safe `compactMessages` (deterministic 160-char digest, fixed image-part weighting).
 
 ### Follow-Up
 - Optional fast-model semantic summarization for Tier-2 compaction.
+- On-demand full blob read tool for truncated tool outputs.
 
 ### Verification Gate
 - **Memory Budget & Security tests**: Adding past char limit returns `MEMORY_BUDGET_EXCEEDED` without mutating file; pasting an API key or `<system-reminder>` into `memory(add)` is rejected; mid-session write leaves active session system prompt unchanged.

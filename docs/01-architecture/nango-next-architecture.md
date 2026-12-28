@@ -2,6 +2,7 @@
 
 > **状态**：架构基线与演进路线 **v2.0**（2026-12-22，升级为“本地优先个人桌面 + 同权小团队共享 Linux Server 分布式工作台”，细粒度活契约已下沉至 `docs/01-architecture/`–`docs/04-features/`）
 > **定位**：V2 总纲与演进路线图；若与细粒度活文档有出入，以对应专项活文档与 `docs/adr/` 为准
+> **实现快照（2026-12-28）**：本总纲混合了目标、设计与路线图。当前代码已落地 `packages/{shared,kernel,runtime,ui}` 与 `packages/domains/{datasource,executors,local-fs,mcp-hub,sandbox,ssh}`；**尚无 `apps/desktop` Electron 壳**，Workflow / 测试平台 / Canvas & Artifacts / Voice / 多用户团队 MVP 仍为规划。各阶段实际进度见下文路线图表“状态”列。
 > **核心专项文档**：[`team-and-distributed-workbench.md`](./team-and-distributed-workbench.md) · [`security-and-guardrails.md`](./security-and-guardrails.md) · [`credentials-and-auth.md`](./credentials-and-auth.md) · [`../adr/0005-equal-rights-team-and-git-sync.md`](../adr/0005-equal-rights-team-and-git-sync.md)
 
 ---
@@ -15,8 +16,8 @@
 | **内核路线** | **复用成熟底层原语（Vercel AI SDK 自控循环）+ 自研轻量微内核** | 开源界无同时满足“持久任务 + HITL + 多范式编排 + 持续在线 Inbox/Outbox + TS 桌面嵌入”的整机底座；微内核控制在纯 TS 零三方运行时依赖，完全可控且可无头单测 |
 | **架构形态** | **微内核 + 8 大一等扩展点 + 单向依赖 Monorepo + Server Switcher** | 内核只负责状态机、调度、检查点、HITL、Inbox/Outbox、7 个编排原语、用户归属与安全网关契约；同一套桌面/Web UI 通过 Server Switcher 无缝切换本机 Daemon 与共享 Linux Team Server |
 | **协议与前沿能力** | **MCP 2026-07-28**（Tasks 异步任务 / MCP Apps / Skills over MCP）+ **A2A v1.0+**（同步 SSE / 异步 Task / `input_required` / Push 通知）+ **ACP / AG-UI / REST / CLI** | 协议层直接对齐最新标准，异步任务与人工介入统一映射到微内核 `task` / `wait_for` / `interaction` / `inbox` |
-| **工作区与团队同步** | **全局默认工作区（`~/NangoSpace/`）+ Git 同步 + 可选任务级代码目录** | 通用共享资产集中放在 `~/NangoSpace/`，团队跨设备通过 Git 流转（`settings.yaml`、`users/<userId>/USER.md`、`artifacts/`、`exports/` 不入库）；本地执行 CLI / ACP 时按任务挂载 `workingDir`（及可选 `gitWorktree`） |
-| **存储与团队隔离** | **原生 `node:sqlite`（WAL，`busy_timeout = 5000`，零 ORM：7 张运行态主表，仅 `session` 增 `user_id`）+ Blob 外部化 + DuckDB 2.0/Parquet（OLAP）+ OS Keychain / Linux `0600` 加密 Vault** | 5–20 人同权小团队轻松运行单进程 SQLite WAL；彻底放弃强制 Docker、PostgreSQL 18、V1 式 RBAC / `visibility` 过滤、CopilotKit 与历史兼容 |
+| **工作区与团队同步** | **全局默认工作区（`~/Nango/space/`）+ 可选 Git 同步 + 可选任务级代码目录** | 通用共享资产集中放在 `~/Nango/space/`（本地文件为唯一真相，不假设 Git），团队跨设备可选通过 Git 流转（`settings.yaml`、`users/<userId>/USER.md`、`artifacts/`、`exports/` 不入库）；本地执行 CLI / ACP 时按任务挂载 `workingDir`（及可选 `gitWorktree`） |
+| **存储与团队隔离** | **原生 `node:sqlite`（WAL，`busy_timeout = 5000`，零 ORM：7 张运行态主表，仅 `session` 增 `user_id`，另有少量迁移辅助表）+ Blob 外部化 + DuckDB 2.0/Parquet（OLAP）+ AES-256-GCM 加密 Vault（当前主密钥为 `0600` 文件，OS Keychain 待桌面壳接入）** | 5–20 人同权小团队轻松运行单进程 SQLite WAL；彻底放弃强制 Docker、PostgreSQL 18、V1 式 RBAC / `visibility` 过滤、CopilotKit 与历史兼容 |
 
 ---
 
@@ -27,7 +28,7 @@
 - **背景与动因**：旧版 Nango 以重型 Docker + PostgreSQL + 层级 RBAC 共享部署为初衷，存在部署复杂度高、代码冗余与运行时内核无法支撑长周期任务等问题。V2 通过微内核 + 纯文件化资产彻底轻量化后，可以同时服务**个人桌面**与**高信任小团队内部共享**。
 - **新定位**：**本地优先桌面 + 小团队同权共享分布式 AI 工程工作台**（`Local-First & Equal-Rights Small-Team Distributed AI Engineering Workbench`）。
 - **目标用户与规模**：软件工程师、AI Agent 开发者、数据分析工程师、测试工程师；个人单机使用或 **5–20 人高信任内部小团队**共用一台 Linux Server。
-- **部署形态**：**macOS / Windows / Linux 桌面端**（内置 Node 26 Sidecar）+ **独立无头 Linux 共享服务端**（`deploymentMode: "team"`）；前端通过 **Server Switcher** 一键在“个人本机”与“团队共享环境”间切换。
+- **部署形态**：**macOS / Windows / Linux 桌面端**（内置 Node 26 Sidecar，规划中）+ **独立无头 Linux 共享服务端**；同一单进程 Daemon，**不区分 `local` / `team` 硬编码模式**，宿主机能力完全由配置决定（如 `host.shell.enabled`、`host.authorized_paths`、`sandbox.mode`）；前端通过 **Server Switcher**（规划中）一键在“个人本机”与“团队共享环境”间切换。当前形态为无头 Daemon（`127.0.0.1:9310`）+ Vite Web UI（开发态 `localhost:9320`）。
 - **历史负担**：旧凭证、旧配置、旧运行记录全部丢弃，**零兼容性负担、零数据迁移脚本**。
 
 ### 1.2 分组功能需求与验收基准（G1–G8）
@@ -92,7 +93,7 @@
 | F6.3 | **数据与配置分离 + 完整数据与预览分离** | 图表与报表严格分离“**数据通道**（完整小表 JSON 或不可变 Parquet generation 引用，带 GC）”与“**展示配置模板**（如 ECharts `optionTemplate` + `dataModel` 路径）”，支持数据单独更新；LLM 工具仅返回 schema、行数、少量预览与句柄（句柄旁路，**RV-6**），严禁将截断预览当完整数据画图 |
 | F6.4 | **显式快照语义** | `Refresh` 只获取新数据并预览，绝不自动覆盖历史快照；**仅在用户明确点击 Save Snapshot 时**固化刚看到的那次结果与参数 |
 | F6.5 | **Outcomes / Artifacts 与 AI Dashboard** | 成果独立归档至 Outcomes/Artifacts 面板；统一采用**自控标准 A2UI v1.0**（注册 `EChartWidget` 自定义组件）、**MCP Apps** 沙箱 iframe、Bento 幻灯片（16:9 增量编辑）、AI 辅助声明式组合 Dashboard（引用 Artifact/Workflow ID 并透传全局 Filter）与离线静态 HTML 导出 |
-| F6.6 | **生成物对象存储持久化与一键 Web 分享** | 通过可插拔 `ArtifactStorage` 持久化生成物（一期默认本地文件系统 `~/NangoWorkspace/artifacts/`，后续无缝接入 **S3 / MinIO / Cloudflare R2 / Aliyun OSS** 等对象存储归档与跨设备同步）；支持**一键 Web 分享链接**（首选发布自包含只读静态快照包至 S3/MinIO 或静态托管，本机关机/休眠仍可访问，支持过期时间、可选口令与一键撤销；另提供局域网轻量只读路由 `http://<lan-ip>:<port>/s/<token>`，**绝不暴露控制面、不触发 LLM 或查询数据库**） |
+| F6.6 | **生成物对象存储持久化与一键 Web 分享** | 通过可插拔 `ArtifactStorage` 持久化生成物（一期默认本地文件系统 `~/Nango/space/artifacts/`，后续无缝接入 **S3 / MinIO / Cloudflare R2 / Aliyun OSS** 等对象存储归档与跨设备同步）；支持**一键 Web 分享链接**（首选发布自包含只读静态快照包至 S3/MinIO 或静态托管，本机关机/休眠仍可访问，支持过期时间、可选口令与一键撤销；另提供局域网轻量只读路由 `http://<lan-ip>:<port>/s/<token>`，**绝不暴露控制面、不触发 LLM 或查询数据库**） |
 
 #### G7. 统一自动化测试平台与 QA Copilot
 
@@ -119,7 +120,7 @@
 
 | 层级 | 职责 | 适用范围 |
 |---|---|---|
-| **默认全局工作区**（`~/NangoWorkspace/`） | 集中存放所有跨任务共享的资产与配置 | `agents/`、`teams/`、`skills/`、`kb/`、`workflows/`、`tests/`、`mcp.json`、`datasources.yaml`、`ssh.yaml`、`artifacts/`、`exports/` |
+| **默认全局工作区**（`~/Nango/space/`，可经 `--space-dir` 覆盖） | 集中存放所有跨任务共享的资产与配置 | `agents/`、`teams/`、`skills/`、`kb/`、`memory/`、`config/`（`mcp.json`、`datasources.yaml`、`ssh.yaml`、`schedules.yaml`、`external-agents.yaml`、`policies.yaml`、`settings.yaml`）；规划中：`workflows/`、`tests/`、`artifacts/`、`exports/` |
 | **任务级代码工作目录**（可选字段 `workingDir` / `gitWorktree`） | 当任务需要操作某个本地代码仓库（本地 CLI 或未来接入 ACP 编码 Agent）时，挂载在 `session` 或 `task` 上 | 仅约束该任务的宿主机文件读写、CLI `cwd` 与外部 Coding Agent 执行根目录；**MCP / Skills / KB / SSH / DataSource 仍从全局默认工作区读取，不随项目重复配置** |
 
 ### 1.4 工程质量目标（针对旧版痛点）
@@ -149,17 +150,17 @@
 
 #### 事实对照
 
-| 维度 | TypeScript + Node 24（Electron） | 混合方案（Tauri v2 + Node 24 Sidecar） | 纯 Rust（Tauri v2 + Rust 内核） |
+| 维度 | TypeScript + Node 26（Electron） | 混合方案（Tauri v2 + Node 26 Sidecar） | 纯 Rust（Tauri v2 + Rust 内核） |
 |---|---|---|---|
 | **常驻后台内存** | 偏高（约 120–250 MB，含 Chromium/Node） | 中等（UI 用系统 WebView，但仍带 Node 运行时约 80–150 MB） | **极低**（约 20–50 MB） |
 | **安装包体积** | 偏大（约 150–220 MB） | 中等（约 70–110 MB） | **极小**（约 15–30 MB） |
 | **AI 工作台真实体感速度** | 极快（99% 时间在等 LLM/网络/DB/子进程 I/O，Node 异步 I/O 无瓶颈） | 极快 | 极快（**体感几乎无差异**，仅重 CPU 本地索引/解析有优势） |
 | **AI 与协议生态** | **第一梯队**：Vercel AI SDK（30+ Provider）、`@modelcontextprotocol/sdk`、`@agentclientprotocol/sdk`、`@a2a-js/sdk` 最先更新 | 同左 | 偏弱（`rmcp` 已可用，但多 LLM Provider 企业网关、最新协议特性普遍滞后于 TS/Python） |
-| **Nango 关键依赖匹配度** | **全原生闭环**：`Pyodide`（Node 24 `--permission` 零 Docker 沙箱）、`vertica-nodejs` / `pg` / `mysql2` / `@duckdb/node-api`、**QuickJS WASM 隔离断言沙箱**（Web Auto 经 MCP 协议接入，不绑定语言） | 全原生闭环，但增加 Sidecar 跨进程打包与更新复杂度 | **多处断层**：Vertica 等企业驱动薄弱（需系统 ODBC）、Pyodide 无法直接运行、AI/MCP 最新协议滞后 |
+| **Nango 关键依赖匹配度** | **全原生闭环**：`Pyodide`（Node 26 `--permission` 零 Docker 沙箱）、`vertica-nodejs` / `pg` / `mysql2` / `@duckdb/node-api`、**QuickJS WASM 隔离断言沙箱**（Web Auto 经 MCP 协议接入，不绑定语言） | 全原生闭环，但增加 Sidecar 跨进程打包与更新复杂度 | **多处断层**：Vertica 等企业驱动薄弱（需系统 ODBC）、Pyodide 无法直接运行、AI/MCP 最新协议滞后 |
 | **前后端契约共享** | **零成本**：Zod Schema / Canonical Event 类型直享 | 同左 | 需维护跨语言 Schema 生成（如 `ts-rs`） |
 | **开发效率与维护门槛** | **高**（与你现有经验完全衔接，AI 辅助重构效率极高） | 中 | **低**（不熟悉 Rust 时，`tokio` 异步生命周期/所有权/跨平台打包会把大量精力耗在胶水层而非内核设计） |
 
-#### 结论：首选 **全栈 TypeScript（Electron + Node 24 LTS）**
+#### 结论：首选 **全栈 TypeScript（Electron + Node 26 LTS）**
 
 1. **代码质量差是架构与纪律问题，不是语言问题**：旧版 Nango 的混乱源于职责边界模糊、黑盒框架嵌套和多租户包袱。用干净的 TypeScript `strict` + 严格单向依赖 + 微内核架构重新写，完全能达到工业级清晰度。
 2. **避免在“胶水层”反复踩坑**：虽然 Web Auto 通过 MCP 协议接入、本身不绑定语言（消除了一条 Rust 顾虑），但工作台仍重度依赖 **Pyodide（零 Docker Python 沙箱）、企业 DB 驱动（含 Vertica）、QuickJS WASM 断言沙箱、Vercel AI SDK 原生挂起审批与最新 MCP 2026-07-28 / A2A v1.0+ / ACP 协议生态**；再叠加你不熟悉 Rust 的学习与排错成本，纯 Rust 的回报比仍低于全栈 TS。
@@ -251,15 +252,15 @@ erDiagram
 
 | 表名 | 核心字段（精要） | 职责说明 |
 |---|---|---|
-| **`session`** | `id`, **`user_id`**（v2 迁移，默认 `'local'`，唯一归属锚点）, `active_agent_id`, `state` (`idle/busy/sleeping`), `working_dir`, `summary`, `steering_cursor`, `followup_cursor`, `updated_at` | 对话与执行上下文。`user_id` 支撑同权小团队会话隔离；`active_agent_id` 让 Handoff 成为真正的运行时状态切换；`working_dir` 按需挂载代码目录 |
-| **`task`** | `id`, `session_id`, `parent_task_id`, `title`, `goal`, `strategy`, `plan_json`, `join_group_id`, `delivery_mode` (`notify/continue/join_all`), `wait_for_json`, `working_dir`, `status`, `outcome_summary`, `error`, `created_at`, `completed_at` | 跨重试/跨恢复稳定的**工作主键**（相当于 Holon 的 WorkItem）。记录编排策略、计划树、父子汇聚组与交付唤醒策略 |
-| **`run`** | `id`, `task_id`, `executor_kind`, `agent_id`, `attempt_no`, `step_cursor`, `usage_json`, `status`, `started_at`, `finished_at`, `error` | 单次执行尝试。记录当前执行器与已提交的最后 step 游标 |
+| **`session`** | `id`, `kind` (`chat/internal`), **`user_id`**（v2 迁移，默认 `'local'`，唯一归属锚点）, `active_agent_id`, `state` (`idle/busy/sleeping`), `working_dir`, `summary`, `title`, `pinned`, `handoff_summary`, `compaction_summary`, `compacted_before_event_id`, `created_at`, `updated_at` | 对话与执行上下文。`user_id` 支撑同权小团队会话隔离；`active_agent_id` + `handoff_summary` 让 Handoff 成为真正的运行时状态切换；`working_dir` 按需挂载代码目录；Steering / Follow-up 通过 `inbox`（`source = steering/followup`）持久化，无独立游标列 |
+| **`task`** | `id`, `session_id`, `parent_task_id`, `agent_id`, `executor_kind`, `title`, `goal`, `input_json`, `strategy`, `plan_json`, `join_group_id`, `delivery_mode` (`notify/continue/join_all`), `wait_for_json`, `working_dir`, `unattended`, `schedule_id`, `status`, `outcome_summary`, `error`, `created_at`, `updated_at`, `completed_at` | 跨重试/跨恢复稳定的**工作主键**（相当于 Holon 的 WorkItem）。记录编排策略、计划树、父子汇聚组、交付唤醒策略、无人值守标记与来源定时任务 |
+| **`run`** | `id`, `task_id`, `executor_kind`, `agent_id`, `attempt_no`, `step_cursor`, `usage_json`, `external_ref_json`, `status`, `started_at`, `finished_at`, `error` | 单次执行尝试。记录当前执行器、已提交的最后 step 游标与外部异步任务句柄（A2A / REST / MCP Task） |
 | **`run_event`** | `id`, `run_id`, `step_no`, `seq`, `event_type`, `payload_json`, `raw_json`, `created_at` | 追加写入的规范化事件时间线。**每个 step 结束事务性提交**，支撑前端实时流、回放、崩溃恢复与取证审计 |
-| **`interaction`** | `id`, `task_id`, `run_id`, `tool_call_id`, `kind` (`approval/question/form/plan_confirm`), `title`, `payload_json`, `decision_json`, `status` (`pending/resolved/expired/cancelled`), `expires_at`, `created_at` | 持久化人工介入挂起点。冻结待执行参数摘要与用户决策，重启不丢 |
-| **`inbox`** | `id`, `session_id`, `source` (`user/task_result/cron/heartbeat/trigger/interaction`), `event_type`, `dedupe_key`, `payload_json`, `status` (`unread/injected/consumed`), `created_at` | 统一入站事件队列。`dedupe_key` 唯一约束防止重复回调或重复触发 |
+| **`interaction`** | `id`, `task_id`, `run_id`, `tool_call_id`, `kind` (`approval/question/form/plan_confirm`), `title`, `payload_json`, `decision_json`, `status` (`pending/resolved/expired/cancelled`), `expires_at`, `created_at`, `resolved_at` | 持久化人工介入挂起点。冻结待执行参数摘要与用户决策，重启不丢 |
+| **`inbox`** | `id`, `session_id`, `source` (`user/task_result/cron/heartbeat/trigger/interaction/steering/followup`), `event_type`, `dedupe_key`, `payload_json`, `status` (`unread/injected/consumed`), `created_at` | 统一入站事件队列。`dedupe_key` 唯一约束防止重复回调或重复触发 |
 | **`outbox`** | `id`, `task_id`, `channel` (`desktop/slack/teams/email/webhook`), `payload_json`, `status` (`pending/sent/failed`), `attempts`, `next_retry_at`, `last_error`, `created_at` | 事务性出站通知队列。与任务终态/挂起在同一事务写入，保证“任务变了就一定发得出通知” |
 
-> **注**：仅保留少量辅助运行表（如 `schedule` 定时配置状态、`artifact_index` 导出产物元数据索引），所有资产定义（Agents / Teams / Skills / KB / Workflows / Tests / MCP / DataSource / SSH）**不入库**，全部由本地文件承载。
+> **注**：Schema 通过 `PRAGMA user_version` 前向迁移（当前共 8 个迁移）。除 7 张核心表外，仅有少量辅助运行表：`mcp_tool_history`（MCP 工具调试历史）、`schedule_state`（定时任务触发状态）与 `session_message_fts`（FTS5 trigram 会话消息检索）；`artifact_index` 等随 Artifacts 落地再加。所有资产定义（Agents / Teams / Skills / KB / Workflows / Tests / MCP / DataSource / SSH）**不入库**，全部由本地文件承载。
 
 #### 3.3.1 双存储引擎分工（SQLite vs DuckDB）与本地向量检索方案
 
@@ -267,17 +268,17 @@ erDiagram
   - **`node:sqlite`（OLTP 状态引擎）**：专职微内核 7 张高并发小事务表（WAL 模式），保障原子检查点、挂起审批、Inbox/Outbox 与崩溃恢复。
   - **嵌入式 DuckDB 2.0 + Parquet（OLAP 数据分析引擎）**：重构后定位**不变**——继续承担多源数据库（Postgres / MySQL / MariaDB / Vertica）抽取与只读 Parquet generation 缓存、本地大文件（CSV / Parquet / JSONL）零拷贝分析，以及确定性 3 节点数据 DAG（`sql` → `code` → `chart`）的数据通道。严禁用 DuckDB 承载微内核高频小事务，也不用 SQLite 存储大分析表。
 - **迁到 SQLite 后的向量检索：无需独立向量数据库**（无需为向量保留 PG18，也无需额外引入 Qdrant / Milvus / Chroma 等常驻服务）：
-  - **首选方案（中小规模，约 10k–100k 向量）：`node:sqlite` + `sqlite-vec` + `FTS5`**：Node 24 的 `DatabaseSync` 在构造时开启 `{ allowExtension: true }` 即可加载 `sqlite-vec`（纯 C 扩展，MIT/Apache-2.0），与 SQLite 内置 `FTS5` 在单库单事务内完成 **Hybrid Search（BM25 关键词 + 向量相似度）**，个人桌面规模下毫秒级响应，且天然享受 SQLite WAL 崩溃恢复。
+  - **首选方案（中小规模，约 10k–100k 向量）：`node:sqlite` + `sqlite-vec` + `FTS5`**：Node 26 的 `DatabaseSync` 在构造时开启 `{ allowExtension: true }` 即可加载 `sqlite-vec`（纯 C 扩展，MIT/Apache-2.0），与 SQLite 内置 `FTS5` 在单库单事务内完成 **Hybrid Search（BM25 关键词 + 向量相似度）**，个人桌面规模下毫秒级响应，且天然享受 SQLite WAL 崩溃恢复。
   - **大规模分析备选（百万级语料）：DuckDB `vss`（HNSW）+ `fts`**：直接复用工作台已内置的 DuckDB。需注意 DuckDB 磁盘持久化 HNSW（`hnsw_enable_experimental_persistence = true`）的异常崩溃 WAL 恢复尚未完全稳健，因此**必须把原始文件 / Parquet 作为唯一真相，将 HNSW 索引视为可随时重建的派生加速结构**。
-- **一期克制与架构预留**：一期 KB 坚持本地文件目录 + Markdown 读取，不强上 Embedding；微内核仅在构造 `DatabaseSync` 时预留 `allowExtension: true`，并约定未来所有向量索引均存放在 `<AppData>/nango/` 下，作为**可删除、可重建的派生缓存**（后续通过极薄的 `VectorIndex` 接口接入）。
+- **一期克制与架构预留**：一期 KB 坚持本地文件目录 + Markdown 读取，不强上 Embedding；微内核仅在构造 `DatabaseSync` 时预留 `allowExtension: true`，并约定未来所有向量索引均存放在 `~/Nango/data/` 下，作为**可删除、可重建的派生缓存**（后续通过极薄的 `VectorIndex` 接口接入）。
 
 #### 3.3.2 对话历史、工具调用与生成物的持久化分工
 
 | 数据类别 | 归属层 | 主存储介质与策略 | 设计理由 |
 |---|---|---|---|
-| **对话历史与工具调用记录** | **微内核核心职责** | **SQLite 主账本（`session` / `task` / `run` / `run_event` / `interaction`，WAL 单事务 ACID）+ 文件系统 Blob 外部化**（> 8 KB 文本/JSON 或截图/二进制自动落盘 `<AppData>/nango/blobs/<YYYY-MM>/<sha256>`，SQLite 仅存摘要与引用指针）；支持按需导出为 Markdown / JSONL | 必须与 `step_cursor`、`interaction`、`outbox` 处于**同一个原子事务**内，保障并发安全、崩溃恢复与看板查询；**不采用纯 JSONL 作主存储**（易出现半写撕裂且难做事务关联查询） |
+| **对话历史与工具调用记录** | **微内核核心职责** | **SQLite 主账本（`session` / `task` / `run` / `run_event` / `interaction`，WAL 单事务 ACID）+ 文件系统 Blob 外部化**（> 8 KB 文本/JSON 或截图/二进制自动落盘 `~/Nango/data/blobs/<YYYY-MM>/<sha256>`，SQLite 仅存摘要与引用指针）；支持按需导出为 Markdown / JSONL | 必须与 `step_cursor`、`interaction`、`outbox` 处于**同一个原子事务**内，保障并发安全、崩溃恢复与看板查询；**不采用纯 JSONL 作主存储**（易出现半写撕裂且难做事务关联查询） |
 | **用户配置与知识资产** | 工作区资产层 | 默认全局工作区纯文件（Agents / Teams / Skills / KB / Workflows / Tests） | 人类可读、IDE 直改、Git 天然版本管理 |
-| **生成物本体与分享快照（Artifacts）** | 生成物存储层 | 可插拔 **`ArtifactStorage`**：一期默认本地文件系统（`~/NangoWorkspace/artifacts/`），后续扩展 **S3 / MinIO / R2 / OSS** 对象存储归档、跨设备同步与一键 Web 分享发布；SQLite `artifact_index` 仅存轻量元数据与分享链接状态 | 生成物属于可独立留存、分发与复用的终态成果，解耦底层存储后既支持纯本地离线，也可平滑升级云/私有对象存储 |
+| **生成物本体与分享快照（Artifacts）** | 生成物存储层 | 可插拔 **`ArtifactStorage`**：一期默认本地文件系统（`~/Nango/space/artifacts/`，规划中），后续扩展 **S3 / MinIO / R2 / OSS** 对象存储归档、跨设备同步与一键 Web 分享发布；SQLite `artifact_index` 仅存轻量元数据与分享链接状态 | 生成物属于可独立留存、分发与复用的终态成果，解耦底层存储后既支持纯本地离线，也可平滑升级云/私有对象存储 |
 | **数据分析大表与缓存** | OLAP 分析层 | 嵌入式 DuckDB 2.0 + 只读 Parquet generation 缓存（带自动 GC） | 大表零拷贝分析，避免撑爆 SQLite |
 
 ### 3.4 状态机、Step 检查点与恢复算法
@@ -320,7 +321,7 @@ stateDiagram-v2
 
 | 原语 | 语义 |
 |---|---|
-| `spawn(spec)` | 派发子 `task`（可指定内置/外部执行器、策略、`workingDir`、`delivery_mode: sync_wait \| continue \| join_all`） |
+| `spawn(spec)` | 派发子 `task`（可指定内置/外部执行器、策略、`workingDir`、`delivery_mode: notify \| continue \| join_all`；内核另提供批量版 `spawnBatch`） |
 | `join(groupId)` | 汇聚同一 `join_group_id` 下的子任务，全部进入终态后**仅向父会话投递一条汇总 Inbox 事件**，避免重复唤醒（后续按需扩展 `any/n`） |
 | `send(targetTaskId, msg)` | 向运行中或休眠中的子任务发送消息（分别进对方 Steering 或 Inbox） |
 | `handoff(targetAgentId, summary)` | 修改 `session.active_agent_id` 并写入结构化交接摘要，实现**真正的运行时会话移交** |
@@ -335,7 +336,7 @@ stateDiagram-v2
 | **ReAct** | 单个 `run` 的自控循环（默认模式） |
 | **Plan-Execute** | Planner 输出计划 → `update_plan` →（可选）`ask` 等用户确认 → 按 DAG 依赖 `spawn` 子任务 → `join` → 失败时有限次 Re-plan |
 | **Router** | 规则或低成本小模型做一次分类 → 直接 `handoff`（接管对话）或 `spawn`（后台委派） |
-| **Multi-Agent / Supervisor** | Supervisor 同步 `spawn(sync_wait)` 或异步 `spawn(continue)` → 子任务完成自动写 `inbox` 唤醒 Supervisor 接力 |
+| **Multi-Agent / Supervisor** | Supervisor `spawn(notify)` 或 `spawn(continue)` / `join_all` → 子任务完成自动写 `inbox` 唤醒 Supervisor 接力 |
 | **运行时 Handoff** | 调用 `handoff` 切换 `session.active_agent_id`，后续用户消息直接由新 Agent 携带摘要承接，不触发 UI 整树重挂载 |
 | **并行 Fan-out / Join** | 一次性 `spawn` 多个子任务共享同一 `join_group_id` + `join` → 全部完成后只唤醒一次并汇总 |
 | **群聊 / 辩论（扩展）** | 协调器策略循环：选下一发言者 → `send` / `spawn` → 汇总裁决（无需改内核） |
@@ -353,8 +354,8 @@ stateDiagram-v2
    - 仅当 `inbox` 存在未读事件并触发唤醒时，内核在新 `run` 顶部合成一次 `read_inbox` 工具调用及其 JSON 返回值；
    - **安全铁律**：Inbox 返回内容明确包裹为“外部事件数据（不可信）”，绝不拼接进 `system` 或 `user` 指令通道，从根源降低无人值守 Prompt Injection 风险。
 4. **分层 Context Compaction（长任务防爆策略）**：
-   - **第一层（外部化大输出）**：工具返回超过阈值（如 8 KB）时，原文落盘至 `<AppData>/nango/tool-outputs/<runId>/`，上下文仅保留头尾摘要 + 文件路径引用（Agent 可按行按需回读）；
-   - **第二层（滚动摘要）**：当会话 Token 超过模型窗口阈值（如 70%），在 step 边界将早期历史压缩为结构化摘要并保留最近关键轮次与当前 `plan_json`。
+   - **第一层（外部化大输出）**：工具返回超过阈值（8 KB）时，原文由 `BlobStore` 落盘至 `~/Nango/data/blobs/<YYYY-MM>/<sha256>`，上下文仅保留截断预览 + `BlobRef` 引用；
+   - **第二层（滚动摘要）**：当会话 Token 超过模型窗口阈值（如 70%），在 step 边界将早期历史压缩为摘要并保留最近关键轮次与当前 `plan_json`（当前实现为非 LLM 的确定性消息摘要，写入 `session.compaction_summary`；LLM 结构化摘要为规划项）。
 
 ### 3.7 四层 Local Capability Security（内建于工具调用网关）
 
@@ -362,10 +363,10 @@ stateDiagram-v2
 
 | 安全层级 | 核心约束 | 落地点 |
 |---|---|---|
-| **1. Credential（凭证层）** | 所有 API Key、DB 密码、SSH 私钥口令、OAuth Token 托管于 OS Keychain（Windows DPAPI / macOS Keychain）；SQLite 与日志零明文，永不注入 LLM 上下文 | `runtime/vault` |
+| **1. Credential（凭证层）** | 所有 API Key、DB 密码、SSH 私钥口令、OAuth Token 加密存于 `~/Nango/data/credentials.enc`（AES-256-GCM；当前主密钥为 `0600` 文件，桌面壳落地后切换 OS Keychain / DPAPI）；SQLite 与日志零明文，永不注入 LLM 上下文 | `runtime/src/credentials`（`vault.ts`、`auth-resolver.ts`） |
 | **2. Capability（能力层）** | 每个 Agent / Team 文件显式声明允许的工具、MCP 服务、数据库、SSH 主机与目录访问权限（默认最小权限） | `agents/*.md` + 安全网关 |
-| **3. Policy（策略层）** | 宿主机路径 Jail（严格限制在 `workingDir` + 授权目录，拒软链逃逸）、SQL AST 只读/表白名单、SSH 命令正则、Sandbox 默认断网、SSRF 防护（重定向逐跳校验）、MCP Apps 沙箱 CSP | 内核安全网关中间件 |
-| **4. Approval（审批层）** | 基于**调用参数**动态判定风险。写库、高危 SSH、删除文件、未知外部写操作 MCP、以及**无人值守/定时任务**触碰的任何写操作，强制进入持久化 `waiting_interaction`，**绝不静默放行** | `interaction` 挂起管线 |
+| **3. Policy（策略层）** | 宿主机路径 Jail（严格限制在 `workingDir` + `host.authorized_paths` 授权目录，拒软链逃逸）、SQL AST 只读/表白名单、SSH 命令正则、Sandbox 默认断网、SSRF 防护（重定向逐跳校验）、MCP Apps 沙箱 CSP | 内核安全网关（`kernel/src/security.ts`）+ `runtime/src/guardrails` |
+| **4. Approval（审批层）** | 基于**调用参数**动态判定风险。写库、高危 SSH、删除文件、未知外部写操作 MCP、以及**无人值守/定时任务**触碰的任何写操作，强制进入持久化 `waiting_interaction`，**绝不静默放行**；仅 Agent 显式配置 `approvalMode: "never"`（或聊天会话经 WS `run.start.approvalMode` 临时覆盖，不修改 Agent 配置）时跳过 HITL，默认 `auto` | `interaction` 挂起管线 |
 
 ---
 
@@ -375,10 +376,10 @@ stateDiagram-v2
 
 ```mermaid
 flowchart TD
-    Desktop["apps/desktop (Electron Shell: Tray, Notify, Keychain, AutoUpdate, Sidecar Lifecycle)"]
-    UI["packages/ui (React 19 + Vite + TanStack Router + Zustand + WS Client)"]
-    Runtime["packages/runtime (Node 24 Daemon: Hono HTTP/WS, AI SDK Loop, File Watcher, Cron/Heartbeat)"]
-    Domains["packages/domains/* (mcp-hub, executors, workflow-dag, datasource, sandbox, ssh, local-fs, testing, outcomes)"]
+    Desktop["apps/desktop (Planned Electron Shell: Tray, Notify, Keychain, AutoUpdate, Sidecar Lifecycle)"]
+    UI["packages/ui (React 19 + Vite + Tailwind 4 + Zustand + WS Client)"]
+    Runtime["packages/runtime (Node 26 Daemon: Hono HTTP/WS, AI SDK Loop, Config, Credentials, Guardrails, Memory, Skills, KB, Workspace Watcher, Schedule Triggers)"]
+    Domains["packages/domains/* (mcp-hub, executors, datasource, sandbox, ssh, local-fs; planned: workflow, testing, outcomes)"]
     Kernel["packages/kernel (Pure TS Micro-Kernel: StateMachine, Scheduler, Checkpoint, Inbox/Outbox, 7 Primitives, Security Contract)"]
     Shared["packages/shared (Canonical Events, Zod Schemas, Protocol Types)"]
 
@@ -398,35 +399,39 @@ flowchart TD
 - `packages/kernel`：仅依赖 `shared` 与 SQLite 存储接口；CI 强制禁止导入 `react`、`electron`、`hono`、`@modelcontextprotocol/*`、`ai` 等上层依赖。
 - `packages/domains/*`：每个领域独立子模块、独立单测，彼此通过明确契约通信，禁止网状互相引用。
 - `packages/ui`：单一 WebSocket 客户端连接 `runtime`，**彻底移除 Next.js SSR/App Router 与 CopilotKit**。
-- `apps/desktop`：极薄原生壳（目标 < 600 行），只负责拉起/守护 Node 24 Runtime Sidecar、托盘、系统通知、OS Keychain 与自动更新。
+- `apps/desktop`（规划中，尚未创建）：极薄原生壳（目标 < 600 行），只负责拉起/守护 Node 26 Runtime Sidecar、托盘、系统通知、OS Keychain 与自动更新。
 
 ### 4.2 默认全局工作区与本地数据目录规范
 
 ```text
-~/NangoSpace/                            # 默认全局工作区（共享资产单一真相，Git 友好）
+~/Nango/space/                           # 默认全局工作区（共享资产单一真相；可选 Git 同步，--space-dir 覆盖）
 ├── config/
-│   ├── settings.yaml                    # 本机运行参数（.gitignore 排除）
+│   ├── settings.yaml                    # 本机运行参数（单一来源 CONFIG_DEFAULTS；.gitignore 排除）
 │   ├── mcp.json                         # MCP Server 连接定义（逻辑名 credentialRef）
+│   ├── external-agents.yaml             # 外部 Agent（A2A / AG-UI / REST / CLI）执行器定义
+│   ├── schedules.yaml                   # 定时任务定义
 │   ├── datasources.yaml                 # 数据库连接与只读策略
 │   ├── ssh.yaml                         # SSH 主机与命令策略
 │   └── policies.yaml                    # 全局安全策略与 blockedPaths
-├── agents/                              # 内置与外部 Agent 定义（*.md, frontmatter + prompt）
+├── agents/                              # 内置 Agent 定义（*.md, frontmatter + prompt）
 ├── teams/                               # Agent Team 拓扑与能力范围（*.yaml）
 ├── skills/                              # 标准技能目录（<name>/SKILL.md + scripts/）
 ├── kb/                                  # 知识库目录（纯 Markdown 文件树，IDE 直改）
-├── workflows/                           # Code-Mode 确定性工作流（*.workflow.js，QuickJS 编排）
-├── tests/                               # 统一测试套件（verification/ evaluation/ web-auto/）
-├── memory/                              # 共享 Agent 经验（MEMORY.md）
+├── workflows/                           # （规划）Code-Mode 确定性工作流（*.workflow.js，QuickJS 编排）
+├── tests/                               # （规划）统一测试套件（verification/ evaluation/ web-auto/）
+├── memory/                              # 共享 Agent 经验（MEMORY.md + agents/<agentId>.md）
 ├── users/<userId>/USER.md               # 个人记忆/偏好（.gitignore 排除，按 userId 隔离）
-├── artifacts/                           # 持久化产物（.gitignore 排除）
-└── exports/                             # 离线 HTML / Bento / Dashboard 导出包（.gitignore 排除）
+├── artifacts/                           # （规划）持久化产物（.gitignore 排除）
+└── exports/                             # （规划）离线 HTML / Bento / Dashboard 导出包（.gitignore 排除）
 
-<AppDataDir>/nango/                      # 系统应用数据目录（运行态与缓存，不入 Git）
+~/Nango/data/                            # 运行态数据目录（--data-dir 覆盖；不入 Git，Layer 1 路径 Jail 硬拦截）
 ├── nango.db                             # SQLite WAL（7 张核心运行表 + 轻量辅助表）
+├── auth.json                            # 本地口令锁与会话 Token 签名密钥
+├── credentials.enc                      # AES-256-GCM 加密凭证 Vault（.master.key 为 0600 主密钥文件）
 ├── blobs/                               # 对话与工具大载荷外部化（>8KB 输出/DOM/截图，按 <YYYY-MM>/<sha256> 存放）
-├── cache/datasource/                    # DuckDB 只读 Parquet generation 缓存（自动 GC）
-├── runtime/pyodide/                     # 本地 WASM 沙箱缓存
-└── logs/                                # 结构化脱敏日志
+├── cache/datasource/slots/<userId>/     # DuckDB 只读 Parquet generation 缓存（按用户隔离）
+├── runtime/pyodide/<version>/           # 本地 WASM 沙箱缓存
+└── logs/                                # （规划）结构化脱敏日志
 
 <任意本地代码仓库>/                       # 按需通过 task.workingDir（或 gitWorktree）挂载
 ```
@@ -442,7 +447,7 @@ flowchart TD
 | **数据 DAG 工作流** | 旧版从嘈杂聊天记录反推血缘；同步 Refresh 易超时；`forceFresh` 语义混杂 | **Code-Mode 确定性工作流**（`*.workflow.js` + QuickJS WASM + `nango.sql/python/mcp/chart`）：自动生成动态 DAG 血缘；数据与配置分离、完整数据与预览分离；**异步可取消 Refresh + 显式 Save Snapshot**（详情见 `docs/04-features/datasources-and-workflow-dag.md`） |
 | **三层自动化测试** | 3 套各自为政（run 表/通知/进度割裂）；`node:vm` 无隔离；Judge 挂工具；MCP 无 LLM 评估 | **统一 `TestSuite` + `TestRunner` + 不可变计划**：QuickJS WASM 隔离断言沙箱（R8-4）+ 无工具结构化 `generateObject` Judge（R8-3/R8-13）+ **向 MCP Verification 开放语义评估** + `UIAutomationDriver` 解耦 |
 | **成果展示与图表** | 成果混杂在对话流中；A2UI 绑定 `@copilotkit/*/generative-ui` | 独立 **Canvas** 面板（会话级私有）+ 共享 **Artifacts**；**自控标准 A2UI v1.0**（含 `EChartWidget`、`BentoDeck`、`ArtifactRef` 组合 Dashboard）+ **MCP Apps** 沙箱 iframe |
-| **存储与团队隔离** | 42 张 PostgreSQL 表 + 层级 RBAC / `visibility` + Portable PG18 集群启停守护 | 7 张核心 SQLite 运行表（原生 `node:sqlite` WAL，仅 `session.user_id` 锚定归属）+ 四层 Local Capability Security + `deploymentMode: "team"` 四重宿主机护栏 |
+| **存储与团队隔离** | 42 张 PostgreSQL 表 + 层级 RBAC / `visibility` + Portable PG18 集群启停守护 | 7 张核心 SQLite 运行表（原生 `node:sqlite` WAL，仅 `session.user_id` 锚定归属）+ 四层 Local Capability Security + 配置驱动的宿主机护栏（`host.shell.enabled`、`host.authorized_paths`、`sandbox.mode`，无 local/team 模式分叉） |
 
 ### 4.4 去 CopilotKit 后的前端 Chatbot、共享状态（Co-Editing）与 A2UI 替代架构
 
@@ -496,17 +501,17 @@ sequenceDiagram
 
 ```ts
 export interface Executor {
-  readonly kind: "builtin" | "agui" | "rest" | "cli" | "acp" | "a2a" | "workflow";
-  discoverCapabilities?(config: ExecutorConfig): Promise<ExecutorCapabilities>;
+  readonly kind: string; // 已实现："builtin" | "a2a" | "agui" | "rest" | "cli"；规划："acp" | "workflow"
+  discoverCapabilities?(): Promise<ExecutorCapabilities>;
   start(ctx: RunContext, signal: AbortSignal): AsyncIterable<CanonicalEvent>;
-  respond?(interactionId: string, decision: unknown): Promise<void>;
-  cancel(runId: string): Promise<void>;
-  resume?(run: RunRecord): Promise<"resumed" | "unsupported">;
+  cancel(runId: string, ref?: ExternalRunRef | null): Promise<void>;
 }
 ```
 
+- **当前实现**：`builtin` 位于 `runtime/src/harness/builtin-executor.ts`；外部执行器位于 `packages/domains/executors/src/{a2a,agui,rest,cli}`，由 `ExternalAgentHub` 按 `config/external-agents.yaml` 装配。HITL 续跑通过 `RunContext.resumeInteractions` 注入，外部异步句柄经 `setExternalRef` 持久化到 `run.external_ref_json`，由 `runtime/src/triggers/async-poller.ts` 统一轮询唤醒。
+
 - 所有上游异构输出归一为 `CanonicalEvent` 并保留 `raw` 字段，避免信息丢失。
-- **A2A v1.0+ 适配器要点**：基于 `@a2a-js/sdk`，支持两阶段 AgentCard 发现（`GetExtendedAgentCard` 动态切端点与技能）、同步 `SendMessage` / SSE 流式、异步 `Task` 生命周期与 `input_required` 映射为微内核持久化 `interaction`、**Push Notifications（Webhook 验签写入 `inbox` 唤醒）** 与断线重订阅 / `GetTask` 轮询兜底、以及 `CancelTask`。
+- **A2A v1.0+ 适配器要点**：当前为自研 JSON-RPC 2.0 客户端（未引入 `@a2a-js/sdk`），已支持两阶段 AgentCard 发现（公开卡片 + 鉴权扩展卡片）、同步 `SendMessage` / SSE 流式、异步 `Task` 生命周期与 `input_required` 映射为微内核持久化 `interaction`、`GetTask` 轮询与 `CancelTask`；**Push Notifications（Webhook 验签写入 `inbox` 唤醒）** 与断线重订阅为规划项。
 - **未来接入 ACP 编码 Agent 时**：仅需新增 `executors/acp` 适配器，将 `ctx.workingDir`（或可选 `gitWorktree` 隔离目录）传给子进程，它仍共享默认工作区的 MCP、Skills、KB、Task 看板与审批管线。
 
 ### 5.2 `OrchestrationStrategy`（编排策略扩展点）
@@ -514,9 +519,11 @@ export interface Executor {
 ```ts
 export interface OrchestrationStrategy {
   readonly id: "react" | "plan_execute" | "router" | "supervisor" | "workflow" | string;
-  execute(task: TaskRecord, primitives: KernelPrimitives, signal: AbortSignal): Promise<StrategyResult>;
+  execute(ctx: RunContext, signal: AbortSignal): Promise<StrategyResult>; // ctx 携带 task 与 primitives
 }
 ```
+
+当前 `runtime/src/harness/strategies.ts` 已实现 `react`、`router`、`supervisor`、`plan_execute`（后两者仍为早期/部分实现）；`workflow` 为规划项。
 
 未来如需新增“多 Agent 辩论”“投票审查”“流水线迭代优化”等模式，只需组合 `primitives` 注册新策略。
 
@@ -526,15 +533,15 @@ export interface OrchestrationStrategy {
 export interface ToolProvider {
   readonly namespace: string; // 如 "mcp:github" | "skill" | "kb" | "db:analytics" | "ssh" | "fs"
   listTools(agentCaps: CapabilityGrant): Promise<ToolDefinition[]>;
-  invoke(toolName: string, args: unknown, ctx: ToolExecContext): Promise<ToolResult>;
+  invoke(toolName: string, args: unknown, ctx: ToolExecContext): Promise<unknown>;
 }
 ```
 
-统一纳管 MCP Hub、Skills、KB、DataSource/DuckDB、SSH、Sandbox 与本地文件/Shell；**所有 `invoke` 强制经由安全网关拦截审查**。
+统一纳管 MCP Hub、Skills、KB、Memory、DataSource/DuckDB、SSH、Sandbox 与本地文件/Shell（由 `runtime/src/tools/registry.ts` 汇总）；**所有 `invoke` 强制经由安全网关拦截审查**。当前 MCP Hub 已支持 `stdio` / Streamable HTTP 传输、MCP Tasks 与 Skills over MCP。
 - **MCP 2026-07-28 原生支持**：
   - 命名空间沿用 `<prefix>_<rawToolName>` 防冲突；鉴权按 **OAuth 2.1 PKCE（一期）→ Pre-registered / CIMD / DCR / mTLS / 白名单 Exec Auth（按需扩展）** 演进。
   - **MCP Tasks（`io.modelcontextprotocol/tasks`）**：工具返回异步任务句柄时，映射为微内核长周期 `task` / `wait_for` 并在完成后写入 `inbox` 唤醒，避免阻塞连接与超时。
-  - **MCP Apps（`ui://`）**：发现阶段识别 `_meta.ui.resourceUri` 与 CSP，交由 `OutcomeRenderer` 在沙箱 iframe 中渲染。
+  - **MCP Apps（`ui://`，规划中）**：发现阶段识别 `_meta.ui.resourceUri` 与 CSP，交由 `OutcomeRenderer` 在沙箱 iframe 中渲染。
   - **Skills over MCP（`io.modelcontextprotocol/skills`）**：通过 `skills/list`、`skills/get` 获取清单与 SHA-256 摘要，按需经 Resources 拉取 `SKILL.md` 与辅助文件，与本地 `skills/` 统一注入 Agent 上下文。
 
 ### 5.4 `Trigger`（Inbox 入站事件源扩展点）
@@ -546,7 +553,7 @@ export interface Trigger {
 }
 ```
 
-所有外部世界变化统一转化为带 `dedupe_key` 的标准 `InboxEvent` 投递进微内核。
+所有外部世界变化统一转化为带 `dedupe_key` 的标准 `InboxEvent` 投递进微内核。当前仅实现基于 `config/schedules.yaml` 的 `ScheduleTrigger`（Cron，状态记于 `schedule_state`）与异步任务轮询器 `async-poller`；Heartbeat / File Watch / Webhook / Git CI 触发器为规划项。
 
 ### 5.5 `DeliveryChannel`（Outbox 出站通知通道扩展点）
 
@@ -557,11 +564,11 @@ export interface DeliveryChannel {
 }
 ```
 
-一期只实现 `desktop`；后续接入 Slack / Teams / 邮件无需改动任何任务或调度逻辑。
+当前内核已提供 `OutboxDispatcher` 与 `registerDeliveryChannel`，任务终态会写入 `channel: "desktop"` 的 outbox 记录，但运行时尚未注册任何通道（`desktop` 随桌面壳落地）；后续接入 Slack / Teams / 邮件无需改动任何任务或调度逻辑。
 
 ### 5.6 `OutcomeRenderer`（UI 渲染与交互扩展点）
 
-在前端 `packages/ui` 按产物/事件类型注册独立渲染器，支持平滑增加：
+在前端 `packages/ui` 按产物/事件类型注册独立渲染器（接口已在 `shared/src/extensions.ts` 定义，以下渲染器均为规划项），支持平滑增加：
 - **A2UI v1.0 Renderer（自控、零 CopilotKit 依赖）**：内置 `EChartWidget`、KPI、Table、Filter 与 AI 组合 Dashboard，支持 Live / Snapshot 双模式
 - **MCP Apps Host**（`sandbox="allow-scripts"` iframe + 声明 CSP + `postMessage` JSON-RPC 桥接；iframe 发起的 `tools/call` 必须回流内核安全网关审批）
 - **Bento Slides Renderer**（16:9 增量编辑与演示）
@@ -587,7 +594,7 @@ export interface UIAutomationResult {
 ```
 
 - **解耦 Playwright**：旧版将 `browser_run_code_unsafe` 及 Markdown 返回解析写死在测试子系统中；新版通过 `UIAutomationDriver` 把**动作执行**与统一双层断言引擎（**QuickJS WASM 隔离沙箱 / JSONPath / JSON Schema + 无工具结构化 `generateObject` LLM Judge**）彻底分离。
-- **Playwright MCP 仅作为初期默认驱动**：由于其通过 MCP 协议接入，未来平滑增加 **Chrome DevTools MCP、Puppeteer MCP、Stagehand / Browser Use、Appium / 原生桌面 UI MCP** 时，零改动 `TestRunner`、用例格式与断言引擎。
+- **Playwright MCP 仅作为初期默认驱动**：由于其通过 MCP 协议接入，未来平滑增加 **Chrome DevTools MCP、Puppeteer MCP、Stagehand / Browser Use、Appium / 原生桌面 UI MCP** 时，零改动 `TestRunner`、用例格式与断言引擎。（当前仅定义接口，测试平台尚未实现；QuickJS WASM 沙箱已在 `domains/sandbox/src/quickjs.ts` 落地。）
 
 ### 5.8 `ArtifactStorage` & `SharePublisher`（生成物持久化与一键 Web 分享扩展点）
 
@@ -607,6 +614,7 @@ export interface SharePublisher {
 }
 ```
 
+- **实现状态**：两个接口已在 `shared/src/extensions.ts` 定义，尚无实现。
 - **存储策略（Local-First + 对象存储扩展）**：一期仅实现 `local-fs`；后续通过 `@aws-sdk/client-s3` 接入 **S3 / MinIO / Cloudflare R2 / Aliyun OSS**，支持“本地先落盘保证秒开、后台经 Outbox 异步备份同步至对象存储”。
 - **一键 Web 分享边界（只读静态快照，零控制面暴露）**：
   - **首选 `s3-link`**：一键打包自包含静态 HTML / JSON 快照并上传至 S3/MinIO 或静态托管，生成只读访问链接（支持过期时间、可选口令与一键撤销）；即使本机休眠或关机，接收人仍可在浏览器打开。
@@ -617,6 +625,8 @@ export interface SharePublisher {
 ## 6. 技术验证（P0）与分阶段演进路线
 
 ### 6.1 P0：聚焦式技术验证（1 周，砍掉发散对比）
+
+> **状态：已完成**。下列统一验收场景由 `tests/integration/kernel/orchestration-recovery.test.ts`（真实子进程 `SIGKILL`）持续覆盖。
 
 不再同时对 OpenClaw、DeepSeek Harness、LangGraph.js 写 4 套改造原型，而是**精准验证自研微内核**：
 
@@ -634,13 +644,13 @@ export interface SharePublisher {
 
 ### 6.2 分阶段实施路线（P2.5 即上线小团队共享 MVP）
 
-| 阶段 | 周期 | 核心交付 | 验收里程碑 |
-|---|---|---|---|
-| **P1：新骨架 + 微内核 + Shared State + 桌面壳** | 3–4 周 | 单向依赖 Monorepo；完整 7 表微内核（含 `session.user_id` v2 迁移、`LaneScheduler` `maxConcurrentRunsPerUser`、`(userId, sessionId)` WS 定向路由）与 7 原语；四层安全网关（含 `deploymentMode: "team"` `run_cmd` 硬拦截）；Keychain 与 `SecretRedactor`；`useNangoChat` + WebMCP 风格 `ClientToolRegistry` + `context.update`；P1.4 收口 Electron 薄壳 | P0 统一验收场景、安全加固与“AI 共编表单 + 关窗托盘续跑”端到端通过 |
-| **P2：编排深化 + 最新 MCP/A2A 协议** | 2–3 周 | `PromptComposer` 与全部编排策略；Cron/Heartbeat、任务看板与 Trace；**MCP 2026-07-28**（Tasks / Apps / Skills over MCP）；**`AuthResolver` 一次性做对 `ownerUserId` 两档凭证 + 远端 HTTPS OAuth 回调 + 逻辑名 `credentialRef`**；统一 `Executor`（A2A v1.0+ / AG-UI / REST / CLI）；**Memory 直接按 `users/<userId>/USER.md` + 共享 `MEMORY.md`** + 压缩水位线（v3） | Supervisor 可混编内置 Agent、异步 MCP Task 与外部 A2A/REST/CLI Agent 完成跨阶段并行任务 |
-| **P2.5：小团队同权共享服务端 MVP（提前交付）** | ~1 周 | `auth.json` 扩为 `users[]`（首账号管增删/禁用）+ `/api/auth/login` 限流；WS 首帧鉴权/短 Ticket + 受控 CORS；`deploymentMode: "team"` 四重宿主机锁 + 非首账号禁 `unlock`；**UI Server Switcher（Local ↔ Team，切服清缓存 + 环境徽章 + 隐藏本地 `workingDir`）**；Git `pull --ff-only` / 状态 / 同步流程 + 共享资产保存乐观锁；轻量 **Webhook 通知通道** | 5–20 人团队部署单进程 Linux Server 上线共用，通过 Git 共享并迭代 Agents/Skills/MCP |
-| **P3：团队级数据工程、Canvas 与统一测试平台** | 4–5 周 | DataSource（**`slots/<userId>/<dataset>/` 隔离** + DuckDB/Parquet，RV-1）+ **Code-Mode Workflow**（`*.workflow.js` + QuickJS WASM + 异步 Refresh + 显式 Save Snapshot）+ Sandbox（推荐 Linux Server `container` 隔离，RV-2）+ SSH + Skills/KB；**Canvas / 自控 A2UI v1.0 / MCP Apps** + 共享 Artifacts（`created_by`）+ 稳定内网只读分享 `/s/<token>`；**统一三层测试引擎**（QuickJS + 无工具 Judge + `UIAutomationDriver` 排队锁 + 团队共享 `triggered_by` 报告）；**团队 IM 通知通道**（Slack / Teams / 邮件）+ Voice | 团队共享 Server 上可安全并发跑报表、画布、分享与回归测试，零跨用户覆盖 |
-| **P4：高阶生态与外网云增强（按需）** | 按需 | ACP（`workingDir`/`gitWorktree`，服务本地个人工作台）；更多 `UIAutomationDriver`（Chrome DevTools MCP / Stagehand）；`sqlite-vec` + `FTS5` 混合向量检索；**`S3CompatibleArtifactStore`（S3 / MinIO / R2 / OSS）+ 外网一键分享 `s3-link`**；Agent Teams（`research_review` / `debate`）；File Watcher / Webhook / Git CI 触发器；按实际内存痛点评估 Tauri v2 换壳 | 外网云归档分享、个人编码 Agent 与外部事件自动化闭环 |
+| 阶段 | 周期 | 核心交付 | 验收里程碑 | 状态（2026-12-28） |
+|---|---|---|---|---|
+| **P1：新骨架 + 微内核 + Shared State + 桌面壳** | 3–4 周 | 单向依赖 Monorepo；完整 7 表微内核（含 `session.user_id` v2 迁移、`LaneScheduler` `maxConcurrentRunsPerUser`、`(userId, sessionId)` WS 定向路由）与 7 原语；四层安全网关（含配置驱动 `host.shell.enabled` `run_cmd` 开关）；Keychain 与 `SecretRedactor`；`useNangoChat` + WebMCP 风格 `ClientToolRegistry` + `context.update`；P1.4 收口 Electron 薄壳 | P0 统一验收场景、安全加固与“AI 共编表单 + 关窗托盘续跑”端到端通过 | **部分完成**：Monorepo、7 表微内核 + `session.user_id`、`LaneScheduler` 按用户并发、`(userId, sessionId)` WS 路由、7 原语、安全网关、加密 Vault + `SecretRedactor`、`useNangoChat` + `client_tool` 共编（`propose_page_edit` / `discard_page_edit`）已落地；`deploymentMode` 已被配置驱动护栏取代（无模式分叉）；Electron 壳、OS Keychain 未开始 |
+| **P2：编排深化 + 最新 MCP/A2A 协议** | 2–3 周 | `PromptComposer` 与全部编排策略；Cron/Heartbeat、任务看板与 Trace；**MCP 2026-07-28**（Tasks / Apps / Skills over MCP）；**`AuthResolver` 一次性做对 `ownerUserId` 两档凭证 + 远端 HTTPS OAuth 回调 + 逻辑名 `credentialRef`**；统一 `Executor`（A2A v1.0+ / AG-UI / REST / CLI）；**Memory 直接按 `users/<userId>/USER.md` + 共享 `MEMORY.md`** + 压缩水位线（v3） | Supervisor 可混编内置 Agent、异步 MCP Task 与外部 A2A/REST/CLI Agent 完成跨阶段并行任务 | **部分完成**：`react` / `router` 策略、`supervisor` / `plan_execute`（早期）、Cron 定时任务（`schedules.yaml`）、任务看板、MCP Tasks + Skills over MCP、`AuthResolver`（`ownerUserId`、OAuth 2.1 PKCE）、A2A / AG-UI / REST / CLI 执行器、`USER.md` + `MEMORY.md` 记忆、非 LLM 压缩已落地；Heartbeat、Trace 详情、MCP Apps、LLM 压缩摘要为规划 |
+| **P2.5：小团队同权共享服务端 MVP（提前交付）** | ~1 周 | `auth.json` 扩为 `users[]`（首账号管增删/禁用）+ `/api/auth/login` 限流；WS 首帧鉴权/短 Ticket + 受控 CORS；配置驱动宿主机锁 + 非首账号禁 `unlock`；**UI Server Switcher（Local ↔ Team，切服清缓存 + 环境徽章 + 隐藏本地 `workingDir`）**；Git `pull --ff-only` / 状态 / 同步流程 + 共享资产保存乐观锁；轻量 **Webhook 通知通道** | 5–20 人团队部署单进程 Linux Server 上线共用，通过 Git 共享并迭代 Agents/Skills/MCP | **未开始**：当前 `auth.json` 仍为单用户口令锁；无 `users[]`、登录限流、Server Switcher、Git 同步流程与 Webhook 通道 |
+| **P3：团队级数据工程、Canvas 与统一测试平台** | 4–5 周 | DataSource（**`slots/<userId>/<dataset>/` 隔离** + DuckDB/Parquet，RV-1）+ **Code-Mode Workflow**（`*.workflow.js` + QuickJS WASM + 异步 Refresh + 显式 Save Snapshot）+ Sandbox（推荐 Linux Server `container` 隔离，RV-2）+ SSH + Skills/KB；**Canvas / 自控 A2UI v1.0 / MCP Apps** + 共享 Artifacts（`created_by`）+ 稳定内网只读分享 `/s/<token>`；**统一三层测试引擎**（QuickJS + 无工具 Judge + `UIAutomationDriver` 排队锁 + 团队共享 `triggered_by` 报告）；**团队 IM 通知通道**（Slack / Teams / 邮件）+ Voice | 团队共享 Server 上可安全并发跑报表、画布、分享与回归测试，零跨用户覆盖 | **部分完成**：DataSource（DuckDB + Parquet `slots/<userId>/`）、Sandbox（Pyodide WASM + OpenSandbox，`sandbox.mode`）、SSH、Skills / KB 已落地；Code-Mode Workflow、Canvas / A2UI / MCP Apps、Artifacts 与分享、统一测试平台、IM 通道、Voice 为规划 |
+| **P4：高阶生态与外网云增强（按需）** | 按需 | ACP（`workingDir`/`gitWorktree`，服务本地个人工作台）；更多 `UIAutomationDriver`（Chrome DevTools MCP / Stagehand）；`sqlite-vec` + `FTS5` 混合向量检索；**`S3CompatibleArtifactStore`（S3 / MinIO / R2 / OSS）+ 外网一键分享 `s3-link`**；Agent Teams（`research_review` / `debate`）；File Watcher / Webhook / Git CI 触发器；按实际内存痛点评估 Tauri v2 换壳 | 外网云归档分享、个人编码 Agent 与外部事件自动化闭环 | **规划中**：仅已有 `allowExtension: true` 预留与 FTS5 trigram 会话检索（`session_message_fts`）；`teams/*.yaml` 可加载但 Agent Teams 尚未执行 |
 
 ---
 
@@ -650,7 +660,7 @@ export interface SharePublisher {
 
 旧版 `docs/` 积累了 **46 篇扁平文档**：现行架构、未落地的改进提案、重复的运行时子文档以及已废弃的 Docker / RBAC / CopilotKit 文档混杂在一起，检索困难且极易与代码漂移。新仓库文档遵循 4 条原则：
 
-1. **按抽象层级分目录**：分为 `01-architecture`、`02-kernel`、`03-protocols`、`04-features`、`05-guides` 与 `adr` 六层，精选约 **25 篇**高密度文档，职责零重叠。
+1. **按抽象层级分目录**：分为 `01-architecture`、`02-kernel`、`03-protocols`、`04-features`、`05-guides`（规划，尚未创建）与 `adr` 六层，当前约 **30 篇**高密度文档，职责零重叠。
 2. **活文档与决策记录分离**：`01`–`05` 只描述**当前已生效的契约与行为**；选型理由、方案对比与历史取舍一律归档至 `docs/adr/`（只增不改），绝不在主文档中堆叠“改进提案”或大段待办草稿。
 3. **随阶段同步交付**：每篇文档锚定到 P0–P4 交付阶段，功能验收时对应文档同步落地，避免集中补文档导致失真。
 4. **面向人与 AI 助手双受众**：根目录保留精简的 `AGENTS.md` + `docs/README.md` 作为统一索引；源码文件头仅保留 ≤ 3 行的文档指针。
@@ -673,17 +683,17 @@ docs/
 | 目录 / 文档 | 核心契约内容 | 覆盖需求组 | 首次落盘 |
 |---|---|---|---|
 | `README.md` / `AGENTS.md` / `docs/README.md` | 项目入口、硬安全边界、命令清单与文档导航 | 全局 | **P0** |
-| `docs/adr/0001` – `0004` | 技术栈（TS vs Rust）、存储分工、去 CopilotKit 与统一测试决策依据 | 全局 | **P0** |
+| `docs/adr/0001` – `0005` | 技术栈（TS vs Rust）、存储分工、去 CopilotKit、统一测试与同权小团队决策依据 | 全局 | **P0** |
 | `01-architecture/overview.md` · `workspace-and-storage.md` · `protocol-and-gateway.md` | 分层边界、双层工作区、SQLite/DuckDB/Blob 分工、CanonicalEvent 与 WS 契约 | G1 / G5 / G8 | **P0**（P1 补全实现细节） |
-| `01-architecture/security-model.md` · `desktop-shell.md` | 四层能力授权、审批红线、Electron Sidecar 守护与 Keychain | G8 | **P1** |
-| `02-kernel/*`（全部 5 篇） | 7 表模型、状态机恢复、7 原语、Inbox/Outbox、Loop 与 HITL 契约 | G1 / G2 | **P0**（草案）→ **P1**（定稿） |
-| `04-features/shared-state-coediting.md` · `agents-and-teams.md` | `useNangoChat`、编辑器栈、`client_tool` 共编与 Agent/Team 文件格式 | G3 / G4 | **P1** |
-| `04-features/local-tools-and-sandbox.md`（本地 FS/CLI 部分） | 路径 Jail、`workingDir` 挂载与本地 CLI 执行策略 | G5 | **P1**（P3 补 SSH/Sandbox） |
-| `03-protocols/*`（全部 3 篇） | `Executor`、MCP 2026-07-28（Tasks / Apps / Skills over MCP）、A2A v1.0+ | G3 | **P2**（P4 补 ACP 与企业鉴权） |
-| `04-features/datasources-and-duckdb.md` · `workflow-dag.md` | SQL 方言一致性（RV-1）、Parquet GC、3 节点 DAG 与异步 Refresh | G5 / G6 | **P3** |
-| `04-features/skills-and-kb.md` · `outcomes-and-sharing.md` | Skills/KB 文件规范、自控 A2UI v1.0、MCP Apps、局域网只读分享 | G5 / G6 | **P3**（P4 补 S3/MinIO 分享） |
+| `01-architecture/security-and-guardrails.md` · `credentials-and-auth.md` · `desktop-shell.md` | 四层能力授权、审批红线、Electron Sidecar 守护与 Keychain | G8 | **P1** |
+| `02-kernel/*`（README + 6 篇） | 7 表模型、状态机恢复、7 原语、Inbox/Outbox、Loop 与 HITL 契约 | G1 / G2 | **P0**（草案）→ **P1**（定稿） |
+| `04-features/shared-state-coediting.md` · `agents-orchestration-teams.md` · `memory-and-context.md` | `useNangoChat`、编辑器栈、`client_tool` 共编与 Agent/Team 文件格式 | G3 / G4 | **P1** |
+| `04-features/local-tools-ssh-sandbox.md`（本地 FS/CLI 部分） | 路径 Jail、`workingDir` 挂载与本地 CLI 执行策略 | G5 | **P1**（P3 补 SSH/Sandbox） |
+| `03-protocols/*`（`executors-and-a2a.md` · `mcp-hub.md`） | `Executor`、MCP 2026-07-28（Tasks / Apps / Skills over MCP）、A2A v1.0+ | G3 | **P2**（P4 补 ACP 与企业鉴权） |
+| `04-features/datasources-and-workflow-dag.md` | SQL 方言一致性（RV-1）、Parquet GC、3 节点 DAG 与异步 Refresh | G5 / G6 | **P3** |
+| `04-features/skills-and-kb.md` · `canvas-artifacts-sharing.md` | Skills/KB 文件规范、自控 A2UI v1.0、MCP Apps、局域网只读分享 | G5 / G6 | **P3**（P4 补 S3/MinIO 分享） |
 | `04-features/testing-platform.md` | 统一测试平台、QuickJS 断言、无工具 Judge（含 MCP）、`UIAutomationDriver`、Tester Copilot | G7 | **P3** |
-| `05-guides/*`（全部 3 篇） | 8 大扩展点接入模板、无头恢复测试指南、代码与注释规范 | 全局 | **P1**（随 P2–P4 增量补充） |
+| `05-guides/*`（规划，尚未创建） | 8 大扩展点接入模板、无头恢复测试指南、代码与注释规范 | 全局 | **P1**（随 P2–P4 增量补充） |
 
 ### 7.4 文档治理与防漂移守则
 
@@ -699,8 +709,8 @@ docs/
 
 - [x] **1. 语言与桌面壳**：采用 **全栈 TypeScript（Node 26 LTS + Electron + React 19/Vite）**，同一套 UI 通过 Server Switcher 切换本机 Daemon 与团队 Linux Server，并保留未来换壳 Tauri v2 的自由度。
 - [x] **2. 微内核边界与数据模型**：采用 **7 张核心 SQLite 表（仅 `session.user_id` 锚定用户归属）+ 7 个编排原语 + 单一主干 `inbox → task → run → outbox`**，原生 `node:sqlite`（零 ORM）+ Vercel AI SDK v7 自控循环。
-- [x] **3. 工作区与团队同步**：采用 **`~/NangoSpace/` 全局共享工作区（Git 流转，逻辑名 `credentialRef`）+ `users/<userId>/USER.md` 个人记忆 + 可选任务级 `workingDir`/`gitWorktree`**。
-- [x] **4. 安全红线**：所有 Inbox 唤醒事件只作为不可信数据注入；无人值守/定时任务触碰写操作强制持久化挂起待审批；`deploymentMode: "team"` 强制四重宿主机锁与两档凭证分层。
+- [x] **3. 工作区与团队同步**：采用 **`~/Nango/space/` 全局共享工作区（可选 Git 流转，逻辑名 `credentialRef`）+ `users/<userId>/USER.md` 个人记忆 + 可选任务级 `workingDir`/`gitWorktree`**。
+- [x] **4. 安全红线**：所有 Inbox 唤醒事件只作为不可信数据注入；无人值守/定时任务触碰写操作强制持久化挂起待审批；宿主机能力由配置驱动（无 local/team 模式分叉），凭证按共享 / `ownerUserId` 两档分层。
 - [x] **5. 启动与交付节奏**：按 **P0 → P1 → P2 → P2.5（小团队共享 MVP）→ P3（团队级数据/画布/测试 + IM 通知）→ P4（ACP/S3/`sqlite-vec`/Teams/Tauri）** 推进。
 - [x] **6. 存储与自动化解耦**：`node:sqlite`（OLTP）与嵌入式 **DuckDB 2.0 + Parquet**（OLAP，`slots/<userId>/`）分工明确；Web Auto 抽象为 **`UIAutomationDriver`**。
 - [x] **7. v2.0 定位定稿**：详见 [`team-and-distributed-workbench.md`](./team-and-distributed-workbench.md) 与 [`adr/0005-equal-rights-team-and-git-sync.md`](../adr/0005-equal-rights-team-and-git-sync.md)。

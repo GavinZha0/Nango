@@ -1,7 +1,8 @@
 # Desktop Shell Architecture (Thin Electron Wrapper)
 
 > **Scope**: Responsibilities, process lifecycle, tray-resident memory optimization, OS Keychain (`safeStorage`) master-key bridge, native OS dialogs/notifications, packaging, and strict shell-to-daemon decoupling (`apps/desktop/`, target < 500 LOC).  
-> **Related Specs**: [Architecture Overview](./overview.md) · [Protocol & Gateway](./protocol-and-gateway.md) · [Credentials & Auth](./credentials-and-auth.md)
+> **Related Specs**: [Architecture Overview](./overview.md) · [Protocol & Gateway](./protocol-and-gateway.md) · [Credentials & Auth](./credentials-and-auth.md)  
+> **Status**: **Planned (P1.4).** `apps/desktop/` does not exist yet; today the daemon runs standalone (`packages/runtime/src/dev-server.ts`) and the UI is served by Vite. Everything below is the target design.
 
 ---
 
@@ -11,8 +12,8 @@
 
 Because the boundary is purely **process lifecycle + HTTP/WebSocket + narrow IPC**, Nango runs equally well in:
 1. **Desktop Mode (Default — macOS, Windows, Linux)**: Electron shell spawns and supervises the Node 26 daemon, hosts the Vite UI bundle, and bridges native OS capabilities.
-2. **Headless Daemon + Browser Mode (Linux / Dev Server / WSL)**: Running the Node 26 daemon standalone (`nango-daemon`) and accessing the UI from any modern browser—ideal for always-on personal servers or small-team Linux hosts.
-3. **Remote Server Switcher (Local ↔ Team Server)**: The desktop UI includes a lightweight **Server Switcher** (default `http://127.0.0.1:9310`) that can point to a shared Linux Team Server (`https://nango.team.internal`), letting one desktop client seamlessly switch between a personal local workbench and a shared team instance.
+2. **Headless Daemon + Browser Mode (Linux / Dev Server / WSL)** — the only mode available today: Running the Node 26 daemon standalone (currently `packages/runtime/src/dev-server.ts`; packaged `nango-daemon` planned) and accessing the UI from any modern browser—ideal for always-on personal servers or small-team Linux hosts.
+3. **Remote Server Switcher (Local ↔ Team Server, planned P2.5)**: The desktop UI will include a lightweight **Server Switcher** (default `http://127.0.0.1:9310`) that can point to a shared Linux Team Server (`https://nango.team.internal`), letting one desktop client seamlessly switch between a personal local workbench and a shared team instance.
 4. **Future Shell Swap**: Keeping `apps/desktop/` < 500 LOC preserves the option to swap Electron for Tauri v2 later with zero changes to `packages/*`.
 
 ```mermaid
@@ -40,7 +41,7 @@ flowchart TD
 ## 2. Five Core Shell Responsibilities
 
 ### 2.1 Node 26 Runtime Sidecar Lifecycle
-- **Launch**: On app ready, spawns the bundled portable **Node 26 LTS** running the runtime daemon on `127.0.0.1:9310` with `--data-dir <OS AppData>/nango` and a per-boot random `daemonToken` passed via stdin/pipe (never CLI args or env vars visible in `ps`).
+- **Launch**: On app ready, spawns the bundled portable **Node 26 LTS** running the runtime daemon on `127.0.0.1:9310` with the default `~/Nango/` root (`--home-dir` / `--space-dir` / `--data-dir` overridable) and a per-boot random `daemonToken` passed via stdin/pipe (never CLI args or env vars visible in `ps`).
 - **Readiness & Crash Supervision**: Polls `GET /api/health` until ready before showing `BrowserWindow`. If the daemon exits unexpectedly, restarts it with bounded backoff and notifies the UI to reconnect.
 - **Graceful Shutdown**: On explicit **Quit** (from tray or menu) or OS shutdown, sends graceful stop signal and waits (up to 5s) for `kernel.shutdown()` to checkpoint active runs cleanly before exiting.
 
@@ -50,8 +51,8 @@ flowchart TD
 - **Tray Menu**: Open Workbench, active/pending-approval task badge count, Pause/Resume Schedules, and Quit Nango.
 
 ### 2.3 OS Keychain Master-Key Bridge (`OsKeychainMasterKeyProvider`)
-- Replaces the dev-mode `~/.nango/.master.key` plaintext file with Electron's **`safeStorage`** (macOS Keychain / Windows DPAPI):
-  - On first launch, generates a 32-byte random master key, encrypts it via `safeStorage.encryptString()`, and saves the OS-encrypted blob to `<AppData>/nango/.master.key.enc` (`0600`).
+- Replaces the current `FileMasterKeyProvider` plaintext key file (`~/Nango/data/.master.key`) with Electron's **`safeStorage`** (macOS Keychain / Windows DPAPI):
+  - On first launch, generates a 32-byte random master key, encrypts it via `safeStorage.encryptString()`, and saves the OS-encrypted blob to `~/Nango/data/.master.key.enc` (`0600`).
   - On subsequent launches, decrypts the master key in memory and passes it securely to the daemon over an anonymous pipe at startup so `CredentialVault` never stores plaintext master keys on disk.
 
 ### 2.4 Native OS Capabilities

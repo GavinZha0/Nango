@@ -9,6 +9,7 @@ import { z } from "zod";
 import {
   BuiltinExecutor,
   CredentialVault,
+  compactMessages,
   createPlanExecuteStrategy,
   createReactStrategy,
   createSupervisorStrategy,
@@ -820,5 +821,181 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
     );
 
     await kernel.shutdown();
+  });
+
+  it("keeps fresh tool results intact under budget without false BlobStore hints (P0-5)", () => {
+    const marker = "__TAIL_MARKER_END__";
+    const payload = `${"x".repeat(5_000)}${marker}`;
+    const res = compactMessages([
+      { role: "user", content: "Read the file" },
+      {
+        role: "assistant",
+        content: [{ type: "tool-call", toolCallId: "tc_1", toolName: "read_file", input: {} }],
+      },
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "tc_1",
+            toolName: "read_file",
+            output: { type: "text", value: payload },
+          },
+        ],
+      },
+    ]);
+    expect(res.compacted).toBe(false);
+    expect(JSON.stringify(res.messages)).toContain(marker);
+    expect(JSON.stringify(res.messages)).not.toContain("full output in BlobStore");
+  });
+
+  it("sends exactly one tool-result on HITL approval resume without synthetic interruption (P0-11)", async () => {
+    const dir = makeTemp();
+    const kernel = new NangoKernel({ dataDir: dir });
+    kernel.security.setGrant({ agentId: "worker", allowWrites: false, approvalMode: "auto" });
+
+    let capturedResumePrompt: unknown[] = [];
+    let callCount = 0;
+    const model = new MockLanguageModelV4({
+      doStream: async (opts) => {
+        callCount++;
+        if (callCount === 1) {
+          return streamChunks([
+            {
+              type: "tool-call",
+              toolCallId: "tc_approve_1",
+              toolName: "write_note",
+              input: JSON.stringify({ text: "hello" }),
+            },
+            {
+              type: "finish",
+              finishReason: { unified: "tool-calls", raw: "tool_calls" },
+              usage: {
+                inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+                outputTokens: { total: 5, text: 5, reasoning: 0 },
+              },
+            },
+          ]);
+        }
+        capturedResumePrompt = opts.prompt;
+        return streamChunks([
+          { type: "text-start", id: "t1" },
+          { type: "text-delta", id: "t1", delta: "Done." },
+          { type: "text-end", id: "t1" },
+          FINISH_STOP,
+        ]);
+      },
+    });
+
+    const exec = new BuiltinExecutor();
+    exec.registerStrategy(
+      createReactStrategy({
+        store: kernel.store,
+        inbox: kernel.inbox,
+        resolveModel: () => model,
+        resolveTools: () => ({
+          tools: {
+            write_note: tool({
+              description: "Write a note",
+              inputSchema: z.object({ text: z.string() }),
+              execute: async () => ({ written: true }),
+            }),
+          },
+          writeTools: new Set(["write_note"]),
+          approvalTools: new Set(),
+        }),
+      }),
+    );
+    kernel.registerExecutor(exec);
+    kernel.boot();
+
+    const ses = kernel.createSession({ activeAgentId: "worker" });
+    const task = kernel.submitTask({
+      sessionId: ses.id,
+      title: "Approve write",
+      goal: "Write a note",
+    });
+    await kernel.waitForIdle();
+    expect(kernel.store.getTaskOrThrow(task.id).status).toBe("waiting_interaction");
+
+    const pending = kernel.store.listInteractions({ taskId: task.id, status: "pending" })[0]!;
+    kernel.resolveInteraction(pending.id, { approved: true });
+    await kernel.waitForIdle();
+    expect(kernel.store.getTaskOrThrow(task.id).status).toBe("completed");
+
+    const toolResults = capturedResumePrompt.flatMap((m) => {
+      const msg = m as { role?: string; content?: unknown[] };
+      if (msg.role !== "tool" || !Array.isArray(msg.content)) return [];
+      return msg.content.filter(
+        (p) => (p as { toolCallId?: string }).toolCallId === "tc_approve_1",
+      );
+    });
+    expect(toolResults).toHaveLength(1);
+    expect(JSON.stringify(toolResults[0])).toContain("written");
+    expect(JSON.stringify(toolResults[0])).not.toContain("interrupted");
+
+    await kernel.shutdown();
+  });
+
+  it("preserves failed child status in plan_execute plan steps (P0-10)", async () => {
+    const dir = makeTemp();
+    const kernel = new NangoKernel({ dataDir: dir });
+
+    let planTurn = 0;
+    const model = new MockLanguageModelV4({
+      doStream: async (opts) => {
+        const promptText = JSON.stringify(opts.prompt);
+        if (promptText.includes("Execute plan step: Step fail")) {
+          throw new Error("child exploded");
+        }
+        planTurn++;
+        const reply =
+          planTurn === 1
+            ? JSON.stringify([
+                { id: "s1", title: "Step ok", status: "pending" },
+                { id: "s2", title: "Step fail", status: "pending" },
+              ])
+            : "Synthesized report.";
+        return streamChunks([
+          { type: "text-start", id: `t${planTurn}` },
+          { type: "text-delta", id: `t${planTurn}`, delta: reply },
+          { type: "text-end", id: `t${planTurn}` },
+          FINISH_STOP,
+        ]);
+      },
+    });
+
+    const exec = new BuiltinExecutor();
+    const deps = {
+      store: kernel.store,
+      inbox: kernel.inbox,
+      resolveModel: () => model,
+    };
+    exec.registerStrategy(createReactStrategy(deps));
+    exec.registerStrategy(createPlanExecuteStrategy(deps));
+    kernel.registerExecutor(exec);
+    kernel.boot();
+
+    try {
+      const ses = kernel.createSession();
+      const task = kernel.submitTask({
+        sessionId: ses.id,
+        title: "Plan with failure",
+        goal: "Run two steps",
+        strategy: "plan_execute",
+      });
+      await kernel.waitForIdle();
+
+      const confirm = kernel.store.listInteractions({ taskId: task.id, status: "pending" })[0]!;
+      kernel.resolveInteraction(confirm.id, { approved: true });
+      await kernel.waitForIdle();
+
+      const finalTask = kernel.store.getTaskOrThrow(task.id);
+      expect(finalTask.status).toBe("completed");
+      expect(finalTask.plan?.find((s) => s.id === "s1")?.status).toBe("done");
+      expect(finalTask.plan?.find((s) => s.id === "s2")?.status).toBe("failed");
+    } finally {
+      await kernel.shutdown();
+    }
   });
 });

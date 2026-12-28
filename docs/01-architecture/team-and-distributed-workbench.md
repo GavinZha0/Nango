@@ -1,6 +1,6 @@
 # Equal-Rights Small-Team & Distributed Workbench Architecture
 
-> **Scope**: Extending Nango from a single-user local desktop workbench into a lightweight equal-rights shared Linux server and distributed team workbench (5–20 trusted engineers) **without reintroducing V1 RBAC, PostgreSQL, or custom asset-publish protocols**.  
+> **Scope**: Extending Nango from a single-user local desktop workbench into a lightweight equal-rights shared Linux server and distributed team workbench (1–20 trusted engineers) **without reintroducing V1 RBAC, PostgreSQL, or custom asset-publish protocols**.  
 > **Related Specs**: [Workspace & Storage](./workspace-and-storage.md) · [Protocol & Gateway](./protocol-and-gateway.md) · [Credentials & Auth](./credentials-and-auth.md) · [Security & Guardrails](./security-and-guardrails.md)
 
 ---
@@ -9,8 +9,8 @@
 
 Nango stays a **single-process Node 26 + `node:sqlite` (WAL, `busy_timeout = 5000`)** daemon for both personal desktop usage and small-team internal deployment:
 
-- **Target scale**: 5–20 high-trust engineers/analysts/QA members on an internal network. An AI workbench spends ~99% of wall time waiting on LLM, MCP, network, and DB I/O—WAL mode handles 20 concurrent users easily with zero PostgreSQL deployment burden.
-- **Equal-rights model (zero RBAC)**: All authenticated users share identical capabilities over shared assets (`agents/`, `teams/`, `skills/`, `kb/`, `workflows/`, `dashboards/`, `tests/`, `config/`). There are **no** `admin` / `editor` / `viewer` role matrices, **no** `owner_id` columns on assets, and **no** `visibility` filters. The only privileged management action is user account administration (first account manages `users[]` add/disable in `auth.json`).
+- **Target scale**: 1–20 high-trust engineers/analysts/QA members on an internal network. An AI workbench spends ~99% of wall time waiting on LLM, MCP, network, and DB I/O—WAL mode handles 20 concurrent users easily with zero PostgreSQL deployment burden.
+- **Equal-rights model (zero RBAC)**: All authenticated users share identical capabilities over shared assets (`agents/`, `teams/`, `skills/`, `kb/`, `workflows/`, `dashboards/`, `tests/`, `config/`). There are **no** `admin` / `editor` / `viewer` role matrices, **no** `owner_id` columns on assets, and **no** `visibility` filters. The only privileged management action is user account administration (planned P2.5: first account manages `users[]` add/disable in `auth.json`; today `auth.json` holds a single local account).
 - **Explicit non-goals**: Multi-tenant SaaS isolation, hierarchical RBAC, Docker-mandatory deployment, PostgreSQL migration, or a bespoke "desktop ↔ central server" asset publishing/versioning protocol.
 
 ```mermaid
@@ -46,7 +46,7 @@ To prevent cross-user transcript leakage, task board flooding, approval hijackin
 
 | Subsystem | Shared (Equal-Rights, No `userId`) | User-Isolated (`userId` Required) |
 |---|---|---|
-| **Workspace (`~/Nango/space/`)** | `agents/`, `teams/`, `skills/`, `kb/`, `workflows/`, `dashboards/`, `tests/`, `config/mcp.json`, `config/policies.yaml`, `config/settings.yaml` | Personal memory `users/<userId>/USER.md` (P2.5), analytics cache `slots/<userId>/` (P3) |
+| **Workspace (`~/Nango/space/`)** | `agents/`, `teams/`, `skills/`, `kb/`, `workflows/`, `dashboards/`, `tests/`, `config/mcp.json`, `config/policies.yaml`, `config/settings.yaml` | Personal memory `users/<userId>/USER.md`, analytics cache `~/Nango/data/cache/datasource/slots/<userId>/` |
 | **Auth (`~/Nango/data/auth.json`)** | Public `/api/health` | User credentials (`users[]`), session tokens, `displayName(userId)`, password re-verification on `/api/credentials/unlock` |
 | **Credentials (`credentials.enc`)** | Shared service credentials (`ownerUserId` unset) | Personal credentials (`ownerUserId` set): `list`, `resolveSecret` (fail-closed), `update`, `delete`, and `unlockAll` all enforce `ownerUserId === userId`. Uniqueness is `(name, ownerUserId ?? "")`; logical-name lookup prefers the caller's personal credential and falls back to shared. |
 | **Kernel SQLite (`nango.db`)** | `NangoKernel` singleton, global `maxConcurrentRuns` | `session.user_id` (single ownership anchor for `task`, `run`, `run_event`, `interaction`, `inbox`, `outbox`), `mcp_tool_history.user_id`, and `LaneScheduler.maxConcurrentRunsPerUser` |
@@ -67,7 +67,7 @@ To prevent cross-user transcript leakage, task board flooding, approval hijackin
 
 ## 4. File-First Shared Assets & Optional Sync Distribution
 
-Nango manages `~/NangoSpace/` purely as **local files without assuming Git**. Assets may originate from local authoring, local directory copies, `npx`/package installs, URLs, or Git repositories. For teams that want cross-machine distribution without a bespoke publish protocol, **Git is supported as an optional sync mechanism**:
+Nango manages `~/Nango/space/` purely as **local files without assuming Git**. Assets may originate from local authoring, local directory copies, `npx`/package installs, URLs, or Git repositories. For teams that want cross-machine distribution without a bespoke publish protocol, **Git is supported as an optional sync mechanism**:
 
 ### 4.1 What Goes in Git vs. Stays Local
 
@@ -92,10 +92,10 @@ Nango manages `~/NangoSpace/` purely as **local files without assuming Git**. As
 
 Nango intentionally does **not** hardcode a `deploymentMode: "local" | "team"` fork in kernel code—a single developer may run Nango on their own personal Linux dev server with full host shell and local MCP access, while a 10-person shared server may keep host shell off and use an isolated container sandbox. Instead, one unified server model adapts via explicit operator configuration:
 
-1. **Host Shell (`run_cmd`)**: Disabled by default (`host.shell.enabled: false`); operators enable it when needed (or lock it with a `deny` rule in `policies.yaml`).
-2. **Local FS (`local-fs`)**: Always path-jailed to `~/Nango/space/` + explicitly configured `authorizedPaths`; `~/Nango/data/` is pinned into Layer 1 `blockedPaths` and `config/` / `agents/` stay write-protected.
+1. **Host Shell (`run_cmd`)**: Controlled by `host.shell.enabled` in `settings.yaml` (default in `CONFIG_DEFAULTS`: `false`); operators can enable it explicitly on personal machines or keep it disabled / locked with a `deny` rule in `policies.yaml` on shared servers.
+2. **Local FS (`local-fs`)**: Always path-jailed to `~/Nango/space/` (or the task `workingDir`) + explicitly configured `host.authorized_paths`; `~/Nango/data/` is pinned into Layer 1 `blockedPaths` and `config/` / `agents/` stay write-protected.
 3. **MCP Transports & Local/LAN Services**: All transports (`stdio`, `streamable-http`, `openapi`) are supported uniformly. Outbound URL guards block non-HTTP(S) schemes and cloud metadata endpoints (`169.254.169.254`, `metadata.google.internal`) while **allowing `localhost` and private LAN services** so co-located self-hosted MCP/API servers work out of the box.
-4. **Sandbox Backend**: Configured per deployment (`wasm` Pyodide default, or `opensandbox` backed by OpenSandbox `code-interpreter` on personal/shared servers).
+4. **Sandbox Backend**: Configured per deployment via `sandbox.mode` (`wasm` Pyodide default, or `opensandbox` backed by OpenSandbox `code-interpreter` on personal/shared servers).
 
 ### Unified Credential Vault (Shared + Optional `ownerUserId`)
 
@@ -122,16 +122,18 @@ Nango intentionally does **not** hardcode a `deploymentMode: "local" | "team"` f
 - `McpHubToolProvider` shared vs per-user (`serverId::userId`) connection pooling, incremental per-server FTS5 indexing, stale connection cleanup on delete/disable, and per-request dynamic token injection ([packages/domains/mcp-hub/src/index.ts](../../packages/domains/mcp-hub/src/index.ts)).
 - `LocalAuthManager.verifyTokenIdentity()` and `RuntimeGateway` per-user REST/WS ownership enforcement & fail-closed event isolation ([packages/runtime/src/gateway/auth.ts](../../packages/runtime/src/gateway/auth.ts), [packages/runtime/src/gateway/server.ts](../../packages/runtime/src/gateway/server.ts)).
 - `WorkspaceManager` ignores `.git/`, `artifacts/`, `exports/`, and `node_modules/` during `fs.watch`.
+- Container sandbox backend via `sandbox.mode: opensandbox` (OpenSandbox `code-interpreter`).
+- Per-user `users/<userId>/USER.md` memory and per-user DuckDB `slots/<userId>/` cache ([packages/runtime/src/memory/store.ts](../../packages/runtime/src/memory/store.ts), [packages/domains/datasource/src/parquet-cache.ts](../../packages/domains/datasource/src/parquet-cache.ts)).
 
 ### Follow-Up Work (P2.5 Small-Team MVP → P3 Team-Safe Features → P4 Enhancements)
 1. **P2.5 (Small-Team MVP — immediately after P2)**:
    - Multi-user `auth.json` `users[]` (add/disable by first account), per-user `getDisplayName(userId)`, per-user password re-verification on `POST /api/credentials/unlock` (verify the caller's own password, not a global password), `/api/auth/login` rate limiting, WS first-frame auth / short-lived tickets, and controlled CORS.
    - Remote HTTPS OAuth 2.1 PKCE callback (`https://<team-host>/api/oauth/callback` with `state` bound to `userId`).
-   - Per-user memory directory (`~/Nango/space/users/<userId>/USER.md`) + default `.gitignore` template in workspace scaffold.
+   - Default `.gitignore` template in workspace scaffold.
    - Desktop/Web UI **Server Switcher** (per-server Bearer token, full store reset on switch, remote server indicator, hide local `workingDir` picker on remote hosts).
    - Optional Git sync helpers (`git pull --ff-only` / status / push), optimistic locking (`etag`/`mtime`) for concurrent shared-asset saves (e.g. `config/mcp.json`), and logical-name `credentialRef` default in UI editors.
    - Configurable `maxConcurrentRuns` / `maxConcurrentRunsPerUser` wired from `settings.yaml` into `NangoKernel`, and lightweight Webhook notification channel.
 2. **P3 (Built Natively Multi-User-Safe)**:
-   - DataSource `slots/<userId>/<datasetName>/` cache isolation, Linux `container` Sandbox option, Canvas private vs shared `Artifact` (`created_by`) + reliable intranet `/s/<token>`, Testing driver-lock queue + `triggered_by`, and team IM channels (Slack / Teams / Email).
+   - Canvas private vs shared `Artifact` (`created_by`) + reliable intranet `/s/<token>`, Testing driver-lock queue + `triggered_by`, and team IM channels (Slack / Teams / Email).
 3. **P4 (On-Demand Enhancements)**:
    - ACP coding agents (local workbench), `S3CompatibleArtifactStore` + `s3-link` external share, `sqlite-vec` + `FTS5` hybrid search, Agent Teams (`research_review` / `debate`), and optional Tauri v2 shell swap.

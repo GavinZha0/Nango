@@ -3,17 +3,17 @@
 Live docs describe the **current effective contract**. Design trade-offs and open-source comparisons live in `adr/`.
 
 ## 01 — Architecture
-- [overview.md](./01-architecture/overview.md) — Monorepo layers, one-way dependencies, 8 extension points
+- [overview.md](./01-architecture/overview.md) — Monorepo layers, one-way dependencies, 8 extension points (implemented vs. planned)
 - [workspace-and-storage.md](./01-architecture/workspace-and-storage.md) — Default workspace, `workingDir`, SQLite / Blob / DuckDB / S3 split
 - [protocol-and-gateway.md](./01-architecture/protocol-and-gateway.md) — `CanonicalEvent`, error contract, security gateway
-- [credentials-and-auth.md](./01-architecture/credentials-and-auth.md) — Unified `CredentialVault`, OS Keychain encryption, `AuthResolver` (static / OAuth 2.1 / Token Server / SigV4 / mTLS), and 7-surface leakage defense
-- [security-and-guardrails.md](./01-architecture/security-and-guardrails.md) — 5-checkpoint safety pipeline, consolidated `policies.yaml`, Layer 1 hard invariants, binary approval (`requiresApproval`) + `auto`/`never` modes, and optional Decision Model moderation
-- [team-and-distributed-workbench.md](./01-architecture/team-and-distributed-workbench.md) — Equal-rights small-team Linux server mode (`session.user_id`, zero RBAC), Server Switcher topology, Git-based asset distribution, and `deploymentMode: "team"` host/vault locks
-- [desktop-shell.md](./01-architecture/desktop-shell.md) — Thin Electron wrapper (< 500 LOC): Node 26 sidecar supervision, tray residency with window-close RAM reclamation, OS Keychain (`safeStorage`) bridge, native notifications, and packaging
+- [credentials-and-auth.md](./01-architecture/credentials-and-auth.md) — Unified `CredentialVault` (AES-256-GCM, file master key; OS Keychain planned), `AuthResolver` (static / OAuth client credentials / OAuth 2.1 PKCE refresh / Token Server; SigV4 / mTLS planned), and 7-surface leakage defense
+- [security-and-guardrails.md](./01-architecture/security-and-guardrails.md) — 5-checkpoint safety pipeline (partially implemented), consolidated `policies.yaml`, Layer 1 hard invariants + domain guards, approval classification (`requiresApproval` + risk level) with `auto`/`never` modes (per-agent + per-session override), and planned Decision Model moderation
+- [team-and-distributed-workbench.md](./01-architecture/team-and-distributed-workbench.md) — Equal-rights small-team Linux server mode (`session.user_id`, zero RBAC), Server Switcher topology, optional Git-based asset distribution, and configuration-driven security baseline (no hardcoded local/team mode)
+- [desktop-shell.md](./01-architecture/desktop-shell.md) — **Planned** thin Electron wrapper (< 500 LOC): Node 26 sidecar supervision, tray residency with window-close RAM reclamation, OS Keychain (`safeStorage`) bridge, native notifications, and packaging
 
 ## 02 — Micro-Kernel
 - [README.md](./02-kernel/README.md) — **Micro-Kernel Developer Guide**: architecture, core principles, flows, capabilities, and 8 extension point examples
-- [state-machine-and-recovery.md](./02-kernel/state-machine-and-recovery.md) — 7 SQLite tables, migrations, state machine, checkpoints, crash recovery
+- [state-machine-and-recovery.md](./02-kernel/state-machine-and-recovery.md) — 7 core SQLite tables (+ migration-added tables), migrations, state machine, checkpoints, crash recovery
 - [orchestration.md](./02-kernel/orchestration.md) — 7 primitives and multi-paradigm strategies
 - [always-on-inbox-outbox.md](./02-kernel/always-on-inbox-outbox.md) — Session Lane scheduler, Inbox deduplication, untrusted framing, Outbox
 - [agent-loop-and-context.md](./02-kernel/agent-loop-and-context.md) — AI SDK v7 loop, Steering/Follow-up, 2-tier compaction
@@ -35,6 +35,11 @@ Live docs describe the **current effective contract**. Design trade-offs and ope
 - [triggers-board-observability.md](./04-features/triggers-board-observability.md) — Cron-free DST-safe `ScheduleTrigger`, `HeartbeatTrigger`, unified Task Board with inline HITL, `outbox`-backed Notification Center, and local-first `run_event` Trace forensics
 - [testing-platform.md](./04-features/testing-platform.md) — Unified 3-tier testing engine (`verification` / `evaluation` / `web-auto` via `UIAutomationDriver`), immutable plans, QuickJS WASM assertions, tool-less LLM & local/online Decision Model Judges, and full-lifecycle QA Copilot
 - [voice-and-web-search.md](./04-features/voice-and-web-search.md) — Three-stage decoupled Voice (Client-VAD + local SenseVoice / AI SDK ASR-TTS) and MCP-first Web Search (SearXNG / Jina / Exa / Tavily / Brave via MCP Hub & OpenAPI)
+
+## Reviews and Implementation Plan
+- [2026-12-28-implementation-plan.md](./reviews/2026-12-28-implementation-plan.md) — **Authoritative** phased plan (P0 kernel/runtime fixes → orchestration → always-on → V1 feature migration) with acceptance tests; supersedes the reviews as the task list
+- [2026-12-28-consolidated-final-review.md](./reviews/2026-12-28-consolidated-final-review.md) — Design rationale and evidence (frozen)
+- [2026-12-28-runtime-kernel-final-review.md](./reviews/2026-12-28-runtime-kernel-final-review.md), [2026-12-28-architecture-kernel-review-devin.md](./reviews/2026-12-28-architecture-kernel-review-devin.md), [2026-12-28-architecture-kernel-review.md](./reviews/2026-12-28-architecture-kernel-review.md) — Source reviews and Owner decisions (frozen)
 
 ## Architecture Decision Records (ADRs)
 - [0000-template.md](./adr/0000-template.md)

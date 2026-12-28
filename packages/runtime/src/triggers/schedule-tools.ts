@@ -17,6 +17,7 @@ export interface ScheduleToolProviderOptions {
   rootDir: string;
   getSchedules: () => ReadonlyMap<string, ScheduleConfig>;
   getScheduleState: (id: string) => ScheduleStateRecord | null;
+  hasExecutor?: (kind: string) => boolean;
   resetScheduleState?: (id: string) => void;
   deleteScheduleState?: (id: string) => void;
   onChanged?: () => void;
@@ -169,13 +170,25 @@ export class ScheduleToolProvider implements ToolProvider {
       const check = validateTriggerSpec({ startAt, endAt, intervalValue, intervalUnit, timezone });
       if (!check.ok) throw new NangoError("INVALID_STATE", check.error);
 
+      const targetType =
+        input.targetType === "workflow" || input.targetType === "test_suite"
+          ? input.targetType
+          : "agent";
+      if (
+        (targetType === "workflow" || targetType === "test_suite") &&
+        this.opts.hasExecutor &&
+        !this.opts.hasExecutor(targetType)
+      ) {
+        throw new NangoError(
+          "INVALID_STATE",
+          `Unsupported schedule targetType '${targetType}': no executor registered`,
+        );
+      }
+
       const id = slugifyScheduleId(name, all);
       const saved = saveScheduleConfig(this.opts.rootDir, id, {
         name,
-        targetType:
-          input.targetType === "workflow" || input.targetType === "test_suite"
-            ? input.targetType
-            : "agent",
+        targetType,
         targetId,
         goal,
         startAt,

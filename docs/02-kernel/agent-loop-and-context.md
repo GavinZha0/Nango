@@ -3,21 +3,24 @@
 Built in `packages/runtime/src/harness/agent-loop.ts` on **Vercel AI SDK v7** (`streamText`, `prepareStep`, `onStepEnd`, `toolApproval`).
 
 ## Execution Lifecycle
-1. Reconstruct `ModelMessage[]` from `run_event` (or seed with `task.goal` and optional `task.input.attachments`). User image attachments are loaded from `BlobStore` as AI SDK v7 `{ type: "file", data, mediaType }` parts, and any unmatched historical `tool.call` is balanced with a synthetic error `tool-result` so provider APIs never fail with missing tool results.
-2. If resuming from HITL (`ctx.resumeInteractions` — supports multiple parallel tool approvals in one step), append `interaction.resolved`. For `approval` with `toolCallId`, directly execute the frozen tool call (or record `denied` `tool.result`) so `tool-call` / `tool-result` pairs stay balanced for real LLM APIs.
-3. Atomically drain unread `inbox` items for the session and persist `inbox.injected` in one SQLite transaction, injecting synthetic `read_inbox` tool call/result (untrusted data via `formatInboxAsData()`).
-4. Wrap `tool.execute` so `tool.call` is persisted **before** tool execution starts (guaranteeing `recoverOnBoot` can detect and backfill mid-tool crashes), catch thrown tool errors into structured `{ isError: true }` results, and skip subsequent sibling tools if `ask`/`waitFor` already suspended the run.
-5. In `prepareStep`: drain queued **Steering** messages (`TurnQueue`), persist them, and run 2-tier `compactMessages`.
-6. Stop `streamText` cleanly at the step boundary when `maxSteps` is hit, `maxConsecutiveToolErrors` is reached, OR the run transitions to `waiting`/`sleeping`.
+1. Reconstruct `ModelMessage[]` from `run_event` (top-level tasks replay the main session transcript after the `session.compacted_before_event_id` watermark; subtasks replay their own task events), or seed with `task.goal` and optional `task.input.attachments`. The system prompt is extended with `## Handoff Summary` and `## Earlier Context Summary` (from `session.compaction_summary`) when present. User image attachments are loaded from `BlobStore` as AI SDK v7 `{ type: "file", data, mediaType }` parts, and any unmatched historical `tool.call` is balanced with a synthetic error `tool-result` so provider APIs never fail with missing tool results.
+2. If resuming from HITL (`ctx.resumeInteractions` — supports multiple parallel tool approvals in one step), append `interaction.resolved`. For `approval` with `toolCallId`, persist `interaction.resolved` + `tool.call` in one transaction, then directly execute the frozen tool call (or record `denied` `tool.result`) so `tool-call` / `tool-result` pairs stay balanced for real LLM APIs. For other kinds (`question`, `form`, `plan_confirm`), the decision is re-injected as a persisted user text message `Interaction <id> (<kind>) resolved: <JSON decision>`.
+3. Atomically drain unread non-`followup` `inbox` items for the session in one SQLite transaction: user `steering.message` items become plain user messages; all others persist `inbox.injected` and are injected as a synthetic `read_inbox` tool call/result (untrusted data via `formatInboxAsData()`).
+4. Wrap `tool.execute` so `tool.call` is persisted **before** tool execution starts (guaranteeing `recoverOnBoot` can detect and backfill mid-tool crashes), run read tools concurrently and write tools serially (`ToolExecutionBarrier`; `call_tool` uses its target's write flag), sanitize outputs (`sanitizeToolOutput`), catch thrown tool errors into structured `{ isError: true }` results, and skip subsequent sibling tools if `ask`/`waitFor` already suspended the run. `toolApproval` evaluates `SecurityGateway` (unwrapping `call_tool` to its target) and emits `policy.denied` on deny.
+5. In `prepareStep` (every step): drain `steering`-source inbox items (`drainSteeringForSession`), persist them, run 2-tier `compactMessages`, and persist any new `session.compaction_summary` + `compacted_before_event_id` watermark.
+6. Stop `streamText` cleanly at the step boundary when `maxSteps` is hit, `maxConsecutiveToolErrors` (default `3`) is reached (task `failed`), OR the run transitions to `waiting`/`sleeping`. `maxSteps` comes from the agent definition (YAML schema default `30`, max `200`); the loop falls back to `12` when no limit is passed. If `maxSteps` ends on a tool call with no final text, one extra `toolChoice: "none"` call produces a summary.
 7. In `onStepEnd`: commit step events (deduping already-persisted `tool.call`, and emitting matching error `tool.result` entries for `toolApproval`-denied and SDK `tool-error` calls) + merged token usage via `store.commitStepCheckpoint()`.
 8. Capture `part.type === "error"` from `fullStream`, normalize via `formatLlmError()`, atomically persist and emit structured `run.failed`, and mark the run and task `failed`.
 9. On `tool-approval-request`: atomically persist `interaction` + `outbox` (with `userId`), release stream/memory, and exit with `status = "waiting"`.
-10. When finished and `finalizeTask !== false`, mark `run` and `task` `completed` without double-counting `usage`.
+10. When finished and `finalizeTask !== false`, mark `run` and `task` `completed` (emitting `run.finished`) without double-counting `usage`.
 
-## Dual Queue (`TurnQueue`)
-- **Steering**: mid-turn redirect injected at the next `prepareStep` boundary.
-- **Follow-up**: queued until current run settles, then dispatched as the next turn.
+## Dual Queue (Inbox Sources)
+There is no separate in-memory queue; both live in the durable `inbox`.
+- **Steering** (`kernel.enqueueSteering`, source `steering`, `steering.message`): mid-turn redirect injected at the next `prepareStep` boundary.
+- **Follow-up** (`kernel.enqueueFollowUp`, source `followup`, `followup.message`): held until the current task reaches a terminal state and the session is idle, then the kernel shifts one item and submits it as a new `react` task.
 
-## Two-Tier Compaction (`compactMessages`)
-- **Tier 1**: Trim oversized inline tool outputs (full payloads already reside in `BlobStore`).
-- **Tier 2**: When total chars exceed `maxChars` (counting binary/image `file` parts at fixed weight instead of serializing raw bytes), fold older messages into a concise summary while preserving the most recent `keepRecent` messages, aligning the split boundary so a leading `tool` message is never orphaned from its `assistant` `tool-call`.
+## Two-Tier Compaction (`compactMessages`, `packages/runtime/src/harness/compaction.ts`)
+Character-based and non-LLM; runs on every `prepareStep`.
+- **Tier 1**: Truncate every in-context tool-result output whose serialized form exceeds 2,000 chars. Compaction does not externalize anything; separately, `KernelStore.appendRunEvent` externalizes `tool.result` results over 8 KB to `BlobStore` when persisting.
+- **Tier 2**: When total chars exceed `maxContextChars` (default `32,000`; image/file parts count as 1,000 chars instead of serializing raw bytes) and more than `keepRecent` (`8`) messages exist, fold older messages into a deterministic digest user message (each message truncated to 160 chars) while preserving the most recent messages, aligning the split boundary so a leading `tool` message is never orphaned from its `assistant` `tool-call`. The digest is persisted as `session.compaction_summary` with a `compacted_before_event_id` watermark so later runs reload only newer events.
+- Planned: LLM-generated summaries and token-aware (model context window) triggering.

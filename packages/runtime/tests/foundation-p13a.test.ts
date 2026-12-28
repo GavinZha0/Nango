@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { LocalFsToolProvider } from "@nango/domain-local-fs";
 import { classifyMcpToolWrite, namespaceMcpTool } from "@nango/domain-mcp-hub";
 import { NangoKernel } from "@nango/kernel";
+import { AgentDefinitionSchema, CONFIG_DEFAULTS, DEFAULT_MAX_STEPS } from "@nango/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   BuiltinExecutor,
@@ -14,6 +15,7 @@ import {
   ToolRegistry,
   WorkspaceManager,
   createReactStrategy,
+  createRuntime,
   resolveLanguageModel,
 } from "../src/index.js";
 
@@ -113,6 +115,34 @@ describe("P1.3A foundation: config, credentials, session history, ToolRegistry, 
       };
       expect(unlocked.secrets[item.id]?.key).toBe(rawSecret);
       expect(unlocked.ttlSec).toBe(300);
+
+      // P0-7: /api/credentials/probe enforces outbound SSRF guard (blocks cloud metadata & non-HTTP schemes)
+      const metaProbe = await fetch(`${url}/api/credentials/probe`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ baseUrl: "http://169.254.169.254/latest/meta-data" }),
+      });
+      expect(metaProbe.status).toBe(400);
+      const fileProbe = await fetch(`${url}/api/credentials/probe`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ baseUrl: "file:///etc/passwd" }),
+      });
+      expect(fileProbe.status).toBe(400);
+
+      // P0-4: Unregistered schedule targetType (workflow / test_suite) is rejected with HTTP 400
+      const badSchedule = await fetch(`${url}/api/workspace/schedules/bad-suite`, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({
+          name: "Nightly Suite",
+          targetType: "test_suite",
+          targetId: "suite_1",
+          startAt: "2027-01-01T00:00:00Z",
+          timezone: "UTC",
+        }),
+      });
+      expect(badSchedule.status).toBe(400);
 
       // Model resolver requires explicit agent credential + model (OpenAI-compatible & Anthropic)
       const resolvedModel = resolveLanguageModel({
@@ -302,5 +332,69 @@ describe("P1.3A foundation: config, credentials, session history, ToolRegistry, 
       riskLevel: "critical",
       requiresApproval: true,
     });
+  });
+
+  it("enforces Phase 0 defaults (shell off, DEFAULT_MAX_STEPS=30) and createRuntime lifecycle (P0-2, P0-6, P0-8)", async () => {
+    // P0-2: host.shell.enabled defaults to false and omits run_cmd from mounted tools
+    expect(CONFIG_DEFAULTS["host.shell.enabled"].defaultValue).toBe(false);
+    const dir = makeTemp();
+    const reg = new ToolRegistry();
+    reg.register(
+      new LocalFsToolProvider({
+        defaultRoot: dir,
+        getShellConfig: () => ({
+          enabled: CONFIG_DEFAULTS["host.shell.enabled"].defaultValue,
+          timeoutSec: 30,
+          defaultShell: "auto",
+        }),
+      }),
+    );
+    const defaultBuilt = await reg.buildToolSet(
+      { agentId: "coder", allowWrites: true },
+      {
+        sessionId: "s1",
+        userId: "local",
+        taskId: "t1",
+        runId: "r1",
+        agentId: "coder",
+        workingDir: dir,
+        unattended: false,
+        signal: new AbortController().signal,
+      },
+    );
+    expect(defaultBuilt.tools.run_cmd).toBeUndefined();
+
+    // P0-8: Unified DEFAULT_MAX_STEPS = 30
+    expect(DEFAULT_MAX_STEPS).toBe(30);
+    const parsedAgent = AgentDefinitionSchema.parse({
+      id: "a1",
+      name: "Agent",
+      sourcePath: "agents/a1.md",
+    });
+    expect(parsedAgent.maxSteps).toBe(30);
+
+    // P0-6: createRuntime starts cleanly and stops in drain-before-provider-close order
+    const runtime = createRuntime({
+      homeDir: join(dir, "nango-home"),
+      port: 0,
+      watchWorkspace: false,
+      warmUp: false,
+    });
+    const info = await runtime.start(0);
+    expect(info.port).toBeGreaterThan(0);
+
+    const order: string[] = [];
+    const origShutdown = runtime.kernel.shutdown.bind(runtime.kernel);
+    runtime.kernel.shutdown = async () => {
+      order.push("kernel.shutdown");
+      await origShutdown();
+    };
+    const origMcpClose = runtime.mcpHub.closeAll.bind(runtime.mcpHub);
+    runtime.mcpHub.closeAll = async () => {
+      order.push("mcpHub.closeAll");
+      await origMcpClose();
+    };
+    await runtime.stop();
+    expect(order).toEqual(["kernel.shutdown", "mcpHub.closeAll"]);
   });
 });

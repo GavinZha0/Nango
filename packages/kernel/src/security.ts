@@ -1,7 +1,7 @@
 // 4-layer Local Capability Security gateway. See docs/01-architecture/protocol-and-gateway.md.
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { posix, win32 } from "node:path";
 import type {
   AuthorizedPath,
   CapabilityGrant,
@@ -18,12 +18,25 @@ export interface PolicyRule {
   reason: string;
 }
 
+type PathOps = typeof posix;
+
+const HOST_PATH_OPS: PathOps = process.platform === "win32" ? win32 : posix;
+const HOST_CASE_INSENSITIVE = process.platform === "win32";
+
+export interface PathSemantics {
+  pathOps?: PathOps;
+  caseInsensitive?: boolean;
+  homeDir?: string;
+  realpath?: (p: string) => string;
+  exists?: (p: string) => boolean;
+}
+
 export const DEFAULT_BLOCKED_PATHS: readonly string[] = [
-  join(homedir(), "Nango", "data"),
-  join(homedir(), ".nango"),
-  join(homedir(), ".ssh"),
-  join(homedir(), ".aws"),
-  join(homedir(), ".gnupg"),
+  HOST_PATH_OPS.join(homedir(), "Nango", "data"),
+  HOST_PATH_OPS.join(homedir(), ".nango"),
+  HOST_PATH_OPS.join(homedir(), ".ssh"),
+  HOST_PATH_OPS.join(homedir(), ".aws"),
+  HOST_PATH_OPS.join(homedir(), ".gnupg"),
 ];
 
 const SENSITIVE_COMMAND_TOKENS = [
@@ -41,51 +54,89 @@ const SENSITIVE_COMMAND_TOKENS = [
   "~/.gnupg",
 ];
 
-function expandHome(p: string): string {
-  if (p === "~") return homedir();
+function expandHome(p: string, pathOps: PathOps = HOST_PATH_OPS, home = homedir()): string {
+  if (p === "~") return home;
   if (p.startsWith("~/") || p.startsWith("~\\")) {
-    return join(homedir(), p.slice(2));
+    return pathOps.join(home, p.slice(2));
   }
   return p;
 }
 
 // Resolve symlinks on the nearest existing ancestor so new-file writes cannot escape via symlinked parent dirs.
-export function resolveRealPath(p: string): string {
-  const abs = resolve(expandHome(p));
-  if (existsSync(abs)) return realpathSync(abs);
+export function resolveRealPath(p: string, semantics?: PathSemantics): string {
+  const pathOps = semantics?.pathOps ?? HOST_PATH_OPS;
+  const home = semantics?.homeDir ?? homedir();
+  const exists = semantics?.exists ?? existsSync;
+  const realpath = semantics?.realpath ?? realpathSync;
+  const abs = pathOps.resolve(expandHome(p, pathOps, home));
+  if (exists(abs)) return realpath(abs);
   const tail: string[] = [];
   let cur = abs;
   while (true) {
-    const parent = dirname(cur);
+    const parent = pathOps.dirname(cur);
     if (parent === cur) return abs;
     tail.unshift(cur.slice(parent.length).replace(/^[/\\]+/, ""));
     cur = parent;
-    if (existsSync(cur)) {
-      return join(realpathSync(cur), ...tail);
+    if (exists(cur)) {
+      return pathOps.join(realpath(cur), ...tail);
     }
   }
 }
 
-export function isWithinRoot(root: string, target: string): boolean {
-  const norm = (s: string) => (process.platform === "win32" ? s.toLowerCase() : s);
-  const r = norm(resolveRealPath(root));
-  const candidate = isAbsolute(target) ? target : resolve(expandHome(root), target);
-  const t = norm(resolveRealPath(candidate));
-  return t === r || t.startsWith(r + "\\") || t.startsWith(r + "/");
+function normalizeForComparison(resolved: string, caseInsensitive: boolean): string {
+  const trimmed =
+    resolved.length > 1 && !/^[A-Za-z]:[\\/]$/.test(resolved)
+      ? resolved.replace(/[/\\]+$/, "")
+      : resolved;
+  return caseInsensitive ? trimmed.toLowerCase() : trimmed;
+}
+
+export function isWithinRoot(root: string, target: string, semantics?: PathSemantics): boolean {
+  const pathOps = semantics?.pathOps ?? HOST_PATH_OPS;
+  const caseInsensitive = semantics?.caseInsensitive ?? HOST_CASE_INSENSITIVE;
+  const home = semantics?.homeDir ?? homedir();
+  const r = normalizeForComparison(resolveRealPath(root, semantics), caseInsensitive);
+  const candidate = pathOps.isAbsolute(target)
+    ? target
+    : pathOps.resolve(expandHome(root, pathOps, home), target);
+  const t = normalizeForComparison(resolveRealPath(candidate, semantics), caseInsensitive);
+  if (t === r) return true;
+  if (r.endsWith("/") || r.endsWith("\\")) return t.startsWith(r);
+  return t.startsWith(`${r}\\`) || t.startsWith(`${r}/`);
 }
 
 export class SecurityGateway implements SecurityCheck {
   private readonly grants = new Map<string, CapabilityGrant>();
   private readonly rules: PolicyRule[] = [];
   private readonly guards = new Map<string, ToolPolicyGuard>();
+  private readonly semantics: PathSemantics;
+  private readonly pathOps: PathOps;
+  private readonly caseInsensitive: boolean;
+  private readonly homeDir: string;
   private authorizedPaths: AuthorizedPath[] = [];
   private defaultAllowWrites = false;
   private defaultRoot: string | null = null;
-  private readonly pinnedBlockedPaths = new Set<string>(
-    DEFAULT_BLOCKED_PATHS.map((p) => resolve(p)),
-  );
-  private blockedPaths: string[] = [...DEFAULT_BLOCKED_PATHS];
+  private readonly pinnedBlockedPaths: Set<string>;
+  private blockedPaths: string[];
   private writeProtectedPaths: string[] = [];
+
+  constructor(semantics?: PathSemantics) {
+    this.semantics = semantics ?? {};
+    this.pathOps = semantics?.pathOps ?? HOST_PATH_OPS;
+    this.caseInsensitive =
+      semantics?.caseInsensitive ??
+      (semantics?.pathOps ? semantics.pathOps === win32 : HOST_CASE_INSENSITIVE);
+    this.homeDir = semantics?.homeDir ?? homedir();
+    const defaults = [
+      this.pathOps.join(this.homeDir, "Nango", "data"),
+      this.pathOps.join(this.homeDir, ".nango"),
+      this.pathOps.join(this.homeDir, ".ssh"),
+      this.pathOps.join(this.homeDir, ".aws"),
+      this.pathOps.join(this.homeDir, ".gnupg"),
+    ];
+    this.pinnedBlockedPaths = new Set<string>(defaults.map((p) => this.pathOps.resolve(p)));
+    this.blockedPaths = [...this.pinnedBlockedPaths];
+  }
 
   setGrant(grant: CapabilityGrant): void {
     this.grants.set(grant.agentId, grant);
@@ -111,7 +162,7 @@ export class SecurityGateway implements SecurityCheck {
   }
 
   pinBlockedPath(path: string): void {
-    const abs = resolve(expandHome(path));
+    const abs = this.pathOps.resolve(expandHome(path, this.pathOps, this.homeDir));
     this.pinnedBlockedPaths.add(abs);
     if (!this.blockedPaths.includes(abs)) {
       this.blockedPaths.push(abs);
@@ -121,13 +172,15 @@ export class SecurityGateway implements SecurityCheck {
   setBlockedPaths(paths: readonly string[]): void {
     const merged = new Set<string>(this.pinnedBlockedPaths);
     for (const p of paths) {
-      merged.add(resolve(expandHome(p)));
+      merged.add(this.pathOps.resolve(expandHome(p, this.pathOps, this.homeDir)));
     }
     this.blockedPaths = [...merged];
   }
 
   setWriteProtectedPaths(paths: readonly string[]): void {
-    this.writeProtectedPaths = paths.map((p) => resolve(expandHome(p)));
+    this.writeProtectedPaths = paths.map((p) =>
+      this.pathOps.resolve(expandHome(p, this.pathOps, this.homeDir)),
+    );
   }
 
   addRule(rule: PolicyRule): void {
@@ -171,16 +224,15 @@ export class SecurityGateway implements SecurityCheck {
     }
 
     // Layer 1 (Hard Invariant): Path jail, sensitive path denylist, and workspace control-dir protection.
+    // CONTRACT: defaultRoot (~/Nango/space) is always included in allowedRoots when configured.
     const allowedRoots: Array<{ path: string; writable: boolean }> = [];
+    if (this.defaultRoot) allowedRoots.push({ path: this.defaultRoot, writable: true });
     if (req.workingDir) allowedRoots.push({ path: req.workingDir, writable: true });
     for (const dir of grant?.allowedDirs ?? []) {
       allowedRoots.push({ path: dir, writable: true });
     }
     for (const ap of this.authorizedPaths) {
       allowedRoots.push({ path: ap.path, writable: ap.access === "rw" });
-    }
-    if (allowedRoots.length === 0 && this.defaultRoot) {
-      allowedRoots.push({ path: this.defaultRoot, writable: true });
     }
 
     if (req.args && typeof req.args === "object") {
@@ -189,15 +241,15 @@ export class SecurityGateway implements SecurityCheck {
       for (const key of ["path", "targetPath", "from", "to", "cwd"] as const) {
         const target = argObj[key];
         if (typeof target !== "string") continue;
-        const expanded = expandHome(target);
-        const resolvedTarget = isAbsolute(expanded)
-          ? resolve(expanded)
+        const expanded = expandHome(target, this.pathOps, this.homeDir);
+        const resolvedTarget = this.pathOps.isAbsolute(expanded)
+          ? this.pathOps.resolve(expanded)
           : baseDir
-            ? resolve(baseDir, expanded)
-            : resolve(expanded);
+            ? this.pathOps.resolve(baseDir, expanded)
+            : this.pathOps.resolve(expanded);
 
         // SECURITY: Unconditionally block sensitive credential/key directories even when allowedRoots is empty.
-        if (this.blockedPaths.some((bp) => isWithinRoot(bp, resolvedTarget))) {
+        if (this.blockedPaths.some((bp) => isWithinRoot(bp, resolvedTarget, this.semantics))) {
           return {
             action: "deny",
             reason: `Path '${target}' (${key}) escapes into blocked sensitive directory`,
@@ -206,7 +258,7 @@ export class SecurityGateway implements SecurityCheck {
 
         if (
           req.isWrite &&
-          this.writeProtectedPaths.some((wp) => isWithinRoot(wp, resolvedTarget))
+          this.writeProtectedPaths.some((wp) => isWithinRoot(wp, resolvedTarget, this.semantics))
         ) {
           return {
             action: "deny",
@@ -215,18 +267,31 @@ export class SecurityGateway implements SecurityCheck {
         }
 
         if (allowedRoots.length > 0) {
-          const matchingRoots = allowedRoots.filter((r) => isWithinRoot(r.path, resolvedTarget));
+          const matchingRoots = allowedRoots
+            .filter((r) => isWithinRoot(r.path, resolvedTarget, this.semantics))
+            .map((r) => ({
+              ...r,
+              normLen: normalizeForComparison(
+                resolveRealPath(r.path, this.semantics),
+                this.caseInsensitive,
+              ).length,
+            }));
           if (matchingRoots.length === 0) {
             return {
               action: "deny",
               reason: `Path '${target}' (${key}) escapes authorized roots`,
             };
           }
-          if (req.isWrite && !matchingRoots.some((r) => r.writable)) {
-            return {
-              action: "deny",
-              reason: `Path '${target}' (${key}) is inside a read-only authorized directory`,
-            };
+          // SECURITY: Most specific root wins, and read-only beats read-write on equal specificity.
+          if (req.isWrite) {
+            const maxLen = Math.max(...matchingRoots.map((r) => r.normLen));
+            const mostSpecific = matchingRoots.filter((r) => r.normLen === maxLen);
+            if (!mostSpecific.every((r) => r.writable)) {
+              return {
+                action: "deny",
+                reason: `Path '${target}' (${key}) is inside a read-only authorized directory`,
+              };
+            }
           }
         }
       }
@@ -235,7 +300,7 @@ export class SecurityGateway implements SecurityCheck {
         const cmdLower = argObj.command.toLowerCase();
         const blockedHit = SENSITIVE_COMMAND_TOKENS.some((tok) => cmdLower.includes(tok));
         const customHit = this.blockedPaths.some((bp) =>
-          cmdLower.includes(resolve(bp).toLowerCase()),
+          cmdLower.includes(this.pathOps.resolve(bp).toLowerCase()),
         );
         if (blockedHit || customHit) {
           return {

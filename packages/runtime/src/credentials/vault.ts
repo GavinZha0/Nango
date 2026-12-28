@@ -1,5 +1,5 @@
-// Encrypted local credential vault (AES-256-GCM; master key abstracted for OS Keychain in P1.4).
-// SECURITY: Never persist plaintext secrets into SQLite, ~/NangoSpace/, logs, or LLM context.
+// Encrypted local credential vault (AES-256-GCM; master key abstracted for OS Keychain).
+// SECURITY: Never persist plaintext secrets into SQLite, ~/Nango/space/, logs, or LLM context.
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -19,7 +19,7 @@ export interface MasterKeyProvider {
   getMasterKey(): Buffer;
 }
 
-// Dev/headless fallback master key stored in ~/.nango/.master.key (0600); Electron swaps in OS Keychain.
+// Dev/headless fallback master key stored in <dataDir>/.master.key (0600); Electron swaps in OS Keychain.
 export class FileMasterKeyProvider implements MasterKeyProvider {
   readonly keyPath: string;
   private cached: Buffer | null = null;
@@ -34,7 +34,7 @@ export class FileMasterKeyProvider implements MasterKeyProvider {
       this.cached = Buffer.from(readFileSync(this.keyPath, "utf8").trim(), "hex");
       return this.cached;
     }
-    mkdirSync(dirname(this.keyPath), { recursive: true });
+    mkdirSync(dirname(this.keyPath), { recursive: true, mode: 0o700 });
     const key = randomBytes(32);
     const tmp = `${this.keyPath}.${process.pid}.tmp`;
     writeFileSync(tmp, key.toString("hex"), { mode: 0o600 });
@@ -388,7 +388,7 @@ export class CredentialVault {
   }
 
   private save(): void {
-    mkdirSync(dirname(this.filePath), { recursive: true });
+    mkdirSync(dirname(this.filePath), { recursive: true, mode: 0o700 });
     const tmp = `${this.filePath}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify([...this.entries.values()], null, 2), { mode: 0o600 });
     renameSync(tmp, this.filePath);

@@ -1,3 +1,4 @@
+import { assertSafeOutboundUrl } from "@nango/domain-mcp-hub";
 import {
   CONFIG_DEFAULTS,
   CreateCredentialRequestSchema,
@@ -19,6 +20,15 @@ async function probeLlmModels(opts: {
   apiProtocol?: string;
 }): Promise<{ ok: boolean; models: string[]; error?: string }> {
   const endpoint = `${opts.baseUrl.replace(/\/+$/, "")}/models`;
+  try {
+    assertSafeOutboundUrl(endpoint);
+  } catch (err) {
+    return {
+      ok: false,
+      models: [],
+      error: err instanceof Error ? err.message : "Blocked outbound URL",
+    };
+  }
   const isAnthropic =
     opts.apiProtocol === "anthropic" ||
     (!opts.apiProtocol && opts.provider?.toLowerCase() === "anthropic");
@@ -170,7 +180,7 @@ export function registerCredentialRoutes(app: Hono, ctx: GatewayRouteContext): v
       return c.json({ code: "INVALID_STATE", error: "Password is required" }, 400);
     }
     try {
-      ctx.auth.login(parsed.data.password);
+      ctx.auth.verifyPassword(parsed.data.password);
     } catch {
       return c.json({ code: "POLICY_DENIED", error: "Invalid password" }, 401);
     }
@@ -187,6 +197,14 @@ export function registerCredentialRoutes(app: Hono, ctx: GatewayRouteContext): v
       );
     }
     const { baseUrl, secret, provider, apiProtocol } = parsed.data;
+    try {
+      assertSafeOutboundUrl(baseUrl);
+    } catch (err) {
+      return c.json(
+        { ok: false, models: [], error: err instanceof Error ? err.message : "Blocked URL" },
+        400,
+      );
+    }
     return c.json(await probeLlmModels({ baseUrl, secret, provider, apiProtocol }));
   });
 

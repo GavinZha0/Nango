@@ -8,7 +8,7 @@ import type {
   TokenUsage,
   ToolRiskLevel,
 } from "@nango/shared";
-import { createId } from "@nango/shared";
+import { DEFAULT_MAX_STEPS, createId } from "@nango/shared";
 import {
   isStepCount,
   streamText,
@@ -144,6 +144,12 @@ function reconstructHistory(
   const eventIds: Array<string | null> = [];
   const seenToolCalls = new Set<string>();
   const completedToolCalls = new Set<string>();
+  const resumingApprovalCallIds = new Set<string>();
+  for (const r of ctx.resumeInteractions) {
+    if (r.kind === "approval" && r.toolCallId) {
+      resumingApprovalCallIds.add(r.toolCallId);
+    }
+  }
   for (const e of events) {
     if (e.eventType === "tool.result") {
       const p = (e.payload ?? {}) as Record<string, unknown>;
@@ -204,8 +210,9 @@ function reconstructHistory(
         ],
       });
       eventIds.push(e.id);
-      // CONTRACT: Never send an unmatched tool-call to the LLM API (prevents AI_MissingToolResultsError).
-      if (!completedToolCalls.has(callId)) {
+      // CONTRACT: Never send an unmatched tool-call to the LLM API (prevents AI_MissingToolResultsError),
+      // except calls whose resolved approval is about to be executed/recorded in this resume turn.
+      if (!completedToolCalls.has(callId) && !resumingApprovalCallIds.has(callId)) {
         messages.push({
           role: "tool",
           content: [
@@ -297,7 +304,7 @@ export async function runAgentLoop(
   signal: AbortSignal,
 ): Promise<AgentLoopOutcome> {
   const { store, inbox } = cfg;
-  const maxSteps = cfg.maxSteps ?? 12;
+  const maxSteps = cfg.maxSteps ?? DEFAULT_MAX_STEPS;
   const maxConsecutiveToolErrors = cfg.maxConsecutiveToolErrors ?? 3;
   const reconstructed = cfg.initialMessages
     ? { messages: [...cfg.initialMessages], eventIds: [] as Array<string | null> }

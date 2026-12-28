@@ -7,25 +7,29 @@ Every executor normalizes upstream events into `CanonicalEvent` while preserving
 - Coordination: `interaction.requested`, `interaction.resolved`, `plan.updated`, `handoff.completed`, `inbox.injected`, `custom`
 
 ## Error Contract
-Typed `NangoError(code, message, details?)` with codes: `INVALID_STATE`, `NOT_FOUND`, `POLICY_DENIED`, `APPROVAL_REQUIRED`, `CONCURRENCY_LIMIT`, `ABORTED`, `INTERNAL`.
+Typed `NangoError(code, message, details?)` with codes: `INVALID_STATE`, `NOT_FOUND`, `POLICY_DENIED`, `APPROVAL_REQUIRED`, `CONCURRENCY_LIMIT`, `UPSTREAM_ERROR`, `ABORTED`, `INTERNAL`. REST errors return `{ code, error }` (`NOT_FOUND` → 404, `POLICY_DENIED` → 403, `INVALID_STATE`/Zod → 400, otherwise 500; auth gate failures → 401 `UNAUTHORIZED`).
 
 ## Local & Lightweight Small-Team Auth (`LocalAuthManager`)
-- Zero-dependency auth stored in `<AppData>/nango/auth.json` (`scrypt` + random salt + `timingSafeEqual` + HMAC-SHA256 tokens—no `better-auth` or extra auth tables).
-- Default single-user mode (`user_id = 'local'`); `verifyTokenIdentity()` returns `{ userId, displayName }` so every REST route and WS connection carries identity end-to-end. Optional **equal-rights small-team mode** (see [team-and-distributed-workbench.md](./team-and-distributed-workbench.md)) extends `auth.json` to `users[]` with zero RBAC/visibility; kernel isolation is anchored strictly on `session.user_id`, `LaneScheduler` `maxConcurrentRunsPerUser`, `(userId, sessionId)` WS routing, and Layer 1 `run_cmd` denial under `deploymentMode: "team"`.
+- Zero-dependency auth stored in `<data-dir>/auth.json` (default `~/Nango/data/auth.json`; `scrypt` + random salt + `timingSafeEqual` + HMAC-SHA256 tokens with 7-day TTL—no `better-auth` or extra auth tables).
+- Currently single-user (`user_id = 'local'`); `verifyTokenIdentity()` returns `{ userId, displayName }` so every REST route and WS connection carries identity end-to-end. Planned (P2.5) **equal-rights small-team accounts** (see [team-and-distributed-workbench.md](./team-and-distributed-workbench.md)) extend `auth.json` to `users[]` with zero RBAC/visibility; kernel isolation is already anchored on `session.user_id`, `LaneScheduler` `maxConcurrentRunsPerUser`, and `(userId, sessionId)` WS routing. Host `run_cmd` is governed by config (`host.shell.enabled`), not by a deployment mode.
 - Public endpoints: `GET /api/health`, `GET /api/auth/status`, `POST /api/auth/setup`, `POST /api/auth/login`, `POST /api/auth/logout` (logout persists revoked token `sid` + expiry in `auth.json` after verifying HMAC signature, pruning expired entries).
 - All other `/api/*` endpoints and `/ws` require a valid HMAC-SHA256 session token (`Authorization: Bearer <token>`, `HttpOnly; SameSite=Strict` cookie `nango_session`, or `?token=` query param for browser WebSockets).
 - Core authenticated REST endpoints:
-  - Workspace & board: `GET /api/workspace`, `POST /api/workspace/reload`, `GET /api/board`
-  - Session history & export: `GET /api/sessions`, `GET /api/sessions/:id/events`, `GET /api/sessions/:id/export`
+  - Workspace & board: `GET /api/workspace`, `POST /api/workspace/reload`, `GET /api/board`, plus file-first asset CRUD under `/api/workspace/*` (`agents`, `external-endpoints`, `skills`, `kb`, `mcp`, `mcp-groups`, `schedules`, `ssh-hosts`, `data-sources`, including Skill/KB import routes)
+  - Session history & export: `GET /api/sessions`, `GET /api/sessions/:id/events`, `GET /api/sessions/:id/export`, `PATCH/DELETE /api/sessions/:id`
+  - Memory: `GET/PUT /api/memory`
   - Blobs & attachments: `POST /api/blobs` (multipart image upload, PNG/JPEG/WebP/GIF ≤ 10 MB, stored content-addressed under `~/Nango/data/blobs/`), `GET /api/blobs/raw` (sandboxed binary download with `nosniff` + `CSP: default-src 'none'; sandbox`), `GET /api/blobs` (redacted text read)
-  - Configuration & credentials: `GET/PATCH /api/config` (`~/Nango/space/config/settings.yaml`), `GET/POST/PATCH/DELETE /api/credentials` (AES-256-GCM at rest, `keyPreview` only over REST)
+  - Configuration & credentials: `GET/PATCH /api/config` (`~/Nango/space/config/settings.yaml`), `GET/POST /api/credentials`, `PATCH/DELETE /api/credentials/:id` (AES-256-GCM at rest, `keyPreview` only over REST), `POST /api/credentials/unlock`, `POST /api/credentials/probe`, `GET /api/credentials/:id/models`
+  - Domains: MCP Hub (`/api/mcp/*`: health, discovery, market, invoke, resources/prompts/tasks/skills, history), external agents (`GET /api/external-agents`, `POST /api/external-agents/discover`), SSH (`POST /api/ssh-hosts/verify`), data sources (`POST /api/data-sources/test`, table listing), sandbox (`GET /api/sandbox/status`, `POST /api/sandbox/prepare`)
 
 ## WebSocket RPC Protocol (`RuntimeGateway` over Hono + `@hono/node-ws`)
-- **Client → Server (`WsClientMessageSchema`)**: `ping`, `session.create`, `session.subscribe`, `run.start` (carries optional `attachments?: MessageAttachment[]`, `workingDir`, `approvalMode`, and read-only `workspaceContext`), `steering.send`, `followup.send`, `interaction.resolve`, `task.cancel`, `task.retry`, `board.get`, `client_tool.result`.
-- **Server → Client (`WsServerMessage`)**: `pong`, `rpc.ack`, `event` (`CanonicalEvent`, scoped to sockets subscribed to `event.sessionId`), `workspace.updated`, `client_tool.request` (targeted strictly to the owning session's socket for frontend co-editing tools like `propose_page_edit`), `error`.
+- **Client → Server (`WsClientMessageSchema`)**: `ping`, `session.create`, `session.subscribe`, `run.start` (carries optional `attachments?: MessageAttachment[]` (≤ 5), `strategy`, `workingDir`, `approvalMode`, and read-only `workspaceContext`), `steering.send`, `followup.send`, `interaction.resolve`, `task.cancel`, `task.retry`, `board.get`, `client_tool.result`.
+- **Server → Client (`WsServerMessage`)**: `pong`, `rpc.ack`, `event` (`CanonicalEvent`, scoped to sockets subscribed to `event.sessionId`), `workspace.updated`, `mcp.health`, `client_tool.request` (targeted strictly to the owning session's socket for frontend co-editing tools like `propose_page_edit`), `error`.
+
+- **Per-session approval override**: `run.start.approvalMode` is a temporary chat-toolbar override kept in memory (`RuntimeGateway.sessionApprovalModes`); it never changes agent config. A `run.start` without `approvalMode` clears it. Effective mode resolves as session override → agent `approvalMode` → `auto`.
 
 ## Four-Layer Local Capability Security (`SecurityGateway`)
-1. **Credential**: Secrets live in OS Keychain / env; tools only receive opaque references.
+1. **Credential**: Secrets live in the encrypted `CredentialVault`; tools only receive opaque logical-name references, resolved server-side.
 2. **Capability**: Per-agent `allowedTools` / `deniedTools` / `allowWrites`.
-3. **Policy**: `workingDir` path jail + regex `PolicyRule` list (later SQL AST / SSH / SSRF / CSP).
-4. **Approval**: Unattended or background write calls always return `require_approval`, suspending durably in `interaction`.
+3. **Policy**: Path jail (`workingDir` / `allowedDirs` / `host.authorized_paths` / default root) + `blockedPaths` + regex `PolicyRule` list from `policies.yaml` + registered domain guards (SSH, shell, SQL, sandbox). SSRF URL checks run inside outbound HTTP clients (MCP Hub, OpenAPI, A2A), not in the gateway.
+4. **Approval**: Under `auto`, explicit `requiresApproval`, `critical` risk, or unattended / ungranted write calls return `require_approval`, suspending durably in `interaction`; `never` skips approval but not Layer 1.

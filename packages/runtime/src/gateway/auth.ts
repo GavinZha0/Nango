@@ -76,7 +76,7 @@ export class LocalAuthManager {
     return this.issueToken(record.hmacSecret);
   }
 
-  login(password: string): string {
+  verifyPassword(password: string): void {
     const rec = this.load();
     if (!rec) {
       throw new NangoError("INVALID_STATE", "Local auth has not been initialized yet");
@@ -86,6 +86,11 @@ export class LocalAuthManager {
     if (candidate.length !== expected.length || !timingSafeEqual(candidate, expected)) {
       throw new NangoError("POLICY_DENIED", "Invalid password");
     }
+  }
+
+  login(password: string): string {
+    this.verifyPassword(password);
+    const rec = this.load()!;
     return this.issueToken(rec.hmacSecret);
   }
 
@@ -151,7 +156,7 @@ export class LocalAuthManager {
   }
 
   private persist(record: StoredAuthRecord): void {
-    mkdirSync(dirname(this.filePath), { recursive: true });
+    mkdirSync(dirname(this.filePath), { recursive: true, mode: 0o700 });
     const tmp = `${this.filePath}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify(record, null, 2), { mode: 0o600 });
     renameSync(tmp, this.filePath);

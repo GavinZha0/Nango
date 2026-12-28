@@ -14,8 +14,8 @@ Nango is built around a **minimal pure-TypeScript micro-kernel**, a **self-contr
 
 ```mermaid
 flowchart TD
-    UI["apps/desktop & packages/ui (P1+)"] --> Shared["packages/shared (Contracts / Events / 8 Extension Points)"]
-    Domains["packages/domains/* (P1+: MCP / A2A / Workflow / Test)"] --> Kernel
+    UI["packages/ui (apps/desktop planned)"] --> Shared["packages/shared (Contracts / Events / 8 Extension Points)"]
+    Domains["packages/domains/* (MCP Hub / Executors / DataSource / Local FS / Sandbox / SSH)"] --> Kernel
     Domains --> Shared
     Runtime["packages/runtime (AI SDK v7 Loop / Strategies / Compaction / Steering)"] --> Kernel["packages/kernel (Pure-TS Micro-Kernel, Zero 3rd-Party Runtime Deps)"]
     Runtime --> Shared
@@ -26,16 +26,16 @@ flowchart TD
 
 | Package / Path | Responsibility | Boundary Rule |
 |---|---|---|
-| `packages/shared/src/` | `CanonicalEvent`, 7-table record contracts, `NangoError`, Web-Crypto `createId`, 8 extension point interfaces | Browser + Node compatible; never import Node-only built-ins |
-| `packages/kernel/src/db/` | `client.ts` (`node:sqlite` WAL + `PRAGMA user_version` migrations), `schema.ts` (7-table DDL & mappers), `blobs.ts` (atomic content-addressed externalization for >8 KB payloads) | **Zero third-party runtime dependencies** (`node:*` + `@nango/shared` only) |
-| `packages/kernel/src/store.ts` | Atomic CRUD across all 7 tables and single-transaction `commitStepCheckpoint()` | SQLite is the single source of truth for all runtime state |
+| `packages/shared/src/` | `CanonicalEvent`, kernel record contracts, `NangoError`, Web-Crypto `createId`, 8 extension point interfaces | Browser + Node compatible; never import Node-only built-ins |
+| `packages/kernel/src/db/` | `client.ts` (`node:sqlite` WAL + `PRAGMA user_version` migrations), `schema.ts` (7 core tables + migration-added `mcp_tool_history`, `schedule_state`, and FTS5 `session_message_fts`; 8 migrations; row mappers), `blobs.ts` (atomic content-addressed externalization; >8 KB `tool.result` results) | **Zero third-party runtime dependencies** (`node:*` + `@nango/shared` only) |
+| `packages/kernel/src/store.ts` | Atomic CRUD across all tables, single-transaction `commitStepCheckpoint()`, session message FTS search, Markdown export | SQLite is the single source of truth for all runtime state |
 | `packages/kernel/src/kernel.ts` | `NangoKernel` facade: `boot`/`shutdown`, task submission, interaction resolution, cancel/retry, task board queries | Zero LLM provider, UI, Electron, or external protocol logic |
 | `packages/kernel/src/scheduler.ts` | `LaneScheduler`: strict per-session FIFO lanes + round-robin fairness + global & per-user (`maxConcurrentRunsPerUser`) concurrency caps | Pure in-process scheduling, no I/O |
 | `packages/kernel/src/inbox-outbox.ts` | `InboxManager` (dedupe, `wait_for` wake, `join_all` single-wake, `formatInboxAsData`) & `OutboxDispatcher` (exponential backoff) | All inbox payloads are framed as untrusted data |
 | `packages/kernel/src/primitives.ts` | 7 orthogonal primitives (`spawn`, `join`, `send`, `handoff`, `waitFor`, `updatePlan`, `ask`) | Multi-agent paradigms compose primitives without modifying the kernel; spawned child sessions inherit parent `userId` |
-| `packages/kernel/src/security.ts` | `SecurityGateway`: 4-layer Local Capability Security (grants, symlink-safe path jail, blocked/write-protected paths, `deploymentMode: "team"` `run_cmd` lock, policy rules, unattended write approval) | Unattended writes can never be bypassed by `allow` rules |
+| `packages/kernel/src/security.ts` | `SecurityGateway`: 4-layer Local Capability Security (grants, symlink-safe path jail, blocked/write-protected paths, sensitive-token `run_cmd` deny, pluggable hard/policy guards, policy rules, unattended write approval). Host `run_cmd` enablement is gated by `host.shell.enabled` in runtime config | Unattended writes can never be bypassed by `allow` rules |
 | `packages/kernel/src/recovery.ts` | `recoverOnBoot()` and `markGracefulShutdown()` | Never blindly replay side-effectful tool calls after a crash |
-| `packages/runtime/src/harness/` | `agent-loop.ts` (AI SDK v7 loop, RW tool barrier, `maxSteps` summary, `maxConsecutiveToolErrors`), `strategies.ts` (4 strategies), `compaction.ts` (2-tier compaction), `builtin-executor.ts` | Depends on `kernel`, `ai`, and `zod`; owns LLM interaction |
+| `packages/runtime/src/harness/` | `agent-loop.ts` (AI SDK v7 loop, RW tool barrier, `maxSteps` summary, `maxConsecutiveToolErrors`), `strategies.ts` (`react`, `supervisor`, `plan_execute`, `router`), `compaction.ts` (2-tier compaction), `builtin-executor.ts` | Depends on `kernel`, `ai`, and `zod`; owns LLM interaction |
 
 ---
 
@@ -43,9 +43,9 @@ flowchart TD
 
 The kernel synthesizes proven patterns from **Holon** (durable WorkItem, `wait_for` sleep, untrusted Inbox), **OpenClaw** (single-process daemon, per-session Lane Queue), and **`pi-agent-core`** (Steering / Follow-up dual queue), governed by five invariants:
 
-1. **Single Execution Backbone**: Interactive chat, background delegation, long-running sleeps, cron/heartbeat jobs, and external webhooks all flow through one pipeline: `Inbox → Scheduler → Task/Run → Executor → SecurityGateway → Step Checkpoint → Outbox`.
+1. **Single Execution Backbone**: Interactive chat, background delegation, long-running sleeps, scheduled jobs, and async job polling (heartbeat and external webhooks planned) all flow through one pipeline: `Inbox → Scheduler → Task/Run → Executor → SecurityGateway → Step Checkpoint → Outbox`.
 2. **SQLite as Single Source of Truth**: Critical execution and resume state (including resolved HITL decisions) is read directly from SQLite rather than held only in memory, guaranteeing restart safety.
-3. **Zero Always-On Prompt Tax & Injection Fence**: Ordinary turns carry no inbox system prompt overhead. Only when unread inbox items exist does the kernel synthesize a `read_inbox` tool call/result wrapped by `formatInboxAsData()` as **untrusted external data**, never injected into `system` or `user` instructions.
+3. **Zero Always-On Prompt Tax & Injection Fence**: Ordinary turns carry no inbox system prompt overhead. Only when unread inbox items exist does the runtime synthesize a `read_inbox` tool call/result wrapped by `formatInboxAsData()` as **untrusted external data**, never injected into `system` or `user` instructions. The only exception is user-authored steering (`steering.message`), which is appended as a plain user message.
 4. **Zero-Memory Persisted HITL**: Approvals, questions, forms, and plan confirmations commit atomically to `interaction` and immediately terminate the active `run`, releasing all streams, promises, and memory until the user responds (even hours later or after a full restart).
 5. **Headless Testability**: Concurrency, suspension, real child-process `SIGKILL` recovery, single-wake fan-out, and security enforcement are verified headlessly in Vitest (~1s) with no Electron, UI, or live LLM required.
 
@@ -57,14 +57,14 @@ The kernel synthesizes proven patterns from **Holon** (durable WorkItem, `wait_f
 
 ```mermaid
 flowchart LR
-    In["User / Trigger / Webhook"] --> Inbox["Inbox (dedupe_key UNIQUE)"]
+    In["User / Schedule / Async Poller"] --> Inbox["Inbox (dedupe_key UNIQUE)"]
     Inbox --> Sched["LaneScheduler (Session FIFO + Global Cap)"]
     Sched --> Kernel["NangoKernel.executeTask()"]
-    Kernel --> Exec["Executor (Builtin / AG-UI / A2A / CLI / ACP / Workflow)"]
+    Kernel --> Exec["Executor (Builtin / A2A / AG-UI / REST / CLI)"]
     Exec --> Sec["SecurityGateway (4-Layer Check)"]
     Sec --> Tool["ToolProvider / Built-in Tools"]
     Exec --> Ckpt["commitStepCheckpoint (SQLite WAL Single Tx)"]
-    Ckpt --> Blobs["BlobStore (>8KB Externalization)"]
+    Ckpt --> Blobs["BlobStore (>8KB tool.result Externalization)"]
     Ckpt --> Outbox["OutboxDispatcher (Retry Delivery)"]
     Ckpt --> WS["EventEmitter → WebSocket Push to UI"]
 ```
@@ -78,6 +78,7 @@ stateDiagram-v2
     running --> waiting_interaction : "Tool approval / ask / plan_confirm"
     running --> sleeping : "waitFor(event | timeout)"
     waiting_interaction --> queued : "resolveInteraction() atomic tx"
+    waiting_interaction --> failed : "Boot heal: no pending + nothing to apply"
     sleeping --> queued : "Matched Inbox event / checkTimeouts()"
     running --> completed : "Goal finished"
     running --> failed : "Fatal error / SIGKILL crash"
@@ -85,21 +86,22 @@ stateDiagram-v2
     waiting_interaction --> cancelled : "cancelTask"
     sleeping --> cancelled : "cancelTask"
     failed --> queued : "retryTask()"
+    cancelled --> queued : "retryTask()"
     completed --> [*]
     cancelled --> [*]
 ```
 
-- **Graceful Shutdown (`kernel.shutdown()`)**: Aborts active runs via `AbortSignal` → `scheduler.drain()` awaits step-boundary exit → `markGracefulShutdown()` marks active runs `interrupted` and resets tasks to `queued` → next `kernel.boot()` automatically reschedules all `queued` tasks for seamless resume.
+- **Graceful Shutdown (`kernel.shutdown()`)**: Aborts active runs via `AbortSignal` → `scheduler.drain()` awaits step-boundary exit → `markGracefulShutdown()` marks active runs `interrupted` and resets tasks to `queued` (runs with a poll-able external ref instead go to `sleeping`) → next `kernel.boot()` automatically reschedules all `queued` tasks for seamless resume.
 - **Hard Crash (`SIGKILL` / Power Loss)**:
   1. `runAgentLoop` persists `tool.call` **before** `tool.execute()` begins.
-  2. On restart, `recoverOnBoot()` scans residual `running` runs, backfills every unmatched `tool.call` with `INTERRUPTED_TOOL_RESULT`, marks runs `crashed` and tasks `failed(process_crashed)`, and lets the user or Supervisor decide whether to call `retryTask()`.
-  3. All `waiting_interaction` tasks and their `pending` interactions are preserved untouched.
+  2. On restart, `recoverOnBoot()` runs `PRAGMA quick_check`, scans residual `running` runs, backfills every unmatched `tool.call` with `INTERRUPTED_TOOL_RESULT`, marks runs `crashed` and tasks `failed(process_crashed)`, and lets the user or Supervisor decide whether to call `retryTask()`. Runs with a poll-able external ref (`remoteTaskId` + `pollEventType`) are moved to `sleeping` instead.
+  3. `waiting_interaction` tasks with `pending` interactions are preserved; expired interactions are marked `expired`, and `waiting_interaction` tasks left with nothing pending are healed to `queued` (unapplied decisions) or `failed(interaction_expired)`.
 
 ### 3.3 Persisted HITL Approval & Resume Flow
 
 1. `SecurityGateway` returns `require_approval` → AI SDK v7 `toolApproval` halts execution and emits `tool-approval-request`.
 2. `runAgentLoop` atomically commits `interaction(status='pending', toolCallId, payload={toolName, args})`, `outbox(channel='desktop')`, `run(status='waiting')`, and `task(status='waiting_interaction')`, then releases all runtime memory.
-3. User calls `kernel.resolveInteraction(id, { approved })` → atomically updates `interaction` to `resolved`, enqueues a deduplicated `interaction.resolved` inbox event, sets the task back to `queued`, and schedules a new `run`.
+3. User calls `kernel.resolveInteraction(id, { approved }, userId)` → atomically checks ownership, updates `interaction` to `resolved`, enqueues a deduplicated `interaction.resolved` inbox event, and — once no `pending` interactions remain for the task — sets it back to `queued` and schedules a new `run`.
 4. The resumed `run` loads all unapplied resolved interactions directly from SQLite (`store.getUnappliedResolvedInteractions(task.id)`):
    - If approved: executes the target tool directly with its **frozen original `args`** and persists `tool.result`;
    - If denied: persists a `{ status: "denied" }` `tool.result`;
@@ -111,12 +113,12 @@ stateDiagram-v2
 
 | Area | Implemented Features | Key Properties |
 |---|---|---|
-| **Persistence & Migrations** | 7 SQLite WAL tables, `PRAGMA user_version` transactional migrations, atomic `BlobStore`, session Markdown export | Zero ORM deps, single-tx ACID checkpoints, `allowExtension: true` reserved for `sqlite-vec` / `FTS5` |
-| **Scheduling & Lifecycle** | `LaneScheduler` (per-session FIFO + round-robin + concurrency cap), cascade cancel, retry, `getTaskBoard()` | Prevents same-session transcript corruption while parallelizing independent subtasks |
-| **Orchestration** | 7 orthogonal primitives + 4 built-in strategies (`react`, `supervisor`, `plan_execute`, `router`) | Exact-once `join_all` wake; true runtime `handoff` mutating `session.activeAgentId` |
+| **Persistence & Migrations** | 7 core SQLite WAL tables + `mcp_tool_history`, `schedule_state`, FTS5 trigram `session_message_fts` (8 migrations), `PRAGMA user_version` transactional migrations, atomic `BlobStore`, session Markdown export & full-text search | Zero ORM deps, single-tx ACID checkpoints, `allowExtension: true` reserved for `sqlite-vec` |
+| **Scheduling & Lifecycle** | `LaneScheduler` (per-session FIFO + round-robin + global/per-user caps, default 4/4), cascade cancel, retry, `getTaskBoard()` | Prevents same-session transcript corruption while parallelizing independent subtasks |
+| **Orchestration** | 7 orthogonal primitives (+ `spawnBatch`) + built-in strategies `react` (complete), `supervisor` / `plan_execute` (early), `router` (early, not registered by the dev server) | Exact-once `join_all` wake; true runtime `handoff` mutating `session.activeAgentId` |
 | **Always-On Queues** | Deduplicated `InboxManager`, `wait_for` event/timeout wake, transactional `OutboxDispatcher` with backoff | Zero prompt tax when idle, untrusted-data framing, notifications committed with state transitions |
-| **Agent Loop & Context** | Self-controlled AI SDK v7 `runAgentLoop`, mid-run Steering (`TurnQueue`), 2-tier `compactMessages` | ~350 lines fully owned loop, accurate per-step usage accumulation, tool-boundary-safe compaction |
-| **Security Gateway** | 4-layer `SecurityGateway` (capability grants, symlink-safe path jail, regex policy rules, unattended write approval) | Broad `allow` rules cannot bypass unattended write approval; Windows case-insensitive path safe |
+| **Agent Loop & Context** | Self-controlled AI SDK v7 `runAgentLoop`, mid-run steering and follow-up via inbox sources (`steering` / `followup`), 2-tier `compactMessages` | Fully owned loop, accurate per-step usage accumulation, tool-boundary-safe compaction |
+| **Security Gateway** | 4-layer `SecurityGateway` (capability grants, symlink-safe path jail, registered hard/policy guards, regex policy rules, unattended write approval) | Broad `allow` rules cannot bypass unattended write approval; Windows case-insensitive path safe |
 
 ---
 
@@ -128,11 +130,11 @@ All higher-level features plug into contracts exported by `@nango/shared` **with
 
 | # | Interface | Registration / Integration Point | Planned Implementations (P1–P4) |
 |---|---|---|---|
-| 1 | `Executor` | `kernel.registerExecutor(exec)` | `builtin` (done), `agui`, `a2a`, `rest`, `cli`, `acp`, `workflow` |
-| 2 | `OrchestrationStrategy` | `builtinExecutor.registerStrategy(s)` | `react`, `supervisor`, `plan_execute`, `router` (done), custom debate/review |
+| 1 | `Executor` | `kernel.registerExecutor(exec)` | `builtin`, `a2a`, `agui`, `rest`, `cli` (done); `acp`, `workflow` (planned) |
+| 2 | `OrchestrationStrategy` | `builtinExecutor.registerStrategy(s)` | `react` (done); `supervisor`, `plan_execute`, `router` (early); custom debate/review (planned) |
 | 3 | `ToolProvider` | Runtime tool registry (gated by `SecurityGateway`) | MCP Hub, Skills, KB, DataSource/DuckDB, SSH, Sandbox, Local FS |
-| 4 | `Trigger` | Runtime daemon → `kernel.submitInboxEvent()` | Cron, Heartbeat, File Watcher, Webhook, Git CI |
-| 5 | `DeliveryChannel` | `kernel.registerDeliveryChannel(ch)` | `desktop` (P1), `slack`, `teams`, `email`, `webhook` |
+| 4 | `Trigger` | Runtime daemon → `kernel.submitInboxEvent()` / `kernel.submitTask()` | `ScheduleTrigger` (cron-free schedules) and `AsyncJobPoller` (done); Heartbeat, File Watcher, Webhook, Git CI (planned) |
+| 5 | `DeliveryChannel` | `kernel.registerDeliveryChannel(ch)` | Outbox rows target `desktop` but no channel is registered yet (UI receives live updates via kernel events over WS); `desktop`, `slack`, `teams`, `email`, `webhook` (planned) |
 | 6 | `OutcomeRenderer` | `packages/ui` renderer registry | Self-owned A2UI v1.0, ECharts, MCP Apps iframe, Bento, Diff/Terminal |
 | 7 | `UIAutomationDriver` | Unified test runner driver registry | Playwright MCP (default), Chrome DevTools MCP, Stagehand |
 | 8 | `ArtifactStorage` & `SharePublisher` | Artifact persistence & sharing service | `local-fs` + `lan-http` (P3), `s3`/MinIO + `s3-link` (P4) |
@@ -149,7 +151,7 @@ export class MyExternalExecutor implements Executor {
 
   async *start(ctx: RunContext, signal: AbortSignal): AsyncIterable<CanonicalEvent> {
     // 1. Call upstream protocol (SSE / HTTP / subprocess) and normalize frames to CanonicalEvent (preserving raw).
-    // 2. Commit checkpoints via kernel.store.commitStepCheckpoint(...).
+    // 2. Yield events; the kernel persists text/reasoning/tool messages (persist remote handles via ctx.setExternalRef).
     // 3. Map upstream input_required pauses directly to ctx.primitives.ask(...).
     yield {
       type: "text.message",
@@ -240,4 +242,4 @@ kernel.security.addRule({
   - `pnpm typecheck` — workspace-wide TypeScript 7.1 strict typecheck;
   - `pnpm test:unit` — headless kernel unit tests (migrations, BlobStore, scheduler, inbox/outbox, primitives, security, recovery);
   - `pnpm test:integration` — real child-process `SIGKILL` crash recovery and full orchestration integration suite;
-  - `pnpm smoke:llm` — optional live LLM smoke test (`NANGO_LLM_API_KEY`, `NANGO_LLM_BASE_URL`, `NANGO_LLM_MODEL`).
+  - `pnpm smoke:llm` — optional live LLM smoke test (`tests/smoke/llm-loop.smoke.ts`; `NANGO_LLM_API_KEY`, `NANGO_LLM_BASE_URL`, `NANGO_LLM_MODEL`).

@@ -252,10 +252,7 @@ export class McpHubToolProvider implements ToolProvider {
     const groups = this.opts.getGroups?.() ?? [];
     const timeouts = this.opts.getTimeouts?.() ?? { discoverySec: 10, executionSec: 60 };
 
-    const hasExplicitScope =
-      (caps.mcpServers && caps.mcpServers.length > 0) ||
-      (caps.toolGroups && caps.toolGroups.length > 0);
-    const grantedServers = new Set<string>(caps.mcpServers ?? []);
+    const grantedServers = new Set<string>((caps.mcpServers ?? []).filter((s) => s.trim() !== "*"));
     const groupToolFilter = new Map<string, Set<string> | null>(); // null = all tools from server
 
     for (const gid of caps.toolGroups ?? []) {
@@ -273,9 +270,8 @@ export class McpHubToolProvider implements ToolProvider {
       }
     }
 
-    const targetServers = hasExplicitScope
-      ? enabledServers.filter((s) => grantedServers.has(s.id))
-      : enabledServers;
+    // SECURITY: Explicit MCP scope — empty mcpServers + toolGroups grants zero MCP tools (wildcard '*' is forbidden).
+    const targetServers = enabledServers.filter((s) => grantedServers.has(s.id));
 
     const grantedDefs: ToolDefinition[] = [];
 
@@ -313,8 +309,7 @@ export class McpHubToolProvider implements ToolProvider {
 
         this.replaceServerTools(server, serverTools);
 
-        const directServerGrant =
-          !hasExplicitScope || (caps.mcpServers?.includes(server.id) ?? false);
+        const directServerGrant = caps.mcpServers?.includes(server.id) ?? false;
         const allowedFromGroup = groupToolFilter.get(server.id);
 
         for (const entry of serverTools) {

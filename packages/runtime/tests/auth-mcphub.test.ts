@@ -9,7 +9,7 @@ import {
   namespaceMcpTool,
 } from "@nango/domain-mcp-hub";
 import { NangoKernel } from "@nango/kernel";
-import type { McpServerConfig, ToolGroupConfig } from "@nango/shared";
+import { AgentDefinitionSchema, type McpServerConfig, type ToolGroupConfig } from "@nango/shared";
 import { simulateReadableStream } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { afterEach, describe, expect, it } from "vitest";
@@ -319,6 +319,32 @@ describe("P2.1: AuthResolver & Complete MCP Hub (OpenAPI, Groups, FTS5 Smart Mod
       }),
       fetchImpl: mockFetch,
     });
+
+    // 0. SECURITY (P0-3): Empty mcpServers + toolGroups grants zero MCP tools; wildcard "*" is forbidden.
+    const emptyDefs = await hub.listTools({
+      agentId: "none-agent",
+      mcpServers: [],
+      toolGroups: [],
+      allowWrites: false,
+    });
+    expect(emptyDefs).toEqual([]);
+    expect(hub.getServerHealth().every((h) => h.status === "idle")).toBe(true);
+
+    const wildcardDefs = await hub.listTools({
+      agentId: "wildcard-agent",
+      mcpServers: ["*"],
+      allowWrites: false,
+    });
+    expect(wildcardDefs).toEqual([]);
+    expect(hub.getServerHealth().every((h) => h.status === "idle")).toBe(true);
+    expect(
+      AgentDefinitionSchema.safeParse({
+        id: "bad-agent",
+        name: "Bad",
+        mcpServers: ["*"],
+        sourcePath: "agents/bad.md",
+      }).success,
+    ).toBe(false);
 
     // 1. Virtual group filtering: only listOrders & deleteOrder exposed (no createOrder, no secret_api)
     const directDefs = await hub.listTools({

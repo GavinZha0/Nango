@@ -80,6 +80,10 @@ export class NangoKernel extends EventEmitter {
     this.executors.set(executor.kind, executor);
   }
 
+  hasExecutor(kind: string): boolean {
+    return this.executors.has(kind);
+  }
+
   registerDeliveryChannel(channel: DeliveryChannel): void {
     this.outbox.register(channel);
   }

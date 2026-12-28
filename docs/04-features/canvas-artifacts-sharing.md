@@ -1,6 +1,7 @@
 # Canvas, Unified A2UI v1.0, Artifacts & One-Click Sharing
 
 > **Scope**: Thread-scoped **Canvas** panel (replacing V1's Outcomes), self-owned **A2UI v1.0** renderer unifying charts (`EChartWidget`), presentations (`BentoDeck`), and AI-composed dashboards as first-class Artifacts, **MCP Apps** sandboxed iframe host, pluggable `ArtifactStorage` (`local-fs` / `s3`), and read-only `SharePublisher` (`lan-http` / `s3-link`).  
+> **Status**: Planned (P3/P4). Only the extension-point interfaces `ArtifactStorage`, `ArtifactMeta`, `SharePublisher`, and `OutcomeRenderer` exist (`packages/shared/src/extensions.ts`); there is no Canvas panel, A2UI renderer, Bento/EChart component, artifacts domain, `/api/artifacts/*` or `/s/<token>` route, or MCP Apps host yet.  
 > **Related Specs**: [Data Sources & Code-Mode Workflow](./datasources-and-workflow-dag.md) · [Shared State & Co-Editing](./shared-state-coediting.md) · [MCP Hub](../03-protocols/mcp-hub.md)
 
 ---
@@ -72,8 +73,8 @@ When an MCP tool declares `_meta.ui.resourceUri` (`ui://...`) and optional `_met
 - If subsequent turns update the same `surfaceId` in place, Canvas detects `currentRevision !== savedRevision` and switches the button to **Re-save**, updating the existing Artifact in place.
 - For workflow-backed Artifacts, **Refresh** updates live preview only; **Save Snapshot** explicitly commits the previewed `RunResult` + `inputs` (see [datasources-and-workflow-dag.md](./datasources-and-workflow-dag.md)).
 
-### 4.2 Pluggable `ArtifactStorage` (`@nango/shared`)
-- **`LocalFsArtifactStorage` (P3 Default)**: Stores artifact bundles under `~/NangoSpace/artifacts/<YYYY-MM>/<slug>/` (`manifest.json`, `surface.json`, `snapshot.json`, optional assets). Human-readable and Git-friendly.
+### 4.2 Pluggable `ArtifactStorage` (interface in `@nango/shared`)
+- **`LocalFsArtifactStorage` (P3 Default)**: Stores artifact bundles under `~/Nango/space/artifacts/<YYYY-MM>/<slug>/` (`manifest.json`, `surface.json`, `snapshot.json`, optional assets). Human-readable; Git sync optional.
 - **`S3CompatibleArtifactStore` (P4)**: Supports AWS S3, MinIO, Cloudflare R2, and Aliyun OSS via `AuthResolver` (`serviceType: "storage"`, `aws_sigv4`). Uses local-first writes for instant UI response plus transactional `outbox` background sync to object storage.
 
 ---
@@ -82,7 +83,7 @@ When an MCP tool declares `_meta.ui.resourceUri` (`ui://...`) and optional `_met
 
 All sharing produces **self-contained static read-only snapshots**—external viewers can **never** reach `/api/*`, trigger LLMs, or query source databases.
 
-1. **Offline Single-File HTML Export (P3)**: Bundles the frozen A2UI `snapshot` JSON (including ECharts data or Bento slides) with a minimal standalone viewer into `~/NangoSpace/exports/<slug>.html` for offline double-click viewing.
+1. **Offline Single-File HTML Export (P3)**: Bundles the frozen A2UI `snapshot` JSON (including ECharts data or Bento slides) with a minimal standalone viewer into `~/Nango/space/exports/<slug>.html` for offline double-click viewing.
 2. **LAN / Intranet Read-Only Share (`lan-http`, P3)**:
    - Publishes an unguessable token route `GET http://<lan-ip>:<port>/s/<token>` on `RuntimeGateway` (exempt from control-plane auth, strictly serving only the static HTML/JSON snapshot bundle, with optional expiration, passphrase check, and instant revoke). On an always-on Linux team server, `lan-http` provides durable internal team links with zero laptop-sleep downtime.
 3. **One-Click Web Share (`s3-link`, P4)**:

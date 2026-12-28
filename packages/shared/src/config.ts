@@ -29,7 +29,7 @@ export const CONFIG_DEFAULTS = {
       "JSON array of extra authorized directories: [{ path, access: 'ro'|'rw', label? }]",
   },
   "host.shell.enabled": {
-    defaultValue: true,
+    defaultValue: false,
     valueType: "boolean",
     description: "Enable local non-interactive CLI execution (run_cmd)",
   },

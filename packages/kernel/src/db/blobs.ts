@@ -55,7 +55,7 @@ export class BlobStore {
     const relPath = join(month, sha256);
     const absPath = join(this.rootDir, relPath);
     if (!existsSync(absPath)) {
-      mkdirSync(join(this.rootDir, month), { recursive: true });
+      mkdirSync(join(this.rootDir, month), { recursive: true, mode: 0o700 });
       const tmpPath = `${absPath}.${process.pid}.${createId()}.tmp`;
       writeFileSync(tmpPath, buf);
       try {

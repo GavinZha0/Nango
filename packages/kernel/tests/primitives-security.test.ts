@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix, win32 } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   BlobStore,
@@ -154,7 +154,20 @@ describe("7 primitives & SecurityGateway", () => {
   });
 
   it("enforces path jail and forces approval for unattended writes even with allow rule", () => {
-    const sec = new SecurityGateway();
+    const winSemantics = {
+      pathOps: win32,
+      caseInsensitive: true,
+      homeDir: "C:\\Users\\tester",
+      exists: () => false,
+    };
+    const posixSemantics = {
+      pathOps: posix,
+      caseInsensitive: false,
+      homeDir: "/home/tester",
+      exists: () => false,
+    };
+
+    const sec = new SecurityGateway(winSemantics);
     sec.setGrant({
       agentId: "worker",
       allowedTools: ["read_file", "write_file"],
@@ -208,7 +221,7 @@ describe("7 primitives & SecurityGateway", () => {
     ).toBe("deny");
 
     // Authorized directories (ro vs rw) and 2-tier approvalMode ('never' skips HITL, never Layer 1).
-    const autoSec = new SecurityGateway();
+    const autoSec = new SecurityGateway(winSemantics);
     autoSec.setAuthorizedPaths([
       { path: "D:\\shared\\readonly", access: "ro" },
       { path: "D:\\shared\\output", access: "rw" },
@@ -243,8 +256,54 @@ describe("7 primitives & SecurityGateway", () => {
       }).action,
     ).toBe("deny");
 
+    // P0-9 + D7: Most specific root wins, ro beats rw on overlap, and defaultRoot (space) stays allowed.
+    const posixSec = new SecurityGateway(posixSemantics);
+    posixSec.setDefaultRoot("/home/tester/Nango/space");
+    posixSec.setAuthorizedPaths([
+      { path: "/work/repo/readonly", access: "ro" },
+      { path: "/work/repo/same", access: "ro" },
+      { path: "/work/repo/same", access: "rw" },
+    ]);
+    posixSec.setGrant({ agentId: "auto", allowWrites: true, approvalMode: "never" });
+
+    // Nested ro inside rw workingDir denies writes.
+    expect(
+      posixSec.evaluateToolCall({
+        toolName: "write_file",
+        args: { path: "/work/repo/readonly/file.txt" },
+        agentId: "auto",
+        unattended: false,
+        workingDir: "/work/repo",
+        isWrite: true,
+      }).action,
+    ).toBe("deny");
+
+    // Equal-specificity ro + rw denies writes.
+    expect(
+      posixSec.evaluateToolCall({
+        toolName: "write_file",
+        args: { path: "/work/repo/same/file.txt" },
+        agentId: "auto",
+        unattended: false,
+        workingDir: "/work/repo",
+        isWrite: true,
+      }).action,
+    ).toBe("deny");
+
+    // defaultRoot (~/Nango/space) remains accessible even when workingDir and authorizedPaths are set (D7).
+    expect(
+      posixSec.evaluateToolCall({
+        toolName: "read_file",
+        args: { path: "/home/tester/Nango/space/skills/demo/SKILL.md" },
+        agentId: "auto",
+        unattended: false,
+        workingDir: "/work/repo",
+        isWrite: false,
+      }).action,
+    ).toBe("allow");
+
     // SECURITY: Unregistered agent fails closed for writes under defaultAllowWrites: false.
-    const defaultSec = new SecurityGateway();
+    const defaultSec = new SecurityGateway(winSemantics);
     expect(
       defaultSec.evaluateToolCall({
         toolName: "write_file",
@@ -386,5 +445,41 @@ describe("7 primitives & SecurityGateway", () => {
     );
 
     await kernel.shutdown();
+  });
+
+  it("keeps tx() atomic after a failed BEGIN and rejects async tx callbacks (P0-1)", () => {
+    const dir = makeTemp();
+    const db = openKernelDb(join(dir, "nango.db"));
+    const store = new KernelStore(db, new BlobStore(join(dir, "blobs")));
+
+    const origExec = db.sqlite.exec.bind(db.sqlite);
+    let failOnce = true;
+    db.sqlite.exec = ((sql: string) => {
+      if (failOnce && sql.startsWith("BEGIN")) {
+        failOnce = false;
+        throw new Error("SQLITE_BUSY");
+      }
+      return origExec(sql);
+    }) as typeof db.sqlite.exec;
+
+    expect(() =>
+      db.tx(() => {
+        store.createSession({ userId: "alice", activeAgentId: "worker" });
+      }),
+    ).toThrow(/SQLITE_BUSY/);
+
+    // Subsequent throwing transaction must still roll back and leave zero rows.
+    expect(() =>
+      db.tx(() => {
+        store.createSession({ userId: "alice", activeAgentId: "worker" });
+        throw new Error("boom");
+      }),
+    ).toThrow(/boom/);
+    expect(store.listSessions()).toHaveLength(0);
+
+    // Async callbacks must be rejected synchronously.
+    expect(() => db.tx(async () => "nope")).toThrow(/synchronous/i);
+
+    db.close();
   });
 });

@@ -33,6 +33,19 @@ export function registerScheduleRoutes(app: Hono, ctx: GatewayRouteContext): voi
     const id = c.req.param("id");
     const prev = ctx.workspace.getSnapshot().schedules.get(id);
     const isExisting = prev !== undefined;
+    const effectiveTargetType = body.targetType ?? prev?.targetType ?? "agent";
+    if (
+      (effectiveTargetType === "workflow" || effectiveTargetType === "test_suite") &&
+      !ctx.kernel.hasExecutor(effectiveTargetType)
+    ) {
+      return c.json(
+        {
+          code: "INVALID_STATE",
+          error: `Unsupported schedule targetType '${effectiveTargetType}': no executor registered`,
+        },
+        400,
+      );
+    }
     if (body.startAt) {
       const check = validateTriggerSpec({
         startAt: body.startAt,

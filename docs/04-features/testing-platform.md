@@ -1,6 +1,7 @@
 # Unified 3-Tier Testing Platform & QA Copilot
 
 > **Scope**: One unified testing engine (`packages/domains/testing/`) serving **Verification** (MCP tools), **Evaluation** (Agents), and **Web Auto** (UI E2E via `UIAutomationDriver`), featuring file-first suites, immutable compiled plans, variables/functions/testing credentials, cross-case chaining, QuickJS WASM deterministic assertions, tool-less structured LLM & specialized **Decision Model** Judges, unified UI with capability-gated assertion groups, background execution + notifications, and full-lifecycle QA Copilot.  
+> **Status**: Planned (P3). Only scaffolding exists: the `testing` credential `serviceType`, the `UIAutomationDriver` interface (`packages/shared/src/extensions.ts`), `role: tester` in the agent schema, and schedule `targetType: test_suite` (routed to a `test_suite` executor that is not registered, so such schedules fail). There is no `packages/domains/testing/`, test tables, tester tools, or testing UI.  
 > **Related Specs**: [Shared State & Co-Editing](./shared-state-coediting.md) · [Triggers, Board & Observability](./triggers-board-observability.md) · [Credentials & Auth](../01-architecture/credentials-and-auth.md) · [Canvas, A2UI & Sharing](./canvas-artifacts-sharing.md)
 
 ---
@@ -30,18 +31,18 @@ flowchart TD
 
 ## 2. File-First Suite Hierarchy & Shared UI Model
 
-### 2.1 Filesystem Layout (`~/NangoSpace/tests/`)
+### 2.1 Filesystem Layout (`~/Nango/space/tests/`)
 All three categories follow the exact same folder → suite → ordered case hierarchy:
 
 ```text
-~/NangoSpace/tests/
+~/Nango/space/tests/
 ├── verification/<folder?>/<suite-slug>.suite.yaml
 ├── evaluation/<folder?>/<suite-slug>.suite.yaml
 └── web-auto/<folder?>/<suite-slug>.suite.yaml
 ```
 
 ```yaml
-# Example: ~/NangoSpace/tests/verification/payments/refund-api.suite.yaml
+# Example: ~/Nango/space/tests/verification/payments/refund-api.suite.yaml
 id: suite_refund_api
 category: verification                     # verification | evaluation | web-auto
 name: "Refund MCP API Regression"
@@ -153,10 +154,10 @@ export type ExecResult =
 An agent with `role: "tester"` auto-mounts 12 lifecycle tools and integrates with [shared-state-coediting.md](./shared-state-coediting.md):
 
 1. **Perceive & Inspect**: Reads the active editor's 3-layer WYSIWYG snapshot (suite, case list, selected case, latest outcome) plus `list_test_suites`, `get_test_suite_details`, `get_test_case_details`, `get_mcp_tool_schema`, `get_agent_spec`, `get_assertion_schema`.
-2. **Plan & Batch Generate (Mode B — Autonomous Save)**: Applies Equivalence Partitioning, Boundary Value Analysis, and negative testing; calls `create_test_suite` / `create_test_cases` (max 20 per call) to write YAML files under `~/NangoSpace/tests/`—**server hardcodes `enabled: false` on new cases** for human review—and `workspace.updated` refreshes the left tree immediately.
+2. **Plan & Batch Generate (Mode B — Autonomous Save)**: Applies Equivalence Partitioning, Boundary Value Analysis, and negative testing; calls `create_test_suite` / `create_test_cases` (max 20 per call) to write YAML files under `~/Nango/space/tests/`—**server hardcodes `enabled: false` on new cases** for human review—and `workspace.updated` refreshes the left tree immediately.
 3. **Fine-Tune (Mode A — Draft Co-Editing)**: Uses `propose_page_edit` to stage assertion tweaks on the currently open case with real diff preview and amber Save confirmation.
 4. **Execute, Diagnose (RCA), Remediate & Report**: Calls `run_test_case` / `run_test_suite` → `get_test_results(failedOnly: true)` → performs root-cause analysis → patches broken assertions via `update_test_case` → renders a shareable **A2UI Test Report** in **Canvas** (pass rate, trend delta, failure diffs, RCA summary).
-5. **Debug-to-Eval Promotion ("Save as Test Case")**: From any live Chat turn or `/trace/:taskId` debugging run, engineers can one-click export the prompt/tool-call trace and expected assertions directly into a `~/NangoSpace/tests/` YAML suite—bridging interactive Agent/MCP prototyping with automated regression testing.
+5. **Debug-to-Eval Promotion ("Save as Test Case")**: From any live Chat turn or `/trace/:taskId` debugging run, engineers can one-click export the prompt/tool-call trace and expected assertions directly into a `~/Nango/space/tests/` YAML suite—bridging interactive Agent/MCP prototyping with automated regression testing.
 6. **Hard Safety Boundary**: **Deleting suites or cases is strictly human-only** (UI / IDE); no delete tool is ever mounted on the Tester Agent.
 
 ---

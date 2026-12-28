@@ -149,6 +149,8 @@ describe("WorkspaceManager (~/Nango/space & ~/Nango/data)", () => {
     wm.startWatching(50);
 
     try {
+      // Allow OS watcher (e.g. macOS FSEvents) a tick to finish registering before writing.
+      await new Promise((r) => setTimeout(r, 50));
       const updated = new Promise<void>((resolve) => {
         wm.once("updated", () => resolve());
       });
