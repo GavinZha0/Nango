@@ -27,15 +27,15 @@ export interface AgentLoopConfig {
   system?: string;
   tools?: ToolSet;
   writeTools?: ReadonlySet<string>;
-  approvalTools?: ReadonlySet<string>;
   toolRisks?: ReadonlyMap<string, ToolRiskLevel>;
   maxSteps?: number;
   maxConsecutiveToolErrors?: number;
   maxContextChars?: number;
   resolveCallToolMeta?: (
     toolName: string,
-  ) => { isWrite?: boolean; requiresApproval?: boolean; riskLevel?: ToolRiskLevel } | undefined;
+  ) => { isWrite?: boolean; riskLevel?: ToolRiskLevel } | undefined;
   sanitizeToolOutput?: (toolName: string, output: unknown) => unknown;
+  redactText?: (text: string) => string;
   initialMessages?: ModelMessage[];
   summarizeOnMaxSteps?: boolean;
 }
@@ -542,9 +542,7 @@ export async function runAgentLoop(
     // SECURITY: Unwrap Smart Mode call_tool so SecurityGateway evaluates the real underlying tool & args.
     let effectiveName = toolCall.toolName;
     let effectiveArgs: unknown = toolCall.input;
-    let metaOverride:
-      | { isWrite?: boolean; requiresApproval?: boolean; riskLevel?: ToolRiskLevel }
-      | undefined;
+    let metaOverride: { isWrite?: boolean; riskLevel?: ToolRiskLevel } | undefined;
     if (toolCall.toolName === "call_tool" && toolCall.input && typeof toolCall.input === "object") {
       const wrapped = toolCall.input as { toolName?: unknown; args?: unknown };
       if (typeof wrapped.toolName === "string" && wrapped.toolName.length > 0) {
@@ -554,18 +552,19 @@ export async function runAgentLoop(
       }
     }
     const isWrite = metaOverride?.isWrite ?? cfg.writeTools?.has(effectiveName) ?? false;
-    const requiresApproval =
-      metaOverride?.requiresApproval ?? cfg.approvalTools?.has(effectiveName) ?? false;
     const riskLevel = metaOverride?.riskLevel ?? cfg.toolRisks?.get(effectiveName);
     const verdict = ctx.security.evaluateToolCall({
       toolName: effectiveName,
       args: effectiveArgs,
       agentId: ctx.agentId,
+      userId: ctx.userId,
+      taskId: ctx.task.id,
       unattended: ctx.unattended,
       workingDir: ctx.workingDir,
       isWrite,
-      requiresApproval,
       riskLevel,
+      approvalMode: ctx.task.approvalMode ?? undefined,
+      approvalModeSource: ctx.task.approvalModeSource ?? undefined,
     });
     if (verdict.action === "deny") {
       deniedToolCalls.set(toolCall.toolCallId, verdict.reason);
@@ -652,6 +651,7 @@ export async function runAgentLoop(
       stepCounter += 1;
       lastStepHadToolCalls = step.toolCalls.length > 0;
       const events: Array<{ eventType: CanonicalEvent["type"]; payload: unknown }> = [];
+      const redact = cfg.redactText ?? ((t: string) => t);
       if (stepReasoningText.trim()) {
         const endMs = stepReasoningEndMs ?? Date.now();
         const durationMs = stepReasoningStartMs
@@ -660,7 +660,7 @@ export async function runAgentLoop(
         events.push({
           eventType: "reasoning.message",
           payload: {
-            text: stepReasoningText,
+            text: redact(stepReasoningText),
             ...(durationMs !== undefined ? { durationMs } : {}),
           },
         });
@@ -669,8 +669,9 @@ export async function runAgentLoop(
       stepReasoningStartMs = null;
       stepReasoningEndMs = null;
       if (step.text) {
-        finalText = step.text;
-        events.push({ eventType: "text.message", payload: { role: "assistant", text: step.text } });
+        const safeText = redact(step.text);
+        finalText = safeText;
+        events.push({ eventType: "text.message", payload: { role: "assistant", text: safeText } });
       }
       for (const tc of step.toolCalls) {
         if (!persistedToolCallIds.has(tc.toolCallId)) {
@@ -779,6 +780,7 @@ export async function runAgentLoop(
     },
   });
 
+  const redactStream = cfg.redactText ?? ((t: string) => t);
   let streamError: unknown = null;
   for await (const part of result.fullStream) {
     if (part.type === "error") {
@@ -788,7 +790,7 @@ export async function runAgentLoop(
       if (stepReasoningStartMs === null) stepReasoningStartMs = Date.now();
       stepReasoningEndMs = null;
       stepReasoningText += part.text;
-      emitPersisted("reasoning.delta", stepCounter, 0, { delta: part.text });
+      emitPersisted("reasoning.delta", stepCounter, 0, { delta: redactStream(part.text) });
     } else if (part.type === "reasoning-end") {
       if (stepReasoningStartMs !== null && stepReasoningEndMs === null) {
         stepReasoningEndMs = Date.now();
@@ -797,7 +799,7 @@ export async function runAgentLoop(
       if (stepReasoningStartMs !== null && stepReasoningEndMs === null) {
         stepReasoningEndMs = Date.now();
       }
-      emitPersisted("text.delta", stepCounter, 0, { delta: part.text });
+      emitPersisted("text.delta", stepCounter, 0, { delta: redactStream(part.text) });
     } else if (part.type === "tool-approval-request" && !part.isAutomatic) {
       // QUIRK: AI SDK v7 also emits tool-approval-request with isAutomatic: true for auto-approved calls.
       pendingApprovals.push({

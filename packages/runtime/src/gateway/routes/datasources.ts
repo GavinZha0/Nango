@@ -47,7 +47,10 @@ export function resolveDataSourceAuthFromVault(
   userId?: string,
 ): DataSourceAuthMaterial | null {
   if (!vault || !credentialRef?.trim()) return null;
-  const resolved = vault.resolveSecret(credentialRef.trim(), { userId });
+  const resolved = vault.resolveSecret(credentialRef.trim(), {
+    allowedServiceTypes: ["datasource"],
+    userId,
+  });
   if (!resolved) return null;
   const { record, payload } = resolved;
   if (record.authType !== "basic_auth") return null;

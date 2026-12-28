@@ -1,6 +1,7 @@
 // Eight first-class extension points. See docs/01-architecture/overview.md.
 import type {
   ApprovalMode,
+  ApprovalModeSource,
   DeliveryMode,
   ExternalRunRef,
   InboxSource,
@@ -143,7 +144,6 @@ export interface ToolDefinition {
   description: string;
   inputSchema: Record<string, unknown>;
   isWrite?: boolean;
-  requiresApproval?: boolean;
   riskLevel?: ToolRiskLevel;
   taskSupport?: "optional" | "required" | "forbidden";
 }
@@ -176,11 +176,14 @@ export interface ToolPolicyRequest {
   toolName: string;
   args: unknown;
   agentId: string;
+  userId?: string;
+  taskId?: string;
   unattended: boolean;
   workingDir: string | null;
   isWrite?: boolean;
-  requiresApproval?: boolean;
   riskLevel?: ToolRiskLevel;
+  approvalMode?: ApprovalMode;
+  approvalModeSource?: ApprovalModeSource;
 }
 
 export interface ToolPolicyGuard {

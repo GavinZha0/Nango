@@ -108,7 +108,6 @@ export class MemoryToolProvider implements ToolProvider {
           required: ["action", "target"],
         },
         isWrite: false,
-        requiresApproval: false,
         riskLevel: "low",
       });
     }
@@ -149,7 +148,6 @@ export class MemoryToolProvider implements ToolProvider {
             },
           },
           isWrite: false,
-          requiresApproval: false,
           riskLevel: "low",
         });
       }
@@ -177,7 +175,6 @@ export class MemoryToolProvider implements ToolProvider {
             required: ["sessionId"],
           },
           isWrite: false,
-          requiresApproval: false,
           riskLevel: "low",
         });
       }

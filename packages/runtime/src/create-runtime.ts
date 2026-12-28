@@ -308,10 +308,6 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
           sshHosts: agent?.sshHosts,
           dataSources: agent?.dataSources,
           allowWrites: agent?.allowWrites ?? false,
-          approvalMode:
-            gatewayRef.current?.getApprovalModeOverride(ctx.sessionId) ??
-            agent?.approvalMode ??
-            "auto",
         },
         {
           sessionId: ctx.sessionId,
@@ -367,13 +363,19 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
       return {
         tools: { ...built.tools, ...coeditTools },
         writeTools: built.writeTools,
-        approvalTools: built.approvalTools,
         toolRisks: built.toolRisks,
       };
     },
     resolveCallToolMeta: (toolName: string) => mcpHub.getToolMetadata(toolName),
     sanitizeToolOutput: (_toolName: string, out: unknown) =>
       sanitizeExternalOutput(out, vault.getActiveSecrets()),
+    redactText: (text: string) =>
+      String(
+        sanitizeExternalOutput(text, vault.getActiveSecrets(), {
+          redactSecrets: true,
+          stripControlTags: false,
+        }),
+      ),
     resolveSystem: (agentId: string, ctx: { sessionId: string; userId: string }) => {
       const parts: string[] = [];
       const snap = workspace.getSnapshot();

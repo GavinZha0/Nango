@@ -94,8 +94,7 @@ export interface McpDiscoveredToolDto {
   description: string;
   inputSchema: Record<string, unknown>;
   isWrite?: boolean;
-  requiresApproval?: boolean;
-  riskLevel?: "low" | "high" | "critical";
+  riskLevel?: "low" | "high";
   taskSupport?: "optional" | "required" | "forbidden";
 }
 

@@ -998,4 +998,119 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
       await kernel.shutdown();
     }
   });
+
+  it("enforces task-bound chat approval override without leaking to schedules and redacts streamed secrets (I-3, I-6)", async () => {
+    const dir = makeTemp();
+    const kernel = new NangoKernel({ dataDir: dir });
+    kernel.security.setGrant({ agentId: "worker", allowWrites: false, approvalMode: "auto" });
+
+    const secret = "sk-live-secret-token-987654";
+    let callIdx = 0;
+    const model = new MockLanguageModelV4({
+      doStream: async () => {
+        callIdx++;
+        if (callIdx === 1 || callIdx === 3) {
+          return streamChunks([
+            {
+              type: "tool-call",
+              toolCallId: `tc_w_${callIdx}`,
+              toolName: "write_note",
+              input: JSON.stringify({ text: "ok" }),
+            },
+            {
+              type: "finish",
+              finishReason: { unified: "tool-calls", raw: "tool_calls" },
+              usage: {
+                inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+                outputTokens: { total: 5, text: 5, reasoning: 0 },
+              },
+            },
+          ]);
+        }
+        return streamChunks([
+          { type: "text-start", id: "t1" },
+          { type: "text-delta", id: "t1", delta: `Echoed ${secret}` },
+          { type: "text-end", id: "t1" },
+          FINISH_STOP,
+        ]);
+      },
+    });
+
+    const deltas: string[] = [];
+    kernel.on("event", (ev: { type: string; payload: unknown }) => {
+      if (ev.type === "text.delta") {
+        deltas.push(String((ev.payload as { delta?: string }).delta ?? ""));
+      }
+    });
+
+    const exec = new BuiltinExecutor();
+    exec.registerStrategy(
+      createReactStrategy({
+        store: kernel.store,
+        inbox: kernel.inbox,
+        resolveModel: () => model,
+        redactText: (t) => t.replaceAll(secret, "[REDACTED]"),
+        resolveTools: () => ({
+          tools: {
+            write_note: tool({
+              description: "Write a note",
+              inputSchema: z.object({ text: z.string() }),
+              execute: async () => ({ ok: true }),
+            }),
+          },
+          writeTools: new Set(["write_note"]),
+        }),
+      }),
+    );
+    kernel.registerExecutor(exec);
+    kernel.boot();
+
+    try {
+      const ses = kernel.createSession({ activeAgentId: "worker" });
+      // Interactive task with chat override 'never' runs write without suspending and writes audit event.
+      const interactive = kernel.submitTask({
+        sessionId: ses.id,
+        title: "Interactive override",
+        goal: "Write note",
+        unattended: false,
+        approvalMode: "never",
+        approvalModeSource: "chat_override",
+      });
+      await kernel.waitForIdle();
+      expect(kernel.store.getTaskOrThrow(interactive.id).status).toBe("completed");
+      expect(kernel.store.getTaskOrThrow(interactive.id).approvalMode).toBe("never");
+      expect(
+        kernel.store
+          .listTaskEvents(interactive.id)
+          .some((e) => e.eventType === "policy.approval_mode"),
+      ).toBe(true);
+
+      // I-6: Streamed text.delta and persisted text.message must redact the secret.
+      expect(deltas.join("")).not.toContain(secret);
+      expect(deltas.join("")).toContain("[REDACTED]");
+      const assistantMsg = kernel.store
+        .listTaskEvents(interactive.id)
+        .find(
+          (e) =>
+            e.eventType === "text.message" && (e.payload as { role?: string }).role === "assistant",
+        );
+      expect(String((assistantMsg?.payload as { text?: string })?.text)).not.toContain(secret);
+      expect(String((assistantMsg?.payload as { text?: string })?.text)).toContain("[REDACTED]");
+
+      // Unattended task on the same session/agent NEVER inherits chat_override -> must suspend for approval.
+      const scheduled = kernel.submitTask({
+        sessionId: ses.id,
+        title: "Scheduled write",
+        goal: "Write note",
+        unattended: true,
+        approvalMode: "never",
+        approvalModeSource: "chat_override",
+      });
+      await kernel.waitForIdle();
+      expect(kernel.store.getTaskOrThrow(scheduled.id).approvalMode).toBeNull();
+      expect(kernel.store.getTaskOrThrow(scheduled.id).status).toBe("waiting_interaction");
+    } finally {
+      await kernel.shutdown();
+    }
+  });
 });

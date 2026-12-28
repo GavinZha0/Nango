@@ -87,7 +87,6 @@ export class DataSourceToolProvider implements ToolProvider {
           "List database data sources bound to this agent, including dataSourceId, provider, readOnly flag, and table policies.",
         inputSchema: { type: "object", properties: {} },
         isWrite: false,
-        requiresApproval: false,
         riskLevel: "low",
       },
       {
@@ -106,7 +105,6 @@ export class DataSourceToolProvider implements ToolProvider {
           required: ["dataSourceId"],
         },
         isWrite: false,
-        requiresApproval: false,
         riskLevel: "low",
       },
       {
@@ -137,7 +135,6 @@ export class DataSourceToolProvider implements ToolProvider {
         },
         // SQL AST hard/policy guards dynamically deny forbidden queries and gate writes for approval.
         isWrite: false,
-        requiresApproval: false,
         riskLevel: "low",
       },
     ];
@@ -160,7 +157,6 @@ export class DataSourceToolProvider implements ToolProvider {
           required: ["skill", "filename", "dataSourceId", "datasetName"],
         },
         isWrite: false,
-        requiresApproval: false,
         riskLevel: "low",
       });
     }

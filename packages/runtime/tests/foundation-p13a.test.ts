@@ -16,7 +16,9 @@ import {
   WorkspaceManager,
   createReactStrategy,
   createRuntime,
+  resolveDataSourceAuthFromVault,
   resolveLanguageModel,
+  resolveSshAuthFromVault,
 } from "../src/index.js";
 
 const dirs: string[] = [];
@@ -329,9 +331,21 @@ describe("P1.3A foundation: config, credentials, session history, ToolRegistry, 
     expect(classifyMcpToolWrite({ readOnlyHint: true }).isWrite).toBe(false);
     expect(classifyMcpToolWrite({ destructiveHint: true })).toEqual({
       isWrite: true,
-      riskLevel: "critical",
-      requiresApproval: true,
+      riskLevel: "high",
     });
+
+    // I-6: SSH and datasource credential lookups enforce allowedServiceTypes (reject LLM credentials)
+    const credDir = makeTemp();
+    const vault = new CredentialVault(credDir);
+    vault.create({
+      name: "llm-only-cred",
+      serviceType: "llm",
+      authType: "basic_auth",
+      provider: "custom",
+      payload: { username: "u", password: "p" },
+    });
+    expect(() => resolveSshAuthFromVault(vault, "llm-only-cred")).toThrow(/not allowed/i);
+    expect(() => resolveDataSourceAuthFromVault(vault, "llm-only-cred")).toThrow(/not allowed/i);
   });
 
   it("enforces Phase 0 defaults (shell off, DEFAULT_MAX_STEPS=30) and createRuntime lifecycle (P0-2, P0-6, P0-8)", async () => {

@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@nango/kernel": "workspace:*",
     "@nango/shared": "workspace:*"
   }
 }

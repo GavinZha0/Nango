@@ -140,14 +140,18 @@ export function namespaceMcpTool(serverId: string, rawToolName: string): string 
 export function classifyMcpToolWrite(annotations?: {
   readOnlyHint?: boolean;
   destructiveHint?: boolean;
-}): { isWrite: boolean; riskLevel: ToolRiskLevel; requiresApproval: boolean } {
+}): { isWrite: boolean; riskLevel: ToolRiskLevel } {
   if (annotations?.destructiveHint === true) {
-    return { isWrite: true, riskLevel: "critical", requiresApproval: true };
+    return { isWrite: true, riskLevel: "high" };
+  }
+  if (annotations?.readOnlyHint === true) {
+    return { isWrite: false, riskLevel: "low" };
   }
   if (annotations?.readOnlyHint === false) {
-    return { isWrite: true, riskLevel: "high", requiresApproval: false };
+    return { isWrite: true, riskLevel: "low" };
   }
-  return { isWrite: false, riskLevel: "low", requiresApproval: false };
+  // Unannotated MCP tools default to low-risk write (allowed when attended + allowWrites, suspended when unattended).
+  return { isWrite: true, riskLevel: "low" };
 }
 
 export class McpHubToolProvider implements ToolProvider {
@@ -864,7 +868,6 @@ export class McpHubToolProvider implements ToolProvider {
           },
           isWrite: risk.isWrite,
           riskLevel: risk.riskLevel,
-          requiresApproval: risk.requiresApproval,
           ...(taskSupport ? { taskSupport } : {}),
         },
       });

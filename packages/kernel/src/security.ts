@@ -1,5 +1,4 @@
-// 4-layer Local Capability Security gateway. See docs/01-architecture/protocol-and-gateway.md.
-import { existsSync, realpathSync } from "node:fs";
+// 4-layer Local Capability Security gateway. See docs/01-architecture/security-and-guardrails.md.
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
 import type {
@@ -11,6 +10,15 @@ import type {
   ToolPolicyRequest,
   ToolRiskLevel,
 } from "@nango/shared";
+import {
+  SENSITIVE_COMMAND_TOKENS,
+  buildDefaultBlockedPaths,
+  evaluatePathAccess,
+  expandHome,
+  isCriticalDeleteTarget,
+  type PathOps,
+  type PathSemantics,
+} from "./path-jail.js";
 
 export interface PolicyRule {
   toolPattern: RegExp;
@@ -18,92 +26,9 @@ export interface PolicyRule {
   reason: string;
 }
 
-type PathOps = typeof posix;
-
 const HOST_PATH_OPS: PathOps = process.platform === "win32" ? win32 : posix;
-const HOST_CASE_INSENSITIVE = process.platform === "win32";
-
-export interface PathSemantics {
-  pathOps?: PathOps;
-  caseInsensitive?: boolean;
-  homeDir?: string;
-  realpath?: (p: string) => string;
-  exists?: (p: string) => boolean;
-}
-
-export const DEFAULT_BLOCKED_PATHS: readonly string[] = [
-  HOST_PATH_OPS.join(homedir(), "Nango", "data"),
-  HOST_PATH_OPS.join(homedir(), ".nango"),
-  HOST_PATH_OPS.join(homedir(), ".ssh"),
-  HOST_PATH_OPS.join(homedir(), ".aws"),
-  HOST_PATH_OPS.join(homedir(), ".gnupg"),
-];
-
-const SENSITIVE_COMMAND_TOKENS = [
-  ".nango",
-  ".master.key",
-  "credentials.enc",
-  "/.ssh",
-  "\\.ssh",
-  "~/.ssh",
-  "/.aws",
-  "\\.aws",
-  "~/.aws",
-  "/.gnupg",
-  "\\.gnupg",
-  "~/.gnupg",
-];
-
-function expandHome(p: string, pathOps: PathOps = HOST_PATH_OPS, home = homedir()): string {
-  if (p === "~") return home;
-  if (p.startsWith("~/") || p.startsWith("~\\")) {
-    return pathOps.join(home, p.slice(2));
-  }
-  return p;
-}
-
-// Resolve symlinks on the nearest existing ancestor so new-file writes cannot escape via symlinked parent dirs.
-export function resolveRealPath(p: string, semantics?: PathSemantics): string {
-  const pathOps = semantics?.pathOps ?? HOST_PATH_OPS;
-  const home = semantics?.homeDir ?? homedir();
-  const exists = semantics?.exists ?? existsSync;
-  const realpath = semantics?.realpath ?? realpathSync;
-  const abs = pathOps.resolve(expandHome(p, pathOps, home));
-  if (exists(abs)) return realpath(abs);
-  const tail: string[] = [];
-  let cur = abs;
-  while (true) {
-    const parent = pathOps.dirname(cur);
-    if (parent === cur) return abs;
-    tail.unshift(cur.slice(parent.length).replace(/^[/\\]+/, ""));
-    cur = parent;
-    if (exists(cur)) {
-      return pathOps.join(realpath(cur), ...tail);
-    }
-  }
-}
-
-function normalizeForComparison(resolved: string, caseInsensitive: boolean): string {
-  const trimmed =
-    resolved.length > 1 && !/^[A-Za-z]:[\\/]$/.test(resolved)
-      ? resolved.replace(/[/\\]+$/, "")
-      : resolved;
-  return caseInsensitive ? trimmed.toLowerCase() : trimmed;
-}
-
-export function isWithinRoot(root: string, target: string, semantics?: PathSemantics): boolean {
-  const pathOps = semantics?.pathOps ?? HOST_PATH_OPS;
-  const caseInsensitive = semantics?.caseInsensitive ?? HOST_CASE_INSENSITIVE;
-  const home = semantics?.homeDir ?? homedir();
-  const r = normalizeForComparison(resolveRealPath(root, semantics), caseInsensitive);
-  const candidate = pathOps.isAbsolute(target)
-    ? target
-    : pathOps.resolve(expandHome(root, pathOps, home), target);
-  const t = normalizeForComparison(resolveRealPath(candidate, semantics), caseInsensitive);
-  if (t === r) return true;
-  if (r.endsWith("/") || r.endsWith("\\")) return t.startsWith(r);
-  return t.startsWith(`${r}\\`) || t.startsWith(`${r}/`);
-}
+const DELETE_TOOL_RE = /^(delete|remove|rm|unlink)_/i;
+const DELETE_CMD_VERBS = new Set(["rm", "rmdir", "del", "erase", "remove-item"]);
 
 export class SecurityGateway implements SecurityCheck {
   private readonly grants = new Map<string, CapabilityGrant>();
@@ -111,7 +36,6 @@ export class SecurityGateway implements SecurityCheck {
   private readonly guards = new Map<string, ToolPolicyGuard>();
   private readonly semantics: PathSemantics;
   private readonly pathOps: PathOps;
-  private readonly caseInsensitive: boolean;
   private readonly homeDir: string;
   private authorizedPaths: AuthorizedPath[] = [];
   private defaultAllowWrites = false;
@@ -123,18 +47,9 @@ export class SecurityGateway implements SecurityCheck {
   constructor(semantics?: PathSemantics) {
     this.semantics = semantics ?? {};
     this.pathOps = semantics?.pathOps ?? HOST_PATH_OPS;
-    this.caseInsensitive =
-      semantics?.caseInsensitive ??
-      (semantics?.pathOps ? semantics.pathOps === win32 : HOST_CASE_INSENSITIVE);
     this.homeDir = semantics?.homeDir ?? homedir();
-    const defaults = [
-      this.pathOps.join(this.homeDir, "Nango", "data"),
-      this.pathOps.join(this.homeDir, ".nango"),
-      this.pathOps.join(this.homeDir, ".ssh"),
-      this.pathOps.join(this.homeDir, ".aws"),
-      this.pathOps.join(this.homeDir, ".gnupg"),
-    ];
-    this.pinnedBlockedPaths = new Set<string>(defaults.map((p) => this.pathOps.resolve(p)));
+    const defaults = buildDefaultBlockedPaths(this.pathOps, this.homeDir);
+    this.pinnedBlockedPaths = new Set<string>(defaults);
     this.blockedPaths = [...this.pinnedBlockedPaths];
   }
 
@@ -159,6 +74,10 @@ export class SecurityGateway implements SecurityCheck {
 
   setDefaultRoot(dir: string | null): void {
     this.defaultRoot = dir;
+  }
+
+  getBlockedPaths(): readonly string[] {
+    return this.blockedPaths;
   }
 
   pinBlockedPath(path: string): void {
@@ -223,76 +142,29 @@ export class SecurityGateway implements SecurityCheck {
       }
     }
 
-    // Layer 1 (Hard Invariant): Path jail, sensitive path denylist, and workspace control-dir protection.
-    // CONTRACT: defaultRoot (~/Nango/space) is always included in allowedRoots when configured.
-    const allowedRoots: Array<{ path: string; writable: boolean }> = [];
-    if (this.defaultRoot) allowedRoots.push({ path: this.defaultRoot, writable: true });
-    if (req.workingDir) allowedRoots.push({ path: req.workingDir, writable: true });
-    for (const dir of grant?.allowedDirs ?? []) {
-      allowedRoots.push({ path: dir, writable: true });
-    }
-    for (const ap of this.authorizedPaths) {
-      allowedRoots.push({ path: ap.path, writable: ap.access === "rw" });
-    }
-
+    // Layer 1 (Hard Invariant): Unified PathJail, sensitive denylist, critical delete block, control-dir protection.
     if (req.args && typeof req.args === "object") {
       const argObj = req.args as Record<string, unknown>;
-      const baseDir = req.workingDir ?? this.defaultRoot ?? allowedRoots[0]?.path;
+      const isDeleteTool = DELETE_TOOL_RE.test(req.toolName);
       for (const key of ["path", "targetPath", "from", "to", "cwd"] as const) {
         const target = argObj[key];
         if (typeof target !== "string") continue;
-        const expanded = expandHome(target, this.pathOps, this.homeDir);
-        const resolvedTarget = this.pathOps.isAbsolute(expanded)
-          ? this.pathOps.resolve(expanded)
-          : baseDir
-            ? this.pathOps.resolve(baseDir, expanded)
-            : this.pathOps.resolve(expanded);
-
-        // SECURITY: Unconditionally block sensitive credential/key directories even when allowedRoots is empty.
-        if (this.blockedPaths.some((bp) => isWithinRoot(bp, resolvedTarget, this.semantics))) {
-          return {
-            action: "deny",
-            reason: `Path '${target}' (${key}) escapes into blocked sensitive directory`,
-          };
-        }
-
-        if (
-          req.isWrite &&
-          this.writeProtectedPaths.some((wp) => isWithinRoot(wp, resolvedTarget, this.semantics))
-        ) {
-          return {
-            action: "deny",
-            reason: `Path '${target}' (${key}) is inside a write-protected workspace control directory`,
-          };
-        }
-
-        if (allowedRoots.length > 0) {
-          const matchingRoots = allowedRoots
-            .filter((r) => isWithinRoot(r.path, resolvedTarget, this.semantics))
-            .map((r) => ({
-              ...r,
-              normLen: normalizeForComparison(
-                resolveRealPath(r.path, this.semantics),
-                this.caseInsensitive,
-              ).length,
-            }));
-          if (matchingRoots.length === 0) {
-            return {
-              action: "deny",
-              reason: `Path '${target}' (${key}) escapes authorized roots`,
-            };
-          }
-          // SECURITY: Most specific root wins, and read-only beats read-write on equal specificity.
-          if (req.isWrite) {
-            const maxLen = Math.max(...matchingRoots.map((r) => r.normLen));
-            const mostSpecific = matchingRoots.filter((r) => r.normLen === maxLen);
-            if (!mostSpecific.every((r) => r.writable)) {
-              return {
-                action: "deny",
-                reason: `Path '${target}' (${key}) is inside a read-only authorized directory`,
-              };
-            }
-          }
+        const access = evaluatePathAccess(
+          {
+            target,
+            isWrite: Boolean(req.isWrite || isDeleteTool),
+            isDelete: isDeleteTool,
+            defaultRoot: this.defaultRoot,
+            workingDir: req.workingDir,
+            allowedDirs: grant?.allowedDirs,
+            authorizedPaths: this.authorizedPaths,
+            blockedPaths: this.blockedPaths,
+            writeProtectedPaths: this.writeProtectedPaths,
+          },
+          this.semantics,
+        );
+        if (!access.allowed) {
+          return { action: "deny", reason: `${access.reason} (${key})` };
         }
       }
 
@@ -308,6 +180,36 @@ export class SecurityGateway implements SecurityCheck {
             reason: "Command references a blocked sensitive directory or credential file",
           };
         }
+        // SECURITY: Block shell delete commands targeting critical roots (/, ~, workingDir, space).
+        const baseDir = req.workingDir ?? this.defaultRoot ?? this.homeDir;
+        for (const segment of argObj.command.split(/[|;&\r\n]+/)) {
+          const tokens = segment
+            .trim()
+            .split(/\s+/)
+            .map((t) => t.replace(/^["']|["']$/g, ""))
+            .filter(Boolean);
+          const verbIdx = tokens.findIndex((t) => DELETE_CMD_VERBS.has(t.toLowerCase()));
+          if (verbIdx === -1) continue;
+          for (const rawTarget of tokens.slice(verbIdx + 1)) {
+            if (!rawTarget || rawTarget.startsWith("-")) continue;
+            const expanded = expandHome(rawTarget, this.pathOps, this.homeDir);
+            const candidate = this.pathOps.isAbsolute(expanded)
+              ? this.pathOps.resolve(expanded)
+              : this.pathOps.resolve(baseDir, expanded);
+            if (
+              isCriticalDeleteTarget(
+                candidate,
+                { workingDir: req.workingDir, defaultRoot: this.defaultRoot },
+                this.semantics,
+              )
+            ) {
+              return {
+                action: "deny",
+                reason: `Deleting critical path '${rawTarget}' via run_cmd is forbidden`,
+              };
+            }
+          }
+        }
       }
     }
 
@@ -319,14 +221,15 @@ export class SecurityGateway implements SecurityCheck {
     }
 
     // Layer 1/3: Policy rules & policy guards evaluated by strict precedence (deny > require_approval > allow).
-    let policyRequireApproval: string | null = null;
+    let policyRuleRequireApproval: string | null = null;
+    let guardRequireApproval: string | null = null;
     for (const rule of this.rules) {
       if (!rule.toolPattern.test(req.toolName)) continue;
       if (rule.action === "deny") {
         return { action: "deny", reason: rule.reason };
       }
-      if (rule.action === "require_approval" && !policyRequireApproval) {
-        policyRequireApproval = rule.reason;
+      if (rule.action === "require_approval" && !policyRuleRequireApproval) {
+        policyRuleRequireApproval = rule.reason;
       }
     }
     for (const guard of this.guards.values()) {
@@ -334,28 +237,36 @@ export class SecurityGateway implements SecurityCheck {
       const verdict = guard.evaluate(req);
       if (!verdict) continue;
       if (verdict.action === "deny") return verdict;
-      if (verdict.action === "require_approval" && !policyRequireApproval) {
-        policyRequireApproval = verdict.reason;
+      if (verdict.action === "require_approval" && !guardRequireApproval) {
+        guardRequireApproval = verdict.reason;
       }
     }
 
     // Layer 4: 2-tier approval gate (auto | never). Layer 1 invariants above are never bypassed.
-    const approvalMode = grant?.approvalMode ?? "auto";
+    // Q-1: Chat-level temporary 'never' override still honors operator-configured policies.yaml
+    // require_approval rules; only agent-configured 'never' skips them.
+    const approvalMode = req.approvalMode ?? grant?.approvalMode ?? "auto";
+    const approvalSource =
+      req.approvalModeSource ?? (req.approvalMode !== undefined ? "chat_override" : "agent");
+
     if (approvalMode === "never") {
+      if (approvalSource !== "agent" && policyRuleRequireApproval) {
+        return { action: "require_approval", reason: policyRuleRequireApproval };
+      }
       return { action: "allow" };
     }
 
+    const policyRequireApproval = policyRuleRequireApproval ?? guardRequireApproval;
     if (policyRequireApproval) {
       return { action: "require_approval", reason: policyRequireApproval };
     }
 
+    // D2: Two risk levels (low | high). Under 'auto', high-risk calls, unattended writes,
+    // and writes without allowWrites always suspend for human approval.
     const allowWrites = grant ? grant.allowWrites : this.defaultAllowWrites;
-    const risk: ToolRiskLevel = req.riskLevel ?? (req.isWrite ? "high" : "low");
+    const risk: ToolRiskLevel = req.riskLevel ?? "low";
     const needsApproval =
-      req.requiresApproval === true ||
-      risk === "critical" ||
-      ((req.isWrite || risk === "high") && (req.unattended || !allowWrites));
-    // SECURITY: Under default 'auto' mode, critical/explicit approval and unattended/ungranted writes suspend.
+      risk === "high" || (Boolean(req.isWrite) && (req.unattended || !allowWrites));
     if (needsApproval) {
       return {
         action: "require_approval",

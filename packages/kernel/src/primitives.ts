@@ -37,6 +37,9 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
       workingDir: spec.workingDir ?? parent.workingDir ?? session.workingDir,
     });
 
+    const unattended = spec.unattended ?? true;
+    // D3: Only synchronous (attended) delegated children inherit a parent's interactive approval override.
+    const inheritApproval = !unattended && parent.approvalMode != null;
     return store.createTask({
       sessionId: childSession.id,
       parentTaskId: parent.id,
@@ -49,7 +52,10 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
       joinGroupId: spec.joinGroupId ?? null,
       deliveryMode: spec.deliveryMode ?? "continue",
       workingDir: spec.workingDir ?? parent.workingDir ?? session.workingDir,
-      unattended: spec.unattended ?? true,
+      unattended,
+      ...(inheritApproval
+        ? { approvalMode: parent.approvalMode, approvalModeSource: "inherited" as const }
+        : {}),
       status: "queued",
     });
   };

@@ -17,7 +17,10 @@ export function resolveSshAuthFromVault(
   userId?: string,
 ): SshAuthMaterial | null {
   if (!vault || !credentialRef.trim()) return null;
-  const resolved = vault.resolveSecret(credentialRef.trim(), { userId });
+  const resolved = vault.resolveSecret(credentialRef.trim(), {
+    allowedServiceTypes: ["ssh"],
+    userId,
+  });
   if (!resolved) return null;
   const { record, payload } = resolved;
   const username = (payload.username ?? record.metadata.username ?? "").trim();

@@ -4,7 +4,7 @@ import { serve } from "@hono/node-server";
 import { createNodeWebSocket } from "@hono/node-ws";
 import type { OpenSandboxAdapter, PyodideRuntimeManager } from "@nango/domain-sandbox";
 import type { SshConnectionPool } from "@nango/domain-ssh";
-import type { NangoKernel } from "@nango/kernel";
+import { validateWorkingDir, type NangoKernel } from "@nango/kernel";
 import {
   AuthLoginRequestSchema,
   AuthSetupRequestSchema,
@@ -13,7 +13,6 @@ import {
   WsClientMessageSchema,
   createId,
   isNangoError,
-  type ApprovalMode,
   type CanonicalEvent,
   type OutboxRecord,
   type ToolExecContext,
@@ -158,7 +157,6 @@ export class RuntimeGateway {
   private readonly sessionOwners = new Map<string, WSContext>();
   private readonly pendingClientTools = new Map<string, PendingClientTool>();
   private readonly sessionContexts = new Map<string, WorkspaceContext>();
-  private readonly sessionApprovalModes = new Map<string, ApprovalMode>();
   private readonly injectWebSocket: ReturnType<typeof createNodeWebSocket>["injectWebSocket"];
   private server: ServerType | null = null;
   private onKernelEvent: ((event: CanonicalEvent) => void) | null = null;
@@ -209,8 +207,13 @@ export class RuntimeGateway {
     return this.sessionContexts.get(sessionId);
   }
 
-  getApprovalModeOverride(sessionId: string): ApprovalMode | undefined {
-    return this.sessionApprovalModes.get(sessionId);
+  private resolveValidatedWorkingDir(raw: string | null | undefined): string | null | undefined {
+    if (raw === undefined || raw === null || raw === "") return raw === "" ? null : raw;
+    const check = validateWorkingDir(raw, this.kernel.security.getBlockedPaths());
+    if (!check.ok) {
+      throw new NangoError("INVALID_STATE", check.reason);
+    }
+    return check.resolvedPath;
   }
 
   broadcastMcpHealth(servers?: unknown[]): void {
@@ -638,10 +641,11 @@ export class RuntimeGateway {
     const userId = this.socketUsers.get(ws) ?? DEFAULT_USER_ID;
     try {
       if (msg.type === "session.create") {
+        const workingDir = this.resolveValidatedWorkingDir(msg.workingDir);
         const session = this.kernel.createSession({
           userId,
           activeAgentId: msg.activeAgentId,
-          workingDir: msg.workingDir,
+          workingDir,
         });
         this.bindSessionToSocket(ws, session.id);
         ackOk({ session });
@@ -659,19 +663,22 @@ export class RuntimeGateway {
         if (msg.workspaceContext) {
           this.setSessionContext(msg.sessionId, msg.workspaceContext);
         }
-        if (msg.approvalMode) {
-          this.sessionApprovalModes.set(msg.sessionId, msg.approvalMode);
-        } else {
-          this.sessionApprovalModes.delete(msg.sessionId);
-        }
+        const validatedWorkingDir = this.resolveValidatedWorkingDir(msg.workingDir);
         const fallbackTitle = attachments[0]?.name ?? "Image attachment";
         if (!session.title) {
           const autoTitle = (msg.title ?? (msg.goal.trim() || fallbackTitle)).trim().slice(0, 80);
           if (autoTitle) this.kernel.store.updateSession(msg.sessionId, { title: autoTitle });
         }
-        if (msg.workingDir !== undefined && msg.workingDir !== session.workingDir) {
-          this.kernel.store.updateSession(msg.sessionId, { workingDir: msg.workingDir || null });
+        if (validatedWorkingDir !== undefined && validatedWorkingDir !== session.workingDir) {
+          this.kernel.store.updateSession(msg.sessionId, { workingDir: validatedWorkingDir });
         }
+        const agent = this.workspace.getSnapshot().agents.get(session.activeAgentId);
+        const effectiveApprovalMode = msg.approvalMode ?? agent?.approvalMode ?? null;
+        const effectiveApprovalSource = msg.approvalMode
+          ? ("chat_override" as const)
+          : effectiveApprovalMode
+            ? ("agent" as const)
+            : null;
         const task = this.kernel.submitTask({
           sessionId: msg.sessionId,
           userId,
@@ -679,7 +686,9 @@ export class RuntimeGateway {
           goal: msg.goal,
           input: attachments.length > 0 ? { attachments } : undefined,
           strategy: msg.strategy ?? "react",
-          workingDir: msg.workingDir,
+          workingDir: validatedWorkingDir,
+          approvalMode: effectiveApprovalMode,
+          approvalModeSource: effectiveApprovalSource,
         });
         ackOk({ task });
       } else if (msg.type === "steering.send") {

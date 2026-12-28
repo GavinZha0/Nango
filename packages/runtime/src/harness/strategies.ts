@@ -16,7 +16,6 @@ import { runAgentLoop } from "./agent-loop.js";
 export interface ResolvedToolBundle {
   tools: ToolSet;
   writeTools?: Set<string>;
-  approvalTools?: Set<string>;
   toolRisks?: Map<string, ToolRiskLevel>;
 }
 
@@ -36,8 +35,9 @@ export interface StrategyDeps {
   ) => { maxSteps?: number; maxConsecutiveToolErrors?: number } | undefined;
   resolveCallToolMeta?: (
     toolName: string,
-  ) => { isWrite?: boolean; requiresApproval?: boolean; riskLevel?: ToolRiskLevel } | undefined;
+  ) => { isWrite?: boolean; riskLevel?: ToolRiskLevel } | undefined;
   sanitizeToolOutput?: (toolName: string, output: unknown) => unknown;
+  redactText?: (text: string) => string;
 }
 
 export function createReactStrategy(deps: StrategyDeps): OrchestrationStrategy {
@@ -55,12 +55,12 @@ export function createReactStrategy(deps: StrategyDeps): OrchestrationStrategy {
           system: deps.resolveSystem?.(ctx.agentId, ctx),
           tools: resolved?.tools,
           writeTools: resolved?.writeTools,
-          approvalTools: resolved?.approvalTools,
           toolRisks: resolved?.toolRisks,
           maxSteps: limits?.maxSteps,
           maxConsecutiveToolErrors: limits?.maxConsecutiveToolErrors,
           resolveCallToolMeta: deps.resolveCallToolMeta,
           sanitizeToolOutput: deps.sanitizeToolOutput,
+          redactText: deps.redactText,
         },
         signal,
       );
@@ -148,12 +148,12 @@ export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrat
           system: deps.resolveSystem?.(ctx.agentId, ctx),
           tools: orchTools,
           writeTools: resolved?.writeTools,
-          approvalTools: resolved?.approvalTools,
           toolRisks: resolved?.toolRisks,
           maxSteps: limits?.maxSteps,
           maxConsecutiveToolErrors: limits?.maxConsecutiveToolErrors,
           resolveCallToolMeta: deps.resolveCallToolMeta,
           sanitizeToolOutput: deps.sanitizeToolOutput,
+          redactText: deps.redactText,
         },
         signal,
       );

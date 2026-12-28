@@ -179,6 +179,18 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
       ws.send(JSON.stringify({ type: "ping" }));
       await waitForMsg((m) => m.type === "pong");
 
+      // session.create rejects nonexistent workingDir (I-2 / D4)
+      ws.send(
+        JSON.stringify({
+          type: "session.create",
+          requestId: "r_bad_wd",
+          workingDir: join(root, "does-not-exist-dir"),
+        }),
+      );
+      const badWdAck = await waitForMsg((m) => m.type === "rpc.ack" && m.requestId === "r_bad_wd");
+      expect(badWdAck.ok).toBe(false);
+      expect(badWdAck.code).toBe("INVALID_STATE");
+
       // session.create
       ws.send(JSON.stringify({ type: "session.create", requestId: "r1" }));
       const sesAck = await waitForMsg((m) => m.type === "rpc.ack" && m.requestId === "r1");

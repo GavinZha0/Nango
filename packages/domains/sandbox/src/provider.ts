@@ -93,7 +93,6 @@ export class SandboxToolProvider implements ToolProvider {
           required: ["code"],
         },
         isWrite: false,
-        requiresApproval: false,
         riskLevel: "low",
       },
     ];
@@ -117,7 +116,6 @@ export class SandboxToolProvider implements ToolProvider {
           required: ["skill", "filename"],
         },
         isWrite: false,
-        requiresApproval: false,
         riskLevel: "low",
       });
     }

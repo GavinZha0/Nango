@@ -2,6 +2,8 @@
 import { EventEmitter } from "node:events";
 import { join } from "node:path";
 import type {
+  ApprovalMode,
+  ApprovalModeSource,
   CanonicalEvent,
   DeliveryChannel,
   Executor,
@@ -202,12 +204,21 @@ export class NangoKernel extends EventEmitter {
     joinGroupId?: string | null;
     deliveryMode?: "notify" | "continue" | "join_all";
     unattended?: boolean;
+    approvalMode?: ApprovalMode | null;
+    approvalModeSource?: ApprovalModeSource | null;
   }): TaskRecord {
     if (input.userId !== undefined) {
       this.store.assertSessionOwner(input.sessionId, input.userId);
     } else {
       this.store.getSessionOrThrow(input.sessionId);
     }
+    const unattended = input.unattended ?? input.parentTaskId != null;
+    // D3: Scheduled/unattended tasks never receive a chat-level approval override.
+    const approvalMode =
+      unattended && input.approvalModeSource === "chat_override"
+        ? null
+        : (input.approvalMode ?? null);
+    const approvalModeSource = approvalMode ? (input.approvalModeSource ?? "agent") : null;
     const task = this.store.createTask({
       sessionId: input.sessionId,
       parentTaskId: input.parentTaskId ?? null,
@@ -221,7 +232,9 @@ export class NangoKernel extends EventEmitter {
       joinGroupId: input.joinGroupId ?? null,
       deliveryMode: input.deliveryMode ?? "notify",
       workingDir: input.workingDir ?? null,
-      unattended: input.unattended ?? input.parentTaskId != null,
+      unattended,
+      approvalMode,
+      approvalModeSource,
       status: "queued",
     });
     this.scheduleTask(task.id);
@@ -397,6 +410,14 @@ export class NangoKernel extends EventEmitter {
       executorKind: executor.kind,
       agentId: effectiveAgentId,
     });
+    if (task.approvalMode && task.approvalModeSource === "chat_override") {
+      this.store.appendRunEvent(run.id, 0, "policy.approval_mode", {
+        approvalMode: task.approvalMode,
+        source: task.approvalModeSource,
+        userId: session.userId,
+        taskId: task.id,
+      });
+    }
     this.store.updateTask(task.id, { status: "running" });
     this.store.updateSession(session.id, { state: "busy" });
 

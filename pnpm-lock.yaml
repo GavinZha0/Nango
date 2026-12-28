@@ -255,6 +255,9 @@ importers:
 
   packages/domains/local-fs:
     dependencies:
+      '@nango/kernel':
+        specifier: workspace:*
+        version: link:../../kernel
       '@nango/shared':
         specifier: workspace:*
         version: link:../../shared

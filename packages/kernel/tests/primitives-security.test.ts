@@ -315,6 +315,111 @@ describe("7 primitives & SecurityGateway", () => {
       }).action,
     ).toBe("allow");
 
+    // I-2: Expanded blockedPaths (~/.kube, ~/.docker, ~/.netrc) and critical-path deletes are hard-denied.
+    expect(
+      posixSec.evaluateToolCall({
+        toolName: "read_file",
+        args: { path: "~/.kube/config" },
+        agentId: "auto",
+        unattended: false,
+        workingDir: "/home/tester",
+      }).action,
+    ).toBe("deny");
+    expect(
+      posixSec.evaluateToolCall({
+        toolName: "delete_file",
+        args: { path: "/work/repo" },
+        agentId: "auto",
+        unattended: false,
+        workingDir: "/work/repo",
+        isWrite: true,
+      }).action,
+    ).toBe("deny");
+    expect(
+      posixSec.evaluateToolCall({
+        toolName: "run_cmd",
+        args: { command: "rm -rf ~" },
+        agentId: "auto",
+        unattended: false,
+        workingDir: "/work/repo",
+        isWrite: true,
+      }).action,
+    ).toBe("deny");
+
+    // I-3 (D2/D3/Q-1): Two-level risk + task-bound chat override honoring policies.yaml require_approval.
+    const riskSec = new SecurityGateway(posixSemantics);
+    riskSec.setGrant({ agentId: "editor", allowWrites: true, approvalMode: "auto" });
+    riskSec.addRule({
+      toolPattern: /^deploy_prod$/,
+      action: "require_approval",
+      reason: "Operator policy requires approval for prod deploy",
+    });
+
+    // Under auto: high-risk call requires approval even when attended + allowWrites: true.
+    expect(
+      riskSec.evaluateToolCall({
+        toolName: "delete_order",
+        args: {},
+        agentId: "editor",
+        unattended: false,
+        workingDir: null,
+        isWrite: true,
+        riskLevel: "high",
+      }).action,
+    ).toBe("require_approval");
+
+    // Under auto: low-risk write is allowed when attended + allowWrites: true, but suspended when unattended.
+    expect(
+      riskSec.evaluateToolCall({
+        toolName: "write_file",
+        args: {},
+        agentId: "editor",
+        unattended: false,
+        workingDir: null,
+        isWrite: true,
+        riskLevel: "low",
+      }).action,
+    ).toBe("allow");
+    expect(
+      riskSec.evaluateToolCall({
+        toolName: "write_file",
+        args: {},
+        agentId: "editor",
+        unattended: true,
+        workingDir: null,
+        isWrite: true,
+        riskLevel: "low",
+      }).action,
+    ).toBe("require_approval");
+
+    // Chat override 'never' allows high-risk write, but still honors policies.yaml require_approval (Q-1).
+    expect(
+      riskSec.evaluateToolCall({
+        toolName: "delete_order",
+        args: {},
+        agentId: "editor",
+        unattended: false,
+        workingDir: null,
+        isWrite: true,
+        riskLevel: "high",
+        approvalMode: "never",
+        approvalModeSource: "chat_override",
+      }).action,
+    ).toBe("allow");
+    expect(
+      riskSec.evaluateToolCall({
+        toolName: "deploy_prod",
+        args: {},
+        agentId: "editor",
+        unattended: false,
+        workingDir: null,
+        isWrite: true,
+        riskLevel: "high",
+        approvalMode: "never",
+        approvalModeSource: "chat_override",
+      }).action,
+    ).toBe("require_approval");
+
     // SECURITY: Unregistered agent fails closed for writes under defaultAllowWrites: false.
     const defaultSec = new SecurityGateway(winSemantics);
     expect(

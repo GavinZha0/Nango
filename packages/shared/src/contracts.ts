@@ -5,7 +5,8 @@ export const DEFAULT_USER_ID = "local";
 export type SessionState = "idle" | "busy" | "sleeping";
 export type SessionKind = "chat" | "internal";
 export type ApprovalMode = "auto" | "never";
-export type ToolRiskLevel = "low" | "high" | "critical";
+export type ApprovalModeSource = "agent" | "chat_override" | "inherited";
+export type ToolRiskLevel = "low" | "high";
 
 export type TaskStatus =
   | "queued"
@@ -93,6 +94,8 @@ export interface TaskRecord {
   wakeReceiptId?: string | null;
   workingDir: string | null;
   unattended: boolean;
+  approvalMode?: ApprovalMode | null;
+  approvalModeSource?: ApprovalModeSource | null;
   status: TaskStatus;
   outcomeSummary: string | null;
   error: string | null;

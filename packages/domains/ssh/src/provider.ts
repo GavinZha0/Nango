@@ -103,7 +103,6 @@ export class SshToolProvider implements ToolProvider {
           "List SSH hosts bound to this agent, including hostId, description, SFTP support, and command policies.",
         inputSchema: { type: "object", properties: {} },
         isWrite: false,
-        requiresApproval: false,
         riskLevel: "low",
       },
       {
@@ -126,7 +125,6 @@ export class SshToolProvider implements ToolProvider {
         },
         // Dynamic risk & approval are enforced by the registered SSH SecurityGateway guard.
         isWrite: false,
-        requiresApproval: false,
         riskLevel: "low",
       },
     ];
@@ -155,7 +153,6 @@ export class SshToolProvider implements ToolProvider {
           required: ["skill", "filename", "hostId"],
         },
         isWrite: true,
-        requiresApproval: true,
         riskLevel: "high",
       });
     }
@@ -176,7 +173,6 @@ export class SshToolProvider implements ToolProvider {
             required: ["hostId", "remotePath", "path"],
           },
           isWrite: true,
-          requiresApproval: false,
           riskLevel: "low",
         },
         {
@@ -195,7 +191,6 @@ export class SshToolProvider implements ToolProvider {
             required: ["hostId", "path", "remotePath"],
           },
           isWrite: true,
-          requiresApproval: true,
           riskLevel: "high",
         },
       );

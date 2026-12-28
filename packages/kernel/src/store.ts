@@ -1,5 +1,7 @@
 // Atomic SQLite persistence for all 7 kernel tables.
 import type {
+  ApprovalMode,
+  ApprovalModeSource,
   BlobRef,
   CanonicalEvent,
   DeliveryMode,
@@ -272,14 +274,16 @@ export class KernelStore {
     deliveryMode?: DeliveryMode;
     workingDir?: string | null;
     unattended?: boolean;
+    approvalMode?: ApprovalMode | null;
+    approvalModeSource?: ApprovalModeSource | null;
     status?: TaskStatus;
   }): TaskRecord {
     const id = input.id ?? createId("tsk");
     const now = nowIso();
     this.db.sqlite
       .prepare(
-        `INSERT INTO task (id, session_id, parent_task_id, schedule_id, agent_id, executor_kind, title, goal, input_json, strategy, join_group_id, delivery_mode, working_dir, unattended, status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO task (id, session_id, parent_task_id, schedule_id, agent_id, executor_kind, title, goal, input_json, strategy, join_group_id, delivery_mode, working_dir, unattended, approval_mode, approval_mode_source, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -296,6 +300,8 @@ export class KernelStore {
         input.deliveryMode ?? "notify",
         input.workingDir ?? null,
         input.unattended ? 1 : 0,
+        input.approvalMode ?? null,
+        input.approvalModeSource ?? null,
         input.status ?? "queued",
         now,
         now,

@@ -359,9 +359,7 @@ describe("P2.1: AuthResolver & Complete MCP Hub (OpenAPI, Groups, FTS5 Smart Mod
     expect(directDefs.find((d) => d.name === "orders_api_listOrders")?.description).toBe(
       "List customer orders",
     );
-    expect(directDefs.find((d) => d.name === "orders_api_deleteOrder")?.requiresApproval).toBe(
-      true,
-    );
+    expect(directDefs.find((d) => d.name === "orders_api_deleteOrder")?.riskLevel).toBe("high");
     expect(hub.getServerHealth().find((h) => h.serverId === "orders_api")?.status).toBe(
       "connected",
     );

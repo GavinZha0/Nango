@@ -53,16 +53,15 @@ const HTTP_METHODS = new Set(["get", "post", "put", "patch", "delete", "head", "
 export function classifyHttpMethodRisk(method: string): {
   isWrite: boolean;
   riskLevel: ToolRiskLevel;
-  requiresApproval: boolean;
 } {
   const m = method.toUpperCase();
   if (m === "GET" || m === "HEAD" || m === "OPTIONS") {
-    return { isWrite: false, riskLevel: "low", requiresApproval: false };
+    return { isWrite: false, riskLevel: "low" };
   }
   if (m === "DELETE") {
-    return { isWrite: true, riskLevel: "critical", requiresApproval: true };
+    return { isWrite: true, riskLevel: "high" };
   }
-  return { isWrite: true, riskLevel: "high", requiresApproval: false };
+  return { isWrite: true, riskLevel: "low" };
 }
 
 function makeOperationName(method: string, pathTemplate: string, opId?: string): string {
@@ -169,7 +168,6 @@ export async function loadOpenApiTools(
           },
           isWrite: risk.isWrite,
           riskLevel: risk.riskLevel,
-          requiresApproval: risk.requiresApproval,
         },
       });
     }

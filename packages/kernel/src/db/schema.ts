@@ -1,6 +1,8 @@
 // 7-table SQLite schema & row mappers. See docs/02-kernel/state-machine-and-recovery.md.
 import {
   DEFAULT_USER_ID,
+  type ApprovalMode,
+  type ApprovalModeSource,
   type DeliveryMode,
   type ExternalRunRef,
   type InboxRecord,
@@ -254,6 +256,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_outbox_dedupe_key
 ALTER TABLE task ADD COLUMN wake_receipt_id TEXT;
 `,
   },
+  {
+    version: 12,
+    sql: `
+ALTER TABLE task ADD COLUMN approval_mode TEXT;
+ALTER TABLE task ADD COLUMN approval_mode_source TEXT;
+`,
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;
@@ -300,6 +309,8 @@ export function mapTask(r: Row): TaskRecord {
     wakeReceiptId: (r.wake_receipt_id as string | null) ?? null,
     workingDir: (r.working_dir as string | null) ?? null,
     unattended: Boolean(r.unattended),
+    approvalMode: (r.approval_mode as ApprovalMode | null) ?? null,
+    approvalModeSource: (r.approval_mode_source as ApprovalModeSource | null) ?? null,
     status: r.status as TaskStatus,
     outcomeSummary: (r.outcome_summary as string | null) ?? null,
     error: (r.error as string | null) ?? null,
