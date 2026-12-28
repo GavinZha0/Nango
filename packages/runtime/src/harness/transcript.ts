@@ -1,0 +1,261 @@
+// Authoritative model transcript reconstruction from step.messages checkpoints with legacy fallback (I-4).
+import type { KernelStore } from "@nango/kernel";
+import type { MessageAttachment, RunContext } from "@nango/shared";
+import type { ModelMessage } from "ai";
+
+const BLOB_PATH_RE = /^\d{4}-\d{2}\/[a-f0-9]{64}$/;
+
+export function buildUserMessageContent(
+  store: KernelStore,
+  text: string,
+  attachments?: MessageAttachment[],
+):
+  | string
+  | Array<{ type: "text"; text: string } | { type: "file"; data: Uint8Array; mediaType: string }> {
+  if (!attachments || attachments.length === 0) return text;
+  const parts: Array<
+    { type: "text"; text: string } | { type: "file"; data: Uint8Array; mediaType: string }
+  > = [];
+  if (text) parts.push({ type: "text", text });
+  for (const att of attachments) {
+    if (!att.mimeType.startsWith("image/") || !BLOB_PATH_RE.test(att.blobPath)) continue;
+    try {
+      const bytes = store.blobs.readBytes({
+        blobId: "",
+        path: att.blobPath,
+        sha256: "",
+        sizeBytes: att.sizeBytes,
+        preview: "",
+        contentType: att.mimeType,
+      });
+      parts.push({ type: "file", data: new Uint8Array(bytes), mediaType: att.mimeType });
+    } catch {
+      parts.push({ type: "text", text: `[Missing image attachment: ${att.name}]` });
+    }
+  }
+  return parts.length > 0 ? parts : text;
+}
+
+function collectToolResultIdsFromMessages(
+  msgs: readonly ModelMessage[],
+  target: Set<string>,
+): void {
+  for (const m of msgs) {
+    if (m.role !== "tool" || !Array.isArray(m.content)) continue;
+    for (const part of m.content) {
+      if (part && typeof part === "object" && "type" in part && part.type === "tool-result") {
+        const id = (part as { toolCallId?: unknown }).toolCallId;
+        if (typeof id === "string" && id) target.add(id);
+      }
+    }
+  }
+}
+
+function collectToolCallIdsFromAssistant(msg: ModelMessage): Array<{ id: string; name: string }> {
+  if (msg.role !== "assistant" || !Array.isArray(msg.content)) return [];
+  const calls: Array<{ id: string; name: string }> = [];
+  for (const part of msg.content) {
+    if (part && typeof part === "object" && "type" in part && part.type === "tool-call") {
+      const p = part as { toolCallId?: unknown; toolName?: unknown };
+      if (typeof p.toolCallId === "string" && p.toolCallId) {
+        calls.push({
+          id: p.toolCallId,
+          name: typeof p.toolName === "string" ? p.toolName : "tool",
+        });
+      }
+    }
+  }
+  return calls;
+}
+
+export function reconstructTranscript(
+  store: KernelStore,
+  ctx: RunContext,
+): { messages: ModelMessage[]; eventIds: Array<string | null> } {
+  const session = store.getSession(ctx.sessionId);
+  const events =
+    ctx.task.parentTaskId === null
+      ? store.listMainSessionEvents(ctx.sessionId, session?.compactedBeforeEventId)
+      : store.listTaskEvents(ctx.task.id);
+
+  const messages: ModelMessage[] = [];
+  const eventIds: Array<string | null> = [];
+  const seenToolCalls = new Set<string>();
+  const completedToolCalls = new Set<string>();
+  const transcriptToolResultIds = new Set<string>();
+  const resumingCallIds = new Set<string>();
+  const stepsWithTranscript = new Set<string>();
+
+  for (const r of ctx.resumeInteractions) {
+    if (r.toolCallId) {
+      resumingCallIds.add(r.toolCallId);
+    }
+  }
+
+  for (const e of events) {
+    if (e.eventType === "step.messages") {
+      stepsWithTranscript.add(`${e.runId}:${e.stepNo}`);
+      const payload = (e.payload ?? {}) as { messages?: ModelMessage[] };
+      if (Array.isArray(payload.messages)) {
+        collectToolResultIdsFromMessages(payload.messages, completedToolCalls);
+        collectToolResultIdsFromMessages(payload.messages, transcriptToolResultIds);
+      }
+    } else if (e.eventType === "tool.result") {
+      const p = (e.payload ?? {}) as Record<string, unknown>;
+      if (p.toolCallId) completedToolCalls.add(String(p.toolCallId));
+    }
+  }
+
+  const emittedToolResults = new Set<string>();
+
+  for (const e of events) {
+    const p = (e.payload ?? {}) as Record<string, unknown>;
+    const stepKey = `${e.runId}:${e.stepNo}`;
+
+    if (e.eventType === "step.messages") {
+      const stepMsgs = Array.isArray(p.messages) ? (p.messages as ModelMessage[]) : [];
+      for (const m of stepMsgs) {
+        messages.push(m);
+        eventIds.push(e.id);
+        if (m.role === "assistant") {
+          const calls = collectToolCallIdsFromAssistant(m);
+          for (const c of calls) {
+            seenToolCalls.add(c.id);
+            if (!completedToolCalls.has(c.id) && !resumingCallIds.has(c.id)) {
+              messages.push({
+                role: "tool",
+                content: [
+                  {
+                    type: "tool-result",
+                    toolCallId: c.id,
+                    toolName: c.name,
+                    output: {
+                      type: "json",
+                      value: {
+                        isError: true,
+                        status: "error",
+                        message: "Tool call failed or was interrupted before recording a result.",
+                      } as never,
+                    },
+                  },
+                ],
+              });
+              eventIds.push(e.id);
+              emittedToolResults.add(c.id);
+            }
+          }
+        } else if (m.role === "tool" && Array.isArray(m.content)) {
+          for (const part of m.content) {
+            if (part && typeof part === "object" && "type" in part && part.type === "tool-result") {
+              const id = (part as { toolCallId?: unknown }).toolCallId;
+              if (typeof id === "string" && id) emittedToolResults.add(id);
+            }
+          }
+        }
+      }
+      continue;
+    }
+
+    if (e.eventType === "text.message") {
+      const role = p.role as "user" | "assistant" | "system";
+      const text = String(p.text ?? "");
+      if (role === "user") {
+        const attachments = Array.isArray(p.attachments)
+          ? (p.attachments as MessageAttachment[])
+          : undefined;
+        messages.push({ role: "user", content: buildUserMessageContent(store, text, attachments) });
+        eventIds.push(e.id);
+      } else if ((role === "assistant" || role === "system") && !stepsWithTranscript.has(stepKey)) {
+        messages.push({ role, content: text });
+        eventIds.push(e.id);
+      }
+    } else if (e.eventType === "inbox.injected") {
+      const data = p.data ?? p;
+      messages.push({
+        role: "assistant",
+        content: [
+          { type: "tool-call", toolCallId: `inb_${e.id}`, toolName: "read_inbox", input: {} },
+        ],
+      });
+      eventIds.push(e.id);
+      messages.push({
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: `inb_${e.id}`,
+            toolName: "read_inbox",
+            output: { type: "json", value: data as never },
+          },
+        ],
+      });
+      eventIds.push(e.id);
+    } else if (e.eventType === "tool.call") {
+      if (stepsWithTranscript.has(stepKey)) continue;
+      const callId = String(p.toolCallId);
+      if (seenToolCalls.has(callId)) continue;
+      seenToolCalls.add(callId);
+      const toolName = String(p.toolName);
+      messages.push({
+        role: "assistant",
+        content: [
+          {
+            type: "tool-call",
+            toolCallId: callId,
+            toolName,
+            input: p.args ?? {},
+          },
+        ],
+      });
+      eventIds.push(e.id);
+      // CONTRACT: Never send an unmatched tool-call to the LLM API (prevents AI_MissingToolResultsError),
+      // except calls whose resolved interaction is about to be executed/recorded in this resume turn.
+      if (!completedToolCalls.has(callId) && !resumingCallIds.has(callId)) {
+        messages.push({
+          role: "tool",
+          content: [
+            {
+              type: "tool-result",
+              toolCallId: callId,
+              toolName,
+              output: {
+                type: "json",
+                value: {
+                  isError: true,
+                  status: "error",
+                  message: "Tool call failed or was interrupted before recording a result.",
+                } as never,
+              },
+            },
+          ],
+        });
+        eventIds.push(e.id);
+        emittedToolResults.add(callId);
+      }
+    } else if (e.eventType === "tool.result") {
+      const callId = String(p.toolCallId);
+      if (
+        resumingCallIds.has(callId) ||
+        transcriptToolResultIds.has(callId) ||
+        emittedToolResults.has(callId)
+      ) {
+        continue;
+      }
+      emittedToolResults.add(callId);
+      messages.push({
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: callId,
+            toolName: String(p.toolName),
+            output: { type: "json", value: (p.result ?? null) as never },
+          },
+        ],
+      });
+      eventIds.push(e.id);
+    }
+  }
+
+  return { messages, eventIds };
+}

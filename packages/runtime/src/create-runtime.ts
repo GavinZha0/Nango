@@ -440,11 +440,12 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
       }
       const userName = auth.getDisplayName(ctx.userId);
       if (userName) parts.push(`User's preferred name: ${userName}`);
-      const wsCtx = gatewayRef.current?.getWorkspaceContext(ctx.sessionId);
-      if (wsCtx) {
-        parts.push(`## Active Workspace Context (read-only)\n${JSON.stringify(wsCtx)}`);
-      }
       return parts.length ? parts.join("\n\n") : undefined;
+    },
+    resolveTurnContext: (_agentId: string, ctx: { sessionId: string }) => {
+      const wsCtx = gatewayRef.current?.getWorkspaceContext(ctx.sessionId);
+      if (!wsCtx) return undefined;
+      return `## Active Workspace Context (read-only)\n${JSON.stringify(wsCtx)}`;
     },
   };
 

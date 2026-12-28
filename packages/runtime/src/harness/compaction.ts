@@ -1,15 +1,20 @@
-// Two-tier context compaction: oversized tool output truncation + rolling summary.
+// Two-tier token- and char-budget context compaction preserving tool-call/result pairs (I-5).
 import type { ModelMessage } from "ai";
 
 export interface CompactionOptions {
   maxChars?: number;
   keepRecent?: number;
   toolResultMaxChars?: number;
+  lastInputTokens?: number;
+  contextWindowTokens?: number;
+  triggerRatio?: number;
 }
 
 const DEFAULT_MAX_CHARS = 32_000;
 const DEFAULT_KEEP_RECENT = 8;
 const DEFAULT_TOOL_MAX_CHARS = 2_000;
+const DEFAULT_CONTEXT_WINDOW_TOKENS = 128_000;
+const DEFAULT_TRIGGER_RATIO = 0.75;
 
 function estimateContentChars(content: ModelMessage["content"]): number {
   if (typeof content === "string") return content.length;
@@ -55,12 +60,21 @@ export function compactMessages(
   const maxChars = opts.maxChars ?? DEFAULT_MAX_CHARS;
   const keepRecent = opts.keepRecent ?? DEFAULT_KEEP_RECENT;
   const toolMaxChars = opts.toolResultMaxChars ?? DEFAULT_TOOL_MAX_CHARS;
+  const contextWindow = opts.contextWindowTokens ?? DEFAULT_CONTEXT_WINDOW_TOKENS;
+  const triggerRatio = opts.triggerRatio ?? DEFAULT_TRIGGER_RATIO;
+
+  const overTokenBudget =
+    opts.lastInputTokens !== undefined &&
+    opts.lastInputTokens > 0 &&
+    opts.lastInputTokens >= Math.floor(contextWindow * triggerRatio);
+  const overCharBudget = estimateChars(messages) > maxChars;
 
   // Never trim fresh/recent tool results when total context fits within budget.
-  if (estimateChars(messages) <= maxChars || messages.length <= keepRecent) {
+  if ((!overTokenBudget && !overCharBudget) || messages.length <= keepRecent) {
     return { messages, compacted: false, compactedCount: 0 };
   }
 
+  // Never split a tool-result from its preceding assistant tool-call message.
   let splitIdx = messages.length - keepRecent;
   while (splitIdx > 0 && messages[splitIdx]?.role === "tool") {
     splitIdx--;
@@ -91,7 +105,7 @@ export function compactMessages(
 
   const recent = messages.slice(splitIdx);
   const afterPrune = [...olderPruned, ...recent];
-  if (estimateChars(afterPrune) <= maxChars) {
+  if (!overTokenBudget && estimateChars(afterPrune) <= maxChars) {
     return { messages: afterPrune, compacted: prunedAny, compactedCount: 0 };
   }
 

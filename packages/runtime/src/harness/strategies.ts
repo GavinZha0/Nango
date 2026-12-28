@@ -31,6 +31,7 @@ export interface StrategyDeps {
     signal: AbortSignal,
   ) => ResolvedToolBundle | Promise<ResolvedToolBundle>;
   resolveSystem?: (agentId: string, ctx: RunContext) => string | undefined;
+  resolveTurnContext?: (agentId: string, ctx: RunContext) => string | undefined;
   resolveLimits?: (
     agentId: string,
     ctx: RunContext,
@@ -56,6 +57,7 @@ export function createReactStrategy(deps: StrategyDeps): OrchestrationStrategy {
           invoker: deps.invoker,
           model: deps.resolveModel(ctx.agentId, ctx),
           system: deps.resolveSystem?.(ctx.agentId, ctx),
+          turnContext: deps.resolveTurnContext?.(ctx.agentId, ctx),
           tools: resolved?.tools,
           writeTools: resolved?.writeTools,
           toolRisks: resolved?.toolRisks,
@@ -127,7 +129,8 @@ export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrat
             title: z.string(),
             payload: z.unknown(),
           }),
-          execute: async (input) => ctx.primitives.ask(input),
+          execute: async (input, opts) =>
+            ctx.primitives.ask({ ...input, toolCallId: opts.toolCallId }),
         }),
         wait_for_join: tool({
           description: "Sleep until all tasks in a join group finish.",
@@ -150,6 +153,7 @@ export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrat
           invoker: deps.invoker,
           model: deps.resolveModel(ctx.agentId, ctx),
           system: deps.resolveSystem?.(ctx.agentId, ctx),
+          turnContext: deps.resolveTurnContext?.(ctx.agentId, ctx),
           tools: orchTools,
           writeTools: resolved?.writeTools,
           toolRisks: resolved?.toolRisks,

@@ -240,7 +240,7 @@ Update this table as items ship (commit hash or PR link).
 | --- | --- | --- |
 | 0 | P0-1 … P0-11 | Done |
 | 1 | K-1 … K-9 | Done |
-| 2 | I-1 … I-6 | In progress (2A + 2B done: I-1..I-3, I-6) |
+| 2 | I-1 … I-6 | Done |
 | G | G-1, G-2 | Not started |
 | 3 | O-1a … O-5a | Not started |
 | 4 | A-1 … A-4 | Not started |

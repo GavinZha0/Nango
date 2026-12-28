@@ -20,6 +20,8 @@ import {
 import { formatLlmError } from "../llm/provider.js";
 import { ToolInvoker, type InvokeContext } from "../tools/invoker.js";
 import { compactMessages } from "./compaction.js";
+import { composePrompt } from "./prompt-composer.js";
+import { buildUserMessageContent, reconstructTranscript } from "./transcript.js";
 
 export interface AgentLoopConfig {
   store: KernelStore;
@@ -27,12 +29,14 @@ export interface AgentLoopConfig {
   model: LanguageModel;
   invoker?: ToolInvoker;
   system?: string;
+  turnContext?: string;
   tools?: ToolSet;
   writeTools?: ReadonlySet<string>;
   toolRisks?: ReadonlyMap<string, ToolRiskLevel>;
   maxSteps?: number;
   maxConsecutiveToolErrors?: number;
   maxContextChars?: number;
+  contextWindowTokens?: number;
   resolveCallToolMeta?: (
     toolName: string,
   ) => { isWrite?: boolean; riskLevel?: ToolRiskLevel } | undefined;
@@ -101,156 +105,56 @@ function isToolOutputError(output: unknown): boolean {
   return o.isError === true || o.status === "error" || o.status === "denied";
 }
 
-const BLOB_PATH_RE = /^\d{4}-\d{2}\/[a-f0-9]{64}$/;
-
-function buildUserMessageContent(
-  store: KernelStore,
-  text: string,
-  attachments?: readonly MessageAttachment[],
-):
-  | string
-  | Array<{ type: "text"; text: string } | { type: "file"; data: Uint8Array; mediaType: string }> {
-  if (!attachments || attachments.length === 0) return text;
-  const parts: Array<
-    { type: "text"; text: string } | { type: "file"; data: Uint8Array; mediaType: string }
-  > = [];
-  if (text) parts.push({ type: "text", text });
-  for (const att of attachments) {
-    if (!att.mimeType.startsWith("image/") || !BLOB_PATH_RE.test(att.blobPath)) continue;
-    try {
-      const bytes = store.blobs.readBytes({
-        blobId: "",
-        path: att.blobPath,
-        sha256: "",
-        sizeBytes: att.sizeBytes,
-        preview: "",
-        contentType: att.mimeType,
-      });
-      parts.push({ type: "file", data: new Uint8Array(bytes), mediaType: att.mimeType });
-    } catch {
-      parts.push({ type: "text", text: `[Missing image attachment: ${att.name}]` });
-    }
-  }
-  return parts.length > 0 ? parts : text;
-}
-
-function reconstructHistory(
-  store: KernelStore,
-  ctx: RunContext,
-): { messages: ModelMessage[]; eventIds: Array<string | null> } {
-  const session = store.getSession(ctx.sessionId);
-  const events =
-    ctx.task.parentTaskId === null
-      ? store.listMainSessionEvents(ctx.sessionId, session?.compactedBeforeEventId)
-      : store.listTaskEvents(ctx.task.id);
-  const messages: ModelMessage[] = [];
-  const eventIds: Array<string | null> = [];
-  const seenToolCalls = new Set<string>();
-  const completedToolCalls = new Set<string>();
-  const resumingApprovalCallIds = new Set<string>();
-  for (const r of ctx.resumeInteractions) {
-    if (r.kind === "approval" && r.toolCallId) {
-      resumingApprovalCallIds.add(r.toolCallId);
-    }
-  }
-  for (const e of events) {
-    if (e.eventType === "tool.result") {
-      const p = (e.payload ?? {}) as Record<string, unknown>;
-      if (p.toolCallId) completedToolCalls.add(String(p.toolCallId));
-    }
-  }
-
-  for (const e of events) {
-    const p = e.payload as Record<string, unknown>;
-    if (e.eventType === "text.message") {
-      const role = p.role as "user" | "assistant" | "system";
-      const text = String(p.text ?? "");
-      if (role === "user") {
-        const attachments = Array.isArray(p.attachments)
-          ? (p.attachments as MessageAttachment[])
-          : undefined;
-        messages.push({ role: "user", content: buildUserMessageContent(store, text, attachments) });
-        eventIds.push(e.id);
-      } else if (role === "assistant" || role === "system") {
-        messages.push({ role, content: text });
-        eventIds.push(e.id);
+function sanitizeResponseMessages(
+  rawMessages: readonly ModelMessage[],
+  pendingToolCallIds: ReadonlySet<string>,
+  redact: (text: string) => string,
+): ModelMessage[] {
+  const out: ModelMessage[] = [];
+  for (const m of rawMessages) {
+    if (m.role === "assistant") {
+      if (typeof m.content === "string") {
+        out.push({ ...m, content: redact(m.content) });
+      } else if (Array.isArray(m.content)) {
+        const parts = m.content
+          .filter((part) => {
+            if (!part || typeof part !== "object" || !("type" in part)) return true;
+            // Transient SDK approval-request parts are not replayable history once resolved.
+            return part.type !== "tool-approval-request";
+          })
+          .map((part) => {
+            if (part && typeof part === "object" && "type" in part) {
+              if (part.type === "text" && "text" in part && typeof part.text === "string") {
+                return { ...part, text: redact(part.text) };
+              }
+              if (part.type === "reasoning" && "text" in part && typeof part.text === "string") {
+                return { ...part, text: redact(part.text) };
+              }
+            }
+            return part;
+          });
+        if (parts.length > 0) {
+          out.push({ ...m, content: parts as typeof m.content });
+        }
+      } else {
+        out.push(m);
       }
-    } else if (e.eventType === "inbox.injected") {
-      const data = p.data ?? p;
-      messages.push({
-        role: "assistant",
-        content: [
-          { type: "tool-call", toolCallId: `inb_${e.id}`, toolName: "read_inbox", input: {} },
-        ],
+    } else if (m.role === "tool" && Array.isArray(m.content)) {
+      const parts = m.content.filter((part) => {
+        if (!part || typeof part !== "object" || !("type" in part)) return true;
+        if (part.type === "tool-result") {
+          const id = (part as { toolCallId?: unknown }).toolCallId;
+          // Omit placeholder tool-results for calls that suspended via ask()/approval.
+          if (typeof id === "string" && pendingToolCallIds.has(id)) return false;
+        }
+        return true;
       });
-      eventIds.push(e.id);
-      messages.push({
-        role: "tool",
-        content: [
-          {
-            type: "tool-result",
-            toolCallId: `inb_${e.id}`,
-            toolName: "read_inbox",
-            output: { type: "json", value: data as never },
-          },
-        ],
-      });
-      eventIds.push(e.id);
-    } else if (e.eventType === "tool.call") {
-      const callId = String(p.toolCallId);
-      if (seenToolCalls.has(callId)) continue;
-      seenToolCalls.add(callId);
-      const toolName = String(p.toolName);
-      messages.push({
-        role: "assistant",
-        content: [
-          {
-            type: "tool-call",
-            toolCallId: callId,
-            toolName,
-            input: p.args ?? {},
-          },
-        ],
-      });
-      eventIds.push(e.id);
-      // CONTRACT: Never send an unmatched tool-call to the LLM API (prevents AI_MissingToolResultsError),
-      // except calls whose resolved approval is about to be executed/recorded in this resume turn.
-      if (!completedToolCalls.has(callId) && !resumingApprovalCallIds.has(callId)) {
-        messages.push({
-          role: "tool",
-          content: [
-            {
-              type: "tool-result",
-              toolCallId: callId,
-              toolName,
-              output: {
-                type: "json",
-                value: {
-                  isError: true,
-                  status: "error",
-                  message: "Tool call failed or was interrupted before recording a result.",
-                } as never,
-              },
-            },
-          ],
-        });
+      if (parts.length > 0) {
+        out.push({ ...m, content: parts as typeof m.content });
       }
-    } else if (e.eventType === "tool.result") {
-      messages.push({
-        role: "tool",
-        content: [
-          {
-            type: "tool-result",
-            toolCallId: String(p.toolCallId),
-            toolName: String(p.toolName),
-            output: { type: "json", value: (p.result ?? null) as never },
-          },
-        ],
-      });
-      eventIds.push(e.id);
     }
   }
-  return { messages, eventIds };
+  return out;
 }
 
 function appendInboxMessages(
@@ -311,7 +215,7 @@ export async function runAgentLoop(
   const maxConsecutiveToolErrors = cfg.maxConsecutiveToolErrors ?? 3;
   const reconstructed = cfg.initialMessages
     ? { messages: [...cfg.initialMessages], eventIds: [] as Array<string | null> }
-    : reconstructHistory(store, ctx);
+    : reconstructTranscript(store, ctx);
   const messages = reconstructed.messages;
   const historyEventIds = reconstructed.eventIds;
 
@@ -507,6 +411,34 @@ export async function runAgentLoop(
           },
         ],
       });
+    } else if (r.toolCallId) {
+      // I-4: Tool-originated ask/question/form returns its human answer as a deferred tool-result
+      // correlated to the original toolCallId (never as an uncorrelated user message).
+      const resEvt = store.db.tx(() => {
+        store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "interaction.resolved", {
+          interactionId: r.id,
+          approved,
+          decision: r.decision,
+        });
+        return store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "tool.result", {
+          toolCallId: r.toolCallId,
+          toolName: "ask",
+          result: r.decision ?? null,
+          isError: false,
+        });
+      });
+      emitPersisted("tool.result", resEvt.stepNo, resEvt.seq, resEvt.payload, resEvt.createdAt);
+      messages.push({
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: r.toolCallId,
+            toolName: "ask",
+            output: { type: "json", value: (r.decision ?? null) as never },
+          },
+        ],
+      });
     } else {
       store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "interaction.resolved", {
         interactionId: r.id,
@@ -657,20 +589,27 @@ export async function runAgentLoop(
   };
 
   const sessionRec = store.getSession(ctx.sessionId);
-  const effectiveSystem = [
-    cfg.system,
-    sessionRec?.handoffSummary ? `## Handoff Summary\n${sessionRec.handoffSummary}` : undefined,
-    sessionRec?.compactionSummary
-      ? `## Earlier Context Summary\n${sessionRec.compactionSummary}`
-      : undefined,
-  ]
-    .filter(Boolean)
-    .join("\n\n");
+  // I-5: Keep system prompt stable across turns for prompt caching; move dynamic wsCtx and
+  // compactionSummary into turnContext injected in prepareStep.
+  const composedPrompt = composePrompt({
+    staticParts: [
+      cfg.system,
+      sessionRec?.handoffSummary ? `## Handoff Summary\n${sessionRec.handoffSummary}` : undefined,
+    ],
+    turnParts: [
+      sessionRec?.compactionSummary
+        ? `## Earlier Context Summary\n${sessionRec.compactionSummary}`
+        : undefined,
+      cfg.turnContext,
+    ],
+  });
+  const effectiveSystem = composedPrompt.system ?? "";
 
   let finalText = "";
   let stepReasoningText = "";
   let stepReasoningStartMs: number | null = null;
   let stepReasoningEndMs: number | null = null;
+  let lastStepInputTokens = 0;
   const pendingApprovals: Array<{
     toolCallId: string;
     toolName: string;
@@ -704,6 +643,8 @@ export async function runAgentLoop(
         compactedCount,
       } = compactMessages(next, {
         maxChars: cfg.maxContextChars,
+        lastInputTokens: lastStepInputTokens,
+        contextWindowTokens: cfg.contextWindowTokens,
       });
       if (didCompact && summary) {
         const watermarkIdx = Math.min(compactedCount - 1, historyEventIds.length - 1);
@@ -713,8 +654,12 @@ export async function runAgentLoop(
           ...(watermarkId ? { compactedBeforeEventId: watermarkId } : {}),
         });
       }
-      lastStepMessages = compacted;
-      return { messages: compacted };
+      const withTurnContext: ModelMessage[] =
+        composedPrompt.turnContext && stepCounter === ctx.run.stepCursor
+          ? [{ role: "user", content: composedPrompt.turnContext }, ...compacted]
+          : compacted;
+      lastStepMessages = withTurnContext;
+      return { messages: withTurnContext };
     },
     onStepEnd: (step) => {
       stepCounter += 1;
@@ -751,11 +696,19 @@ export async function runAgentLoop(
           persistedToolCallIds.add(tc.toolCallId);
         }
       }
+      const pendingInteractionCallIds = new Set<string>(
+        store
+          .listInteractions({ taskId: ctx.task.id, status: "pending" })
+          .map((i) => i.toolCallId)
+          .filter((id): id is string => Boolean(id)),
+      );
       const resolvedToolCallIds = new Set<string>();
       let stepErrors = 0;
       let stepOutcomes = 0;
       for (const tr of step.toolResults) {
         resolvedToolCallIds.add(tr.toolCallId);
+        // I-4: Suspended tool calls (e.g. ask()) emit their real tool.result on resume.
+        if (pendingInteractionCallIds.has(tr.toolCallId)) continue;
         stepOutcomes++;
         const started = toolStartTimes.get(tr.toolCallId);
         const durationMs = started ? Date.now() - started : undefined;
@@ -826,18 +779,36 @@ export async function runAgentLoop(
         outputTokens: step.usage.outputTokens ?? 0,
         totalTokens: (step.usage.inputTokens ?? 0) + (step.usage.outputTokens ?? 0),
       };
+      lastStepInputTokens = usage.inputTokens;
       totalUsage.inputTokens += usage.inputTokens;
       totalUsage.outputTokens += usage.outputTokens;
       totalUsage.totalTokens += usage.totalTokens;
+
+      // I-4: Persist authoritative AI SDK response.messages for faithful replay across restarts.
+      const stepTranscript = sanitizeResponseMessages(
+        step.response.messages as ModelMessage[],
+        pendingInteractionCallIds,
+        redact,
+      );
+      // CONTRACT: Persist step.messages before supplemental tool.result events (e.g. policy-denied)
+      // so replay in rowid ASC order always emits assistant tool-calls before their tool-results.
+      const stepEvents: Array<{
+        eventType: CanonicalEvent["type"] | "step.messages";
+        payload: unknown;
+      }> =
+        stepTranscript.length > 0
+          ? [{ eventType: "step.messages", payload: { messages: stepTranscript } }, ...events]
+          : [...events];
 
       const committed = store.commitStepCheckpoint({
         runId: ctx.run.id,
         taskId: ctx.task.id,
         stepNo: stepCounter,
-        events,
+        events: stepEvents,
         usage,
       });
       for (const e of committed.events) {
+        if (e.eventType === "step.messages") continue;
         emitPersisted(
           e.eventType as CanonicalEvent["type"],
           e.stepNo,

@@ -47,7 +47,7 @@ export interface StepCheckpointInput {
   taskId: string;
   stepNo: number;
   events: Array<{
-    eventType: CanonicalEvent["type"];
+    eventType: CanonicalEvent["type"] | "step.messages";
     payload: unknown;
     raw?: unknown;
   }>;
@@ -668,7 +668,7 @@ export class KernelStore {
     return rows.map((r) => ({ ...mapRunEvent(r), taskId: r.task_id as string }));
   }
 
-  // Main-thread chat history: only top-level tasks, optionally bounded by compaction watermark.
+  // Main-thread chat history: only top-level tasks, ordered consistently by global insertion rowid.
   listMainSessionEvents(sessionId: string, afterEventId?: string | null): RunEventRecord[] {
     const rows = afterEventId
       ? (this.db.sqlite
@@ -678,7 +678,7 @@ export class KernelStore {
              JOIN task t ON t.id = r.task_id
              WHERE t.session_id = ? AND t.parent_task_id IS NULL
                AND re.rowid > COALESCE((SELECT rowid FROM run_event WHERE id = ?), 0)
-             ORDER BY t.created_at ASC, r.attempt_no ASC, re.seq ASC`,
+             ORDER BY re.rowid ASC`,
           )
           .all(sessionId, afterEventId) as Array<Record<string, unknown>>)
       : (this.db.sqlite
@@ -687,7 +687,7 @@ export class KernelStore {
              JOIN run r ON r.id = re.run_id
              JOIN task t ON t.id = r.task_id
              WHERE t.session_id = ? AND t.parent_task_id IS NULL
-             ORDER BY t.created_at ASC, r.attempt_no ASC, re.seq ASC`,
+             ORDER BY re.rowid ASC`,
           )
           .all(sessionId) as Array<Record<string, unknown>>);
     return rows.map(mapRunEvent);
