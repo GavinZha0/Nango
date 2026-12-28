@@ -89,12 +89,6 @@ export class SandboxToolProvider implements ToolProvider {
               type: "object",
               description: "Optional JSON parameters exposed as `params`",
             },
-            timeoutSeconds: {
-              type: "integer",
-              minimum: 5,
-              maximum: 300,
-              description: "Execution timeout in seconds (5-300)",
-            },
           },
           required: ["code"],
         },
@@ -119,7 +113,6 @@ export class SandboxToolProvider implements ToolProvider {
             },
             datasets: { type: "array", items: { type: "string" } },
             params: { type: "object" },
-            timeoutSeconds: { type: "integer", minimum: 5, maximum: 300 },
           },
           required: ["skill", "filename"],
         },
@@ -142,10 +135,7 @@ export class SandboxToolProvider implements ToolProvider {
       input.params && typeof input.params === "object"
         ? (input.params as Record<string, unknown>)
         : undefined;
-    const timeoutMs =
-      typeof input.timeoutSeconds === "number"
-        ? Math.max(5, Math.min(300, Math.round(input.timeoutSeconds))) * 1000
-        : undefined;
+    const timeoutMs = ctx.timeoutMs;
 
     if (toolName === "run_code_in_sandbox") {
       const code = String(input.code ?? "");

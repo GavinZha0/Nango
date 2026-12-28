@@ -80,13 +80,13 @@ Fixes two structural gaps from the P0 prototype (overwriting `session.summary` u
 
 ## 4. Implementation & Verification Status
 
-### Implemented (Phase 1)
+### Implemented (Phase 1 & Phase 2)
 - `MemoryStore` (`packages/runtime/src/memory/store.ts`) & `MemoryToolProvider` (`packages/runtime/src/memory/provider.ts`): file-first `users/<userId>/USER.md`, shared `memory/MEMORY.md`, and optional `memory/agents/<agentId>.md` (`memoryScope: "per_agent"`), hard char budgets (`2,000` / `4,000`), secret & control-tag rejection, atomic writes, and per-session frozen snapshot caching wired into `resolveSystem`.
-- REST endpoints (`GET /api/memory`, `PUT /api/memory`) and full-width UI `Memory` editor (`packages/ui/src/components/MemoryView.tsx`).
+- Cross-session episodic recall (`search_sessions` & `read_session_context` tools): SQLite `FTS5` `trigram` virtual table (`session_message_fts`, Migration v8) indexing only `text.message` (`user`/`assistant`, excluding `tool.result` errors), scoped strictly by `session.user_id`, with short-token fallback and disposable rebuild (`rebuildSessionSearchIndex()`).
+- REST endpoints (`GET /api/memory`, `PUT /api/memory`) and full-height UI `Memory` editor (`packages/ui/src/components/MemoryView.tsx`).
 - Watermark-based `handoff_summary`, `compaction_summary`, `compacted_before_event_id` columns and tool-boundary-safe `compactMessages` (with fixed image-part weighting).
 
-### Follow-Up (Phase 2)
-- SQLite `FTS5` cross-session episodic recall tool (`search_sessions`) over `run_event` `text.message` rows (scoped by `user_id`, excluding tool errors).
+### Follow-Up
 - Optional fast-model semantic summarization for Tier-2 compaction.
 
 ### Verification Gate

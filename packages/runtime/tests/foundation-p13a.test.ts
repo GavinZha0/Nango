@@ -63,10 +63,10 @@ describe("P1.3A foundation: config, credentials, session history, ToolRegistry, 
       const patchCfg = await fetch(`${url}/api/config`, {
         method: "PATCH",
         headers,
-        body: JSON.stringify({ "host.shell.timeout_sec": 45 }),
+        body: JSON.stringify({ "mcp.discovery_timeout_sec": 25 }),
       });
       expect(patchCfg.status).toBe(200);
-      expect(config.reload()["host.shell.timeout_sec"]).toBe(45);
+      expect(config.reload()["mcp.discovery_timeout_sec"]).toBe(25);
 
       // 2. Credential vault encrypts secrets at rest and never leaks plaintext over REST
       const rawSecret = "sk-super-secret-value-9999";

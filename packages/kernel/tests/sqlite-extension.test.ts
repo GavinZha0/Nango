@@ -37,7 +37,7 @@ describe("node:sqlite kernel db & BlobStore", () => {
     const tables = db.sqlite
       .prepare(`SELECT name FROM sqlite_master WHERE type='table' ORDER BY name`)
       .all() as Array<{ name: string }>;
-    expect(tables.map((t) => t.name)).toEqual([
+    expect(tables.map((t) => t.name).filter((n) => !n.startsWith("session_message_fts_"))).toEqual([
       "inbox",
       "interaction",
       "mcp_tool_history",
@@ -46,6 +46,7 @@ describe("node:sqlite kernel db & BlobStore", () => {
       "run_event",
       "schedule_state",
       "session",
+      "session_message_fts",
       "task",
     ]);
 

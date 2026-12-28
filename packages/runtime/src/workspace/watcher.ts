@@ -59,10 +59,13 @@ export class WorkspaceManager extends EventEmitter {
 
   // Sync loaded agent capabilities, policy rules, and global authorized directories into SecurityGateway.
   syncSecurity(security: SecurityGateway, authorizedPaths?: readonly AuthorizedPath[]): void {
+    const CORE_MEMORY_TOOLS = ["memory", "search_sessions", "read_session_context"] as const;
     security.replaceGrants(
       [...this.snapshot.agents.values()].map((agent) => ({
         agentId: agent.id,
-        allowedTools: agent.allowedTools,
+        allowedTools: agent.allowedTools
+          ? [...new Set([...agent.allowedTools, ...CORE_MEMORY_TOOLS])]
+          : undefined,
         deniedTools: agent.deniedTools,
         sshHosts: agent.sshHosts,
         dataSources: agent.dataSources,

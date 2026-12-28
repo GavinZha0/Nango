@@ -33,6 +33,7 @@ const AGENT_FIELDS = [
   "provider",
   "model",
   "maxSteps",
+  "toolTimeoutSec",
   "approvalMode",
   "allowWrites",
   "allowedTools",
@@ -649,7 +650,7 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
               </div>
 
               <div className="flex min-w-0 items-center gap-2">
-                <label htmlFor="agent-discovery" className="shrink-0 text-muted-foreground">
+                <label htmlFor="agent-discovery" className="w-24 shrink-0 text-muted-foreground">
                   Tool Discovery
                 </label>
                 <select
@@ -664,28 +665,48 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
               </div>
             </div>
 
-            <div className="flex items-center gap-2 text-xs">
-              <label htmlFor="agent-steps" className="w-24 shrink-0 text-muted-foreground">
-                Max Steps
-              </label>
-              <input
-                id="agent-steps"
-                type="number"
-                min={1}
-                max={200}
-                value={Number(draft.maxSteps ?? 30)}
-                onChange={(e) => {
-                  const v = parseInt(e.target.value, 10);
-                  setDraft({
-                    ...draft,
-                    maxSteps: Number.isNaN(v) ? 30 : Math.min(200, Math.max(1, v)),
-                  });
-                }}
-                className="h-8 w-24 shrink-0 rounded-md border border-input bg-background px-2.5 font-mono text-xs outline-none"
-              />
-              <span className="truncate text-[11px] text-muted-foreground">
-                Max LLM–tool rounds per run before final summary.
-              </span>
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="flex min-w-0 items-center gap-2">
+                <label htmlFor="agent-tool-timeout" className="w-24 shrink-0 text-muted-foreground">
+                  Tool Timeout (s)
+                </label>
+                <input
+                  id="agent-tool-timeout"
+                  type="number"
+                  min={10}
+                  max={600}
+                  value={Number(draft.toolTimeoutSec ?? 60)}
+                  onChange={(e) => {
+                    const v = parseInt(e.target.value, 10);
+                    setDraft({
+                      ...draft,
+                      toolTimeoutSec: Number.isNaN(v) ? 60 : Math.min(600, Math.max(10, v)),
+                    });
+                  }}
+                  className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2.5 font-mono text-xs outline-none"
+                />
+              </div>
+
+              <div className="flex min-w-0 items-center gap-2">
+                <label htmlFor="agent-steps" className="w-24 shrink-0 text-muted-foreground">
+                  Max Steps
+                </label>
+                <input
+                  id="agent-steps"
+                  type="number"
+                  min={1}
+                  max={200}
+                  value={Number(draft.maxSteps ?? 30)}
+                  onChange={(e) => {
+                    const v = parseInt(e.target.value, 10);
+                    setDraft({
+                      ...draft,
+                      maxSteps: Number.isNaN(v) ? 30 : Math.min(200, Math.max(1, v)),
+                    });
+                  }}
+                  className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2.5 font-mono text-xs outline-none"
+                />
+              </div>
             </div>
           </Section>
 

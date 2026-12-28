@@ -66,6 +66,7 @@ export function saveAgentFile(
     strategy: parsed.strategy,
     temperature: parsed.temperature,
     maxSteps: parsed.maxSteps,
+    toolTimeoutSec: parsed.toolTimeoutSec,
     allowWrites: parsed.allowWrites,
     approvalMode: parsed.approvalMode,
   };

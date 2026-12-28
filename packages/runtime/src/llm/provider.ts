@@ -169,7 +169,12 @@ export function formatLlmError(err: unknown): FormattedLlmError {
   let hint: string | undefined;
   let retryable = Boolean(obj.isRetryable);
 
-  if (statusCode === 401 || statusCode === 403) {
+  if (obj.code === "tool_use_failed" || lower.includes("tool call validation failed")) {
+    code = "TOOL_USE_FAILED";
+    title = "Tool Call Error";
+    hint = "The model generated an invalid tool call. Click Retry to regenerate.";
+    retryable = true;
+  } else if (statusCode === 401 || statusCode === 403) {
     code = "AUTH_ERROR";
     title = "Authentication Error";
     hint = "Check your LLM API key and permissions in Credentials.";
@@ -218,7 +223,8 @@ export function formatLlmError(err: unknown): FormattedLlmError {
     lower.includes("econnrefused") ||
     lower.includes("enotfound") ||
     lower.includes("etimedout") ||
-    lower.includes("timeout")
+    lower.includes("timed out") ||
+    lower.includes("request timeout")
   ) {
     code = "NETWORK_ERROR";
     title = "Connection Error";

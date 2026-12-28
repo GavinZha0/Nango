@@ -33,11 +33,6 @@ export const CONFIG_DEFAULTS = {
     valueType: "boolean",
     description: "Enable local non-interactive CLI execution (run_cmd)",
   },
-  "host.shell.timeout_sec": {
-    defaultValue: 60,
-    valueType: "number",
-    description: "Default timeout in seconds for local CLI commands (1-600)",
-  },
   "host.shell.default_shell": {
     defaultValue: "auto",
     valueType: "string",
@@ -48,11 +43,6 @@ export const CONFIG_DEFAULTS = {
     defaultValue: 10,
     valueType: "number",
     description: "Timeout in seconds for MCP server tool discovery",
-  },
-  "mcp.execution_timeout_sec": {
-    defaultValue: 60,
-    valueType: "number",
-    description: "Timeout in seconds for individual MCP tool calls",
   },
   "mcp.keep_alive_interval_sec": {
     defaultValue: 0,
@@ -67,11 +57,6 @@ export const CONFIG_DEFAULTS = {
     options: ["wasm", "opensandbox"],
     description:
       "Code execution sandbox backend (wasm = offline Pyodide default, opensandbox = OpenSandbox code-interpreter)",
-  },
-  "sandbox.timeout_sec": {
-    defaultValue: 60,
-    valueType: "number",
-    description: "Default execution timeout in seconds for sandboxed code (5-300)",
   },
   "sandbox.wasm.max_rss_mb": {
     defaultValue: 2048,

@@ -253,6 +253,7 @@ export class KernelStore {
   deleteSession(id: string): void {
     const res = this.db.sqlite.prepare(`DELETE FROM session WHERE id = ?`).run(id);
     if (res.changes === 0) throw new NangoError("NOT_FOUND", `Session not found: ${id}`);
+    this.db.sqlite.prepare(`DELETE FROM session_message_fts WHERE session_id = ?`).run(id);
   }
 
   // --- Task ---
@@ -566,6 +567,31 @@ export class KernelStore {
         raw === undefined ? null : JSON.stringify(raw),
         now,
       );
+    if (eventType === "text.message" && finalPayload && typeof finalPayload === "object") {
+      const p = finalPayload as { role?: unknown; text?: unknown };
+      if (
+        (p.role === "user" || p.role === "assistant") &&
+        typeof p.text === "string" &&
+        p.text.trim().length > 0
+      ) {
+        const owner = this.db.sqlite
+          .prepare(
+            `SELECT t.session_id, s.user_id FROM run r
+             JOIN task t ON t.id = r.task_id
+             JOIN session s ON s.id = t.session_id
+             WHERE r.id = ?`,
+          )
+          .get(runId) as { session_id: string; user_id: string } | undefined;
+        if (owner) {
+          this.db.sqlite
+            .prepare(
+              `INSERT INTO session_message_fts (event_id, session_id, user_id, role, created_at, text)
+               VALUES (?, ?, ?, ?, ?, ?)`,
+            )
+            .run(id, owner.session_id, owner.user_id, p.role, now, p.text);
+        }
+      }
+    }
     return {
       id,
       runId,
@@ -1113,6 +1139,219 @@ export class KernelStore {
         userId,
       );
     if (res.changes === 0) throw new NangoError("NOT_FOUND", `History entry not found: ${id}`);
+  }
+
+  // --- Cross-Session Episodic Search (SQLite FTS5 trigram index over text.message) ---
+  searchSessionMessages(opts: {
+    userId: string;
+    query?: string;
+    fromIso?: string;
+    toIso?: string;
+    excludeSessionId?: string;
+    limit?: number;
+  }): Array<{
+    sessionId: string;
+    sessionTitle: string | null;
+    agentId: string;
+    eventId: string;
+    role: string;
+    createdAt: string;
+    snippet: string;
+  }> {
+    const limit = Math.max(1, Math.min(20, opts.limit ?? 8));
+    const tokens = (opts.query ?? "")
+      .trim()
+      .split(/\s+/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+
+    // Browse past sessions by time window when no keyword query is supplied.
+    if (tokens.length === 0) {
+      const msgConds: string[] = ["f.user_id = ?"];
+      const args: Array<string | number> = [opts.userId];
+      if (opts.excludeSessionId) {
+        msgConds.push("f.session_id != ?");
+        args.push(opts.excludeSessionId);
+      }
+      if (opts.fromIso) {
+        msgConds.push("f.created_at >= ?");
+        args.push(opts.fromIso);
+      }
+      if (opts.toIso) {
+        msgConds.push("f.created_at < ?");
+        args.push(opts.toIso);
+      }
+      args.push(limit);
+      const rows = this.db.sqlite
+        .prepare(
+          `SELECT f.session_id, s.title AS session_title, s.active_agent_id AS agent_id,
+                  f.event_id, f.role, f.created_at, f.text
+           FROM session_message_fts f
+           JOIN session s ON s.id = f.session_id
+           WHERE ${msgConds.join(" AND ")}
+           GROUP BY f.session_id
+           HAVING f.created_at = MAX(f.created_at)
+           ORDER BY f.created_at DESC
+           LIMIT ?`,
+        )
+        .all(...args) as Array<Record<string, unknown>>;
+      return rows.map((r) => {
+        const full = String(r.text ?? "")
+          .replace(/\s+/g, " ")
+          .trim();
+        return {
+          sessionId: String(r.session_id),
+          sessionTitle: (r.session_title as string | null) ?? null,
+          agentId: String(r.agent_id),
+          eventId: String(r.event_id ?? ""),
+          role: String(r.role ?? "user"),
+          createdAt: String(r.created_at),
+          snippet: full.length > 180 ? `${full.slice(0, 180)}…` : full,
+        };
+      });
+    }
+
+    const ftsTokens = tokens.filter((t) => t.length >= 3);
+    const shortTokens = tokens.filter((t) => t.length < 3);
+
+    const conds: string[] = ["f.user_id = ?"];
+    const args: Array<string | number> = [opts.userId];
+    if (opts.excludeSessionId) {
+      conds.push("f.session_id != ?");
+      args.push(opts.excludeSessionId);
+    }
+    if (opts.fromIso) {
+      conds.push("f.created_at >= ?");
+      args.push(opts.fromIso);
+    }
+    if (opts.toIso) {
+      conds.push("f.created_at < ?");
+      args.push(opts.toIso);
+    }
+    if (ftsTokens.length > 0) {
+      const ftsQuery = ftsTokens.map((t) => `"${t.replace(/"/g, '""')}"`).join(" ");
+      conds.push("session_message_fts MATCH ?");
+      args.push(ftsQuery);
+    }
+    for (const st of shortTokens) {
+      const escaped = st.replace(/[\\%_]/g, "\\$&");
+      conds.push("lower(f.text) LIKE lower(?) ESCAPE '\\'");
+      args.push(`%${escaped}%`);
+    }
+
+    const orderBy =
+      ftsTokens.length > 0 ? "bm25(session_message_fts), f.created_at DESC" : "f.created_at DESC";
+    args.push(limit);
+
+    const rows = this.db.sqlite
+      .prepare(
+        `SELECT f.event_id, f.session_id, f.role, f.created_at, f.text,
+                s.title AS session_title, s.active_agent_id AS agent_id
+         FROM session_message_fts f
+         JOIN session s ON s.id = f.session_id
+         WHERE ${conds.join(" AND ")}
+         ORDER BY ${orderBy}
+         LIMIT ?`,
+      )
+      .all(...args) as Array<Record<string, unknown>>;
+
+    const firstToken = tokens[0]!.toLowerCase();
+    return rows.map((r) => {
+      const full = String(r.text ?? "")
+        .replace(/\s+/g, " ")
+        .trim();
+      const idx = full.toLowerCase().indexOf(firstToken);
+      let snippet: string;
+      if (full.length <= 180) {
+        snippet = full;
+      } else if (idx >= 0) {
+        const start = Math.max(0, idx - 60);
+        const end = Math.min(full.length, start + 180);
+        snippet = `${start > 0 ? "…" : ""}${full.slice(start, end)}${end < full.length ? "…" : ""}`;
+      } else {
+        snippet = `${full.slice(0, 180)}…`;
+      }
+      return {
+        sessionId: String(r.session_id),
+        sessionTitle: (r.session_title as string | null) ?? null,
+        agentId: String(r.agent_id),
+        eventId: String(r.event_id),
+        role: String(r.role),
+        createdAt: String(r.created_at),
+        snippet,
+      };
+    });
+  }
+
+  getSessionMessageContext(opts: {
+    userId: string;
+    sessionId: string;
+    eventId?: string;
+    window?: number;
+  }): {
+    sessionId: string;
+    title: string | null;
+    agentId: string;
+    messages: Array<{ eventId: string; role: string; text: string; createdAt: string }>;
+  } {
+    const session = this.assertSessionOwner(opts.sessionId, opts.userId);
+    const allEvents = this.listSessionEvents(session.id);
+    const msgs: Array<{ eventId: string; role: string; text: string; createdAt: string }> = [];
+    for (const ev of allEvents) {
+      if (ev.eventType !== "text.message" || !ev.payload || typeof ev.payload !== "object")
+        continue;
+      const p = ev.payload as { role?: unknown; text?: unknown };
+      if ((p.role === "user" || p.role === "assistant") && typeof p.text === "string") {
+        const text = p.text.length > 2_000 ? `${p.text.slice(0, 2_000)}…` : p.text;
+        msgs.push({ eventId: ev.id, role: p.role, text, createdAt: ev.createdAt });
+      }
+    }
+    const win = Math.max(1, Math.min(10, opts.window ?? 3));
+    let sliced = msgs;
+    if (opts.eventId) {
+      const idx = msgs.findIndex((m) => m.eventId === opts.eventId);
+      if (idx >= 0) {
+        sliced = msgs.slice(Math.max(0, idx - win), Math.min(msgs.length, idx + win + 1));
+      } else {
+        sliced = msgs.slice(-(win * 2));
+      }
+    } else {
+      sliced = msgs.slice(-(win * 2));
+    }
+    return {
+      sessionId: session.id,
+      title: session.title,
+      agentId: session.activeAgentId,
+      messages: sliced,
+    };
+  }
+
+  // Rebuild disposable FTS5 index from run_event source of truth.
+  rebuildSessionSearchIndex(): number {
+    this.db.tx(() => {
+      this.db.sqlite.exec(`DELETE FROM session_message_fts;`);
+      this.db.sqlite.exec(`
+        INSERT INTO session_message_fts (event_id, session_id, user_id, role, created_at, text)
+        SELECT
+          e.id,
+          t.session_id,
+          s.user_id,
+          json_extract(e.payload_json, '$.role'),
+          e.created_at,
+          json_extract(e.payload_json, '$.text')
+        FROM run_event e
+        JOIN run r ON r.id = e.run_id
+        JOIN task t ON t.id = r.task_id
+        JOIN session s ON s.id = t.session_id
+        WHERE e.event_type = 'text.message'
+          AND json_extract(e.payload_json, '$.role') IN ('user', 'assistant')
+          AND length(trim(COALESCE(json_extract(e.payload_json, '$.text'), ''))) > 0;
+      `);
+    });
+    const row = this.db.sqlite.prepare(`SELECT COUNT(*) AS cnt FROM session_message_fts`).get() as {
+      cnt: number;
+    };
+    return row.cnt;
   }
 
   // Export readable transcript on demand.

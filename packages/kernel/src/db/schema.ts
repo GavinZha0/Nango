@@ -205,6 +205,35 @@ CREATE TABLE IF NOT EXISTS schedule_state (
 );
 `,
   },
+  {
+    version: 8,
+    sql: `
+CREATE VIRTUAL TABLE IF NOT EXISTS session_message_fts USING fts5(
+  event_id UNINDEXED,
+  session_id UNINDEXED,
+  user_id UNINDEXED,
+  role UNINDEXED,
+  created_at UNINDEXED,
+  text,
+  tokenize = 'trigram'
+);
+INSERT INTO session_message_fts (event_id, session_id, user_id, role, created_at, text)
+SELECT
+  e.id,
+  t.session_id,
+  s.user_id,
+  json_extract(e.payload_json, '$.role'),
+  e.created_at,
+  json_extract(e.payload_json, '$.text')
+FROM run_event e
+JOIN run r ON r.id = e.run_id
+JOIN task t ON t.id = r.task_id
+JOIN session s ON s.id = t.session_id
+WHERE e.event_type = 'text.message'
+  AND json_extract(e.payload_json, '$.role') IN ('user', 'assistant')
+  AND length(trim(COALESCE(json_extract(e.payload_json, '$.text'), ''))) > 0;
+`,
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;

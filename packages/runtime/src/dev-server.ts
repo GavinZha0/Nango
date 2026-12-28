@@ -125,7 +125,7 @@ tools.register(
     getAuthorizedPaths: () => config.getAuthorizedPaths(),
     getShellConfig: () => ({
       enabled: config.get("host.shell.enabled"),
-      timeoutSec: config.get("host.shell.timeout_sec"),
+      timeoutSec: 60,
       defaultShell: config.get("host.shell.default_shell"),
     }),
   }),
@@ -140,7 +140,7 @@ const mcpHub = new McpHubToolProvider({
     }),
   getTimeouts: () => ({
     discoverySec: config.get("mcp.discovery_timeout_sec"),
-    executionSec: config.get("mcp.execution_timeout_sec"),
+    executionSec: 60,
     keepAliveSec: config.get("mcp.keep_alive_interval_sec"),
   }),
 });
@@ -209,7 +209,6 @@ const pyodideAdapter = new PyodideSandboxAdapter({
   dataDir,
   spaceDir,
   runtimeManager: sandboxRuntime,
-  defaultTimeoutMs: () => config.get("sandbox.timeout_sec") * 1000,
   defaultMaxRssMb: () => config.get("sandbox.wasm.max_rss_mb"),
 });
 const openSandboxAdapter = new OpenSandboxAdapter({
@@ -224,7 +223,6 @@ const openSandboxAdapter = new OpenSandboxAdapter({
     return secret?.payload.apiKey ?? secret?.payload.token ?? undefined;
   },
   getTtlSec: () => config.get("sandbox.opensandbox.ttl_sec"),
-  defaultTimeoutMs: () => config.get("sandbox.timeout_sec") * 1000,
 });
 tools.register(
   new SandboxToolProvider({
@@ -239,6 +237,7 @@ const memoryStore = new MemoryStore(spaceDir, () => vault.getActiveSecrets());
 tools.register(
   new MemoryToolProvider({
     store: memoryStore,
+    kernelStore: kernel.store,
     getAgentMemoryScope: (agentId) => workspace.getSnapshot().agents.get(agentId)?.memoryScope,
   }),
 );
@@ -301,6 +300,7 @@ const deps = {
         agentId,
         workingDir: ctx.workingDir,
         unattended: ctx.unattended,
+        timeoutMs: (agent?.toolTimeoutSec ?? 60) * 1000,
         signal,
       },
     );

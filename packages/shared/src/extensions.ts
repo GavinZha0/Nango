@@ -138,6 +138,7 @@ export interface ToolExecContext {
   agentId: string;
   workingDir: string | null;
   unattended: boolean;
+  timeoutMs?: number;
   signal: AbortSignal;
 }
 

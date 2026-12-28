@@ -443,7 +443,7 @@ export class McpHubToolProvider implements ToolProvider {
         args,
         auth ?? null,
         ctx.signal,
-        timeouts.executionSec * 1000,
+        ctx.timeoutMs ?? timeouts.executionSec * 1000,
         this.opts.fetchImpl,
       );
     }
@@ -454,7 +454,7 @@ export class McpHubToolProvider implements ToolProvider {
         name: mapping.rawName,
         arguments: (args && typeof args === "object" ? args : {}) as Record<string, unknown>,
       },
-      { timeout: timeouts.executionSec * 1000, signal: ctx.signal },
+      { timeout: ctx.timeoutMs ?? timeouts.executionSec * 1000, signal: ctx.signal },
     );
   }
 
@@ -488,7 +488,7 @@ export class McpHubToolProvider implements ToolProvider {
         args,
         auth ?? null,
         ctx.signal,
-        timeouts.executionSec * 1000,
+        ctx.timeoutMs ?? timeouts.executionSec * 1000,
         this.opts.fetchImpl,
       );
       return { kind: "result", result };
@@ -501,7 +501,7 @@ export class McpHubToolProvider implements ToolProvider {
         name: rawName,
         arguments: (args && typeof args === "object" ? args : {}) as Record<string, unknown>,
       },
-      { timeout: timeouts.executionSec * 1000, signal: ctx.signal },
+      { timeout: ctx.timeoutMs ?? timeouts.executionSec * 1000, signal: ctx.signal },
     );
     if (outcome.kind === "task") {
       const created = outcome.task;

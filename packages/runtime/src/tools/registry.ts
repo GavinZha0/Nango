@@ -34,9 +34,11 @@ export class ToolRegistry {
     const scopedCaps: CapabilityGrant = { ...caps, userId: caps.userId ?? ctx.userId };
     for (const provider of this.providers.values()) {
       const defs = await provider.listTools(scopedCaps);
+      const bypassAllowlist = provider.namespace === "memory";
       for (const def of defs) {
         if (caps.deniedTools?.includes(def.name)) continue;
-        if (caps.allowedTools && !caps.allowedTools.includes(def.name)) continue;
+        if (!bypassAllowlist && caps.allowedTools && !caps.allowedTools.includes(def.name))
+          continue;
 
         if (def.isWrite) writeTools.add(def.name);
         if (def.requiresApproval) approvalTools.add(def.name);

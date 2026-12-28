@@ -170,7 +170,6 @@ export class LocalFsToolProvider implements ToolProvider {
           properties: {
             command: { type: "string", description: "Shell command to execute" },
             cwd: { type: "string", description: "Optional working directory inside workspace" },
-            timeoutSec: { type: "number", description: "Timeout in seconds (1-600)" },
           },
           required: ["command"],
         },
@@ -232,9 +231,9 @@ export class LocalFsToolProvider implements ToolProvider {
       const cwd = a.cwd
         ? this.resolveAuthorizedPath(String(a.cwd), primaryRoot, "rw")
         : resolveRealPath(primaryRoot);
-      const timeoutSec = Math.max(1, Math.min(600, Number(a.timeoutSec ?? shellCfg.timeoutSec)));
+      const timeoutMs = ctx.timeoutMs ?? shellCfg.timeoutSec * 1000;
       const { bin, args: buildArgs } = resolveShell(shellCfg.defaultShell);
-      return await this.runCommand(bin, buildArgs(command), cwd, timeoutSec * 1000, ctx.signal);
+      return await this.runCommand(bin, buildArgs(command), cwd, timeoutMs, ctx.signal);
     }
 
     throw new NangoError("NOT_FOUND", `Unknown fs tool: ${toolName}`);
