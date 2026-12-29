@@ -44,8 +44,8 @@ export function registerDefaultGuards(
       if (
         req.toolName !== "run_ssh_command" &&
         req.toolName !== "run_skill_script_on_ssh" &&
-        req.toolName !== "ssh_pull_file" &&
-        req.toolName !== "ssh_push_file"
+        req.toolName !== "ssh_download_file" &&
+        req.toolName !== "ssh_upload_file"
       ) {
         return null;
       }
@@ -109,7 +109,7 @@ export function registerDefaultGuards(
           commandDeny: host?.commandDeny,
         });
         if (decision.allowed && decision.readOnly) {
-          return null;
+          return { action: "allow" };
         }
         const preview = command.length > 120 ? `${command.slice(0, 117)}...` : command;
         return {
@@ -135,7 +135,7 @@ export function registerDefaultGuards(
     id: "sandbox-hard",
     stage: "hard",
     evaluate(req: ToolPolicyRequest) {
-      if (req.toolName !== "run_code_in_sandbox") return null;
+      if (req.toolName !== "run_code") return null;
       if (opts.getSandboxMode?.() === "opensandbox") return null;
       const args = (req.args && typeof req.args === "object" ? req.args : {}) as Record<
         string,
@@ -164,7 +164,7 @@ export function registerDefaultGuards(
         if (
           req.toolName !== "describe_data_source" &&
           req.toolName !== "extract_dataset_by_sql" &&
-          req.toolName !== "run_skill_sql_script"
+          req.toolName !== "run_skill_sql_on_db"
         ) {
           return null;
         }

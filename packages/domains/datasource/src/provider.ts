@@ -1,4 +1,4 @@
-// Built-in DataSource ToolProvider: list_data_sources, describe_data_source, extract_dataset_by_sql, run_skill_sql_script.
+// Built-in DataSource ToolProvider: describe_data_source, extract_dataset_by_sql, run_skill_sql_on_db.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -30,13 +30,18 @@ export function formatAvailableDataSourcesPrompt(sources: readonly DataSourceCon
   const active = sources.filter((s) => s.enabled);
   if (active.length === 0) return "";
   const lines = [
-    "## Bound Data Sources",
+    "## Available Data Sources",
     "Use `describe_data_source` to inspect tables/columns before querying, and `extract_dataset_by_sql` to extract data into a local Parquet dataset (`./tmp/data/<dataset>/`) with a bounded row preview.",
   ];
   for (const s of active) {
-    const mode = s.readOnly ? "read-only" : "read-write";
+    const flags = [
+      s.provider,
+      s.readOnly ? "read-only" : "read-write",
+      ...(s.tableAllowlist.length > 0 ? [`allow:${s.tableAllowlist.length} tables`] : []),
+      ...(s.tableDenylist.length > 0 ? [`deny:${s.tableDenylist.length} tables`] : []),
+    ];
     const desc = s.description?.trim() ? ` — ${s.description.trim()}` : "";
-    lines.push(`- \`${s.id}\` (${s.name}, ${s.provider}, ${mode})${desc}`);
+    lines.push(`- \`${s.id}\` (${s.name}, ${flags.join(", ")})${desc}`);
   }
   return lines.join("\n");
 }
@@ -82,14 +87,6 @@ export class DataSourceToolProvider implements ToolProvider {
 
     const tools: ToolDefinition[] = [
       {
-        name: "list_data_sources",
-        description:
-          "List database data sources bound to this agent, including dataSourceId, provider, readOnly flag, and table policies.",
-        inputSchema: { type: "object", properties: {} },
-        isWrite: false,
-        riskLevel: "low",
-      },
-      {
         name: "describe_data_source",
         description:
           "Inspect available tables (or columns of a specific table) on a bound data source. Automatically respects table allow/deny policies.",
@@ -117,7 +114,8 @@ export class DataSourceToolProvider implements ToolProvider {
             dataSourceId: { type: "string", description: "Bound data source id or name" },
             datasetName: {
               type: "string",
-              description: "Target dataset slot name (lowercase alphanumeric, '-' or '_')",
+              description:
+                "Optional target dataset slot name (defaults to <dataSourceId>_<sha256(sql) prefix> so identical queries reuse cache)",
             },
             sql: { type: "string", minLength: 1, description: "Single SQL query to execute" },
             previewLimit: {
@@ -131,7 +129,7 @@ export class DataSourceToolProvider implements ToolProvider {
               description: "Bypass slot cache and re-query the source database",
             },
           },
-          required: ["dataSourceId", "datasetName", "sql"],
+          required: ["dataSourceId", "sql"],
         },
         // SQL AST hard/policy guards dynamically deny forbidden queries and gate writes for approval.
         isWrite: false,
@@ -141,20 +139,23 @@ export class DataSourceToolProvider implements ToolProvider {
 
     if (this.hasDbSkills(caps)) {
       tools.push({
-        name: "run_skill_sql_script",
+        name: "run_skill_sql_on_db",
         description:
           "Execute a reviewed .sql script declared in a bound skill's scripts-on-db and materialize it into a local Parquet dataset slot.",
         inputSchema: {
           type: "object",
           properties: {
             skill: { type: "string", description: "Skill id or name" },
-            filename: { type: "string", description: "SQL file path relative to skill directory" },
+            path: { type: "string", description: "SQL file path relative to skill directory" },
             dataSourceId: { type: "string", description: "Bound data source id or name" },
-            datasetName: { type: "string", description: "Target dataset slot name" },
+            datasetName: {
+              type: "string",
+              description: "Optional target dataset slot name (defaults to hashed sql slot)",
+            },
             previewLimit: { type: "integer", minimum: 1, maximum: 200 },
             forceRefresh: { type: "boolean" },
           },
-          required: ["skill", "filename", "dataSourceId", "datasetName"],
+          required: ["skill", "path", "dataSourceId"],
         },
         isWrite: false,
         riskLevel: "low",
@@ -246,24 +247,18 @@ export class DataSourceToolProvider implements ToolProvider {
     };
   }
 
+  private defaultDatasetName(sourceId: string, sql: string): string {
+    const prefix =
+      sourceId
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, "_")
+        .replace(/^_+|_+$/g, "") || "ds";
+    const hash = createHash("sha256").update(sql.trim()).digest("hex").slice(0, 8);
+    return `${prefix}_${hash}`;
+  }
+
   async invoke(toolName: string, args: unknown, ctx: ToolExecContext): Promise<unknown> {
     const input = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
-
-    if (toolName === "list_data_sources") {
-      const items = [...this.opts.getSources().values()]
-        .filter((s) => s.enabled && this.isSourceBoundToAgent(s, ctx.agentId))
-        .map((s) => ({
-          id: s.id,
-          name: s.name,
-          description: s.description ?? "",
-          provider: s.provider,
-          readOnly: s.readOnly,
-          tableAllowlist: s.tableAllowlist,
-          tableDenylist: s.tableDenylist,
-          maxRows: s.maxRows,
-        }));
-      return { items };
-    }
 
     const sourceRef = String(input.dataSourceId ?? "").trim();
     if (!sourceRef) throw new NangoError("INVALID_STATE", "dataSourceId is required.");
@@ -280,22 +275,24 @@ export class DataSourceToolProvider implements ToolProvider {
     }
 
     if (toolName === "extract_dataset_by_sql") {
-      const datasetName = String(input.datasetName ?? "").trim();
       const sql = String(input.sql ?? "");
-      if (!datasetName || !sql.trim()) {
-        throw new NangoError("INVALID_STATE", "datasetName and sql are required.");
+      if (!sql.trim()) {
+        throw new NangoError("INVALID_STATE", "sql is required.");
       }
+      const datasetName =
+        typeof input.datasetName === "string" && input.datasetName.trim()
+          ? input.datasetName.trim()
+          : this.defaultDatasetName(source.id, sql);
       const previewLimit = typeof input.previewLimit === "number" ? input.previewLimit : 10;
       const forceRefresh = Boolean(input.forceRefresh);
       return await this.runExtraction(source, datasetName, sql, previewLimit, forceRefresh, ctx);
     }
 
-    if (toolName === "run_skill_sql_script") {
+    if (toolName === "run_skill_sql_on_db") {
       const skillRef = String(input.skill ?? "").trim();
-      const filename = String(input.filename ?? "")
+      const filename = String(input.path ?? "")
         .replace(/\\/g, "/")
         .replace(/^\/+/, "");
-      const datasetName = String(input.datasetName ?? "").trim();
       const skills = this.opts.getSkills?.();
       const skill =
         skills?.get(skillRef) ?? [...(skills?.values() ?? [])].find((s) => s.name === skillRef);
@@ -319,6 +316,10 @@ export class DataSourceToolProvider implements ToolProvider {
       const rawBytes = readFileSync(absPath);
       const scriptSha256 = createHash("sha256").update(rawBytes).digest("hex");
       const sql = rawBytes.toString("utf8");
+      const datasetName =
+        typeof input.datasetName === "string" && input.datasetName.trim()
+          ? input.datasetName.trim()
+          : this.defaultDatasetName(source.id, sql);
       const previewLimit = typeof input.previewLimit === "number" ? input.previewLimit : 10;
       const forceRefresh = Boolean(input.forceRefresh);
       const extracted = await this.runExtraction(

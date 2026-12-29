@@ -37,7 +37,7 @@ export function formatAvailableKbsPrompt(kbs: readonly KbDefinition[]): string |
   const sorted = [...enabled].sort((a, b) => alphabeticCompare(a.id, b.id));
   const lines: string[] = [
     "## Available Knowledge",
-    "When a question matches a knowledge base below, call `list_kb_pages(kb_name)` or `search_kb(kb_name, query)`, then `read_kb_page(kb_name, page_path)`. Page bodies are never shown here.",
+    "When a question matches a knowledge base below, call `list_kb_pages(kbId)` or `search_kb(kbId, query)`, then `read_kb_page(kbId, path)`. Page bodies are never shown here.",
   ];
   for (const kb of sorted) {
     const desc = flatten(kb.description);
@@ -134,14 +134,18 @@ export class KbToolProvider implements ToolProvider {
       {
         name: "list_kb_pages",
         description:
-          "List pages in a bound knowledge base (with one-line descriptions), optionally scoped to a folder prefix.",
+          "List pages in a bound knowledge base (with one-line descriptions), optionally scoped to a folder prefix or including read-only _sources/ files.",
         inputSchema: {
           type: "object",
           properties: {
-            kb_name: { type: "string", description: "Knowledge base id from Available Knowledge" },
+            kbId: { type: "string", description: "Knowledge base id from Available Knowledge" },
             folder: { type: "string", description: "Optional folder prefix (e.g. architecture)" },
+            includeSources: {
+              type: "boolean",
+              description: "Include immutable raw source files under _sources/ (default false)",
+            },
           },
-          required: ["kb_name"],
+          required: ["kbId"],
         },
         isWrite: false,
         riskLevel: "low",
@@ -149,19 +153,20 @@ export class KbToolProvider implements ToolProvider {
       {
         name: "read_kb_page",
         description:
-          "Read a page from a bound knowledge base with optional 1-based line offset and limit (64 KB response cap).",
+          "Read a page or read-only _sources/ file from a bound knowledge base with optional 1-based line offset and limit (64 KB response cap).",
         inputSchema: {
           type: "object",
           properties: {
-            kb_name: { type: "string", description: "Knowledge base id" },
-            page_path: {
+            kbId: { type: "string", description: "Knowledge base id" },
+            path: {
               type: "string",
-              description: "Relative page path (e.g. architecture/auth-flow.md or INDEX.md)",
+              description:
+                "Relative page or source path (e.g. architecture/auth-flow.md, INDEX.md, or _sources/notes.md)",
             },
             offset: { type: "number", description: "1-based start line (default 1)" },
             limit: { type: "number", description: "Max lines to read" },
           },
-          required: ["kb_name", "page_path"],
+          required: ["kbId", "path"],
         },
         isWrite: false,
         riskLevel: "low",
@@ -173,44 +178,10 @@ export class KbToolProvider implements ToolProvider {
         inputSchema: {
           type: "object",
           properties: {
-            kb_name: { type: "string", description: "Knowledge base id" },
+            kbId: { type: "string", description: "Knowledge base id" },
             query: { type: "string", description: "Keyword or phrase to search" },
           },
-          required: ["kb_name", "query"],
-        },
-        isWrite: false,
-        riskLevel: "low",
-      },
-      {
-        name: "list_kb_sources",
-        description:
-          "List immutable raw source files under _sources/ in a bound knowledge base (read-only).",
-        inputSchema: {
-          type: "object",
-          properties: {
-            kb_name: { type: "string", description: "Knowledge base id" },
-          },
-          required: ["kb_name"],
-        },
-        isWrite: false,
-        riskLevel: "low",
-      },
-      {
-        name: "read_kb_source",
-        description:
-          "Read a text/Markdown raw source file under _sources/ in a bound knowledge base (64 KB line window).",
-        inputSchema: {
-          type: "object",
-          properties: {
-            kb_name: { type: "string", description: "Knowledge base id" },
-            source_path: {
-              type: "string",
-              description: "Relative path under _sources/ (e.g. _sources/meeting-notes.md)",
-            },
-            offset: { type: "number", description: "1-based start line (default 1)" },
-            limit: { type: "number", description: "Max lines to read" },
-          },
-          required: ["kb_name", "source_path"],
+          required: ["kbId", "query"],
         },
         isWrite: false,
         riskLevel: "low",
@@ -222,8 +193,8 @@ export class KbToolProvider implements ToolProvider {
         inputSchema: {
           type: "object",
           properties: {
-            kb_name: { type: "string", description: "Knowledge base id" },
-            page_path: {
+            kbId: { type: "string", description: "Knowledge base id" },
+            path: {
               type: "string",
               description: "Relative target path (e.g. runbooks/deploy.md)",
             },
@@ -233,7 +204,7 @@ export class KbToolProvider implements ToolProvider {
               description: "Optional one-line summary written into Markdown frontmatter",
             },
           },
-          required: ["kb_name", "page_path", "content"],
+          required: ["kbId", "path", "content"],
         },
         isWrite: true,
         riskLevel: "high",
@@ -243,9 +214,9 @@ export class KbToolProvider implements ToolProvider {
 
   async invoke(toolName: string, args: unknown, ctx: ToolExecContext): Promise<unknown> {
     const input = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
-    const kbRef = typeof input.kb_name === "string" ? input.kb_name.trim() : "";
+    const kbRef = typeof input.kbId === "string" ? input.kbId.trim() : "";
     if (!kbRef) {
-      throw new NangoError("INVALID_STATE", `${toolName} requires 'kb_name'`);
+      throw new NangoError("INVALID_STATE", `${toolName} requires 'kbId'`);
     }
     const kb = this.resolveBoundKb(kbRef, ctx);
 
@@ -257,6 +228,7 @@ export class KbToolProvider implements ToolProvider {
               .replace(/\\/g, "/")
               .replace(/^\/+|\/+$/g, "")
           : "";
+      const includeSources = input.includeSources === true;
       const matched = folder ? kb.pages.filter((p) => p.startsWith(`${folder}/`)) : [...kb.pages];
       if (folder && matched.length === 0) {
         return { ok: false, code: "FOLDER_NOT_FOUND", message: `Folder not found: ${folder}` };
@@ -280,18 +252,19 @@ export class KbToolProvider implements ToolProvider {
       });
       return {
         ok: true,
-        kbName: kb.id,
+        kbId: kb.id,
         description: kb.description,
         ...(folder ? { folder } : {}),
         pages,
+        ...(includeSources ? { sources: kb.sources } : {}),
         ...(kb.assets.length > 0 ? { assets: kb.assets } : {}),
       };
     }
 
     if (toolName === "read_kb_page") {
-      const pagePath = typeof input.page_path === "string" ? input.page_path.trim() : "";
+      const pagePath = typeof input.path === "string" ? input.path.trim() : "";
       if (!pagePath) {
-        throw new NangoError("INVALID_STATE", "read_kb_page requires 'page_path'");
+        throw new NangoError("INVALID_STATE", "read_kb_page requires 'path'");
       }
       let file;
       try {
@@ -311,8 +284,8 @@ export class KbToolProvider implements ToolProvider {
       const win = windowByLine(file.content, offset, limit);
       return {
         ok: true,
-        kbName: kb.id,
-        pagePath: file.path,
+        kbId: kb.id,
+        path: file.path,
         ...win,
       };
     }
@@ -344,51 +317,19 @@ export class KbToolProvider implements ToolProvider {
           // Skip unreadable files.
         }
       }
-      return { ok: true, kbName: kb.id, query, totalHits: hits.length, hits };
-    }
-
-    if (toolName === "list_kb_sources") {
-      return { ok: true, kbName: kb.id, sources: kb.sources };
-    }
-
-    if (toolName === "read_kb_source") {
-      const rawPath = typeof input.source_path === "string" ? input.source_path.trim() : "";
-      if (!rawPath) throw new NangoError("INVALID_STATE", "read_kb_source requires 'source_path'");
-      const normalized = rawPath.replace(/\\/g, "/").replace(/^\/+/, "");
-      const targetPath = normalized.startsWith("_sources/") ? normalized : `_sources/${normalized}`;
-      let file;
-      try {
-        file = readKbFile(this.opts.rootDir, kb.id, targetPath);
-      } catch {
-        return { ok: false, code: "NO_SUCH_PAGE", message: `Source not found: ${targetPath}` };
-      }
-      if (file.encoding === "base64") {
-        return {
-          ok: false,
-          code: "BINARY_ASSET",
-          message: `'${targetPath}' is binary (${file.mimeType}, ${file.size} bytes) and cannot be read as text`,
-        };
-      }
-      const offset = typeof input.offset === "number" ? input.offset : 1;
-      const limit = typeof input.limit === "number" ? input.limit : undefined;
-      return {
-        ok: true,
-        kbName: kb.id,
-        sourcePath: file.path,
-        ...windowByLine(file.content, offset, limit),
-      };
+      return { ok: true, kbId: kb.id, query, totalHits: hits.length, hits };
     }
 
     if (toolName === "write_kb_page") {
-      const pagePath = typeof input.page_path === "string" ? input.page_path.trim() : "";
+      const pagePath = typeof input.path === "string" ? input.path.trim() : "";
       const content = typeof input.content === "string" ? input.content : "";
       const description = typeof input.description === "string" ? input.description : undefined;
       if (!pagePath || !content) {
-        throw new NangoError("INVALID_STATE", "write_kb_page requires 'page_path' and 'content'");
+        throw new NangoError("INVALID_STATE", "write_kb_page requires 'path' and 'content'");
       }
       const saved = writeKbTextFile(this.opts.rootDir, kb.id, pagePath, content, { description });
       this.opts.onChanged?.();
-      return { ok: true, kbName: kb.id, pagePath: saved.path, size: saved.size };
+      return { ok: true, kbId: kb.id, path: saved.path, size: saved.size };
     }
 
     throw new NangoError("NOT_FOUND", `Unknown kb tool: ${toolName}`);

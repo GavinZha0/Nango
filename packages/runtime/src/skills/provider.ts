@@ -1,4 +1,4 @@
-// Progressive-disclosure SkillToolProvider (get_skill, list_skill_files, get_skill_file).
+// Progressive-disclosure SkillToolProvider (read_skill, read_skill_file).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -25,9 +25,9 @@ export function formatAvailableSkillsPrompt(
 ): string | undefined {
   if (skills.length === 0) return undefined;
   const lines = skills.map((s) =>
-    s.description ? `- ${s.id}: ${s.description.slice(0, 240)}` : `- ${s.id}`,
+    s.description ? `- \`${s.id}\`: ${s.description.slice(0, 240)}` : `- \`${s.id}\``,
   );
-  return `## Available Skills\nUse \`get_skill\` when a task matches a skill below:\n${lines.join("\n")}`;
+  return `## Available Skills\nUse \`read_skill\` when a task matches a skill below:\n${lines.join("\n")}`;
 }
 
 export class SkillToolProvider implements ToolProvider {
@@ -51,45 +51,40 @@ export class SkillToolProvider implements ToolProvider {
 
     return [
       {
-        name: "get_skill",
+        name: "read_skill",
         description:
-          "Load a bound skill's SKILL.md instructions and file overview. Small skills include the full file list; larger skills return folder counts.",
+          "Read a bound skill's SKILL.md instructions and file overview. Pass optional folder or query to filter helper files in large skills.",
         inputSchema: {
           type: "object",
           properties: {
-            name: { type: "string", description: "Skill id or name from Available Skills" },
+            skill: { type: "string", description: "Skill id or name from Available Skills" },
+            folder: {
+              type: "string",
+              description: "Optional folder prefix to filter helper files (e.g. references)",
+            },
+            query: {
+              type: "string",
+              description: "Optional substring filter on helper file paths",
+            },
           },
-          required: ["name"],
+          required: ["skill"],
         },
         isWrite: false,
         riskLevel: "low",
       },
       {
-        name: "list_skill_files",
+        name: "read_skill_file",
         description:
-          "List helper files inside a bound skill, optionally filtered by subfolder or keyword.",
+          "Read the text contents of a helper file inside a bound skill, with optional 1-based line offset and limit.",
         inputSchema: {
           type: "object",
           properties: {
-            name: { type: "string", description: "Skill id or name" },
-            folder: { type: "string", description: "Optional folder prefix (e.g. references)" },
-            query: { type: "string", description: "Optional substring filter on file paths" },
-          },
-          required: ["name"],
-        },
-        isWrite: false,
-        riskLevel: "low",
-      },
-      {
-        name: "get_skill_file",
-        description: "Read the text contents of a helper file inside a bound skill.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            name: { type: "string", description: "Skill id or name" },
+            skill: { type: "string", description: "Skill id or name" },
             path: { type: "string", description: "Relative file path (e.g. references/schema.md)" },
+            offset: { type: "number", description: "1-based starting line (default 1)" },
+            limit: { type: "number", description: "Optional max lines to read" },
           },
-          required: ["name", "path"],
+          required: ["skill", "path"],
         },
         isWrite: false,
         riskLevel: "low",
@@ -99,33 +94,19 @@ export class SkillToolProvider implements ToolProvider {
 
   async invoke(toolName: string, args: unknown, ctx: ToolExecContext): Promise<unknown> {
     const input = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
-    const skillName = typeof input.name === "string" ? input.name.trim() : "";
-    if (!skillName) {
-      throw new NangoError("INVALID_STATE", `${toolName} requires 'name'`);
+    const skillRef = typeof input.skill === "string" ? input.skill.trim() : "";
+    if (!skillRef) {
+      throw new NangoError("INVALID_STATE", `${toolName} requires 'skill'`);
     }
-    const skill = this.resolveBoundSkill(skillName, ctx);
+    const skill = this.resolveBoundSkill(skillRef, ctx);
 
-    if (toolName === "get_skill") {
+    if (toolName === "read_skill") {
       const skillMd = readFileSync(join(skill.dirPath, "SKILL.md"), "utf8");
       const folderCounts = new Map<string, number>();
       for (const f of skill.files) {
         const top = f.includes("/") ? f.split("/")[0]! : ".";
         folderCounts.set(top, (folderCounts.get(top) ?? 0) + 1);
       }
-      return {
-        id: skill.id,
-        name: skill.name,
-        version: skill.version,
-        skillMd,
-        totalFiles: skill.files.length,
-        folders: [...folderCounts.entries()].map(([folder, count]) => ({ folder, count })),
-        ...(skill.files.length <= INLINE_FILES_THRESHOLD ? { files: skill.files } : {}),
-        ...(skill.scriptsOnSsh.length ? { scriptsOnSsh: skill.scriptsOnSsh } : {}),
-        ...(skill.scriptsOnDb.length ? { scriptsOnDb: skill.scriptsOnDb } : {}),
-      };
-    }
-
-    if (toolName === "list_skill_files") {
       const folder =
         typeof input.folder === "string"
           ? input.folder
@@ -134,23 +115,38 @@ export class SkillToolProvider implements ToolProvider {
               .replace(/^\/+|\/+$/g, "")
           : "";
       const query = typeof input.query === "string" ? input.query.trim().toLowerCase() : "";
-      const matched = skill.files.filter((f) => {
-        if (folder && f !== folder && !f.startsWith(`${folder}/`)) return false;
-        if (query && !f.toLowerCase().includes(query)) return false;
-        return true;
-      });
+      const hasFilter = Boolean(folder || query);
+      const matched = hasFilter
+        ? skill.files.filter((f) => {
+            if (folder && f !== folder && !f.startsWith(`${folder}/`)) return false;
+            if (query && !f.toLowerCase().includes(query)) return false;
+            return true;
+          })
+        : skill.files;
+      const includeFiles = hasFilter || skill.files.length <= INLINE_FILES_THRESHOLD;
       return {
-        skill: skill.id,
-        total: matched.length,
-        truncated: matched.length > MAX_LIST_RESULTS,
-        files: matched.slice(0, MAX_LIST_RESULTS),
+        id: skill.id,
+        name: skill.name,
+        version: skill.version,
+        skillMd,
+        totalFiles: skill.files.length,
+        folders: [...folderCounts.entries()].map(([f, count]) => ({ folder: f, count })),
+        ...(includeFiles
+          ? {
+              files: matched.slice(0, MAX_LIST_RESULTS),
+              ...(hasFilter ? { matchedTotal: matched.length } : {}),
+              ...(matched.length > MAX_LIST_RESULTS ? { truncated: true } : {}),
+            }
+          : {}),
+        ...(skill.scriptsOnSsh.length ? { scriptsOnSsh: skill.scriptsOnSsh } : {}),
+        ...(skill.scriptsOnDb.length ? { scriptsOnDb: skill.scriptsOnDb } : {}),
       };
     }
 
-    if (toolName === "get_skill_file") {
+    if (toolName === "read_skill_file") {
       const relPath = typeof input.path === "string" ? input.path.trim() : "";
       if (!relPath) {
-        throw new NangoError("INVALID_STATE", "get_skill_file requires 'path'");
+        throw new NangoError("INVALID_STATE", "read_skill_file requires 'path'");
       }
       const file = readSkillHelperFile(
         this.opts.rootDir,
@@ -162,6 +158,23 @@ export class SkillToolProvider implements ToolProvider {
         return {
           isError: true,
           message: `File '${relPath}' is binary (${file.size} bytes) and cannot be read as text`,
+        };
+      }
+      if (typeof input.offset === "number" || typeof input.limit === "number") {
+        const lines = file.content.split(/\r?\n/);
+        const offset = Math.max(1, Math.floor(Number(input.offset ?? 1)));
+        const limit =
+          typeof input.limit === "number"
+            ? Math.max(1, Math.min(5000, Math.floor(input.limit)))
+            : lines.length;
+        const slice = lines.slice(offset - 1, offset - 1 + limit);
+        return {
+          path: file.path,
+          size: file.size,
+          totalLines: lines.length,
+          startLine: offset,
+          endLine: offset + slice.length - 1,
+          content: slice.join("\n"),
         };
       }
       return { path: file.path, size: file.size, content: file.content };

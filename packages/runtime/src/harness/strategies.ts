@@ -292,9 +292,9 @@ export function createSupervisorStrategy(deps: DelegatingStrategyDeps): Orchestr
         ...(resolved?.tools ?? {}),
         delegate: tool({
           description:
-            "Delegate a bounded brief to a specialist agent in sync or background_notify mode.",
+            "Delegate a bounded brief to a specialist agent. Use mode='sync' (default) when you need the result to continue (parent sleeps without holding a slot and resumes to synthesize), or mode='async' for long-running background work where the user is notified on completion.",
           inputSchema: DelegationBriefSchema.extend({
-            mode: z.enum(["sync", "background_notify"]).default("sync"),
+            mode: z.enum(["sync", "async"]).default("sync"),
           }),
           execute: async (input) => {
             const check = validateAndResolve([input]);
@@ -312,7 +312,7 @@ export function createSupervisorStrategy(deps: DelegatingStrategyDeps): Orchestr
               mode: input.mode,
             };
 
-            if (input.mode === "background_notify") {
+            if (input.mode === "async") {
               const child = await ctx.primitives.spawn({
                 title: input.title,
                 goal: formatBriefGoal(input),
@@ -327,7 +327,7 @@ export function createSupervisorStrategy(deps: DelegatingStrategyDeps): Orchestr
                 taskId: child.id,
                 targetAgentId: target.agentId,
                 status: child.status,
-                mode: "background_notify",
+                mode: "async",
               };
             }
 
@@ -400,7 +400,8 @@ export function createSupervisorStrategy(deps: DelegatingStrategyDeps): Orchestr
           },
         }),
         handoff: tool({
-          description: "Hand off the current session to another agent.",
+          description:
+            "Transfer the rest of this conversation to another agent; use delegate to get work done while you stay the contact.",
           inputSchema: z.object({ targetAgentId: z.string(), summary: z.string() }),
           execute: async ({ targetAgentId, summary }) =>
             ctx.primitives.handoff(targetAgentId, summary),

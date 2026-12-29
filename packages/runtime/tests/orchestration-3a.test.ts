@@ -311,7 +311,7 @@ describe("Phase 3A: Target/Strategy Resolution (O-1a), Nango Delegation (O-2a), 
                     targetAgentId: "specialist",
                     title: "Nightly audit",
                     goal: "Audit metrics",
-                    mode: "background_notify",
+                    mode: "async",
                   });
                 }
                 return textStream("Background job queued.");
@@ -400,7 +400,7 @@ describe("Phase 3A: Target/Strategy Resolution (O-1a), Nango Delegation (O-2a), 
       expect(secondTurnRan).toBe(true);
       expect(kernel.store.getTaskOrThrow(chat2Task.id).status).toBe("completed");
 
-      // 2. background_notify returns immediately, creates an unattended child, and notifies without extra parent turn
+      // 2. async returns immediately, creates an unattended child, and notifies without extra parent turn
       const bgSes = kernel.createSession({ activeAgentId: "supervisor" });
       const bgParent = kernel.submitTask({
         sessionId: bgSes.id,

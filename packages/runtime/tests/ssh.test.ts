@@ -234,7 +234,6 @@ describe("Shared shell guardrails, SSH policy, and SshToolProvider", () => {
     const noTools = await provider.listTools({ agentId: "a2", allowWrites: false, sshHosts: [] });
     expect(noTools).toHaveLength(0);
 
-    // list_ssh_hosts only returns hosts bound to the calling agent (never leaks unbound hosts)
     const execCtx = (agentId: string) => ({
       sessionId: "s1",
       taskId: "t1",
@@ -244,14 +243,11 @@ describe("Shared shell guardrails, SSH policy, and SshToolProvider", () => {
       unattended: false,
       signal: new AbortController().signal,
     });
-    const a1Hosts = (await provider.invoke("list_ssh_hosts", {}, execCtx("a1"))) as {
-      items: Array<{ id: string }>;
-    };
-    expect(a1Hosts.items.map((h) => h.id)).toEqual(["app-01"]);
-    const a2Hosts = (await provider.invoke("list_ssh_hosts", {}, execCtx("a2"))) as {
-      items: Array<{ id: string }>;
-    };
-    expect(a2Hosts.items).toHaveLength(0);
+
+    // Unbound agent cannot invoke run_ssh_command on app-01
+    await expect(
+      provider.invoke("run_ssh_command", { hostId: "app-01", command: "uptime" }, execCtx("a2")),
+    ).rejects.toThrow(/not found|disabled/i);
 
     // Unbound skill is rejected even if agent has SSH host bound
     const restrictedProvider = new SshToolProvider({
@@ -266,7 +262,7 @@ describe("Shared shell guardrails, SSH policy, and SshToolProvider", () => {
     await expect(
       restrictedProvider.invoke(
         "run_skill_script_on_ssh",
-        { skill: "ops-diag", filename: "scripts/check.sh", hostId: "app-01" },
+        { skill: "ops-diag", path: "scripts/check.sh", hostId: "app-01" },
         execCtx("a1"),
       ),
     ).rejects.toThrow(/Skill not found/i);
@@ -278,12 +274,18 @@ describe("Shared shell guardrails, SSH policy, and SshToolProvider", () => {
       skills: ["ops-diag"],
     });
     expect(allTools.map((t) => t.name).sort()).toEqual([
-      "list_ssh_hosts",
       "run_skill_script_on_ssh",
       "run_ssh_command",
-      "ssh_pull_file",
-      "ssh_push_file",
+      "ssh_download_file",
+      "ssh_upload_file",
     ]);
+    const sshCmdTool = allTools.find((t) => t.name === "run_ssh_command")!;
+    expect(sshCmdTool.isWrite).toBe(true);
+    expect(sshCmdTool.riskLevel).toBe("high");
+    expect(
+      "timeoutSeconds" in
+        (sshCmdTool.inputSchema as { properties: Record<string, unknown> }).properties,
+    ).toBe(false);
 
     deleteSshHostConfig(root, "app-01");
     expect(loadWorkspaceSnapshot(root).sshHosts.size).toBe(0);

@@ -1,4 +1,4 @@
-// Built-in Sandbox ToolProvider: run_code_in_sandbox and run_skill_script (offline, read-only data mounts).
+// Built-in Sandbox ToolProvider: run_code and run_skill_script (isolated, read-only data mounts).
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -52,44 +52,52 @@ export class SandboxToolProvider implements ToolProvider {
   async listTools(caps: CapabilityGrant): Promise<ToolDefinition[]> {
     const explicitlyAllowed =
       !caps.allowedTools ||
-      caps.allowedTools.includes("run_code_in_sandbox") ||
+      caps.allowedTools.includes("run_code") ||
       caps.allowedTools.includes("sandbox");
     const hasDataSources = (caps.dataSources?.length ?? 0) > 0;
     if (!explicitlyAllowed && !hasDataSources) return [];
 
     const adapter = this.resolveAdapter();
     const isOpenSandbox = adapter.mode === "opensandbox";
-    const tools: ToolDefinition[] = [
-      {
-        name: "run_code_in_sandbox",
-        description: isOpenSandbox
-          ? "Execute Python or JavaScript code inside an isolated OpenSandbox code-interpreter container (per-session stateful reuse, open network, dynamic pip packages). Pass datasets[] extracted via extract_dataset_by_sql to mount them at ./tmp/data/<dataset>/part-001.parquet. Call nango.emit(values) to return structured JSON."
-          : "Execute Python data-analysis code inside an offline, isolated WASM sandbox (numpy, pandas, pyarrow, duckdb, matplotlib, scipy, scikit-learn). Pass datasets[] extracted via extract_dataset_by_sql to mount them read-only at ./tmp/data/<dataset>/part-001.parquet. Call nango.emit(values) to return structured JSON.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            code: { type: "string", minLength: 1, description: "Source code to execute" },
+    const runCodeProps: Record<string, unknown> = {
+      code: { type: "string", minLength: 1, description: "Source code to execute" },
+      ...(isOpenSandbox
+        ? {
             language: {
               type: "string",
               enum: ["python", "javascript"],
-              description:
-                "Execution language (default 'python'; 'javascript' requires OpenSandbox)",
+              description: "Execution language (default 'python')",
             },
             packages: {
               type: "array",
               items: { type: "string" },
-              description: "Optional Python packages to pip-install dynamically (OpenSandbox mode)",
+              description: "Optional Python packages to pip-install dynamically",
             },
+          }
+        : {}),
+      ...(hasDataSources
+        ? {
             datasets: {
               type: "array",
               items: { type: "string" },
-              description: "Dataset slot names to mount at ./tmp/data/<name>/",
+              description: "Dataset slot names to mount read-only at ./tmp/data/<name>/",
             },
-            params: {
-              type: "object",
-              description: "Optional JSON parameters exposed as `params`",
-            },
-          },
+          }
+        : {}),
+      params: {
+        type: "object",
+        description: "Optional JSON parameters exposed as `params`",
+      },
+    };
+    const tools: ToolDefinition[] = [
+      {
+        name: "run_code",
+        description: isOpenSandbox
+          ? "Execute Python or JavaScript code in an isolated OpenSandbox container (no host files, per-session stateful reuse, network enabled). Call nango.emit(values) to return structured JSON."
+          : "Execute Python code in an offline, isolated WASM sandbox (no host files, no network; includes numpy, pandas, pyarrow, duckdb, matplotlib, scipy, scikit-learn). Call nango.emit(values) to return structured JSON.",
+        inputSchema: {
+          type: "object",
+          properties: runCodeProps,
           required: ["code"],
         },
         isWrite: false,
@@ -101,19 +109,19 @@ export class SandboxToolProvider implements ToolProvider {
       tools.push({
         name: "run_skill_script",
         description:
-          "Execute a Python script inside a bound skill's scripts/ directory within the offline sandbox.",
+          "Execute a Python script inside a bound skill's scripts/ directory within the isolated sandbox.",
         inputSchema: {
           type: "object",
           properties: {
             skill: { type: "string", description: "Skill id or name" },
-            filename: {
+            path: {
               type: "string",
               description: "Script path relative to skill directory (e.g. scripts/analyze.py)",
             },
-            datasets: { type: "array", items: { type: "string" } },
+            ...(hasDataSources ? { datasets: { type: "array", items: { type: "string" } } } : {}),
             params: { type: "object" },
           },
-          required: ["skill", "filename"],
+          required: ["skill", "path"],
         },
         isWrite: false,
         riskLevel: "low",
@@ -135,7 +143,7 @@ export class SandboxToolProvider implements ToolProvider {
         : undefined;
     const timeoutMs = ctx.timeoutMs;
 
-    if (toolName === "run_code_in_sandbox") {
+    if (toolName === "run_code") {
       const code = String(input.code ?? "");
       if (!code.trim()) throw new NangoError("INVALID_STATE", "code is required.");
       if (language === "javascript" && adapter.mode === "wasm") {
@@ -159,7 +167,7 @@ export class SandboxToolProvider implements ToolProvider {
 
     if (toolName === "run_skill_script") {
       const skillRef = String(input.skill ?? "").trim();
-      const filename = String(input.filename ?? "")
+      const filename = String(input.path ?? "")
         .replace(/\\/g, "/")
         .replace(/^\/+/, "");
       const skills = this.opts.getSkills?.();
@@ -182,7 +190,7 @@ export class SandboxToolProvider implements ToolProvider {
       if (skill.scriptsOnDb.includes(filename)) {
         throw new NangoError(
           "POLICY_DENIED",
-          `DB_SCRIPT: '${filename}' is declared in scripts-on-db; run it via run_skill_sql_script instead.`,
+          `DB_SCRIPT: '${filename}' is declared in scripts-on-db; run it via run_skill_sql_on_db instead.`,
         );
       }
       if (!filename.startsWith("scripts/") || !filename.endsWith(".py")) {

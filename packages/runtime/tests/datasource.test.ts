@@ -283,7 +283,7 @@ describe("SQL AST guardrails, SecurityGateway SQL guards, and SQLite -> DuckDB P
     });
     expect(decRes.rows[100]?.price).toBeCloseTo(19.95, 2);
 
-    // 6. Agent binding isolation & blocked SQLite path defense
+    // 6. Agent binding isolation, optional datasetName hashing, & blocked SQLite path defense
     const isolated = new DataSourceToolProvider({
       cache,
       getSources: () => snap.dataSources,
@@ -291,12 +291,30 @@ describe("SQL AST guardrails, SecurityGateway SQL guards, and SQLite -> DuckDB P
       isPathBlocked: (p) => p.includes("nango.db"),
       resolveAuth: () => null,
     });
-    const unboundList = (await isolated.invoke(
-      "list_data_sources",
-      {},
-      { ...ctx, agentId: "other-agent" },
-    )) as { items: unknown[] };
-    expect(unboundList.items).toHaveLength(0);
+    await expect(
+      isolated.invoke(
+        "describe_data_source",
+        { dataSourceId: "local-sales" },
+        { ...ctx, agentId: "other-agent" },
+      ),
+    ).rejects.toThrow(/not found|disabled/i);
+
+    // Optional datasetName defaults to deterministic <dataSourceId>_<sha256(sql) prefix>
+    const autoNamed = (await isolated.invoke(
+      "extract_dataset_by_sql",
+      { dataSourceId: "local-sales", sql: "SELECT id, amount FROM orders ORDER BY id" },
+      { ...ctx, agentId: "analyst" },
+    )) as { datasetName: string; totalRows: number; cacheHit: boolean };
+    expect(autoNamed.datasetName).toMatch(/^local-sales_[a-f0-9]{8}$/);
+    expect(autoNamed.totalRows).toBeGreaterThan(0);
+
+    const autoNamedAgain = (await isolated.invoke(
+      "extract_dataset_by_sql",
+      { dataSourceId: "local-sales", sql: "SELECT id, amount FROM orders ORDER BY id" },
+      { ...ctx, agentId: "analyst" },
+    )) as { datasetName: string; cacheHit: boolean };
+    expect(autoNamedAgain.datasetName).toBe(autoNamed.datasetName);
+    expect(autoNamedAgain.cacheHit).toBe(true);
 
     deleteDataSourceConfig(root, "local-sales");
     expect(loadWorkspaceSnapshot(root).dataSources.size).toBe(0);

@@ -232,6 +232,7 @@ export class SecurityGateway implements SecurityCheck {
         policyRuleRequireApproval = rule.reason;
       }
     }
+    let guardExplicitAllow = false;
     for (const guard of this.guards.values()) {
       if (guard.stage !== "policy") continue;
       const verdict = guard.evaluate(req);
@@ -239,6 +240,8 @@ export class SecurityGateway implements SecurityCheck {
       if (verdict.action === "deny") return verdict;
       if (verdict.action === "require_approval" && !guardRequireApproval) {
         guardRequireApproval = verdict.reason;
+      } else if (verdict.action === "allow") {
+        guardExplicitAllow = true;
       }
     }
 
@@ -259,6 +262,11 @@ export class SecurityGateway implements SecurityCheck {
     const policyRequireApproval = policyRuleRequireApproval ?? guardRequireApproval;
     if (policyRequireApproval) {
       return { action: "require_approval", reason: policyRequireApproval };
+    }
+
+    // Dynamic policy-guard downgrade (e.g. verified read-only SSH command on a worst-case high-risk tool).
+    if (guardExplicitAllow) {
+      return { action: "allow" };
     }
 
     // SECURITY: Two risk levels (low | high). Under 'auto', high-risk calls, unattended writes,

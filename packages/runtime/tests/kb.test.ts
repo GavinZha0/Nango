@@ -113,13 +113,11 @@ describe("File-first Knowledge Base (INDEX.md, progressive disclosure, assets, w
       "list_kb_pages",
       "read_kb_page",
       "search_kb",
-      "list_kb_sources",
-      "read_kb_source",
       "write_kb_page",
     ]);
 
     const ctx = makeToolCtx("analyst");
-    const listed = (await provider.invoke("list_kb_pages", { kb_name: "project-arch" }, ctx)) as {
+    const listed = (await provider.invoke("list_kb_pages", { kbId: "project-arch" }, ctx)) as {
       ok: boolean;
       pages: Array<{ path: string; description?: string }>;
     };
@@ -131,7 +129,7 @@ describe("File-first Knowledge Base (INDEX.md, progressive disclosure, assets, w
 
     const readWin = (await provider.invoke(
       "read_kb_page",
-      { kb_name: "project-arch", page_path: "architecture/auth.md", offset: 6, limit: 2 },
+      { kbId: "project-arch", path: "architecture/auth.md", offset: 6, limit: 2 },
       ctx,
     )) as { ok: boolean; content: string; startLine: number; endLine: number; truncated: boolean };
     expect(readWin.ok).toBe(true);
@@ -140,7 +138,7 @@ describe("File-first Knowledge Base (INDEX.md, progressive disclosure, assets, w
 
     const hits = (await provider.invoke(
       "search_kb",
-      { kb_name: "project-arch", query: "pnpm build" },
+      { kbId: "project-arch", query: "pnpm build" },
       ctx,
     )) as { ok: boolean; hits: Array<{ path: string; line: number }> };
     expect(hits.ok).toBe(true);
@@ -150,8 +148,8 @@ describe("File-first Knowledge Base (INDEX.md, progressive disclosure, assets, w
     await provider.invoke(
       "write_kb_page",
       {
-        kb_name: "project-arch",
-        page_path: "runbooks/rollback.md",
+        kbId: "project-arch",
+        path: "runbooks/rollback.md",
         content: "# Rollback\n\nRevert git tag.",
         description: "Rollback procedure",
       },
@@ -160,38 +158,38 @@ describe("File-first Knowledge Base (INDEX.md, progressive disclosure, assets, w
     expect(snap.kbs.get("project-arch")?.pageCount).toBe(3);
 
     // Security boundaries: unbound/disabled KB & immutable _sources/ & path traversal.
-    await expect(provider.invoke("list_kb_pages", { kb_name: "secret-kb" }, ctx)).rejects.toThrow(
+    await expect(provider.invoke("list_kb_pages", { kbId: "secret-kb" }, ctx)).rejects.toThrow(
       /KB_NOT_AVAILABLE/,
     );
     await expect(
       provider.invoke(
         "write_kb_page",
-        { kb_name: "project-arch", page_path: "_sources/raw.md", content: "tamper" },
+        { kbId: "project-arch", path: "_sources/raw.md", content: "tamper" },
         ctx,
       ),
     ).rejects.toThrow(/_sources/);
     await expect(
       provider.invoke(
         "write_kb_page",
-        { kb_name: "project-arch", page_path: "../escape.md", content: "tamper" },
+        { kbId: "project-arch", path: "../escape.md", content: "tamper" },
         ctx,
       ),
     ).rejects.toThrow(/Invalid KB path/);
 
-    // _sources/ read-only tools work while write_kb_page stays blocked
+    // _sources/ merged read-only into list_kb_pages(includeSources) + read_kb_page while write stays blocked
     writeKbTextFile(rootDir, "project-arch", "_sources/meeting.md", "# Meeting\n\nKey decision.", {
       allowSourcesWrite: true,
     });
     snap = loadWorkspaceSnapshot(rootDir);
     const srcList = (await provider.invoke(
-      "list_kb_sources",
-      { kb_name: "project-arch" },
+      "list_kb_pages",
+      { kbId: "project-arch", includeSources: true },
       ctx,
     )) as { ok: boolean; sources: string[] };
     expect(srcList.sources).toEqual(["_sources/meeting.md"]);
     const srcRead = (await provider.invoke(
-      "read_kb_source",
-      { kb_name: "project-arch", source_path: "_sources/meeting.md" },
+      "read_kb_page",
+      { kbId: "project-arch", path: "_sources/meeting.md" },
       ctx,
     )) as { ok: boolean; content: string };
     expect(srcRead.content).toContain("Key decision.");
@@ -200,14 +198,14 @@ describe("File-first Knowledge Base (INDEX.md, progressive disclosure, assets, w
     await expect(
       provider.invoke(
         "write_kb_page",
-        { kb_name: "project-arch", page_path: "INDEX.md", content: "hack" },
+        { kbId: "project-arch", path: "INDEX.md", content: "hack" },
         ctx,
       ),
     ).rejects.toThrow(/index/i);
     await expect(
       provider.invoke(
         "write_kb_page",
-        { kb_name: "project-arch", page_path: ".nango-source.json", content: "{}" },
+        { kbId: "project-arch", path: ".nango-source.json", content: "{}" },
         ctx,
       ),
     ).rejects.toThrow(/Invalid KB path/i);
@@ -228,7 +226,7 @@ describe("File-first Knowledge Base (INDEX.md, progressive disclosure, assets, w
     snap = loadWorkspaceSnapshot(rootDir);
     const searchRes = (await provider.invoke(
       "search_kb",
-      { kb_name: "project-arch", query: "needle" },
+      { kbId: "project-arch", query: "needle" },
       ctx,
     )) as { ok: boolean; hits: Array<{ path: string }> };
     const hitPaths = new Set(searchRes.hits.map((h) => h.path));

@@ -1,4 +1,4 @@
-// Built-in SSH ToolProvider: list_ssh_hosts, run_ssh_command, run_skill_script_on_ssh, and SFTP.
+// Built-in SSH ToolProvider: run_ssh_command, run_skill_script_on_ssh, ssh_download_file, ssh_upload_file.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
@@ -34,11 +34,16 @@ export function formatAvailableSshHostsPrompt(hosts: readonly SshHostConfig[]): 
   const active = hosts.filter((h) => h.enabled);
   if (active.length === 0) return "";
   const lines = [
-    "## Bound SSH Hosts",
-    "Use `run_ssh_command` with `hostId` to execute commands on bound hosts (or `list_ssh_hosts` for full policy details). Built-in read-only diagnostics are allowed automatically; mutating commands require confirmation.",
+    "## Available SSH Hosts",
+    "Use `run_ssh_command` with `hostId` to execute commands on bound hosts. Built-in read-only diagnostics run automatically; mutating commands require approval.",
   ];
   for (const h of active) {
-    const flags = [h.loginShell ? "login-shell" : "raw-exec", ...(h.sftpEnabled ? ["sftp"] : [])];
+    const flags = [
+      h.loginShell ? "login-shell" : "raw-exec",
+      ...(h.sftpEnabled ? ["sftp"] : []),
+      ...(h.commandAllow.length > 0 ? [`allow:${h.commandAllow.length}`] : []),
+      ...(h.commandDeny.length > 0 ? [`deny:${h.commandDeny.length}`] : []),
+    ];
     const desc = h.description?.trim() ? ` — ${h.description.trim()}` : "";
     lines.push(`- \`${h.id}\` (${h.name}, ${h.host}:${h.port}, ${flags.join(", ")})${desc}`);
   }
@@ -98,17 +103,9 @@ export class SshToolProvider implements ToolProvider {
 
     const tools: ToolDefinition[] = [
       {
-        name: "list_ssh_hosts",
-        description:
-          "List SSH hosts bound to this agent, including hostId, description, SFTP support, and command policies.",
-        inputSchema: { type: "object", properties: {} },
-        isWrite: false,
-        riskLevel: "low",
-      },
-      {
         name: "run_ssh_command",
         description:
-          "Execute a shell command on a bound remote SSH host. Pass hostId (from list_ssh_hosts) and command. Built-in read-only commands run automatically; mutating commands may require human approval.",
+          "Execute a shell command on a bound remote SSH host (hostId from Available SSH Hosts). Built-in read-only diagnostics are auto-allowed by the shell-policy guard; mutating commands require human approval.",
         inputSchema: {
           type: "object",
           properties: {
@@ -117,9 +114,9 @@ export class SshToolProvider implements ToolProvider {
           },
           required: ["hostId", "command"],
         },
-        // Dynamic risk & approval are enforced by the registered SSH SecurityGateway guard.
-        isWrite: false,
-        riskLevel: "low",
+        // Worst-case metadata; read-only diagnostics are downgraded by the SSH shell-policy guard.
+        isWrite: true,
+        riskLevel: "high",
       },
     ];
 
@@ -132,7 +129,7 @@ export class SshToolProvider implements ToolProvider {
           type: "object",
           properties: {
             skill: { type: "string", description: "Skill id or name" },
-            filename: {
+            path: {
               type: "string",
               description: "Script path relative to the skill directory",
             },
@@ -143,7 +140,7 @@ export class SshToolProvider implements ToolProvider {
               description: "Optional CLI arguments passed to the script",
             },
           },
-          required: ["skill", "filename", "hostId"],
+          required: ["skill", "path", "hostId"],
         },
         isWrite: true,
         riskLevel: "high",
@@ -153,7 +150,7 @@ export class SshToolProvider implements ToolProvider {
     if (bound.some((h) => h.sftpEnabled)) {
       tools.push(
         {
-          name: "ssh_pull_file",
+          name: "ssh_download_file",
           description:
             "Download a file from a bound SFTP-enabled SSH host to a local workspace path.",
           inputSchema: {
@@ -169,7 +166,7 @@ export class SshToolProvider implements ToolProvider {
           riskLevel: "low",
         },
         {
-          name: "ssh_push_file",
+          name: "ssh_upload_file",
           description: "Upload a local workspace file to a bound SFTP-enabled SSH host.",
           inputSchema: {
             type: "object",
@@ -230,23 +227,6 @@ export class SshToolProvider implements ToolProvider {
   async invoke(toolName: string, args: unknown, ctx: ToolExecContext): Promise<unknown> {
     const input = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
 
-    if (toolName === "list_ssh_hosts") {
-      const items = [...this.opts.getHosts().values()]
-        .filter((h) => h.enabled && this.isHostBoundToAgent(h, ctx.agentId))
-        .map((h) => ({
-          id: h.id,
-          name: h.name,
-          description: h.description ?? "",
-          host: h.host,
-          port: h.port,
-          loginShell: h.loginShell,
-          sftpEnabled: h.sftpEnabled,
-          commandAllow: h.commandAllow,
-          commandDeny: h.commandDeny,
-        }));
-      return { items };
-    }
-
     const hostRef = String(input.hostId ?? "").trim();
     if (!hostRef) throw new NangoError("INVALID_STATE", "hostId is required.");
     const host = this.resolveTargetHost(hostRef, ctx.agentId);
@@ -279,7 +259,7 @@ export class SshToolProvider implements ToolProvider {
 
     if (toolName === "run_skill_script_on_ssh") {
       const skillRef = String(input.skill ?? "").trim();
-      const filename = String(input.filename ?? "")
+      const filename = String(input.path ?? "")
         .replace(/\\/g, "/")
         .replace(/^\/+/, "");
       const skills = this.opts.getSkills?.();
@@ -332,7 +312,7 @@ export class SshToolProvider implements ToolProvider {
       };
     }
 
-    if (toolName === "ssh_pull_file" || toolName === "ssh_push_file") {
+    if (toolName === "ssh_download_file" || toolName === "ssh_upload_file") {
       if (!host.sftpEnabled) {
         throw new NangoError("POLICY_DENIED", `SFTP is disabled on SSH host '${host.id}'.`);
       }
@@ -342,7 +322,7 @@ export class SshToolProvider implements ToolProvider {
         throw new NangoError("INVALID_STATE", "Both path and remotePath are required.");
       }
       const localPath = this.resolveLocalPath(localRaw, ctx);
-      if (toolName === "ssh_pull_file") {
+      if (toolName === "ssh_download_file") {
         const res = await this.opts.pool.pullFile(target, auth, remotePath, localPath, {
           signal: ctx.signal,
         });

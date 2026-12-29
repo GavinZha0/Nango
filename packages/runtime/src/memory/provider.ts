@@ -96,11 +96,11 @@ export class MemoryToolProvider implements ToolProvider {
               type: "string",
               description: "Concise entry text to add (required for action='add')",
             },
-            old_text: {
+            oldText: {
               type: "string",
               description: "Unique substring to match (required for action='replace' or 'remove')",
             },
-            new_content: {
+            newContent: {
               type: "string",
               description: "Replacement text (required for action='replace')",
             },
@@ -253,11 +253,11 @@ export class MemoryToolProvider implements ToolProvider {
           : action === "replace"
             ? this.opts.store.replace(
                 target,
-                String(input.old_text ?? ""),
-                String(input.new_content ?? ""),
+                String(input.oldText ?? ""),
+                String(input.newContent ?? ""),
                 memCtx,
               )
-            : this.opts.store.remove(target, String(input.old_text ?? ""), memCtx);
+            : this.opts.store.remove(target, String(input.oldText ?? ""), memCtx);
       const after = this.opts.store.read(target, memCtx).content;
       if (this.opts.kernelStore && ctx.runId) {
         this.opts.kernelStore.appendRunEvent(ctx.runId, 0, "memory.updated", {

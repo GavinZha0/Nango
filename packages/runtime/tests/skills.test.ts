@@ -160,7 +160,7 @@ describe("SkillToolProvider progressive disclosure", () => {
     const snap = loader.getSnapshot();
 
     const prompt = formatAvailableSkillsPrompt([snap.skills.get("small-skill")!]);
-    expect(prompt).toContain("small-skill: Small skill");
+    expect(prompt).toContain("`small-skill`: Small skill");
     expect(prompt).not.toContain("secret-skill");
 
     const provider = new SkillToolProvider({
@@ -173,12 +173,12 @@ describe("SkillToolProvider progressive disclosure", () => {
       userId: "user-1",
       skills: ["small-skill", "large-skill"],
     });
-    expect(tools.map((t) => t.name)).toEqual(["get_skill", "list_skill_files", "get_skill_file"]);
+    expect(tools.map((t) => t.name)).toEqual(["read_skill", "read_skill_file"]);
 
     const ctx = makeExecCtx("agent-1", "user-1");
 
     // Small skill: files array is inlined
-    const smallRes = (await provider.invoke("get_skill", { name: "small-skill" }, ctx)) as {
+    const smallRes = (await provider.invoke("read_skill", { skill: "small-skill" }, ctx)) as {
       files?: string[];
       totalFiles: number;
     };
@@ -186,7 +186,7 @@ describe("SkillToolProvider progressive disclosure", () => {
     expect(smallRes.files?.sort()).toEqual(["references/a.md", "scripts/run.sh"]);
 
     // Large skill (> 20 files): files array omitted, folders summary returned
-    const largeRes = (await provider.invoke("get_skill", { name: "large-skill" }, ctx)) as {
+    const largeRes = (await provider.invoke("read_skill", { skill: "large-skill" }, ctx)) as {
       files?: string[];
       totalFiles: number;
       folders: Array<{ folder: string; count: number }>;
@@ -195,25 +195,25 @@ describe("SkillToolProvider progressive disclosure", () => {
     expect(largeRes.files).toBeUndefined();
     expect(largeRes.folders).toEqual([{ folder: "references", count: 25 }]);
 
-    // list_skill_files with folder & query filter
+    // read_skill with folder & query filter replaces list_skill_files
     const listRes = (await provider.invoke(
-      "list_skill_files",
-      { name: "large-skill", folder: "references", query: "rule-12" },
+      "read_skill",
+      { skill: "large-skill", folder: "references", query: "rule-12" },
       ctx,
-    )) as { total: number; files: string[] };
-    expect(listRes.total).toBe(1);
+    )) as { matchedTotal: number; files: string[] };
+    expect(listRes.matchedTotal).toBe(1);
     expect(listRes.files).toEqual(["references/rule-12.md"]);
 
-    // get_skill_file reads text
+    // read_skill_file reads text
     const fileRes = (await provider.invoke(
-      "get_skill_file",
-      { name: "small-skill", path: "references/a.md" },
+      "read_skill_file",
+      { skill: "small-skill", path: "references/a.md" },
       ctx,
     )) as { content: string };
     expect(fileRes.content).toBe("Alpha");
 
     // Unbound skill rejected cleanly
-    await expect(provider.invoke("get_skill", { name: "secret-skill" }, ctx)).rejects.toThrow(
+    await expect(provider.invoke("read_skill", { skill: "secret-skill" }, ctx)).rejects.toThrow(
       /No skill named "secret-skill" is available/,
     );
   });

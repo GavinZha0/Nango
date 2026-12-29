@@ -207,7 +207,7 @@ export class MemoryStore {
     const needle = oldText.trim();
     const replacement = newContent.trim();
     if (!needle || !replacement) {
-      throw new NangoError("INVALID_STATE", "old_text and new_content are required for replace.");
+      throw new NangoError("INVALID_STATE", "oldText and newContent are required for replace.");
     }
     this.assertSafeContent(replacement);
     const state = this.read(target, ctx);
@@ -231,7 +231,7 @@ export class MemoryStore {
         currentChars: state.chars,
         budgetLimit: state.budget,
         entries: state.entries,
-        message: `Substring '${needle}' matched ${matches} places; provide a more specific old_text.`,
+        message: `Substring '${needle}' matched ${matches} places; provide a more specific oldText.`,
       };
     }
     const next = state.content.replace(needle, replacement);
@@ -260,7 +260,7 @@ export class MemoryStore {
   remove(target: MemoryTarget, oldText: string, ctx: MemoryContext = {}): MemoryMutationResult {
     const needle = oldText.trim();
     if (!needle) {
-      throw new NangoError("INVALID_STATE", "old_text is required for remove.");
+      throw new NangoError("INVALID_STATE", "oldText is required for remove.");
     }
     const state = this.read(target, ctx);
     const lines = state.content.split(/\r?\n/);
@@ -286,7 +286,7 @@ export class MemoryStore {
         currentChars: state.chars,
         budgetLimit: state.budget,
         entries: state.entries,
-        message: `Substring '${needle}' matched ${matchingIdx.length} lines; provide a more specific old_text.`,
+        message: `Substring '${needle}' matched ${matchingIdx.length} lines; provide a more specific oldText.`,
       };
     }
     lines.splice(matchingIdx[0]!, 1);

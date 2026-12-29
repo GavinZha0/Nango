@@ -102,8 +102,8 @@ describe("MemoryStore & MemoryToolProvider", () => {
       {
         action: "replace",
         target: "user",
-        old_text: "concise Chinese",
-        new_content: "brief technical Chinese",
+        oldText: "concise Chinese",
+        newContent: "brief technical Chinese",
       },
       ctxA,
     )) as { ok: boolean };
@@ -112,7 +112,7 @@ describe("MemoryStore & MemoryToolProvider", () => {
 
     const rem = (await provider.invoke(
       "memory",
-      { action: "remove", target: "user", old_text: "brief technical Chinese" },
+      { action: "remove", target: "user", oldText: "brief technical Chinese" },
       ctxA,
     )) as { ok: boolean };
     expect(rem.ok).toBe(true);
@@ -168,7 +168,7 @@ describe("MemoryStore & MemoryToolProvider", () => {
     });
     kernel.store.appendRunEvent(runA.id, 1, "tool.result", {
       toolCallId: "tc_noise",
-      toolName: "run_code_in_sandbox",
+      toolName: "run_code",
       result: { isError: true, message: "SECRET_TOOL_ERROR_MARKER" },
     });
     kernel.store.appendRunEvent(runA.id, 1, "text.message", {
@@ -268,7 +268,7 @@ describe("MemoryStore & MemoryToolProvider", () => {
     const built = await registry.buildToolSet(
       {
         agentId: "assistant",
-        allowedTools: ["run_code_in_sandbox"],
+        allowedTools: ["run_code"],
         deniedTools: ["read_session_context"],
         allowWrites: false,
       },

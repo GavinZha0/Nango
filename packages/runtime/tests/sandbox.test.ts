@@ -94,7 +94,7 @@ nango.emit(total=float(df["amount"].sum()))
     // Safe offline Python auto-allows under 'auto'
     expect(
       security.evaluateToolCall({
-        toolName: "run_code_in_sandbox",
+        toolName: "run_code",
         args: { code: safePy },
         agentId: "analyst",
         unattended: false,
@@ -105,7 +105,7 @@ nango.emit(total=float(df["amount"].sum()))
     // Dangerous JS bridge is hard-denied even under 'never'
     expect(
       security.evaluateToolCall({
-        toolName: "run_code_in_sandbox",
+        toolName: "run_code",
         args: { code: "import js\njs.fetch('https://evil.example')" },
         agentId: "auto-analyst",
         unattended: true,
@@ -114,7 +114,7 @@ nango.emit(total=float(df["amount"].sum()))
     ).toBe("deny");
   });
 
-  it("masks host paths and dynamically mounts run_code_in_sandbox and run_skill_script", async () => {
+  it("masks host paths, adapts run_code schema by mode, and dynamically mounts run_code and run_skill_script", async () => {
     const masked = maskSandboxOutput(
       "Reading /work/tmp/data/orders/part-001.parquet from C:\\Users\\dev\\Nango\\data",
       ["C:\\Users\\dev\\Nango\\data"],
@@ -152,7 +152,7 @@ nango.emit(total=float(df["amount"].sum()))
       getAgentSkills: (id) => (id === "a1" ? ["cohort"] : []),
     });
 
-    // Agent with dataSources automatically gets run_code_in_sandbox
+    // Agent with dataSources automatically gets run_code (with datasets, without WASM-unsupported language/packages)
     const dsTools = await provider.listTools({
       agentId: "a1",
       allowWrites: false,
@@ -160,7 +160,22 @@ nango.emit(total=float(df["amount"].sum()))
       dataSources: ["prod_pg"],
       skills: ["cohort"],
     });
-    expect(dsTools.map((t) => t.name).sort()).toEqual(["run_code_in_sandbox", "run_skill_script"]);
+    expect(dsTools.map((t) => t.name).sort()).toEqual(["run_code", "run_skill_script"]);
+    const wasmProps = (dsTools[0]!.inputSchema as { properties: Record<string, unknown> })
+      .properties;
+    expect("datasets" in wasmProps).toBe(true);
+    expect("language" in wasmProps).toBe(false);
+    expect("packages" in wasmProps).toBe(false);
+
+    // Agent without dataSources omits datasets from run_code schema
+    const plainTools = await provider.listTools({
+      agentId: "a2",
+      allowWrites: false,
+      allowedTools: ["run_code"],
+    });
+    const plainProps = (plainTools[0]!.inputSchema as { properties: Record<string, unknown> })
+      .properties;
+    expect("datasets" in plainProps).toBe(false);
 
     const execCtx = (agentId: string) => ({
       sessionId: "s1",
@@ -172,7 +187,7 @@ nango.emit(total=float(df["amount"].sum()))
       signal: new AbortController().signal,
     });
     const out = (await provider.invoke(
-      "run_code_in_sandbox",
+      "run_code",
       { code: "print(1)", datasets: ["orders"] },
       execCtx("a1"),
     )) as { stdout: string; emittedValues?: Record<string, unknown> };
@@ -183,21 +198,21 @@ nango.emit(total=float(df["amount"].sum()))
     await expect(
       provider.invoke(
         "run_skill_script",
-        { skill: "cohort", filename: "scripts/cohort.py" },
+        { skill: "cohort", path: "scripts/cohort.py" },
         execCtx("a2"),
       ),
     ).rejects.toThrow(/Skill not found/i);
     await expect(
       provider.invoke(
         "run_skill_script",
-        { skill: "cohort", filename: "scripts/probe.py" },
+        { skill: "cohort", path: "scripts/probe.py" },
         execCtx("a1"),
       ),
     ).rejects.toThrow(/SSH_SCRIPT/);
     await expect(
       provider.invoke(
         "run_skill_script",
-        { skill: "cohort", filename: "scripts/report.sql" },
+        { skill: "cohort", path: "scripts/report.sql" },
         execCtx("a1"),
       ),
     ).rejects.toThrow(/DB_SCRIPT/);
