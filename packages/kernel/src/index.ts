@@ -7,6 +7,7 @@ export * from "./recovery.js";
 export * from "./scheduler.js";
 export * from "./inbox-outbox.js";
 export * from "./path-jail.js";
+export * from "./net-guard.js";
 export * from "./security.js";
 export * from "./primitives.js";
 export * from "./lifecycle.js";

@@ -22,7 +22,9 @@ import {
 import { tool, type ToolSet } from "ai";
 import { z } from "zod";
 import { ConfigStore } from "./config/store.js";
-import { AuthResolver, sanitizeExternalOutput } from "./credentials/auth-resolver.js";
+import { AuthResolver } from "./credentials/auth-resolver.js";
+import { sanitizeExternalOutput } from "./guardrails/sanitize.js";
+import { computeSecretHoldBack } from "./guardrails/stream-redactor.js";
 import { CredentialVault } from "./credentials/vault.js";
 import { LocalAuthManager } from "./gateway/auth.js";
 import { resolveDataSourceAuthFromVault } from "./gateway/routes/datasources.js";
@@ -616,6 +618,7 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
           stripControlTags: false,
         }),
       ),
+    getRedactHoldBack: () => computeSecretHoldBack(vault.getActiveSecrets()),
     resolveSystem: (
       agentId: string,
       ctx: { sessionId: string; userId: string; run: { id: string } },

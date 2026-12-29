@@ -12,7 +12,8 @@ import {
   type RunContext,
 } from "@nango/shared";
 import { parseSseStream } from "../shared/sse.js";
-import { assertSafeOutboundUrl, resolveTemplateUrl, stripTrailingSlash } from "../shared/url.js";
+import { assertSafeOutboundUrl, createSafeFetch } from "@nango/kernel";
+import { resolveTemplateUrl, stripTrailingSlash } from "../shared/url.js";
 
 export interface RestExecutorDeps {
   getEndpoint: (endpointId: string) => ExternalEndpointConfig | undefined;
@@ -33,7 +34,7 @@ export async function discoverRestEndpoint(
 ): Promise<DiscoveredExternalAgent[]> {
   const baseUrl = stripTrailingSlash(config.urlTemplate ?? "");
   assertSafeOutboundUrl(baseUrl);
-  const fetchImpl = deps.fetchImpl ?? fetch;
+  const fetchImpl = createSafeFetch(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : undefined);
   const authHeaders = await deps.resolveHeaders(config.credentialRef, opts?.userId);
   const preset = config.preset ?? "generic";
 
@@ -134,7 +135,9 @@ export class RestExecutor implements Executor {
     const baseUrl = stripTrailingSlash(endpointCfg.urlTemplate ?? "");
     assertSafeOutboundUrl(baseUrl);
     const preset = endpointCfg.preset ?? "generic";
-    const fetchImpl = this.deps.fetchImpl ?? fetch;
+    const fetchImpl = createSafeFetch(
+      this.deps.fetchImpl ? { fetchImpl: this.deps.fetchImpl } : undefined,
+    );
     const authHeaders = await this.deps.resolveHeaders(endpointCfg.credentialRef, ctx.userId);
     const redact = this.deps.redact ?? ((s: string) => s);
 

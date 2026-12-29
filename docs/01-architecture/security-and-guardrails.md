@@ -95,13 +95,13 @@ The effective mode resolves as: per-session override (chat toolbar → WS `run.s
 - **Credentials**: Decrypted only inside the final server-side transport hop via `AuthResolver` (see [credentials-and-auth.md](./credentials-and-auth.md)). Neither sandboxes nor `run_cmd` inherit daemon secrets.
 
 ### Checkpoint 4 — Tool Output Sanitization (External Data → LLM)
-Applied to every tool output in the agent loop via `sanitizeExternalOutput()` ([packages/runtime/src/credentials/auth-resolver.ts](../../packages/runtime/src/credentials/auth-resolver.ts)):
-1. **Injection Tag Neutralization**: Replaces framework control tags (`<system-reminder>`, `<system>`, `<assistant>`, `<user>`, `<|im_start|>`, `<|im_end|>`) with `[filtered]` inside string values, preserving JSON structure.
+Applied to every tool output in the agent loop via `sanitizeExternalOutput()` ([packages/runtime/src/guardrails/sanitize.ts](../../packages/runtime/src/guardrails/sanitize.ts)):
+1. **Injection Tag Neutralization**: Replaces framework control tags (`<system-reminder>`, `<system>`, `<assistant>`, `<user>`, `<|im_start|>`, `<|im_end|>`) with `[filtered]` inside string values, preserving JSON structure. Shared with `MemoryStore` (`hasControlTag()`).
 2. **Earliest Secret Redaction**: Replaces active decrypted vault secret values (longest-first) with `[REDACTED]` before entering the LLM context or `run_event`.
 3. **Blob Externalization**: Tool results > 8 KB automatically spill to content-addressed `BlobStore` ([packages/kernel/src/db/blobs.ts](../../packages/kernel/src/db/blobs.ts)); only a bounded preview + `blobRef` is stored inline.
 
 ### Checkpoint 5 — Egress Redaction & Optional Output Review
-- **Secret Redaction (partial)**: Active vault secret values are scrubbed from tool outputs, external agent output, memory writes, MCP REST responses, and `GET /api/blobs` text reads. Planned: streamed LLM text, logs, pattern-based detection, and share snapshots.
+- **Secret Redaction**: Active vault secret values are scrubbed from streamed LLM `text.delta` / `reasoning.delta` via a hold-back stream redactor (`createStreamRedactor()` in [packages/runtime/src/guardrails/stream-redactor.ts](../../packages/runtime/src/guardrails/stream-redactor.ts), preventing secrets split across deltas from leaking, capped at 256 chars), persisted messages, tool outputs, external agent output, memory writes, MCP REST responses, and `GET /api/blobs` text reads. Planned: logs, pattern-based detection / privacy rules, and share snapshots.
 - **Planned: Optional Decision Model Review (Off by Default)**: A lightweight structured classifier on a fast/decision model for compliance/content moderation of final outputs—zero extra ML sidecar required.
 
 ---
@@ -145,8 +145,8 @@ rules:
 
 ### Already Implemented (P0 – P1.3 + Kernel Hardening)
 - `SecurityGateway` with Layer 1 capability allow/deny, symlink-safe path jail (`workingDir` + `allowedDirs` + `authorizedPaths ro/rw` + `defaultRoot`), pinned `blockedPaths` (`~/Nango/data` + configured data dir, `~/.nango`, `~/.ssh`, `~/.aws`, `~/.gnupg`) + `policies.yaml` `blockedPaths`, write-protected workspace control directories (`config/`, `agents/`), `run_cmd` sensitive-path guard, `registerGuard` hard/policy domain guards, full grant replacement on hot-reload (`replaceGrants`), strict **`deny > require_approval > allow`** precedence, fail-closed `defaultAllowWrites: false` for unregistered agents, and 2-tier `approvalMode` (`auto` | `never`) with per-session override ([packages/kernel/src/security.ts](../../packages/kernel/src/security.ts)).
-- Domain guards `sql-hard`, `sql-policy`, `ssh-hard`, `shell-policy`, `sandbox-hard` ([packages/runtime/src/guardrails/index.ts](../../packages/runtime/src/guardrails/index.ts)); outbound SSRF guards in MCP Hub, OpenAPI, and A2A clients.
-- Checkpoint 4 tool output sanitizer (control-tag stripping + vault secret redaction) and > 8 KB `BlobStore` externalization.
+- Domain guards `sql-hard`, `sql-policy`, `ssh-hard`, `shell-policy`, `sandbox-hard` ([packages/runtime/src/guardrails/index.ts](../../packages/runtime/src/guardrails/index.ts)); unified outbound SSRF guard `assertSafeOutboundUrl` / `safeFetch` ([packages/kernel/src/net-guard.ts](../../packages/kernel/src/net-guard.ts)) with encoded IP / IPv4-mapped IPv6 normalization, DNS resolution check, and manual redirect re-check across MCP Hub, OpenAPI, Executors, AuthResolver, and credential probing.
+- Checkpoint 4 tool output sanitizer ([packages/runtime/src/guardrails/sanitize.ts](../../packages/runtime/src/guardrails/sanitize.ts)) and Checkpoint 5 hold-back stream redactor ([packages/runtime/src/guardrails/stream-redactor.ts](../../packages/runtime/src/guardrails/stream-redactor.ts)) plus > 8 KB `BlobStore` externalization.
 - Child-process environment stripping (safe baseline allowlist only) in `LocalFsToolProvider` (`run_cmd`) and `McpHubToolProvider` (`stdio` transport, injecting only the server's own credential env var).
 - Mandatory `formatInboxAsData()` untrusted framing ([packages/kernel/src/inbox-outbox.ts](../../packages/kernel/src/inbox-outbox.ts)).
 - Parallel multi-tool persisted HITL approvals with fail-closed decision checks, immediate `streamText` halt on `ask`/`waitFor` suspension, and `policy.denied` Trace events ([packages/runtime/src/harness/agent-loop.ts](../../packages/runtime/src/harness/agent-loop.ts)).

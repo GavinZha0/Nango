@@ -1,6 +1,7 @@
 // Multi-protocol runtime AuthResolver (Static / OAuth 2.1 PKCE / Client Creds / Token Server)
 // with per-credential single-flight refresh and SecretRedactor.
 import { createHash, randomBytes } from "node:crypto";
+import { createSafeFetch } from "@nango/kernel";
 import { NangoError, type CredentialServiceType } from "@nango/shared";
 import type { CredentialVault } from "./vault.js";
 
@@ -36,9 +37,9 @@ export class AuthResolver {
   private readonly tokenCache = new Map<string, CachedToken>();
   private readonly inFlight = new Map<string, Promise<string>>();
 
-  constructor(vault: CredentialVault, fetchImpl: typeof fetch = fetch) {
+  constructor(vault: CredentialVault, fetchImpl?: typeof fetch) {
     this.vault = vault;
-    this.fetchImpl = fetchImpl;
+    this.fetchImpl = createSafeFetch(fetchImpl ? { fetchImpl } : undefined);
   }
 
   async resolve(idOrName: string, opts?: ResolveAuthOptions): Promise<ResolvedAuth | null> {
@@ -256,47 +257,4 @@ export class AuthResolver {
     const expiresIn = typeof data.expires_in === "number" ? data.expires_in : ttlSec;
     return { accessToken: token, expiresInSec: expiresIn };
   }
-}
-
-const CONTROL_TAG_RE =
-  /<\/?(?:system-reminder|system|assistant|user|\|im_start\||\|im_end\|)[^>]*>/gi;
-
-export interface SanitizeOptions {
-  redactSecrets?: boolean;
-  stripControlTags?: boolean;
-}
-
-// SECURITY: Scrub known vault secrets (longest-first) and/or prompt-injection control tags by scenario.
-export function sanitizeExternalOutput(
-  value: unknown,
-  secrets: readonly string[],
-  opts?: SanitizeOptions,
-): unknown {
-  const redactSecrets = opts?.redactSecrets ?? true;
-  const stripControlTags = opts?.stripControlTags ?? true;
-  if (!redactSecrets && !stripControlTags) return value;
-
-  const sorted = redactSecrets
-    ? [...new Set(secrets)].filter((s) => s.length >= 6).sort((a, b) => b.length - a.length)
-    : [];
-  const scrubString = (str: string): string => {
-    let out = stripControlTags ? str.replace(CONTROL_TAG_RE, "[filtered]") : str;
-    for (const s of sorted) {
-      if (out.includes(s)) out = out.split(s).join("[REDACTED]");
-    }
-    return out;
-  };
-  const walk = (v: unknown): unknown => {
-    if (typeof v === "string") return scrubString(v);
-    if (Array.isArray(v)) return v.map(walk);
-    if (v && typeof v === "object") {
-      const out: Record<string, unknown> = {};
-      for (const [k, val] of Object.entries(v)) {
-        out[k] = walk(val);
-      }
-      return out;
-    }
-    return v;
-  };
-  return walk(value);
 }

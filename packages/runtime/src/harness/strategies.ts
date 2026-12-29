@@ -63,6 +63,7 @@ export interface StrategyDeps {
   ) => { isWrite?: boolean; riskLevel?: ToolRiskLevel } | undefined;
   sanitizeToolOutput?: (toolName: string, output: unknown) => unknown;
   redactText?: (text: string) => string;
+  getRedactHoldBack?: () => number;
 }
 
 export type DelegatingStrategyDeps = StrategyDeps & {
@@ -309,6 +310,7 @@ export function createReactStrategy(deps: StrategyDeps): OrchestrationStrategy {
           resolveCallToolMeta: deps.resolveCallToolMeta,
           sanitizeToolOutput: deps.sanitizeToolOutput,
           redactText: deps.redactText,
+          getRedactHoldBack: deps.getRedactHoldBack,
         },
         signal,
       );
@@ -563,6 +565,7 @@ export function createSupervisorStrategy(deps: DelegatingStrategyDeps): Orchestr
           resolveCallToolMeta: deps.resolveCallToolMeta,
           sanitizeToolOutput: deps.sanitizeToolOutput,
           redactText: deps.redactText,
+          getRedactHoldBack: deps.getRedactHoldBack,
         },
         signal,
       );
@@ -817,6 +820,7 @@ export function createPlanExecuteStrategy(deps: DelegatingStrategyDeps): Orchest
             tools: Object.keys(synthesisTools).length > 0 ? synthesisTools : undefined,
             contextWindowTokens: limits?.contextWindowTokens,
             redactText: deps.redactText,
+            getRedactHoldBack: deps.getRedactHoldBack,
           },
           signal,
         );
@@ -940,6 +944,7 @@ export function createPlanExecuteStrategy(deps: DelegatingStrategyDeps): Orchest
           contextWindowTokens: limits?.contextWindowTokens,
           summarizeOnMaxSteps: false,
           redactText: deps.redactText,
+          getRedactHoldBack: deps.getRedactHoldBack,
         },
         signal,
       );

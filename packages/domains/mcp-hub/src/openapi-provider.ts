@@ -7,7 +7,7 @@ import {
   type ToolDefinition,
   type ToolRiskLevel,
 } from "@nango/shared";
-import { assertSafeOutboundUrl } from "./ssrf.js";
+import { assertSafeOutboundUrl, createSafeFetch } from "@nango/kernel";
 import { matchesToolFilter } from "./tool-filter.js";
 
 export interface ResolvedHttpAuth {
@@ -78,14 +78,15 @@ export async function loadOpenApiTools(
   server: McpServerConfig,
   prefix: string,
   namespaceFn: (prefix: string, rawName: string) => string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl?: typeof fetch,
 ): Promise<CompiledOpenApiTool[]> {
+  const safeFetchImpl = createSafeFetch(fetchImpl ? { fetchImpl } : undefined);
   let rawText: string;
   if (server.specPath) {
     rawText = readFileSync(server.specPath, "utf8");
   } else if (server.specUrl) {
     assertSafeOutboundUrl(server.specUrl);
-    const res = await fetchImpl(server.specUrl, { headers: { accept: "application/json" } });
+    const res = await safeFetchImpl(server.specUrl, { headers: { accept: "application/json" } });
     if (!res.ok) {
       throw new NangoError(
         "UPSTREAM_ERROR",
@@ -184,8 +185,9 @@ export async function invokeOpenApiTool(
   auth: ResolvedHttpAuth | null,
   signal: AbortSignal,
   timeoutMs: number,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl?: typeof fetch,
 ): Promise<unknown> {
+  const safeFetchImpl = createSafeFetch(fetchImpl ? { fetchImpl } : undefined);
   const input = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
   let path = tool.pathTemplate;
   const query = new URLSearchParams(auth?.queryParams ?? {});
@@ -223,7 +225,7 @@ export async function invokeOpenApiTool(
   signal.addEventListener("abort", onParentAbort, { once: true });
 
   try {
-    const res = await fetchImpl(targetUrl, {
+    const res = await safeFetchImpl(targetUrl, {
       method: tool.method,
       headers,
       body,

@@ -28,7 +28,7 @@ import type { WSContext } from "hono/ws";
 import type { AddressInfo } from "node:net";
 import { ZodError } from "zod";
 import type { ConfigStore } from "../config/store.js";
-import { sanitizeExternalOutput } from "../credentials/auth-resolver.js";
+import { sanitizeExternalOutput } from "../guardrails/sanitize.js";
 import type { CredentialVault } from "../credentials/vault.js";
 import type { MemoryStore } from "../memory/store.js";
 import { resolveSubmissionTarget, type ExternalAgentRef } from "../harness/target-resolver.js";

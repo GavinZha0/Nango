@@ -3,7 +3,7 @@ import { SkillsClient, type Skill as McpSkill } from "@modelcontextprotocol/clie
 import { TasksClientExtension } from "@modelcontextprotocol/client/ext/tasks";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { NangoError, type McpServerConfig } from "@nango/shared";
-import { assertSafeOutboundUrl } from "./ssrf.js";
+import { assertSafeOutboundUrl, createSafeFetch } from "@nango/kernel";
 
 export interface ResolvedMcpAuth {
   headers: Record<string, string>;
@@ -146,7 +146,9 @@ export class McpConnectionPool {
       );
     }
     const targetUrl = assertSafeOutboundUrl(server.url);
-    const baseFetch = this.opts.fetchImpl ?? fetch;
+    const baseFetch = createSafeFetch(
+      this.opts.fetchImpl ? { fetchImpl: this.opts.fetchImpl } : undefined,
+    );
     const dynamicFetch = async (input: string | URL, init?: RequestInit): Promise<Response> => {
       const latest = server.credentialRef
         ? await this.opts.resolveAuth?.(server.credentialRef, { serviceType: "mcp", userId })

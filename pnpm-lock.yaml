@@ -255,6 +255,9 @@ importers:
 
   packages/domains/executors:
     dependencies:
+      '@nango/kernel':
+        specifier: workspace:*
+        version: link:../../kernel
       '@nango/shared':
         specifier: workspace:*
         version: link:../../shared
@@ -273,6 +276,9 @@ importers:
       '@modelcontextprotocol/client':
         specifier: ^2.6.0
         version: 2.6.0
+      '@nango/kernel':
+        specifier: workspace:*
+        version: link:../../kernel
       '@nango/shared':
         specifier: workspace:*
         version: link:../../shared

@@ -1,11 +1,11 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { assertSafeOutboundUrl } from "@nango/kernel";
 import type { ExternalEndpointConfig, RunContext } from "@nango/shared";
 import { describe, expect, it, vi } from "vitest";
 import {
   ExternalAgentHub,
-  assertSafeOutboundUrl,
   buildSafeCliEnv,
   parseSseStream,
   resolveTemplateUrl,

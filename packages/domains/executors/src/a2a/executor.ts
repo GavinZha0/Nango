@@ -12,7 +12,8 @@ import {
   type RunContext,
 } from "@nango/shared";
 import { parseSseStream } from "../shared/sse.js";
-import { assertSafeOutboundUrl, assertSafeResponseUrl, resolveTemplateUrl } from "../shared/url.js";
+import { assertSafeOutboundUrl, assertSafeResponseUrl, createSafeFetch } from "@nango/kernel";
+import { resolveTemplateUrl } from "../shared/url.js";
 
 export interface A2aExecutorDeps {
   getEndpoint: (endpointId: string) => ExternalEndpointConfig | undefined;
@@ -244,7 +245,9 @@ export class A2aExecutor implements Executor {
       discovered?.endpoint ?? resolveTemplateUrl(endpointCfg.urlTemplate ?? "", parsedKey.agentId);
     assertSafeOutboundUrl(activeUrl);
 
-    const fetchImpl = this.deps.fetchImpl ?? fetch;
+    const fetchImpl = createSafeFetch(
+      this.deps.fetchImpl ? { fetchImpl: this.deps.fetchImpl } : undefined,
+    );
     const authHeaders = await this.deps.resolveHeaders(endpointCfg.credentialRef, ctx.userId);
     const redact = this.deps.redact ?? ((s: string) => s);
 
@@ -599,7 +602,9 @@ export class A2aExecutor implements Executor {
 
   async pollTask(ref: ExternalRunRef, signal?: AbortSignal): Promise<A2aPollResult> {
     assertSafeOutboundUrl(ref.endpoint);
-    const fetchImpl = this.deps.fetchImpl ?? fetch;
+    const fetchImpl = createSafeFetch(
+      this.deps.fetchImpl ? { fetchImpl: this.deps.fetchImpl } : undefined,
+    );
     const redact = this.deps.redact ?? ((s: string) => s);
     const endpointId = typeof ref.meta?.endpointId === "string" ? ref.meta.endpointId : undefined;
     const userId = typeof ref.meta?.userId === "string" ? ref.meta.userId : undefined;
@@ -671,7 +676,9 @@ export class A2aExecutor implements Executor {
 
   async cancel(_runId: string, ref?: ExternalRunRef | null): Promise<void> {
     if (!ref?.remoteTaskId || !ref.endpoint) return;
-    const fetchImpl = this.deps.fetchImpl ?? fetch;
+    const fetchImpl = createSafeFetch(
+      this.deps.fetchImpl ? { fetchImpl: this.deps.fetchImpl } : undefined,
+    );
     try {
       assertSafeOutboundUrl(ref.endpoint);
       const endpointId = typeof ref.meta?.endpointId === "string" ? ref.meta.endpointId : undefined;

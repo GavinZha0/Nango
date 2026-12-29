@@ -1,4 +1,4 @@
-import { assertSafeOutboundUrl } from "@nango/domain-mcp-hub";
+import { assertSafeOutboundUrl, safeFetch } from "@nango/kernel";
 import {
   CONFIG_DEFAULTS,
   CreateCredentialRequestSchema,
@@ -33,7 +33,7 @@ async function probeLlmModels(opts: {
     opts.apiProtocol === "anthropic" ||
     (!opts.apiProtocol && opts.provider?.toLowerCase() === "anthropic");
   try {
-    const res = await fetch(endpoint, {
+    const res = await safeFetch(endpoint, {
       headers: {
         ...(opts.secret
           ? isAnthropic

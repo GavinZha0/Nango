@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, join } from "node:path";
 import { isWithinRoot } from "@nango/kernel";
 import { DEFAULT_USER_ID, NangoError } from "@nango/shared";
+import { hasControlTag } from "../guardrails/sanitize.js";
 
 export type MemoryTarget = "user" | "memory";
 export type MemoryScope = "shared" | "per_agent";
@@ -11,8 +12,6 @@ export const USER_MEMORY_BUDGET_CHARS = 2_000;
 export const SHARED_MEMORY_BUDGET_CHARS = 4_000;
 const MAX_FROZEN_SNAPSHOTS = 200;
 
-const CONTROL_TAG_RE =
-  /<\/?(?:system-reminder|system|assistant|user|\|im_start\||\|im_end\|)[^>]*>/i;
 const SECRET_PATTERN_RE =
   /(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/;
 
@@ -93,7 +92,7 @@ export class MemoryStore {
 
   // SECURITY: Reject plaintext secrets and prompt-injection control tags before persisting to Markdown.
   private assertSafeContent(content: string): void {
-    if (CONTROL_TAG_RE.test(content)) {
+    if (hasControlTag(content)) {
       throw new NangoError(
         "POLICY_DENIED",
         "Memory content contains forbidden prompt-control tags.",

@@ -13,7 +13,8 @@ import { A2aExecutor } from "./a2a/executor.js";
 import { AguiExecutor } from "./agui/executor.js";
 import { CliExecutor } from "./cli/executor.js";
 import { RestExecutor, discoverRestEndpoint } from "./rest/executor.js";
-import { assertSafeOutboundUrl, resolveTemplateUrl } from "./shared/url.js";
+import { assertSafeOutboundUrl } from "@nango/kernel";
+import { resolveTemplateUrl } from "./shared/url.js";
 
 const DISCOVERY_TIMEOUT_MS = 15_000;
 

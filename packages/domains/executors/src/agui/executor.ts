@@ -10,7 +10,8 @@ import {
   type RunContext,
 } from "@nango/shared";
 import { parseSseStream } from "../shared/sse.js";
-import { assertSafeOutboundUrl, resolveTemplateUrl } from "../shared/url.js";
+import { assertSafeOutboundUrl, createSafeFetch } from "@nango/kernel";
+import { resolveTemplateUrl } from "../shared/url.js";
 
 export interface AguiExecutorDeps {
   getEndpoint: (endpointId: string) => ExternalEndpointConfig | undefined;
@@ -55,7 +56,9 @@ export class AguiExecutor implements Executor {
     const activeUrl = resolveTemplateUrl(endpointCfg.urlTemplate ?? "", parsedKey.agentId);
     assertSafeOutboundUrl(activeUrl);
 
-    const fetchImpl = this.deps.fetchImpl ?? fetch;
+    const fetchImpl = createSafeFetch(
+      this.deps.fetchImpl ? { fetchImpl: this.deps.fetchImpl } : undefined,
+    );
     const authHeaders = await this.deps.resolveHeaders(endpointCfg.credentialRef, ctx.userId);
     const redact = this.deps.redact ?? ((s: string) => s);
 

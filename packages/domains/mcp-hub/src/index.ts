@@ -40,7 +40,6 @@ import { matchesToolFilter } from "./tool-filter.js";
 import { LocalToolIndex, type IndexedToolEntry } from "./tool-index.js";
 
 export { MCP_MARKET_CATALOG, type MarketPreset } from "./market-catalog.js";
-export { assertSafeOutboundUrl } from "./ssrf.js";
 export { classifyHttpMethodRisk } from "./openapi-provider.js";
 export { matchesToolFilter } from "./tool-filter.js";
 export { LocalToolIndex } from "./tool-index.js";

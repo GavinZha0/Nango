@@ -1,16 +1,12 @@
 // A2A v1.0+ two-stage AgentCard discovery (public well-known card + optional extended card).
+import { assertSafeOutboundUrl, assertSafeResponseUrl, createSafeFetch } from "@nango/kernel";
 import {
   makeExternalAgentKey,
   type DiscoveredExternalAgent,
   type DiscoveredExternalAgentSkill,
   type ExternalEndpointConfig,
 } from "@nango/shared";
-import {
-  assertSafeOutboundUrl,
-  assertSafeResponseUrl,
-  resolveTemplateUrl,
-  stripTrailingSlash,
-} from "../shared/url.js";
+import { resolveTemplateUrl, stripTrailingSlash } from "../shared/url.js";
 
 export interface A2aDiscoveryDeps {
   fetchImpl?: typeof fetch;
@@ -139,7 +135,7 @@ export async function discoverA2aEndpoint(
   if (!config.urlTemplate) {
     throw new Error(`A2A endpoint '${config.id}' is missing urlTemplate`);
   }
-  const fetchImpl = deps.fetchImpl ?? fetch;
+  const fetchImpl = createSafeFetch(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : undefined);
   const authHeaders = await deps.resolveHeaders(config.credentialRef, opts?.userId);
   const hasAuth = Object.keys(authHeaders).length > 0;
   const results: DiscoveredExternalAgent[] = [];

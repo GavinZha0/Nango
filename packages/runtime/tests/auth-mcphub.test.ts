@@ -4,11 +4,10 @@ import { join } from "node:path";
 import {
   MCP_MARKET_CATALOG,
   McpHubToolProvider,
-  assertSafeOutboundUrl,
   matchesToolFilter,
   namespaceMcpTool,
 } from "@nango/domain-mcp-hub";
-import { NangoKernel } from "@nango/kernel";
+import { NangoKernel, assertSafeOutboundUrl } from "@nango/kernel";
 import { AgentDefinitionSchema, type McpServerConfig, type ToolGroupConfig } from "@nango/shared";
 import { simulateReadableStream } from "ai";
 import { MockLanguageModelV4 } from "ai/test";

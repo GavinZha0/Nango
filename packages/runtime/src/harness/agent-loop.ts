@@ -24,6 +24,7 @@ import {
   type ToolApprovalConfiguration,
   type ToolSet,
 } from "ai";
+import { createStreamRedactor } from "../guardrails/stream-redactor.js";
 import { formatLlmError } from "../llm/provider.js";
 import { ToolInvoker, type InvokeContext } from "../tools/invoker.js";
 import { compactMessages } from "./compaction.js";
@@ -49,6 +50,7 @@ export interface AgentLoopConfig {
   ) => { isWrite?: boolean; riskLevel?: ToolRiskLevel } | undefined;
   sanitizeToolOutput?: (toolName: string, output: unknown) => unknown;
   redactText?: (text: string) => string;
+  getRedactHoldBack?: () => number;
   initialMessages?: ModelMessage[];
   summarizeOnMaxSteps?: boolean;
 }
@@ -778,26 +780,59 @@ export async function runAgentLoop(
   });
 
   const redactStream = cfg.redactText ?? ((t: string) => t);
+  const streamHoldBack = cfg.getRedactHoldBack?.() ?? 0;
+  const textRedactor = createStreamRedactor({ redact: redactStream, holdBack: streamHoldBack });
+  const reasoningRedactor = createStreamRedactor({
+    redact: redactStream,
+    holdBack: streamHoldBack,
+  });
+  const flushReasoning = () => {
+    const tail = reasoningRedactor.flush();
+    if (tail) emitPersisted("reasoning.delta", stepCounter, 0, { delta: tail });
+  };
+  const flushText = () => {
+    const tail = textRedactor.flush();
+    if (tail) emitPersisted("text.delta", stepCounter, 0, { delta: tail });
+  };
+  const flushStreams = () => {
+    flushReasoning();
+    flushText();
+  };
+
   let streamError: unknown = null;
   for await (const part of result.fullStream) {
     if (part.type === "error") {
+      flushStreams();
       streamError = part.error;
       break;
     } else if (part.type === "reasoning-delta") {
       if (stepReasoningStartMs === null) stepReasoningStartMs = Date.now();
       stepReasoningEndMs = null;
       stepReasoningText += part.text;
-      emitPersisted("reasoning.delta", stepCounter, 0, { delta: redactStream(part.text) });
+      const safeDelta = reasoningRedactor.push(part.text);
+      if (safeDelta) emitPersisted("reasoning.delta", stepCounter, 0, { delta: safeDelta });
     } else if (part.type === "reasoning-end") {
       if (stepReasoningStartMs !== null && stepReasoningEndMs === null) {
         stepReasoningEndMs = Date.now();
       }
+      flushReasoning();
     } else if (part.type === "text-delta") {
       if (stepReasoningStartMs !== null && stepReasoningEndMs === null) {
         stepReasoningEndMs = Date.now();
       }
-      emitPersisted("text.delta", stepCounter, 0, { delta: redactStream(part.text) });
+      flushReasoning();
+      const safeDelta = textRedactor.push(part.text);
+      if (safeDelta) emitPersisted("text.delta", stepCounter, 0, { delta: safeDelta });
+    } else if (
+      part.type === "text-end" ||
+      part.type === "tool-input-start" ||
+      part.type === "tool-call" ||
+      part.type === "finish-step" ||
+      part.type === "finish"
+    ) {
+      flushStreams();
     } else if (part.type === "tool-approval-request" && !part.isAutomatic) {
+      flushStreams();
       // QUIRK: AI SDK v7 also emits tool-approval-request with isAutomatic: true for auto-approved calls.
       pendingApprovals.push({
         toolCallId: part.toolCall.toolCallId,
@@ -807,6 +842,7 @@ export async function runAgentLoop(
       });
     }
   }
+  flushStreams();
 
   if (signal.aborted) {
     return { status: "interrupted", text: finalText, usage: totalUsage };
