@@ -166,7 +166,7 @@ V1 reference for user experience only (do not port code): `Nango-v1/src/lib/runn
 | A-1 | **Reconnect catch-up:** on subscribe, the server returns a snapshot (board, pending interactions, session) plus the last committed event sequence; the client requests events after it; merge by stable event/interaction IDs. The UI keeps selection per runtime and user (stop clearing the conversation on connect, `ui/src/hooks/useNangoChat.ts`). Full cursor/buffer protocol from consolidated §7 only if this proves insufficient. | Close all clients, let work finish, reconnect elsewhere: each result and pending decision appears once. |
 | A-2 | **Submission dedupe:** client request ID on `run.start`; same ID returns the same task. | A retried submit after a dropped ack creates one task. |
 | A-3 | **Remote deadlines:** separate poll interval, wait expiry and job deadline for A2A; on wake-by-timeout query the remote and re-sleep if still running; cancel only per the job's policy. | A slow remote job is not cancelled at the first timeout. |
-| A-4 | **One opt-in proactive rule:** an explicitly enabled rule may create one deduplicated unattended task from selected unhandled events, with frequency/cost caps and no self-triggering. Heartbeat stays off by default. Secretary digest only when a deterministic check finds a change. | Notification-only events and an idle board spend zero tokens; a repeated trigger cannot chain unboundedly. |
+| A-4 | **One opt-in proactive rule:** an explicitly enabled rule (`proactive.enabled`, `proactive.event_types`) wired into `createRuntime()` creates one deduplicated unattended task from selected unhandled events, injecting payloads via `formatInboxAsData()`, with frequency/cost caps and no self-triggering. Heartbeat stays off by default. *(Secretary digest deferred until Secretary agent lands.)* | Notification-only events and an idle board spend zero tokens; a repeated trigger cannot chain unboundedly. |
 
 ---
 
@@ -238,11 +238,12 @@ Update this table as items ship (commit hash or PR link).
 
 | Phase | Items | Status |
 | --- | --- | --- |
-| 0 | P0-1 … P0-11 | Done |
-| 1 | K-1 … K-9 | Done |
-| 2 | I-1 … I-6 | Done |
-| G | G-1, G-2 | Done |
-| 3 | O-1a, O-2a, O-3a, O-5a | Done (1332380, f31890f) |
+| 0 | P0-1 … P0-11 | Done (22ce98a) |
+| 1 | K-1 … K-9 | Done (79375b2) |
+| 2 | I-1 … I-6 | Done (d1ac5b0, b3aa15a, 141351c; review hardening complete) |
+| G | G-1, G-2 | Done (1387f85) |
+| S-1 | Schema baseline squash | Done (293c60c) |
+| 3 | O-1a, O-2a, O-3a, O-5a | Done (1332380, f31890f; review hardening complete) |
 | 3 | O-4a | Not started |
-| 4 | A-1 … A-4 | Done |
+| 4 | A-1 … A-4 | Done (301026e, fa2fd06; A-4 wired into daemon, Secretary digest deferred) |
 | 5 | F-1 … F-5 | Not started |
