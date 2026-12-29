@@ -185,7 +185,7 @@ Unlike V1's read-only KB, V2 treats KB as a **living personal wiki** that grows 
 3. **Runtime Providers** (`packages/runtime/src/skills/`, `packages/runtime/src/kb/`):
    - `SkillToolProvider`: `get_skill`, `list_skill_files`, `get_skill_file`, plus conditional script execution delegated to Sandbox / SSH / DataSource providers.
    - `KbToolProvider`: `list_kb_pages`, `read_kb_page`, `search_kb`, `list_kb_sources`, `read_kb_source`, and `write_kb_page` (approval-gated).
-4. **Prompt Assembly** (`packages/runtime/src/dev-server.ts`):
+4. **Prompt Assembly** (`packages/runtime/src/create-runtime.ts`):
    - Inject compact `## Available Skills` and `## Available Knowledge` Level-1 blocks only for skills/KBs bound to the active agent (`formatAvailableSkillsPrompt`, `formatAvailableKbsPrompt`).
 5. **Verification Tests** (`packages/runtime/tests/skills.test.ts`, `packages/runtime/tests/kb.test.ts`):
    - Progressive disclosure isolation (unbound skills/KBs refused with minimal error envelopes).

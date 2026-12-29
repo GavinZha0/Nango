@@ -51,7 +51,7 @@
 | 编号 | 需求项 | 验收口径 |
 |---|---|---|
 | F2.1 | **7 原语与多范式编排** | 基于 `spawn / join / send / handoff / wait_for / update_plan / ask` 组合支持 **ReAct、Plan-Execute（含计划确认与有限次 Re-plan，Re-plan 为规划项）、Supervisor（含路由）、运行时 Handoff、并行 Fan-out/Join**，并可扩展群聊/辩论策略 |
-| F2.2 | **Supervisor 增强** | 可混编内置与外部 Agent，可查询/取消/重试子任务；子任务终态后自动写入 `inbox` 并按 `continue` / `join_all` 策略唤醒接力（`join_all` 仅唤醒一次） |
+| F2.2 | **Supervisor 增强** | 可混编内置与外部 Agent，可查询/取消/重试子任务；子任务终态后按 `notify`（仅通知）/ `join_all`（内核签发组 ID，父任务精确匹配后仅唤醒一次）投递 |
 | F2.3 | **统一 Event Inbox 与防注入** | 用户消息、子任务终态、Cron/Heartbeat、外部 Webhook/回调统一进入带 `dedupe_key` 去重的 `inbox`；平时零常驻提示词税，唤醒时合成 `read_inbox` 工具返回并严格作为**不可信数据**注入 |
 | F2.4 | **`wait_for`、Cron 与 Heartbeat** | Agent 可主动声明等待事件或超时进入 `sleeping` 释放槽位；支持定时调度与后台心跳检查 |
 | F2.5 | **事务性 Outbox 通知** | 与状态变更同事务写入 `outbox`，保障失败重试；一期交付桌面系统通知，后续通过 `DeliveryChannel` 平滑扩展 Slack / Teams / 邮件 / Webhook |
@@ -170,7 +170,7 @@
 
 ### 2.2 开源内核路线拍板：“复用成熟底层原语 + 自研微内核”
 
-经过对主流开源项目（[`core-runtime-research.md`](./core-runtime-research.md) 与 [`desktop-refactoring-plan.md`](./desktop-refactoring-plan.md)）的交叉核验，结论非常明确：**没有一个现成的开源 Harness 能直接当整机底座满足你的全部需求。**
+经过对主流开源项目的交叉核验，结论非常明确：**没有一个现成的开源 Harness 能直接当整机底座满足你的全部需求。**
 
 | 开源项目 | 语言 / 许可 | 最强处 | 为什么不直接作为整体底座 | 精准借鉴点 |
 |---|---|---|---|---|
@@ -253,7 +253,7 @@ erDiagram
 | 表名 | 核心字段（精要） | 职责说明 |
 |---|---|---|
 | **`session`** | `id`, `kind` (`chat/internal`), **`user_id`**（v2 迁移，默认 `'local'`，唯一归属锚点）, `active_agent_id`, `state` (`idle/busy/sleeping`), `working_dir`, `summary`, `title`, `pinned`, `handoff_summary`, `compaction_summary`, `compacted_before_event_id`, `created_at`, `updated_at` | 对话与执行上下文。`user_id` 支撑同权小团队会话隔离；`active_agent_id` + `handoff_summary` 让 Handoff 成为真正的运行时状态切换；`working_dir` 按需挂载代码目录；Steering / Follow-up 通过 `inbox`（`source = steering/followup`）持久化，无独立游标列 |
-| **`task`** | `id`, `session_id`, `parent_task_id`, `agent_id`, `executor_kind`, `title`, `goal`, `input_json`, `strategy`, `plan_json`, `join_group_id`, `delivery_mode` (`notify/continue/join_all`), `wait_for_json`, `working_dir`, `unattended`, `schedule_id`, `status`, `outcome_summary`, `error`, `created_at`, `updated_at`, `completed_at` | 跨重试/跨恢复稳定的**工作主键**（相当于 Holon 的 WorkItem）。记录编排策略、计划树、父子汇聚组、交付唤醒策略、无人值守标记与来源定时任务 |
+| **`task`** | `id`, `session_id`, `parent_task_id`, `agent_id`, `executor_kind`, `title`, `goal`, `input_json`, `strategy`, `plan_json`, `join_group_id`, `delivery_mode` (`notify/join_all`), `wait_for_json`, `working_dir`, `unattended`, `schedule_id`, `status`, `outcome_summary`, `error`, `created_at`, `updated_at`, `completed_at` | 跨重试/跨恢复稳定的**工作主键**（相当于 Holon 的 WorkItem）。记录编排策略、计划树、父子汇聚组、交付唤醒策略、无人值守标记与来源定时任务 |
 | **`run`** | `id`, `task_id`, `executor_kind`, `agent_id`, `attempt_no`, `step_cursor`, `usage_json`, `external_ref_json`, `status`, `started_at`, `finished_at`, `error` | 单次执行尝试。记录当前执行器、已提交的最后 step 游标与外部异步任务句柄（A2A / REST / MCP Task） |
 | **`run_event`** | `id`, `run_id`, `step_no`, `seq`, `event_type`, `payload_json`, `raw_json`, `created_at` | 追加写入的规范化事件时间线。**每个 step 结束事务性提交**，支撑前端实时流、回放、崩溃恢复与取证审计 |
 | **`interaction`** | `id`, `task_id`, `run_id`, `tool_call_id`, `kind` (`approval/question/form/plan_confirm`), `title`, `payload_json`, `decision_json`, `status` (`pending/resolved/expired/cancelled`), `expires_at`, `created_at`, `resolved_at` | 持久化人工介入挂起点。冻结待执行参数摘要与用户决策，重启不丢 |
@@ -321,7 +321,7 @@ stateDiagram-v2
 
 | 原语 | 语义 |
 |---|---|
-| `spawn(spec)` | 派发子 `task`（可指定内置/外部执行器、策略、`workingDir`、`delivery_mode: notify \| continue \| join_all`；内核另提供批量版 `spawnBatch`） |
+| `spawn(spec)` | 派发子 `task`（可指定内置/外部执行器、策略、`workingDir`、`delivery_mode: notify \| join_all`；内核另提供批量版 `spawnBatch`） |
 | `join(groupId)` | 汇聚同一 `join_group_id` 下的子任务，全部进入终态后**仅向父会话投递一条汇总 Inbox 事件**，避免重复唤醒（后续按需扩展 `any/n`） |
 | `send(targetTaskId, msg)` | 向运行中或休眠中的子任务发送消息（分别进对方 Steering 或 Inbox） |
 | `handoff(targetAgentId, summary)` | 修改 `session.active_agent_id` 并写入结构化交接摘要，实现**真正的运行时会话移交** |
@@ -336,7 +336,7 @@ stateDiagram-v2
 | **ReAct** | 单个 `run` 的自控循环（默认模式） |
 | **Plan-Execute** | Planner 输出计划 → `update_plan` →（可选）`ask` 等用户确认 → 按 DAG 依赖 `spawn` 子任务 → `join` → 失败时有限次 Re-plan |
 | **Router**（已移除，由 Supervisor 覆盖） | 规则或低成本小模型做一次分类 → 直接 `handoff`（接管对话）或 `spawn`（后台委派） |
-| **Multi-Agent / Supervisor** | Supervisor `spawn(notify)` 或 `spawn(continue)` / `join_all` → 子任务完成自动写 `inbox` 唤醒 Supervisor 接力 |
+| **Multi-Agent / Supervisor** | Supervisor `delegate`（`sync` / `background_notify`）或 `delegate_parallel`（`join_all`）→ 子任务终态由 `finishRun` 原子投递，父任务按唤醒回执恢复 |
 | **运行时 Handoff** | 调用 `handoff` 切换 `session.active_agent_id`，后续用户消息直接由新 Agent 携带摘要承接，不触发 UI 整树重挂载 |
 | **并行 Fan-out / Join** | 一次性 `spawn` 多个子任务共享同一 `join_group_id` + `join` → 全部完成后只唤醒一次并汇总 |
 | **群聊 / 辩论（扩展）** | 协调器策略循环：选下一发言者 → `send` / `spawn` → 汇总裁决（无需改内核） |
@@ -644,13 +644,49 @@ export interface SharePublisher {
 
 ### 6.2 分阶段实施路线（P2.5 即上线小团队共享 MVP）
 
-| 阶段 | 周期 | 核心交付 | 验收里程碑 | 状态（2026-12-28） |
+| 阶段 | 周期 | 核心交付 | 验收里程碑 | 状态（2026-12-29） |
 |---|---|---|---|---|
 | **P1：新骨架 + 微内核 + Shared State + 桌面壳** | 3–4 周 | 单向依赖 Monorepo；完整 7 表微内核（含 `session.user_id` v2 迁移、`LaneScheduler` `maxConcurrentRunsPerUser`、`(userId, sessionId)` WS 定向路由）与 7 原语；四层安全网关（含配置驱动 `host.shell.enabled` `run_cmd` 开关）；Keychain 与 `SecretRedactor`；`useNangoChat` + WebMCP 风格 `ClientToolRegistry` + `context.update`；P1.4 收口 Electron 薄壳 | P0 统一验收场景、安全加固与“AI 共编表单 + 关窗托盘续跑”端到端通过 | **部分完成**：Monorepo、7 表微内核 + `session.user_id`、`LaneScheduler` 按用户并发、`(userId, sessionId)` WS 路由、7 原语、安全网关、加密 Vault + `SecretRedactor`、`useNangoChat` + `client_tool` 共编（`propose_page_edit` / `discard_page_edit`）已落地；`deploymentMode` 已被配置驱动护栏取代（无模式分叉）；Electron 壳、OS Keychain 未开始 |
-| **P2：编排深化 + 最新 MCP/A2A 协议** | 2–3 周 | `PromptComposer` 与全部编排策略；Cron/Heartbeat、任务看板与 Trace；**MCP 2026-07-28**（Tasks / Apps / Skills over MCP）；**`AuthResolver` 一次性做对 `ownerUserId` 两档凭证 + 远端 HTTPS OAuth 回调 + 逻辑名 `credentialRef`**；统一 `Executor`（A2A v1.0+ / AG-UI / REST / CLI）；**Memory 直接按 `users/<userId>/USER.md` + 共享 `MEMORY.md`** + 压缩水位线（v3） | Supervisor 可混编内置 Agent、异步 MCP Task 与外部 A2A/REST/CLI Agent 完成跨阶段并行任务 | **部分完成**：`react` / `supervisor` / `plan_execute` 策略、Cron 定时任务（`schedules.yaml`）、任务看板、MCP Tasks + Skills over MCP、`AuthResolver`（`ownerUserId`、OAuth 2.1 PKCE）、A2A / AG-UI / REST / CLI 执行器、`USER.md` + `MEMORY.md` 记忆、非 LLM 压缩已落地；Heartbeat、Trace 详情、MCP Apps、LLM 压缩摘要为规划 |
-| **P2.5：小团队同权共享服务端 MVP（提前交付）** | ~1 周 | `auth.json` 扩为 `users[]`（首账号管增删/禁用）+ `/api/auth/login` 限流；WS 首帧鉴权/短 Ticket + 受控 CORS；配置驱动宿主机锁 + 非首账号禁 `unlock`；**UI Server Switcher（Local ↔ Team，切服清缓存 + 环境徽章 + 隐藏本地 `workingDir`）**；Git `pull --ff-only` / 状态 / 同步流程 + 共享资产保存乐观锁；轻量 **Webhook 通知通道** | 5–20 人团队部署单进程 Linux Server 上线共用，通过 Git 共享并迭代 Agents/Skills/MCP | **未开始**：当前 `auth.json` 仍为单用户口令锁；无 `users[]`、登录限流、Server Switcher、Git 同步流程与 Webhook 通道 |
+| **P2：编排深化 + 最新 MCP/A2A 协议** | 2–3 周 | `PromptComposer` 与全部编排策略；Cron/Heartbeat、任务看板与 Trace；**MCP 2026-07-28**（Tasks / Apps / Skills over MCP）；**`AuthResolver` 一次性做对 `ownerUserId` 两档凭证 + 远端 HTTPS OAuth 回调 + 逻辑名 `credentialRef`**；统一 `Executor`（A2A v1.0+ / AG-UI / REST / CLI）；**Memory 直接按 `users/<userId>/USER.md` + 共享 `MEMORY.md`** + 压缩水位线（v3） | Supervisor 可混编内置 Agent、异步 MCP Task 与外部 A2A/REST/CLI Agent 完成跨阶段并行任务 | **部分完成**：`react` / `supervisor` / `plan_execute` 策略、Cron 定时任务（`schedules.yaml`）、任务看板、MCP Tasks + Skills over MCP、`AuthResolver`（`ownerUserId`、OAuth 2.1 PKCE）、A2A / AG-UI / REST / CLI 执行器、`USER.md` + `MEMORY.md` 记忆、按 token 预算的两层压缩（非 LLM 摘要）、`PromptComposer`（稳定 system 前缀 + 回合上下文）、Supervisor 同步/后台/并行委派与 DAG `plan_execute` 已落地；Heartbeat、Trace 详情、MCP Apps、LLM 压缩摘要、Leader-led Team 执行为规划 |
+| **P2.5：小团队同权共享服务端 MVP（提前交付）** | ~1 周 | `auth.json` 扩为 `users[]`（首账号管增删/禁用）+ `/api/auth/login` 限流；WS 首帧鉴权/短 Ticket + 受控 CORS；配置驱动宿主机锁 + 非首账号禁 `unlock`；**UI Server Switcher（Local ↔ Team，切服清缓存 + 环境徽章 + 隐藏本地 `workingDir`）**；Git `pull --ff-only` / 状态 / 同步流程 + 共享资产保存乐观锁；轻量 **Webhook 通知通道** | 5–20 人团队部署单进程 Linux Server 上线共用，通过 Git 共享并迭代 Agents/Skills/MCP | **部分完成**：`auth.json` v2 `users[]`（最小 `admin` / `member`：用户管理、共享凭据、服务端配置）、按真实 `userId` 隔离 HTTP / WS、一次性短期 WS Ticket 已落地；登录限流、Server Switcher、Git 同步流程与 Webhook 通道未开始 |
 | **P3：团队级数据工程、Canvas 与统一测试平台** | 4–5 周 | DataSource（**`slots/<userId>/<dataset>/` 隔离** + DuckDB/Parquet，RV-1）+ **Code-Mode Workflow**（`*.workflow.js` + QuickJS WASM + 异步 Refresh + 显式 Save Snapshot）+ Sandbox（推荐 Linux Server `container` 隔离，RV-2）+ SSH + Skills/KB；**Canvas / 自控 A2UI v1.0 / MCP Apps** + 共享 Artifacts（`created_by`）+ 稳定内网只读分享 `/s/<token>`；**统一三层测试引擎**（QuickJS + 无工具 Judge + `UIAutomationDriver` 排队锁 + 团队共享 `triggered_by` 报告）；**团队 IM 通知通道**（Slack / Teams / 邮件）+ Voice | 团队共享 Server 上可安全并发跑报表、画布、分享与回归测试，零跨用户覆盖 | **部分完成**：DataSource（DuckDB + Parquet `slots/<userId>/`）、Sandbox（Pyodide WASM + OpenSandbox，`sandbox.mode`）、SSH、Skills / KB 已落地；Code-Mode Workflow、Canvas / A2UI / MCP Apps、Artifacts 与分享、统一测试平台、IM 通道、Voice 为规划 |
 | **P4：高阶生态与外网云增强（按需）** | 按需 | ACP（`workingDir`/`gitWorktree`，服务本地个人工作台）；更多 `UIAutomationDriver`（Chrome DevTools MCP / Stagehand）；`sqlite-vec` + `FTS5` 混合向量检索；**`S3CompatibleArtifactStore`（S3 / MinIO / R2 / OSS）+ 外网一键分享 `s3-link`**；Agent Teams（`research_review` / `debate`）；File Watcher / Webhook / Git CI 触发器；按实际内存痛点评估 Tauri v2 换壳 | 外网云归档分享、个人编码 Agent 与外部事件自动化闭环 | **规划中**：仅已有 `allowExtension: true` 预留与 FTS5 trigram 会话检索（`session_message_fts`）；`teams/*.yaml` 可加载但 Agent Teams 尚未执行 |
+
+
+### 6.3 内核加固（2026-12）结果与后续计划
+
+> 本节是**唯一的开发路线与状态来源**。设计依据见 [`reviews/2026-12-28-consolidated-final-review.md`](../reviews/2026-12-28-consolidated-final-review.md)（冻结参考，不再维护）；仍生效的决策与核心契约见 [ADR-0006](../adr/0006-execution-contracts-and-approval-policy.md)；各功能的详细验收标准写在对应功能文档的 *Planned* 小节。
+
+**已完成（2026-12-28 评审后的加固，提交 `22ce98a`…`abae48f`）**：
+
+- **内核权威**：单数据目录 OS 级独占锁；执行器显式返回结果，`finishRun` 单事务提交终态、父任务投递与去重通知；内核签发 `joinGroupId` 并精确匹配父任务等待；唤醒回执绑定到任务；启动对账；崩溃与优雅停机统一的未知副作用规则；领取任务原子化。
+- **调用与上下文**：统一 `ToolInvoker`（Agent / 审批恢复 / Inspector）；内核 `PathJail` 在策略层与实际 I/O 共用；两级风险 + 任务级审批覆盖；`step.messages` 忠实还原模型历史，`ask` 作为延迟工具结果；工具输出生产时截断 + `read_tool_output`；按 token 预算压缩（首步沿用上一轮 `inputTokens`）。
+- **身份与多端**：真实多用户身份、WS Ticket；断线重连补齐与 `run.start` 去重；A2A 远端截止时间；默认关闭的 proactive 规则（事件以不可信数据注入）。
+- **编排**：服务端统一目标/策略解析（含 follow-up 与 schedule）；Supervisor 同步 / 后台 / 并行委派及限额；`submit_plan` 结构化 DAG `plan_execute`；运行指标。
+- **清理**：迁移合并为 v1 基线；删除 `router` 策略与 `continue` 投递模式。
+
+**下一步（按顺序）**：
+
+| # | 事项 | 验收要点 | 详细标准 |
+|---|---|---|---|
+| 1 | 收尾：文档漂移、proactive 事件注入的端到端测试、`historyEventIds` 对齐、Node 26 全量门禁、UI E2E 冒烟 | 门禁在 Node 26 通过；agent 只能在 `read_inbox` 数据中看到事件 | — |
+| 2 | **Leader-led Team（O-4a）** | 一个成员失败 + 一个成员提问 + 重启：Leader 报告如实列出失败；Nango 仍是唯一对话入口 | [agents-orchestration-teams.md](../04-features/agents-orchestration-teams.md) |
+| 3 | **MCP Verification**：首个非 LLM 任务执行器（验证“Task 不一定需要 Agent”） | 套件 = 一个 task；执行状态与判定分离；调用全部经 `ToolInvoker`；中断后恢复结果一致 | [testing-platform.md](../04-features/testing-platform.md) |
+| 4 | **Artifacts**：区分“展示结果”与“保存快照” | 快照内容、来源与元数据独立于聊天和可变分析槽位 | [canvas-artifacts-sharing.md](../04-features/canvas-artifacts-sharing.md) |
+| 5 | **Agent Eval / Web Auto**：同一套件执行器的用例适配器 | 浏览器资源互斥在适配器层实现；Evaluator 默认无工具，只给判定 | [testing-platform.md](../04-features/testing-platform.md) |
+| 6 | 质量项：重试语义（条件更新、清理旧等待与回执、记录重试原因）；第二层压缩改为小模型摘要；优雅停机时只读调用重新排队 | 各附回归测试 | — |
+
+**按需触发（出现条件再做）**：
+
+| 触发条件 | 届时要做 |
+|---|---|
+| 共享服务器出现真实多人多端使用 | 完整游标 / 缓冲协议（评审 §7） |
+| 出现第二个异步 provider | 远端句柄查询、等待代数 |
+| 出现第三方 executor 或 runtime 写错事件的缺陷 | 收窄 executor 写入接口（journal） |
+| Code-Mode 的重启语义变得重要 | 显式持久化步骤 |
+| 接入邮件 / IM 等外部通知渠道 | 已发送 / 已看到 / 已读三态 |
+
+**坚决不做**：工作流 / 图引擎、消息代理、分布式调度、第二个数据库、迁移框架；`admin` / `member` 之外的 RBAC、插件市场、通用 DAG 编辑器；序列化 VM 栈、自动重放结果未知的写操作；模型轮询看板、默认开启 Heartbeat、由 Secretary 代替用户审批；按目标目录树整体搬迁代码。
 
 ---
 

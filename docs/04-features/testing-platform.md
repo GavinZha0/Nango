@@ -1,7 +1,7 @@
 # Unified 3-Tier Testing Platform & QA Copilot
 
 > **Scope**: One unified testing engine (`packages/domains/testing/`) serving **Verification** (MCP tools), **Evaluation** (Agents), and **Web Auto** (UI E2E via `UIAutomationDriver`), featuring file-first suites, immutable compiled plans, variables/functions/testing credentials, cross-case chaining, QuickJS WASM deterministic assertions, tool-less structured LLM & specialized **Decision Model** Judges, unified UI with capability-gated assertion groups, background execution + notifications, and full-lifecycle QA Copilot.  
-> **Status**: Planned (P3). Only scaffolding exists: the `testing` credential `serviceType`, the `UIAutomationDriver` interface (`packages/shared/src/extensions.ts`), `role: tester` in the agent schema, and schedule `targetType: test_suite` (routed to a `test_suite` executor that is not registered, so such schedules fail). There is no `packages/domains/testing/`, test tables, tester tools, or testing UI.  
+> **Status**: Planned (P3). Only scaffolding exists: the `testing` credential `serviceType`, the `UIAutomationDriver` interface (`packages/shared/src/extensions.ts`), `role: tester` in the agent schema, and schedule `targetType: test_suite` (rejected at schedule validation and by the target resolver until a suite executor is registered). There is no `packages/domains/testing/`, test tables, tester tools, or testing UI.  
 > **Related Specs**: [Shared State & Co-Editing](./shared-state-coediting.md) · [Triggers, Board & Observability](./triggers-board-observability.md) · [Credentials & Auth](../01-architecture/credentials-and-auth.md) · [Canvas, A2UI & Sharing](./canvas-artifacts-sharing.md)
 
 ---
@@ -174,6 +174,14 @@ An agent with `role: "tester"` auto-mounts 12 lifecycle tools and integrates wit
    - `tester-tools.ts` (12 QA Copilot tools, zero delete tool).
 2. **UI (`packages/ui`)**:
    - Shared 3-category test workspace shell with capability-gated `UniversalAssertionsEditor`, live run progress, and Canvas A2UI test report rendering.
+
+### First Delivery: MCP Verification as a Non-LLM Task Executor
+
+The first slice proves that a `Task` does not need an `Agent`. It reuses the kernel lifecycle and `ToolInvoker`; it must not introduce its own scheduler, approval path or recovery logic.
+
+- **Shape**: one suite run = one kernel task (`executorKind: "test"`) with the immutable compiled plan in `task.input`. Cases run inside that task; create child tasks only for cases that must be independently scheduled, resumed or cancelled. Every MCP call goes through `ToolInvoker` with origin `test` and the suite's predeclared operations; an unexpected operation stops the case.
+- **Records**: case progress, assertions and evidence are `run_event`s; the run's execution status (completed / failed / cancelled) is separate from the suite verdict (pass / fail / error). Infrastructure failure, assertion failure and judge verdict are distinct outcomes. Add query tables only when listing/filtering needs them.
+- **Acceptance**: a suite with passing, failing and erroring cases yields the right verdicts with `completed` execution status; killing the daemon mid-suite and restarting continues from the last committed case without re-running completed cases; a scheduled `test_suite` target is accepted once the executor is registered.
 
 ### Verification Gate
 - **Containment & Security tests**: QuickJS blocks host access, infinite loops, and async promise false-passes; `serviceType !== "testing"` credentials rejected; `PublicExecutionResult` and Judge prompts contain zero leaked secrets.

@@ -1,7 +1,7 @@
 # File-First Agents, Prompt Assembly, Supervisor Orchestration & Teams
 
 > **Scope**: File-first Agent definitions & roles (`~/Nango/space/agents/*.md`), cache-friendly modular Prompt Assembly, Supervisor intent routing / decomposition / multi-paradigm orchestration over the 7 micro-kernel primitives, and pluggable leader-led Agent Teams (`~/Nango/space/teams/*.yaml`, P4).  
-> **Status**: Implemented — file-first agents, `react` / `supervisor` / `plan_execute` strategies (Supervisor delegation modes, DAG-wave Plan-Execute, run metrics), server-side target/strategy resolver, system prompt assembly in `resolveSystem` (`packages/runtime/src/dev-server.ts`), external agent catalog for the Supervisor, team file loading & UI listing. Planned — extracted `PromptComposer`, built-in agent catalog, bounded Plan-Execute Re-plan, task-management tools, role-based auto-wiring (`tester`/`evaluator`), and leader-led team execution (O-4a, not implemented).  
+> **Status**: Implemented — file-first agents, `react` / `supervisor` / `plan_execute` strategies (Supervisor delegation modes, DAG-wave Plan-Execute, run metrics), server-side target/strategy resolver, system prompt assembly in `resolveSystem` (`packages/runtime/src/create-runtime.ts`) with a minimal `composePrompt` (stable system prefix + per-turn context, `harness/prompt-composer.ts`), external agent catalog for the Supervisor, team file loading & UI listing. Planned — full block-ordered `PromptComposer`, built-in agent catalog, bounded Plan-Execute Re-plan, task-management tools, role-based auto-wiring (`tester`/`evaluator`), and leader-led team execution (O-4a, not implemented).  
 > **Related Specs**: [Orchestration Primitives](../02-kernel/orchestration.md) · [External Executors & A2A](../03-protocols/executors-and-a2a.md) · [Skills & KB](./skills-and-kb.md) · [Shared State & Co-Editing](./shared-state-coediting.md)
 
 ---
@@ -45,7 +45,7 @@ The chat input toolbar also offers a temporary per-session approval-mode overrid
 ### Canonical Agent Roles
 | Role | Responsibility | Runtime Wiring |
 |---|---|---|
-| **`supervisor`** | Default primary entry point (*Nango*): intent recognition, task decomposition, sync/async/parallel delegation, tracking, and synthesis | Gets the external agent catalog in its system prompt (also when `agentId === "supervisor"`). Orchestration tools (`delegate`, `delegate_parallel`, `spawn`, `handoff`, `update_plan`, `ask`, `wait_for_join`) are mounted by the `supervisor` **strategy**, not by the role. Planned: task status/cancel/retry tools and a unified built-in + external catalog |
+| **`supervisor`** | Default primary entry point (*Nango*): intent recognition, task decomposition, sync/async/parallel delegation, tracking, and synthesis | Gets the external agent catalog in its system prompt (also when `agentId === "supervisor"`). Orchestration tools (`delegate`, `delegate_parallel`, `handoff`, `update_plan`, `ask`) are mounted by the `supervisor` **strategy**, not by the role. Planned: task status/cancel/retry tools and a unified built-in + external catalog |
 | **`specialist`** | Default domain agent (data analyst, ops helper, researcher) | Mounts only explicitly bound MCP servers/groups, Skills, KBs, DataSources, SSH hosts, plus default Local FS, Sandbox, Memory, and Schedule tools |
 | **`secretary`** | Accepted by the schema | No dedicated wiring yet |
 | **`tester`** | Autonomous QA Copilot (SDET) | Planned: auto-mount the testing lifecycle tools (see [Testing Platform](./testing-platform.md)); no dedicated wiring yet |
@@ -55,7 +55,7 @@ The chat input toolbar also offers a temporary per-session approval-mode overrid
 
 ## 2. Cache-Friendly Modular Prompt Assembly
 
-Each subsystem owns its own prompt block formatter (no monolithic string builder). Today `resolveSystem` in `packages/runtime/src/dev-server.ts` concatenates the blocks in this order, skipping empty ones:
+Each subsystem owns its own prompt block formatter (no monolithic string builder). Today `resolveSystem` in `packages/runtime/src/create-runtime.ts` concatenates the blocks in this order, skipping empty ones:
 
 1. Agent `systemPrompt` (Markdown body).
 2. Frozen cross-session memory snapshot (`MemoryStore.getFrozenSnapshot`).
@@ -97,9 +97,9 @@ All orchestration patterns compose the **7 orthogonal kernel primitives** (`spaw
 |---|---|---|
 | **Direct Answer** | `react` (single `runAgentLoop`) | Simple Q&A, quick lookups, or direct edits on the currently open editor |
 | **Sync Delegation** | `delegate(mode: "sync")`: atomic child spawn + parent sleep, outcome injected on wake | Short, focused specialist subtask where Supervisor preserves persona continuity and synthesizes the final reply |
-| **Async Background** | `delegate(mode: "background_notify")` (`notify` child, returns immediately) or `delegate(mode: "background_synthesis")` (parent sleeps, then synthesizes the outcome) | Long-running research, remote A2A tasks, or batch test suites |
-| **Parallel Fan-Out / Join** | `delegate_parallel(tasks)` (one `spawnBatch` join group, max 8) or raw `spawn(joinGroupId)` + `wait_for_join(groupId)` | Multi-source analysis or parallel specialist work; wakes Supervisor **exactly once** when all children reach terminal state |
-| **Plan-Execute** | `plan_execute` strategy: Planner (JSON steps) → `updatePlan` → `ask(plan_confirm)` (rejection with feedback revises the plan, up to 3 times) → `validatePlanDag` (unique ids, known deps, no cycles) → ready-wave `spawnBatch` honoring `dependsOn` (prerequisite outcomes passed into dependent goals) → sleep → reconcile real child `done`/`failed`/`skipped` on each wake (failed deps skip dependents) → synthesize from the task tree; the task ends `failed` if any step failed. Planned: bounded Re-plan on failure | Complex multi-step projects requiring explicit human plan sign-off |
+| **Async Background** | `delegate(mode: "background_notify")` (unattended `notify` child, returns immediately and notifies on completion) | Long-running research, remote A2A tasks, or batch test suites |
+| **Parallel Fan-Out / Join** | `delegate_parallel(tasks)` (one `spawnBatch` join group with a kernel-issued id, max 8) | Multi-source analysis or parallel specialist work; wakes Supervisor **exactly once** when all children reach terminal state |
+| **Plan-Execute** | `plan_execute` strategy: Planner calls `submit_plan` (Zod-validated steps) → `updatePlan` → `ask(plan_confirm)` (rejection with feedback revises the plan, up to 3 times) → `validatePlanDag` (unique ids, known deps, no cycles) → ready-wave `spawnBatch` honoring `dependsOn` (prerequisite outcomes passed into dependent goals) → sleep → reconcile real child `done`/`failed`/`skipped` on each wake (failed deps skip dependents) → synthesize from the task tree; the task ends `failed` if any step failed. Planned: bounded Re-plan on failure | Complex multi-step projects requiring explicit human plan sign-off |
 | **Runtime Handoff** | `handoff(targetAgentId, summary)` tool | Multi-turn deep collaboration with a specialist (e.g., QA Copilot or 1:1 external agent); mutates `session.active_agent_id` and `session.handoff_summary` in SQLite without UI remounting |
 
 Supervisor guards: delegation depth ≤ 3, ≤ 8 active descendants per root task, ≤ 6 delegation rounds, no self-delegation; children receive only a structured brief, never the parent transcript.
@@ -125,6 +125,14 @@ maxConcurrentRuns: 4                     # default 4 (max 16)
 
 Planned: teams become a **higher-order organizational wrapper** over existing built-in and external agents—implemented purely as pluggable `OrchestrationStrategy` modules registered on `BuiltinExecutor` (zero kernel changes), with per-member roles, `maxRounds`, and these topologies:
 
+### Next Delivery: Leader-Led Team Execution (O-4a)
+
+Scope: one `team` target executed by its lead; no new kernel primitive and no new topology.
+
+- **Shape**: Nango (or a schedule) submits one team child task resolved by `resolveSubmissionTarget`; the lead runs its own strategy and assigns members through the existing `delegate` / `delegate_parallel` path (kernel-issued join group, delegation limits, member targets restricted to `memberAgentIds`). Members keep their own tools, strategies and grants; there is no union of member capabilities. `maxConcurrentRuns` caps active member tasks.
+- **Outcome**: the lead returns one accountable report built from persisted member outcomes. Execution status (task `completed` / `failed`), the domain verdict, and member evidence stay separate: a completed report may contain failed members, but must never claim a failed member succeeded.
+- **Acceptance test** (one integration test): a team with three members where one fails and one asks the user a question; restart the daemon while the question is pending; answer from another client. Expected: the asking member resumes once, the failed member stays failed, the lead's report lists the gap, Nango remains the only conversational contact, and cancelling the root cancels pending member tasks and interactions.
+
 ### Planned Team Topologies (P4)
 1. **`research_review` (Parallel Research + Peer Review)**: Leader runs `spawnBatch` for independent research → `join_all` → cross-distributes outputs for peer review → Leader synthesizes and selects the best option.
 2. **`debate` (Structured Pro/Con Debate)**: Bounded by `maxRounds` (e.g. 3); Leader alternates `spawn`/`send` turns between opposing stances → Leader produces a structured comparison and recommendation.
@@ -136,9 +144,9 @@ Planned: teams become a **higher-order organizational wrapper** over existing bu
 ## 5. Implementation & Verification Checklist (P2 / P4)
 
 1. **P2 (Prompt Composer & Production Strategies)** — planned:
-   - Extract a modular `PromptComposer` (e.g. `packages/runtime/src/prompt/composer.ts`) from `resolveSystem`, enforcing static-first ordering for Prompt Caching.
+   - Grow the minimal `composePrompt` (`harness/prompt-composer.ts`) into the block-ordered `PromptComposer` above, keeping static-first ordering for Prompt Caching.
    - Add bounded Re-plan (e.g. max 2 attempts) to `createPlanExecuteStrategy` in [packages/runtime/src/harness/strategies.ts](../../packages/runtime/src/harness/strategies.ts); DAG waves and real child-status reflection are done (synthesis runs without agent tools).
-   - Add Supervisor subtask management tools (`get_task_status`, `cancel_subtask`, `retry_subtask`), a `spawn_batch` tool, and a unified built-in + external `## Available Agents` catalog formatter.
+   - Add Supervisor subtask management tools (`get_task_status`, `cancel_subtask`, `retry_subtask`) scoped to owned descendants, and a unified built-in + external `## Available Agents` catalog formatter. Raw `spawn` / join-group tools stay unexposed to the model.
 2. **P4 (Agent Teams)** — planned:
    - Implement `research_review` and `debate` `OrchestrationStrategy` plugins driven by `~/Nango/space/teams/*.yaml`.
 

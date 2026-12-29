@@ -1,5 +1,16 @@
 # Nango V2: consolidated final architecture and kernel review
 
+> **Status (2026-12-29): frozen design reference — not maintained.** Its task list has been
+> implemented (commits `22ce98a`…`abae48f`) and the remaining work moved to the single roadmap in
+> §6.3 of [`nango-next-architecture.md`](../01-architecture/nango-next-architecture.md).
+> Binding contracts and owner decisions live in
+> [ADR-0006](../adr/0006-execution-contracts-and-approval-policy.md); live behavior is described in
+> `docs/01-*` … `docs/04-*`. The three input reviews and the interim implementation plan were
+> removed after consolidation; retrieve them from git at commit `abae48f` if needed. Keep this file
+> for the rationale behind the contracts and for the deferred designs (reconnect cursors, durable
+> identities, unknown-effect classes) to consult when their trigger conditions arise. Section 2.2's
+> source tree and section 8.1's publication map are not work items.
+
 **Decision, 2026-12-28: retain the architecture, change who owns execution state, and prove
 delegation before adding more execution surfaces.** This is the recommended implementation order,
 not a claim that the proposed contracts already ship. The three input reviews remain historical
@@ -46,9 +57,9 @@ reports overlap and cite one another; agreement is not three independent reprodu
 
 | Input | Adopt | Amend or defer |
 | --- | --- | --- |
-| [A. Calibrated architecture review](2026-12-28-architecture-kernel-review.md), sections 1-15 and B1-B14 | Tool facts near providers, central decisions, separate model transcript, fit-aware result handling, shared testing infrastructure. | The interactive approval override is not effective at the final gate. Not every human response is a tool result. Do not bundle all changes into a database reset or make idle LLM wake mandatory. |
-| [B. Devin review](2026-12-28-architecture-kernel-review-devin.md), H1-H4, A1-A6, C1-C3, D1-D7 | Atomic terminal delivery, invocation by origin, use-point path enforcement, task-bound approval context, common runtime startup and prompt composition. | A universal wait timeout does not repair joins. A run-local sequence cannot resume a whole session. Avoid unrestricted script preapproval, automatic replay by call index and a migration framework. |
-| [C. Runtime-kernel review](2026-12-28-runtime-kernel-final-review.md), sections 1-5 | Matched receipts, exclusive runtime ownership, safe shutdown, bounded history, offline delivery, and the distinction between observations and actions. | Move the first proof of Supervisor and Team delegation **ahead of** the proposed three-suite demonstration. Keep the suite as a later consumer, not the test harness for designing the kernel. |
+| A. Calibrated architecture review (removed; git `abae48f`), sections 1-15 and B1-B14 | Tool facts near providers, central decisions, separate model transcript, fit-aware result handling, shared testing infrastructure. | The interactive approval override is not effective at the final gate. Not every human response is a tool result. Do not bundle all changes into a database reset or make idle LLM wake mandatory. |
+| B. Devin review (removed; git `abae48f`), H1-H4, A1-A6, C1-C3, D1-D7 | Atomic terminal delivery, invocation by origin, use-point path enforcement, task-bound approval context, common runtime startup and prompt composition. | A universal wait timeout does not repair joins. A run-local sequence cannot resume a whole session. Avoid unrestricted script preapproval, automatic replay by call index and a migration framework. |
+| C. Runtime-kernel review (removed; git `abae48f`), sections 1-5 | Matched receipts, exclusive runtime ownership, safe shutdown, bounded history, offline delivery, and the distinction between observations and actions. | Move the first proof of Supervisor and Team delegation **ahead of** the proposed three-suite demonstration. Keep the suite as a later consumer, not the test harness for designing the kernel. |
 | Independent review and latest owner direction | Task-centered runtime; Nango as the primary conversational coordinator; agent and team strategies as experiments over common execution semantics. | Inbox/Outbox are partial infrastructure, not a shipped always-on product. Fix current incorrect transitions now; design proactive behavior separately. |
 
 V1 already distinguished synchronous and background delegation in

@@ -93,6 +93,12 @@ All sharing produces **self-contained static read-only snapshots**—external vi
 
 ## 6. Implementation & Verification Checklist (P3 / P4)
 
+### First Delivery: Saved Artifacts
+
+Keep V1's distinction: **showing** a result in chat or Canvas is not **saving** it. A saved artifact has stable content, provenance (session, task, run, user, source tool/workflow) and metadata, independent of chat history or a mutable analytics slot. Blobs are storage, not the catalog: the catalog is a small runtime-owned index (`id`, owner, kind, ref, title, provenance, created_at). Tools return an `artifactRef`; re-saving creates a new version rather than mutating the old one.
+
+- **Acceptance**: save a result, delete the originating session, and reopen the artifact from another client with identical content and provenance; a live view that changes later does not alter the saved snapshot.
+
 ### Phase 3 (Core Canvas, A2UI, Local Artifacts & LAN Share)
 1. Build self-owned A2UI v1.0 renderer & catalog (`packages/ui/src/a2ui/`) including `EChartWidget`, `BentoDeck` (`applySlideEdit` pure reducer), `ArtifactRef`, `HtmlSandbox`, and `Live`/`Snapshot` modes.
 2. Build **Canvas** panel (`packages/ui/src/components/CanvasPanel.tsx`) with thread hydration from `run_event`, live updates, Save / Re-save, and **MCP Apps** sandboxed iframe host.

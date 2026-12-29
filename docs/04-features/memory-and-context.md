@@ -72,11 +72,11 @@ Fixes two structural gaps from the P0 prototype (overwriting `session.summary` u
      - `compaction_summary`: rolling summary of compacted earlier turns (injected as `## Earlier Context Summary`).
      - `compacted_before_event_id`: watermark event ID so history reconstruction (`listMainSessionEvents`) loads **only events strictly after the watermark** (bounded O(recent) DB read instead of unbounded full-session scans).
 2. **Tool-Boundary-Safe Splitting**:
-   - Triggered in `prepareStep` when the estimated context exceeds `32,000` chars (images/files weighted as 1,000 chars each).
+   - Triggered in `prepareStep` when the last known `inputTokens` (carried across turns via `step.messages`) reaches `contextWindow × 0.75`; only when no token usage exists does it fall back to `estimateChars > contextWindow × 0.75 × 1.5` (images/files weighted as 1,000 chars each).
    - Preserves the most recent `keepRecent = 8` messages and moves the split backward so the recent window never starts with an orphaned `tool` result.
 3. **Deterministic Digest (current)**:
    - Older messages are replaced by a single `[Compacted earlier context — N messages]` digest with each message truncated to 160 chars; the digest is persisted as `compaction_summary` and the watermark advances.
-   - Planned: semantic summarization via a fast model (falling back to the deterministic digest) preserving user goals, key decisions, active `task.plan`, file paths/dataset refs, and unresolved blockers, with thresholds derived from the model context window.
+   - Planned: semantic summarization via a fast model (falling back to the deterministic digest) preserving user goals, key decisions, active `task.plan`, file paths/dataset refs, and unresolved blockers, replacing the deterministic digest.
 
 ---
 

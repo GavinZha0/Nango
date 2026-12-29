@@ -41,13 +41,18 @@ flowchart TD
 
 ## 2. Core Design Principles
 
-The kernel synthesizes proven patterns from **Holon** (durable WorkItem, `wait_for` sleep, untrusted Inbox), **OpenClaw** (single-process daemon, per-session Lane Queue), and **`pi-agent-core`** (Steering / Follow-up dual queue), governed by five invariants:
+The kernel synthesizes proven patterns from **Holon** (durable WorkItem, `wait_for` sleep, untrusted Inbox), **OpenClaw** (single-process daemon, per-session Lane Queue), and **`pi-agent-core`** (Steering / Follow-up dual queue), governed by the invariants below (binding decisions and rationale: [ADR-0006](../adr/0006-execution-contracts-and-approval-policy.md)):
 
 1. **Single Execution Backbone**: Interactive chat, background delegation, long-running sleeps, scheduled jobs, and async job polling (heartbeat and external webhooks planned) all flow through one pipeline: `Inbox → Scheduler → Task/Run → Executor → SecurityGateway → Step Checkpoint → Outbox`.
 2. **SQLite as Single Source of Truth**: Critical execution and resume state (including resolved HITL decisions) is read directly from SQLite rather than held only in memory, guaranteeing restart safety.
 3. **Zero Always-On Prompt Tax & Injection Fence**: Ordinary turns carry no inbox system prompt overhead. Only when unread inbox items exist does the runtime synthesize a `read_inbox` tool call/result wrapped by `formatInboxAsData()` as **untrusted external data**, never injected into `system` or `user` instructions. The only exception is user-authored steering (`steering.message`), which is appended as a plain user message.
 4. **Zero-Memory Persisted HITL**: Approvals, questions, forms, and plan confirmations commit atomically to `interaction` and immediately terminate the active `run`, releasing all streams, promises, and memory until the user responds (even hours later or after a full restart).
 5. **Headless Testability**: Concurrency, suspension, real child-process `SIGKILL` recovery, single-wake fan-out, and security enforcement are verified headlessly in Vitest (~1s) with no Electron, UI, or live LLM required.
+6. **One Writer per Durable Fact**: The kernel alone commits task/run transitions (`finishRun`, atomic claim); executors report outcomes. In-memory scheduling and delivery follow the commit, never precede it.
+7. **Results Go to Their Exact Consumer**: Join groups, wake receipts and interaction decisions are bound to one task; nothing is routed by "latest unread item in the session".
+8. **An Unread Message Is Not Permission to Spend Tokens**: Notifications, idle boards and duplicated inputs never start a model turn; proactive work is an explicit, capped, opt-in rule.
+9. **A Completed Report Is Not a Successful Verdict**: Execution status, domain verdict and supporting evidence stay separate, so a finished report can honestly contain failed members or steps.
+10. **An Approval Decides One Call**: A human decision authorizes a concrete pending call (re-checked against Layer 1 after the wait); it is never a session-wide boolean, and an unknown external effect is surfaced for decision instead of replayed.
 
 ---
 
@@ -101,7 +106,7 @@ stateDiagram-v2
 
 1. `SecurityGateway` returns `require_approval` → AI SDK v7 `toolApproval` halts execution and emits `tool-approval-request`.
 2. `runAgentLoop` atomically commits `interaction(status='pending', toolCallId, payload={toolName, args})`, `outbox(channel='desktop')`, `run(status='waiting')`, and `task(status='waiting_interaction')`, then releases all runtime memory.
-3. User calls `kernel.resolveInteraction(id, { approved }, userId)` → atomically checks ownership, updates `interaction` to `resolved`, enqueues a deduplicated `interaction.resolved` inbox event, and — once no `pending` interactions remain for the task — sets it back to `queued` and schedules a new `run`.
+3. User calls `kernel.resolveInteraction(id, { approved }, userId)` → atomically checks ownership, updates `interaction` to `resolved` (the decision is delivered only through `ctx.resumeInteractions`, never through the session inbox), and — once no `pending` interactions remain for the task — sets it back to `queued` and schedules a new `run`.
 4. The resumed `run` loads all unapplied resolved interactions directly from SQLite (`store.getUnappliedResolvedInteractions(task.id)`):
    - If approved: executes the target tool directly with its **frozen original `args`** and persists `tool.result`;
    - If denied: persists a `{ status: "denied" }` `tool.result`;

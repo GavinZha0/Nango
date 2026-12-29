@@ -99,7 +99,7 @@ export interface WorkspaceContext {
 
 ## 4. WebMCP-Aligned `ClientToolRegistry` (Mode A)
 
-Today `propose_page_edit` / `discard_page_edit` are hardcoded as server tools in `dev-server.ts` (`resourceType: agent | skill | mcp | kb`, `draftData`) and dispatched by `handleClientTool` in `coediting.ts`, which also handles a client-only `navigate_to` (not yet exposed as a server tool). Planned: V2 implements a lightweight (~80 lines) **`ClientToolRegistry`** modeled directly on the W3C **WebMCP** `document.modelContext.registerTool()` contract:
+Today `propose_page_edit` / `discard_page_edit` are hardcoded as server tools in `create-runtime.ts` (`resourceType: agent | skill | mcp | kb`, `draftData`) and dispatched by `handleClientTool` in `coediting.ts`, which also handles a client-only `navigate_to` (not yet exposed as a server tool). Planned: V2 implements a lightweight (~80 lines) **`ClientToolRegistry`** modeled directly on the W3C **WebMCP** `document.modelContext.registerTool()` contract:
 
 ```ts
 export interface ClientToolDescriptor {
@@ -198,7 +198,7 @@ sequenceDiagram
 ### Follow-Up Work (P1.4 – P3)
 1. **P1.4 (Transport & Registry Upgrade)**:
    - Add `ws: context.update` message schema in [packages/shared/src/protocol.ts](../../packages/shared/src/protocol.ts).
-   - Upgrade `coediting.ts` to the WebMCP-aligned `ClientToolRegistry` + `useClientTool()` hook, and bind dynamic `workspaceContext.clientTools` in `dev-server.ts` / `ToolRegistry`.
+   - Upgrade `coediting.ts` to the WebMCP-aligned `ClientToolRegistry` + `useClientTool()` hook, and bind dynamic `workspaceContext.clientTools` in `create-runtime.ts` / `ToolRegistry`.
 2. **P2 / P2.5 (Schemas, Progressive Snapshots, Optimistic Locking & Suggestions)**:
    - Add `packages/shared/src/draft-schemas.ts` (Zod `.strict()` schemas for all 10 resource types) + 6-guard `executeProposePageEdit` + `useCoeditingDraft` (150ms debounce + 3-layer snapshots) + zero-token view starter suggestions.
    - Add optimistic locking (`etag`/`mtime`) on shared-asset saves and GitOps `isReadOnly` mode for Team Server.
