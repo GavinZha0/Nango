@@ -3,7 +3,7 @@
 ## Unified Root Layout (`~/Nango/` · `--home-dir`)
 All files converge under one parent directory (`~/Nango/` by default, or e.g. `/srv/nango/` on a team Linux server via `--home-dir`) split into two sibling directories with a hard Layer-1 security boundary:
 - **`~/Nango/space/`** (`--space-dir`): Human-readable workspace assets (safe to open in an IDE, copy, or optionally sync).
-- **`~/Nango/data/`** (`--data-dir`): Runtime database (`nango.db`), blobs, caches, `auth.json`, and encrypted secrets (`credentials.enc`, `.master.key`) — **pinned into Layer 1 `blockedPaths`** by `NangoKernel` so agents can never read or write it.
+- **`~/Nango/data/`** (`--data-dir`): Runtime database (`nango.db`), blobs, caches, `auth.json`, and the single-daemon lock (`daemon.lock`, `daemon.json`), and encrypted secrets (`credentials.enc`, `.master.key`) — **pinned into Layer 1 `blockedPaths`** by `NangoKernel` so agents can never read or write it.
 
 ## Three-Tier Context & Isolation Model
 1. **Shared Workspace (`~/Nango/space/`) — Source-Agnostic Local Files**:
@@ -17,7 +17,7 @@ All files converge under one parent directory (`~/Nango/` by default, or e.g. `/
 ## Runtime Storage (`~/Nango/data/`)
 | Data Category | Engine | Location / Policy |
 |---|---|---|
-| Kernel state, chat & tool ledger | `node:sqlite` (WAL, `allowExtension: true`) | `nango.db` (7 core tables + `mcp_tool_history`, `schedule_state`, FTS5 `session_message_fts`; 8 `PRAGMA user_version` migrations; `session.user_id` defaults to `'local'`) |
+| Kernel state, chat & tool ledger | `node:sqlite` (WAL, `allowExtension: true`) | `nango.db` (7 core tables + `mcp_tool_history`, `schedule_state`, FTS5 `session_message_fts`; single v1 `PRAGMA user_version` baseline schema; `session.user_id` defaults to `'local'`) |
 | Large tool outputs & binary payloads | `BlobStore` (SHA-256 content-addressed) | `blobs/<YYYY-MM>/<sha256>` (auto-externalized > 8 KB) |
 | OLAP datasets (DAG channel P3) | Embedded DuckDB 2.0 + Parquet | `cache/datasource/slots/<userId>/<dataset>/` (atomic swap) |
 | Full-text / future vector search | `FTS5` today; `sqlite-vec` (or DuckDB `vss`) planned | Re-buildable derived index only |

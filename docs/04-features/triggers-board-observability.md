@@ -29,7 +29,7 @@ flowchart LR
 
 ### 2.1 File-First Schedule Config (`~/Nango/space/config/schedules.yaml`)
 
-Schedules target built-in/external agents (workflow and test-suite targets are accepted by the schema but have no registered executor yet) using a strictly **cron-free interval model** (`startAt`, optional `intervalValue` + `intervalUnit`, optional `endAt`, and IANA `timezone`):
+Schedules target built-in/external agents (`workflow` / `test_suite` targets are accepted by the schema but rejected with `INVALID_STATE` when fired, since no executor exists; there is no `team` schedule target yet) using a strictly **cron-free interval model** (`startAt`, optional `intervalValue` + `intervalUnit`, optional `endAt`, and IANA `timezone`):
 
 ```yaml
 schedules:
@@ -46,6 +46,8 @@ schedules:
     ownerUserId: "alice"                  # Routes approvals & notifications
 ```
 
+On each firing `ScheduleTrigger` resolves the target through `resolveSubmissionTarget` (agent strategy, executor kind, and approval mode come from the target agent, not a hardcoded `react`); the task input records `targetType` / `targetId`.
+
 Agents can manage this file through the `list_schedules` / `create_schedule` / `update_schedule` / `delete_schedule` tools; the Schedules UI (`packages/ui/src/components/schedules/`) edits the same file.
 
 ### 2.2 Timezone, Drift & DST Guarantees (Inherited from V1)
@@ -55,6 +57,7 @@ Agents can manage this file through the `list_schedules` / `create_schedule` / `
 - **Atomic Watermark & Overlap Safety**: A lightweight SQLite `schedule_state` table tracks `(schedule_id, last_fired_at, last_task_id, last_error, updated_at)`, while `nextFireAt()` is computed dynamically. Each scheduled firing creates the internal `session`, `task`, and `schedule_state` watermark in a single SQLite transaction before scheduling, skipping overlapping ticks if `last_task_id` is still active and re-arming (`last_fired_at = null`) whenever timing is edited or a schedule is re-enabled.
 
 ### 2.3 Heartbeat, File Watcher & Webhook Triggers (Planned)
+- **Opt-in proactive rule (implemented as a library, not wired into the daemon)**: `ProactiveRuleEngine` in `packages/runtime/src/triggers/proactive-rule.ts` turns unread inbox events of configured types into cooldown- and hourly-capped unattended tasks; disabled by default and never runs without an explicit `enabled` rule. See [always-on-inbox-outbox.md](../02-kernel/always-on-inbox-outbox.md). There is still no periodic heartbeat.
 - **`HeartbeatTrigger` (P2)**: Periodically wakes the always-on Supervisor (e.g., every 15–30 minutes) to review pending checklists or monitored signals. Respects configurable **Quiet Hours** (coalescing non-urgent alerts into a single morning summary).
 - **`FileWatchTrigger` & `WebhookTrigger` (P4)**: Emit deduplicated `NewInboxEvent` payloads into `inbox`.
 - **Unattended Security Invariant** (implemented for schedules): Every trigger-initiated task runs with `unattended: true` and all inbound payloads are framed by `formatInboxAsData()` as untrusted data. Any `requiresApproval: true` tool call under `auto` mode suspends cleanly to a persisted `interaction` rather than failing or executing silently.
@@ -70,7 +73,7 @@ Powered directly by `GET /api/board` (`kernel.getTaskBoard({ userId })`) plus li
   - **Status & Hierarchy**: `queued` / `running` / `waiting_interaction` / `sleeping` / `completed` / `failed` / `cancelled`, with expandable child subtasks (for Supervisor fan-out / Plan-Execute).
   - **Plan Progress**: Renders `task.plan` steps (`pending` / `running` / `done` / `failed`).
   - **Inline "Needs Your Attention"**: Renders pending `interaction` cards directly on the board (approve/deny tool calls or submit A2UI forms without hunting for the chat thread). Today supports tool approvals; A2UI forms are planned.
-  - **Outcome & Metrics**: `outcomeSummary` and accumulated token usage; planned: Canvas/Artifact jump link and duration.
+  - **Outcome & Metrics**: `outcomeSummary` and accumulated token usage; terminal `run.completed` / `run.failed` events also carry `RunMetrics` (`durationMs`, tokens, `toolCallCount`, `interventionCount`, `childTaskCount`, strategy id/version) — not yet rendered on the board. Planned: Canvas/Artifact jump link.
   - **Controls**: **Cancel** (cascades to children & forwards remote cancel), **Retry** (for `failed`/`cancelled` tasks); planned: **Inspect Trace**.
 
 ---

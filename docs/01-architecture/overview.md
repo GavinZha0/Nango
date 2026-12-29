@@ -24,7 +24,7 @@ packages/shared         CanonicalEvent, WS protocol, record contracts, config de
 
 ## Eight First-Class Extension Points (`@nango/shared`)
 1. `Executor` — `builtin`, `a2a`, `agui`, `rest`, `cli` (planned: `acp`, `workflow`)
-2. `OrchestrationStrategy` — `react`, early/partial `supervisor` and `plan_execute`, `router` (defined but not yet registered in the daemon), custom
+2. `OrchestrationStrategy` — `react`, `supervisor` and `plan_execute` (DAG waves, no auto re-plan), custom
 3. `ToolProvider` — MCP Hub (incl. OpenAPI), Skills, KB, Memory, Schedules, DataSource, SSH, Sandbox, Local FS
 4. `Trigger` — `ScheduleTrigger` (implemented); planned: `heartbeat`, `file_watch`, `webhook`, `git_ci`
 5. `DeliveryChannel` — `OutboxDispatcher` channel registry only; planned: `desktop`, `slack`, `teams`, `email`, `webhook`

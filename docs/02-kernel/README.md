@@ -27,7 +27,7 @@ flowchart TD
 | Package / Path | Responsibility | Boundary Rule |
 |---|---|---|
 | `packages/shared/src/` | `CanonicalEvent`, kernel record contracts, `NangoError`, Web-Crypto `createId`, 8 extension point interfaces | Browser + Node compatible; never import Node-only built-ins |
-| `packages/kernel/src/db/` | `client.ts` (`node:sqlite` WAL + `PRAGMA user_version` migrations), `schema.ts` (7 core tables + migration-added `mcp_tool_history`, `schedule_state`, and FTS5 `session_message_fts`; 8 migrations; row mappers), `blobs.ts` (atomic content-addressed externalization; >8 KB `tool.result` results) | **Zero third-party runtime dependencies** (`node:*` + `@nango/shared` only) |
+| `packages/kernel/src/db/` | `client.ts` (`node:sqlite` WAL + `PRAGMA user_version` migrations), `schema.ts` (7 core tables + `mcp_tool_history`, `schedule_state`, and FTS5 `session_message_fts` in a single v1 baseline schema; row mappers), `lock.ts` (exclusive single-daemon `daemon.lock` + `daemon.json` owner info), `blobs.ts` (atomic content-addressed externalization; >8 KB `tool.result` results) | **Zero third-party runtime dependencies** (`node:*` + `@nango/shared` only) |
 | `packages/kernel/src/store.ts` | Atomic CRUD across all tables, single-transaction `commitStepCheckpoint()`, session message FTS search, Markdown export | SQLite is the single source of truth for all runtime state |
 | `packages/kernel/src/kernel.ts` | `NangoKernel` facade: `boot`/`shutdown`, task submission, interaction resolution, cancel/retry, task board queries | Zero LLM provider, UI, Electron, or external protocol logic |
 | `packages/kernel/src/scheduler.ts` | `LaneScheduler`: strict per-session FIFO lanes + round-robin fairness + global & per-user (`maxConcurrentRunsPerUser`) concurrency caps | Pure in-process scheduling, no I/O |
@@ -35,7 +35,7 @@ flowchart TD
 | `packages/kernel/src/primitives.ts` | 7 orthogonal primitives (`spawn`, `join`, `send`, `handoff`, `waitFor`, `updatePlan`, `ask`) | Multi-agent paradigms compose primitives without modifying the kernel; spawned child sessions inherit parent `userId` |
 | `packages/kernel/src/security.ts` | `SecurityGateway`: 4-layer Local Capability Security (grants, symlink-safe path jail, blocked/write-protected paths, sensitive-token `run_cmd` deny, pluggable hard/policy guards, policy rules, unattended write approval). Host `run_cmd` enablement is gated by `host.shell.enabled` in runtime config | Unattended writes can never be bypassed by `allow` rules |
 | `packages/kernel/src/recovery.ts` | `recoverOnBoot()` and `markGracefulShutdown()` | Never blindly replay side-effectful tool calls after a crash |
-| `packages/runtime/src/harness/` | `agent-loop.ts` (AI SDK v7 loop, RW tool barrier, `maxSteps` summary, `maxConsecutiveToolErrors`), `strategies.ts` (`react`, `supervisor`, `plan_execute`, `router`), `compaction.ts` (2-tier compaction), `builtin-executor.ts` | Depends on `kernel`, `ai`, and `zod`; owns LLM interaction |
+| `packages/runtime/src/harness/` | `agent-loop.ts` (AI SDK v7 loop, RW tool barrier, `maxSteps` summary, `maxConsecutiveToolErrors`), `strategies.ts` (`react`, `supervisor`, `plan_execute`), `compaction.ts` (2-tier compaction), `builtin-executor.ts` | Depends on `kernel`, `ai`, and `zod`; owns LLM interaction |
 
 ---
 
@@ -91,10 +91,10 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
-- **Graceful Shutdown (`kernel.shutdown()`)**: Aborts active runs via `AbortSignal` → `scheduler.drain()` awaits step-boundary exit → `markGracefulShutdown()` marks active runs `interrupted` and resets tasks to `queued` (runs with a poll-able external ref instead go to `sleeping`) → next `kernel.boot()` automatically reschedules all `queued` tasks for seamless resume.
+- **Graceful Shutdown (`kernel.shutdown()`)**: Aborts active runs via `AbortSignal` → `scheduler.drain()` awaits step-boundary exit → `markGracefulShutdown()` marks active runs `interrupted` and resets tasks to `queued` (runs with a poll-able external ref instead go to `sleeping`; runs with an unmatched `tool.call` are backfilled with `INTERRUPTED_TOOL_RESULT` and their task fails with `interrupted_unknown_effect` instead of resuming) → next `kernel.boot()` automatically reschedules all `queued` tasks for seamless resume.
 - **Hard Crash (`SIGKILL` / Power Loss)**:
   1. `runAgentLoop` persists `tool.call` **before** `tool.execute()` begins.
-  2. On restart, `recoverOnBoot()` runs `PRAGMA quick_check`, scans residual `running` runs, backfills every unmatched `tool.call` with `INTERRUPTED_TOOL_RESULT`, marks runs `crashed` and tasks `failed(process_crashed)`, and lets the user or Supervisor decide whether to call `retryTask()`. Runs with a poll-able external ref (`remoteTaskId` + `pollEventType`) are moved to `sleeping` instead.
+  2. On restart, `recoverOnBoot()` runs `PRAGMA quick_check`, scans residual `running` runs, backfills every unmatched `tool.call` with `INTERRUPTED_TOOL_RESULT`, marks runs `crashed` and tasks `failed(process_crashed)` (via the kernel's atomic `finishRun`, which also commits parent delivery and deduped outbox rows), reconciles sleeping parents whose children already finished, and lets the user or Supervisor decide whether to call `retryTask()`. Runs with a poll-able external ref (`remoteTaskId` + `pollEventType`) are moved to `sleeping` instead.
   3. `waiting_interaction` tasks with `pending` interactions are preserved; expired interactions are marked `expired`, and `waiting_interaction` tasks left with nothing pending are healed to `queued` (unapplied decisions) or `failed(interaction_expired)`.
 
 ### 3.3 Persisted HITL Approval & Resume Flow
@@ -113,9 +113,9 @@ stateDiagram-v2
 
 | Area | Implemented Features | Key Properties |
 |---|---|---|
-| **Persistence & Migrations** | 7 core SQLite WAL tables + `mcp_tool_history`, `schedule_state`, FTS5 trigram `session_message_fts` (8 migrations), `PRAGMA user_version` transactional migrations, atomic `BlobStore`, session Markdown export & full-text search | Zero ORM deps, single-tx ACID checkpoints, `allowExtension: true` reserved for `sqlite-vec` |
+| **Persistence & Migrations** | 7 core SQLite WAL tables + `mcp_tool_history`, `schedule_state`, FTS5 trigram `session_message_fts` (single v1 baseline), `PRAGMA user_version` transactional migrations with fail-fast on newer schemas, exclusive data-dir lock, atomic `BlobStore`, session Markdown export & full-text search | Zero ORM deps, single-tx ACID checkpoints, `allowExtension: true` reserved for `sqlite-vec` |
 | **Scheduling & Lifecycle** | `LaneScheduler` (per-session FIFO + round-robin + global/per-user caps, default 4/4), cascade cancel, retry, `getTaskBoard()` | Prevents same-session transcript corruption while parallelizing independent subtasks |
-| **Orchestration** | 7 orthogonal primitives (+ `spawnBatch`) + built-in strategies `react` (complete), `supervisor` / `plan_execute` (early), `router` (early, not registered by the dev server) | Exact-once `join_all` wake; true runtime `handoff` mutating `session.activeAgentId` |
+| **Orchestration** | 7 orthogonal primitives (+ `spawnBatch`) + built-in strategies `react` (complete), `supervisor` / `plan_execute` (implemented; no auto re-plan; no `router`) | Kernel-issued `joinGroupId` via `spawnBatch(waitForJoin)`, exact-once `join_all` wake; true runtime `handoff` mutating `session.activeAgentId` |
 | **Always-On Queues** | Deduplicated `InboxManager`, `wait_for` event/timeout wake, transactional `OutboxDispatcher` with backoff | Zero prompt tax when idle, untrusted-data framing, notifications committed with state transitions |
 | **Agent Loop & Context** | Self-controlled AI SDK v7 `runAgentLoop`, mid-run steering and follow-up via inbox sources (`steering` / `followup`), 2-tier `compactMessages` | Fully owned loop, accurate per-step usage accumulation, tool-boundary-safe compaction |
 | **Security Gateway** | 4-layer `SecurityGateway` (capability grants, symlink-safe path jail, registered hard/policy guards, regex policy rules, unattended write approval) | Broad `allow` rules cannot bypass unattended write approval; Windows case-insensitive path safe |
@@ -131,10 +131,10 @@ All higher-level features plug into contracts exported by `@nango/shared` **with
 | # | Interface | Registration / Integration Point | Planned Implementations (P1–P4) |
 |---|---|---|---|
 | 1 | `Executor` | `kernel.registerExecutor(exec)` | `builtin`, `a2a`, `agui`, `rest`, `cli` (done); `acp`, `workflow` (planned) |
-| 2 | `OrchestrationStrategy` | `builtinExecutor.registerStrategy(s)` | `react` (done); `supervisor`, `plan_execute`, `router` (early); custom debate/review (planned) |
+| 2 | `OrchestrationStrategy` | `builtinExecutor.registerStrategy(s)` | `react`, `supervisor`, `plan_execute` (done); custom debate/review (planned) |
 | 3 | `ToolProvider` | Runtime tool registry (gated by `SecurityGateway`) | MCP Hub, Skills, KB, DataSource/DuckDB, SSH, Sandbox, Local FS |
 | 4 | `Trigger` | Runtime daemon → `kernel.submitInboxEvent()` / `kernel.submitTask()` | `ScheduleTrigger` (cron-free schedules) and `AsyncJobPoller` (done); Heartbeat, File Watcher, Webhook, Git CI (planned) |
-| 5 | `DeliveryChannel` | `kernel.registerDeliveryChannel(ch)` | Outbox rows target `desktop` but no channel is registered yet (UI receives live updates via kernel events over WS); `desktop`, `slack`, `teams`, `email`, `webhook` (planned) |
+| 5 | `DeliveryChannel` | `kernel.registerDeliveryChannel(ch)` | `desktop` (done: the gateway pushes outbox rows over WS to the owning user and tracks `read_at` via `/api/notifications`); `slack`, `teams`, `email`, `webhook` (planned) |
 | 6 | `OutcomeRenderer` | `packages/ui` renderer registry | Self-owned A2UI v1.0, ECharts, MCP Apps iframe, Bento, Diff/Terminal |
 | 7 | `UIAutomationDriver` | Unified test runner driver registry | Playwright MCP (default), Chrome DevTools MCP, Stagehand |
 | 8 | `ArtifactStorage` & `SharePublisher` | Artifact persistence & sharing service | `local-fs` + `lan-http` (P3), `s3`/MinIO + `s3-link` (P4) |
@@ -237,7 +237,7 @@ kernel.security.addRule({
 
 ## 6. Schema Migrations & Local Verification
 
-- **Schema Evolution**: Append `{ version: N, sql: "..." }` to `MIGRATIONS` in [packages/kernel/src/db/schema.ts](../../packages/kernel/src/db/schema.ts). Never mutate shipped migration entries; `openKernelDb()` applies pending versions transactionally on boot.
+- **Schema Evolution**: `MIGRATIONS` in [packages/kernel/src/db/schema.ts](../../packages/kernel/src/db/schema.ts) currently holds a single v1 baseline. Append `{ version: N, sql: "..." }` for later changes and never mutate shipped entries; `openKernelDb()` applies pending versions transactionally on boot and refuses a database whose `user_version` is newer than the code.
 - **Verification Commands**:
   - `pnpm typecheck` — workspace-wide TypeScript 7.1 strict typecheck;
   - `pnpm test:unit` — headless kernel unit tests (migrations, BlobStore, scheduler, inbox/outbox, primitives, security, recovery);

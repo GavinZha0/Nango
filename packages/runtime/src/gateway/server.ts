@@ -10,7 +10,6 @@ import {
   AuthSetupRequestSchema,
   ChangePasswordRequestSchema,
   CreateUserRequestSchema,
-  DEFAULT_USER_ID,
   NangoError,
   ResetPasswordRequestSchema,
   UpdateUserRequestSchema,
@@ -343,7 +342,9 @@ export class RuntimeGateway {
   }
 
   private getRequestUserId(c: Context): string {
-    return this.getRequestIdentity(c)?.userId ?? DEFAULT_USER_ID;
+    const identity = this.getRequestIdentity(c);
+    if (!identity) throw new NangoError("POLICY_DENIED", "Authentication required");
+    return identity.userId;
   }
 
   private setAuthCookie(c: Context, token: string): void {
@@ -712,7 +713,8 @@ export class RuntimeGateway {
     this.app.get(
       "/ws",
       upgradeWebSocket((c) => {
-        const userId = this.wsIdentities.get(c.req.raw)?.userId ?? DEFAULT_USER_ID;
+        const userId = this.wsIdentities.get(c.req.raw)?.userId;
+        if (!userId) throw new NangoError("POLICY_DENIED", "Authentication required");
         return {
           onOpen: (_evt, ws) => {
             this.sockets.add(ws);
@@ -853,7 +855,11 @@ export class RuntimeGateway {
         this.send(ws, { type: "rpc.ack", requestId: msg.requestId, ok: true, data });
     };
 
-    const userId = this.socketUsers.get(ws) ?? DEFAULT_USER_ID;
+    const userId = this.socketUsers.get(ws);
+    if (!userId) {
+      ws.close(1008, "Authentication required");
+      return;
+    }
     try {
       if (msg.type === "session.create") {
         const workingDir = this.resolveValidatedWorkingDir(msg.workingDir);

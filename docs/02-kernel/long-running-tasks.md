@@ -54,7 +54,7 @@ flowchart TD
 | **Mid-Run Steering** | Native (`prepareStep` drains `steering`-source inbox items) | Protocol-dependent (A2A supports follow-up; REST usually not) |
 | **HITL Source** | Policy `require_approval` (`auto` mode) or `primitives.ask` | Upstream protocol pause (A2A `input-required` / `auth-required` → `question`) |
 | **Slot Release Point** | Planned: immediately on async tool handle (`sleeping`) | A2A: when the stream closes while the remote task is still `working`/`submitted` (`sleeping`) |
-| **Crash Recovery** | Unmatched `tool.call` backfilled with `INTERRUPTED_TOOL_RESULT`, task `failed` (async MCP/Sandbox recovery planned) | With poll-able `external_ref` (`remoteTaskId` + `pollEventType`): moved to `sleeping` and re-polled; without: fail, never blindly replay |
+| **Crash Recovery** | Unmatched `tool.call` backfilled with `INTERRUPTED_TOOL_RESULT`, task `failed` (`process_crashed`; `interrupted_unknown_effect` on graceful shutdown) (async MCP/Sandbox recovery planned) | With poll-able `external_ref` (`remoteTaskId` + `pollEventType`): moved to `sleeping` and re-polled; without: fail, never blindly replay |
 
 ---
 
@@ -198,7 +198,7 @@ Rather than building separate background loops for MCP Tasks, A2A `tasks/get`, A
 The hardened micro-kernel already provides the foundation (`sleeping`, `wait_for`, `inbox` deduplication, `interaction`, `outbox` retries, `task.executorKind`, `task.input`, `recoverOnBoot`). Status per item is marked below; remaining work is isolated and strictly additive:
 
 ### Phase 2A — Kernel & Loop Hooks (Small, High-Leverage)
-1. **Done — Persist `external_ref_json` on `run`** (migration v6; `packages/kernel/src/db/schema.ts`, `store.ts`):
+1. **Done — Persist `external_ref_json` on `run`** (`packages/kernel/src/db/schema.ts`, `store.ts`):
    - Stores `{ kind, remoteTaskId, endpoint, contextId?, cursor?, pollEventType?, meta? }` via `ctx.setExternalRef()` as soon as an external executor obtains a remote handle.
 2. **Partial — External-ref recovery** (`packages/kernel/src/recovery.ts`):
    - Done: a residual `running` run with `remoteTaskId` + `pollEventType` is moved to `sleeping` for the poller instead of `failed(process_crashed)`.

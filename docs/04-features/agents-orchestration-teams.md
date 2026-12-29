@@ -1,7 +1,7 @@
 # File-First Agents, Prompt Assembly, Supervisor Orchestration & Teams
 
 > **Scope**: File-first Agent definitions & roles (`~/Nango/space/agents/*.md`), cache-friendly modular Prompt Assembly, Supervisor intent routing / decomposition / multi-paradigm orchestration over the 7 micro-kernel primitives, and pluggable leader-led Agent Teams (`~/Nango/space/teams/*.yaml`, P4).  
-> **Status**: Implemented — file-first agents, `react` / `supervisor` / `plan_execute` strategies, system prompt assembly in `resolveSystem` (`packages/runtime/src/dev-server.ts`), external agent catalog for the Supervisor, team file loading & UI listing. Planned — extracted `PromptComposer`, built-in agent catalog, wave-aware Plan-Execute with Re-plan, task-management tools, role-based auto-wiring (`tester`/`evaluator`), `router` registration, and team topologies.  
+> **Status**: Implemented — file-first agents, `react` / `supervisor` / `plan_execute` strategies (Supervisor delegation modes, DAG-wave Plan-Execute, run metrics), server-side target/strategy resolver, system prompt assembly in `resolveSystem` (`packages/runtime/src/dev-server.ts`), external agent catalog for the Supervisor, team file loading & UI listing. Planned — extracted `PromptComposer`, built-in agent catalog, bounded Plan-Execute Re-plan, task-management tools, role-based auto-wiring (`tester`/`evaluator`), and leader-led team execution (O-4a, not implemented).  
 > **Related Specs**: [Orchestration Primitives](../02-kernel/orchestration.md) · [External Executors & A2A](../03-protocols/executors-and-a2a.md) · [Skills & KB](./skills-and-kb.md) · [Shared State & Co-Editing](./shared-state-coediting.md)
 
 ---
@@ -19,7 +19,7 @@ description: "Queries SQL data sources, runs Python analysis in sandbox, and bui
 provider: openai                         # optional; resolved with credentialId via the credentials vault
 credentialId: "team-openai"
 model: "gpt-4.1"
-strategy: react                          # react (default) | supervisor | plan_execute | router
+strategy: react                          # react (default) | supervisor | plan_execute
 temperature: 0.3                         # default 0.3
 maxSteps: 30                             # default 30 (max 200)
 toolTimeoutSec: 60                       # default 60 (10–600)
@@ -45,7 +45,7 @@ The chat input toolbar also offers a temporary per-session approval-mode overrid
 ### Canonical Agent Roles
 | Role | Responsibility | Runtime Wiring |
 |---|---|---|
-| **`supervisor`** | Default primary entry point (*Nango*): intent recognition, task decomposition, sync/async/parallel delegation, tracking, and synthesis | Gets the external agent catalog in its system prompt (also when `agentId === "supervisor"`). Orchestration tools (`spawn`, `handoff`, `update_plan`, `ask`, `wait_for_join`) are mounted by the `supervisor` **strategy**, not by the role. Planned: task status/cancel/retry tools and a unified built-in + external catalog |
+| **`supervisor`** | Default primary entry point (*Nango*): intent recognition, task decomposition, sync/async/parallel delegation, tracking, and synthesis | Gets the external agent catalog in its system prompt (also when `agentId === "supervisor"`). Orchestration tools (`delegate`, `delegate_parallel`, `spawn`, `handoff`, `update_plan`, `ask`, `wait_for_join`) are mounted by the `supervisor` **strategy**, not by the role. Planned: task status/cancel/retry tools and a unified built-in + external catalog |
 | **`specialist`** | Default domain agent (data analyst, ops helper, researcher) | Mounts only explicitly bound MCP servers/groups, Skills, KBs, DataSources, SSH hosts, plus default Local FS, Sandbox, Memory, and Schedule tools |
 | **`secretary`** | Accepted by the schema | No dedicated wiring yet |
 | **`tester`** | Autonomous QA Copilot (SDET) | Planned: auto-mount the testing lifecycle tools (see [Testing Platform](./testing-platform.md)); no dedicated wiring yet |
@@ -89,18 +89,20 @@ flowchart TD
 
 ## 3. Supervisor Orchestration & Multi-Paradigm Strategies
 
-Registered strategies on `BuiltinExecutor`: `react`, `supervisor`, `plan_execute` (`packages/runtime/src/harness/strategies.ts`). The task strategy comes from the chat `run.start` message (default `react`). `createRouterStrategy` exists but is not registered yet.
+Registered strategies on `BuiltinExecutor`: `react`, `supervisor`, `plan_execute` (`packages/runtime/src/harness/strategies.ts`). The task strategy is resolved server-side by `resolveSubmissionTarget` (`packages/runtime/src/harness/target-resolver.ts`): the chat `run.start` strategy if given, else the active agent's `strategy` (default `react`); unknown strategies are rejected. There is no `router` strategy. Terminal `run.completed` / `run.failed` events carry `RunMetrics` (duration, tokens, tool calls, interventions, child tasks).
 
 All orchestration patterns compose the **7 orthogonal kernel primitives** (`spawn`/`spawnBatch`, `join`, `send`, `handoff`, `waitFor`, `updatePlan`, `ask`) without modifying `packages/kernel`:
 
 | Pattern | Strategy / Primitives | When Supervisor Chooses It |
 |---|---|---|
 | **Direct Answer** | `react` (single `runAgentLoop`) | Simple Q&A, quick lookups, or direct edits on the currently open editor |
-| **Sync Delegation** | `spawn` tool | Short, focused specialist subtask where Supervisor preserves persona continuity and synthesizes the final reply |
-| **Async Background** | `spawn(deliveryMode: "continue")` | Long-running research, remote A2A tasks, or batch test suites; returns immediately without blocking chat and wakes Supervisor via `inbox` on completion |
-| **Parallel Fan-Out / Join** | multiple `spawn(joinGroupId, deliveryMode: "join_all")` + `wait_for_join(groupId)` | Multi-source analysis or parallel specialist work; wakes Supervisor **exactly once** when all children reach terminal state |
-| **Plan-Execute** | `plan_execute` strategy: Planner (JSON steps) → `updatePlan` → `ask(plan_confirm)` (rejection with feedback revises the plan, up to 3 times) → single `spawnBatch(join_all)` of all steps → sleep → synthesize on wake. Planned: `dependsOn` waves, real child `done`/`failed` reflection (today all steps are marked `done`), bounded Re-plan on failure | Complex multi-step projects requiring explicit human plan sign-off |
-| **Runtime Handoff** | `handoff(targetAgentId, summary)` tool (Planned: `router` strategy) | Multi-turn deep collaboration with a specialist (e.g., QA Copilot or 1:1 external agent); mutates `session.active_agent_id` and `session.handoff_summary` in SQLite without UI remounting |
+| **Sync Delegation** | `delegate(mode: "sync")`: atomic child spawn + parent sleep, outcome injected on wake | Short, focused specialist subtask where Supervisor preserves persona continuity and synthesizes the final reply |
+| **Async Background** | `delegate(mode: "background_notify")` (`notify` child, returns immediately) or `delegate(mode: "background_synthesis")` (parent sleeps, then synthesizes the outcome) | Long-running research, remote A2A tasks, or batch test suites |
+| **Parallel Fan-Out / Join** | `delegate_parallel(tasks)` (one `spawnBatch` join group, max 8) or raw `spawn(joinGroupId)` + `wait_for_join(groupId)` | Multi-source analysis or parallel specialist work; wakes Supervisor **exactly once** when all children reach terminal state |
+| **Plan-Execute** | `plan_execute` strategy: Planner (JSON steps) → `updatePlan` → `ask(plan_confirm)` (rejection with feedback revises the plan, up to 3 times) → `validatePlanDag` (unique ids, known deps, no cycles) → ready-wave `spawnBatch` honoring `dependsOn` (prerequisite outcomes passed into dependent goals) → sleep → reconcile real child `done`/`failed`/`skipped` on each wake (failed deps skip dependents) → synthesize from the task tree; the task ends `failed` if any step failed. Planned: bounded Re-plan on failure | Complex multi-step projects requiring explicit human plan sign-off |
+| **Runtime Handoff** | `handoff(targetAgentId, summary)` tool | Multi-turn deep collaboration with a specialist (e.g., QA Copilot or 1:1 external agent); mutates `session.active_agent_id` and `session.handoff_summary` in SQLite without UI remounting |
+
+Supervisor guards: delegation depth ≤ 3, ≤ 8 active descendants per root task, ≤ 6 delegation rounds, no self-delegation; children receive only a structured brief, never the parent transcript.
 
 Planned: lightweight **task-management tools** (`get_task_status`, `cancel_subtask`, `retry_subtask`) scoped strictly to the Supervisor's own session/descendant tasks.
 
@@ -108,14 +110,14 @@ Planned: lightweight **task-management tools** (`get_task_status`, `cancel_subta
 
 ## 4. Leader-Led Agent Teams (`~/Nango/space/teams/*.yaml`, P4 Low Priority)
 
-Implemented today: `teams/*.yaml|*.yml` files are parsed by `TeamDefinitionSchema` and listed in the UI; no team strategy executes them yet. Current schema:
+Implemented today: `teams/*.yaml|*.yml` files are parsed by `TeamDefinitionSchema` and listed in the UI. `resolveSubmissionTarget` can resolve a `team` target, but only to its lead agent running `mode` as a plain strategy; **leader-led team execution (member delegation, `maxConcurrentRuns`, topologies) is planned and not implemented (O-4a)**, and neither chat nor schedules expose a team target yet. Current schema:
 
 ```yaml
 # ~/Nango/space/teams/tech-rfc-panel.yaml
 id: tech-rfc-panel
 name: "Architecture Research & Review Panel"
 description: "Parallel research and peer review"
-mode: supervisor                         # supervisor (default) | plan_execute | router
+mode: supervisor                         # supervisor (default) | plan_execute
 leadAgentId: supervisor
 memberAgentIds: [researcher-a, researcher-b, security-reviewer]
 maxConcurrentRuns: 4                     # default 4 (max 16)
@@ -127,7 +129,7 @@ Planned: teams become a **higher-order organizational wrapper** over existing bu
 1. **`research_review` (Parallel Research + Peer Review)**: Leader runs `spawnBatch` for independent research → `join_all` → cross-distributes outputs for peer review → Leader synthesizes and selects the best option.
 2. **`debate` (Structured Pro/Con Debate)**: Bounded by `maxRounds` (e.g. 3); Leader alternates `spawn`/`send` turns between opposing stances → Leader produces a structured comparison and recommendation.
 
-> **Priority Discipline**: P1–P3 focus on making Supervisor's core orchestration modes and wave-aware `plan_execute` (with real status tracking & bounded Re-plan) rock-solid. Team `research_review` and `debate` strategies are deferred to P4 on demand.
+> **Priority Discipline**: Supervisor's core orchestration modes and wave-aware `plan_execute` are implemented; bounded Re-plan is still planned. Team `research_review` and `debate` strategies are deferred to P4 on demand.
 
 ---
 
@@ -135,12 +137,12 @@ Planned: teams become a **higher-order organizational wrapper** over existing bu
 
 1. **P2 (Prompt Composer & Production Strategies)** — planned:
    - Extract a modular `PromptComposer` (e.g. `packages/runtime/src/prompt/composer.ts`) from `resolveSystem`, enforcing static-first ordering for Prompt Caching.
-   - Upgrade `createPlanExecuteStrategy` in [packages/runtime/src/harness/strategies.ts](../../packages/runtime/src/harness/strategies.ts) to respect `PlanStep.dependsOn` execution waves, validate `joinGroupId` ownership, reflect real child `done`/`failed` states, pass agent tools/system prompt in synthesis, and support bounded Re-plan (e.g. max 2 attempts).
-   - Add Supervisor subtask management tools (`get_task_status`, `cancel_subtask`, `retry_subtask`), a `spawn_batch` tool, register `router`, and a unified built-in + external `## Available Agents` catalog formatter.
+   - Add bounded Re-plan (e.g. max 2 attempts) to `createPlanExecuteStrategy` in [packages/runtime/src/harness/strategies.ts](../../packages/runtime/src/harness/strategies.ts); DAG waves and real child-status reflection are done (synthesis runs without agent tools).
+   - Add Supervisor subtask management tools (`get_task_status`, `cancel_subtask`, `retry_subtask`), a `spawn_batch` tool, and a unified built-in + external `## Available Agents` catalog formatter.
 2. **P4 (Agent Teams)** — planned:
    - Implement `research_review` and `debate` `OrchestrationStrategy` plugins driven by `~/Nango/space/teams/*.yaml`.
 
 ### Verification Gate
 - **Prompt Caching Prefix test**: Identical static prefix bytes across turns when only `WorkspaceContext` changes; unread `inbox` injects only when present.
-- **Wave Plan-Execute test**: Plan with `s1, s2 → s3 (dependsOn: [s1, s2])` executes `s1, s2` in parallel, waits for `join_all`, then spawns `s3`; child failure triggers bounded Re-plan rather than falsely marking `done`.
+- **Wave Plan-Execute test**: Plan with `s1, s2 → s3 (dependsOn: [s1, s2])` executes `s1, s2` in parallel, waits for the join group, then spawns `s3`; child failure skips dependents and fails the task honestly (bounded Re-plan planned).
 - **Mixed Delegation test**: Supervisor fans out 1 built-in specialist + 1 mock external A2A agent in one `join_group` and wakes exactly once to synthesize.

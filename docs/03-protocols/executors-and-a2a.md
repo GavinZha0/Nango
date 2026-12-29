@@ -233,7 +233,7 @@ sequenceDiagram
             Poller->>Remote: tasks/get(remoteTaskId) [signed Push Webhook planned]
             Remote-->>Poller: state = INPUT_REQUIRED | AUTH_REQUIRED | COMPLETED | FAILED
             Poller->>Kernel: submitInboxEvent(dedupeKey="a2a:<remoteTaskId>:a<attempt>:<state>")
-            Kernel->>A2A: Schedule resumed Run (still running on timeout wake → tasks/cancel + fail)
+            Kernel->>A2A: Schedule resumed Run (still working on wait-expiry wake → re-sleep while before meta.deadlineAt; past deadline → tasks/cancel (if cancelOnDeadline) + fail)
         end
 
         alt State is TASK_STATE_INPUT_REQUIRED or AUTH_REQUIRED
@@ -253,7 +253,7 @@ sequenceDiagram
 2. **Multi-Turn `contextId` Policy**:
    - Reuse the `contextId` from the task's previous external ref, else from the session's previous ref for the same agent.
    - Otherwise, top-level tasks (`task.parentTaskId === null`) pass `contextId = ctx.sessionId` so the remote A2A agent maintains multi-turn affinity; delegated subtasks omit it so each runs in a clean, self-contained context.
-3. **Dual-Path Wake (Desktop Reality)**: Outbound `tasks/get` polling via `AsyncJobPoller` (doubling backoff `1s → 10s` cap) is the implemented default (NAT/firewall safe). The sleep timeout is `max(asyncTimeoutSec ?? 1800, syncTimeoutSec)`. Planned: signed Push Webhooks (`POST /api/webhooks/a2a/:taskId` verified via HMAC token) for LAN/VPN servers, using the identical `dedupeKey` (`a2a:<remoteTaskId>:a<attempt>:<state>`) for exact-once wakeup.
+3. **Dual-Path Wake (Desktop Reality)**: Outbound `tasks/get` polling via `AsyncJobPoller` (doubling backoff `1s → 10s` cap) is the implemented default (NAT/firewall safe). Wait expiry and job deadline are separate: the overall job deadline is `max(asyncTimeoutSec ?? 1800, syncTimeoutSec)` (stored as `externalRef.meta.deadlineAt`, with `waitWindowSec = min(deadline, 300)` and `cancelOnDeadline: true`), while each sleep expires after the wait window. When a wait-expiry wake finds the remote task still working before `deadlineAt`, the executor re-sleeps for `min(remaining, waitWindowSec)` (≥ 1s); past the deadline it sends `tasks/cancel` (unless `cancelOnDeadline === false`) and fails with `Remote A2A task exceeded job deadline while still working`. A ref without `meta.deadlineAt` (e.g. re-slept by crash recovery) is treated as past deadline on a still-working wake. `AsyncJobPoller` discards a poll result if the task's wait changed while the poll was in flight (task no longer `sleeping`, or `updatedAt` / `waitFor.timeoutAt` differ), so a late result cannot wake a superseded wait. Planned: signed Push Webhooks (`POST /api/webhooks/a2a/:taskId` verified via HMAC token) for LAN/VPN servers, using the identical `dedupeKey` (`a2a:<remoteTaskId>:a<attempt>:<state>`) for exact-once wakeup.
 4. **Artifact Handling**: Text parts map to `text.delta` / `text.message` (artifact-update frames honor append semantics); reasoning text maps to `reasoning.*`. Planned: `FilePart` (inline base64 or URI) and non-text `Task.artifacts` persisted into `BlobStore` / `ArtifactStorage` and emitted as `custom` (`artifact.created`) events.
 5. **Remote Cancellation**: `cancel(runId, ref)` sends `tasks/cancel(ref.remoteTaskId)` on user stop or parent cascade cancel.
 

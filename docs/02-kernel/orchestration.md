@@ -1,6 +1,6 @@
 # Orchestration Primitives & Strategies
 
-The kernel provides **7 orthogonal primitives** (`packages/kernel/src/primitives.ts`); orchestration patterns compose them without kernel changes. `spawnBatch(specs)` is a convenience that creates all children in one transaction before scheduling any of them (used for fan-out).
+The kernel provides **7 orthogonal primitives** (`packages/kernel/src/primitives.ts`); orchestration patterns compose them without kernel changes. `spawnBatch(specs)` is a convenience that creates all children in one transaction before scheduling any of them (used for fan-out). With `{ waitForJoin: true, label? }` it also issues a kernel-owned `joinGroupId` for the batch and puts the parent to `sleeping` on `join_group.completed` in the same transaction.
 
 | Primitive | Effect |
 |---|---|
@@ -13,8 +13,18 @@ The kernel provides **7 orthogonal primitives** (`packages/kernel/src/primitives
 | `ask(spec)` | Atomically persist `interaction` + `outbox`, pause run (`waiting_interaction`), release memory |
 
 ## Built-In Strategies (`packages/runtime/src/harness/strategies.ts`)
-Registered on `BuiltinExecutor` by the dev server: `react`, `supervisor`, `plan_execute` (unknown strategies fall back to `react`). Only `react` is complete; the others are early/partial implementations.
+Registered on `BuiltinExecutor` by `createRuntime`: `react`, `supervisor`, `plan_execute`. `TaskStrategy` is `react | plan_execute | supervisor | workflow | external`; there is no `router` strategy. Each strategy has an `id` and `version`; unknown strategies are rejected at submission rather than falling back to `react`.
+
 - **`react`**: single `runAgentLoop`.
-- **`supervisor`** (early): `runAgentLoop` augmented with `spawn`, `handoff`, `update_plan`, `ask`, `wait_for_join` tools. This is the only strategy that exposes `ask` to the LLM.
-- **`plan_execute`** (early): Planner (`maxSteps` 2) emits a JSON plan → `updatePlan` → `ask(plan_confirm)` → on rejection with feedback, revise (up to 3 plans) else cancel with `plan_rejected` → `spawnBatch` (`join_all`) → `waitFor(join_group.completed)` → synthesize report on single wake.
-- **`router`** (early, not registered by the dev server): `createRouterStrategy(classify)` classifies the goal → `handoff` to target agent → continue in `react`.
+- **`supervisor`**: `runAgentLoop` plus orchestration tools. Delegation uses structured briefs (`goal`, `constraints`, `expectedResult`, `evidenceRefs`, `reason`); children never receive the parent transcript.
+  - `delegate(mode)`: `sync` and `background_synthesis` atomically `spawnBatch(..., { waitForJoin: true })` one child and sleep the parent; on wake the child outcomes are injected as turn context. `background_notify` spawns a `notify` child and returns immediately.
+  - `delegate_parallel`: bounded batch of independent briefs in one join group, parent wakes once.
+  - Also `spawn`, `handoff`, `update_plan`, `ask`, `wait_for_join`. This is the only strategy that exposes `ask` to the LLM.
+  - Guards (denied as tool errors): max depth 3, max 8 active descendants per root task, max 6 delegation rounds per task, no self-delegation, and the target must resolve through the target resolver.
+- **`plan_execute`**: Planner (`maxSteps` 2) emits JSON steps (`id`, `title`, `goal`, `agentId`, `dependsOn`) → `validatePlanDag` (non-empty, unique ids, known dependencies, no cycles) → `updatePlan` → `ask(plan_confirm)` (rejection with feedback revises, up to 3 plans, else cancel with `plan_rejected`) → ready-wave dispatch: every pending step whose dependencies are `done` is spawned in one `spawnBatch({ waitForJoin: true })`, with completed prerequisite outcomes appended to its goal. On each wake the plan is reconciled against the persisted child tasks (`completed`→`done`, `failed`→`failed`, `cancelled`→`skipped`), dependents of failed/skipped steps become `skipped`, and the next wave is dispatched. When nothing is runnable, the parent agent synthesizes from the task tree; if any step failed the task ends `failed` (`Plan failed: step(s) … failed`) while keeping the report as summary. No automatic re-plan.
+
+## Target & Strategy Resolution (`packages/runtime/src/harness/target-resolver.ts`)
+`resolveSubmissionTarget` is the single server-side resolver for chat `run.start`, schedule firing, and delegation: it maps a target to `{ agentId, executorKind, strategy, approvalMode, approvalModeSource }`. Built-in agents use `requestedStrategy ?? agent.strategy`; external agents are forced to `external`; `workflow` / `test_suite` targets are rejected with `INVALID_STATE`. A `team` target currently resolves only to the lead agent with `team.mode` as strategy (no member orchestration); a workspace with no agents accepts any id as a bare `react` agent.
+
+## Run Metrics
+On terminal outcomes the kernel lifecycle emits `RunMetrics` (`strategyId`, `strategyVersion`, `durationMs`, `tokens`, `toolCallCount`, `interventionCount`, `childTaskCount`) on `run.completed` / `run.failed`. Values default to kernel-computed counts (tool calls from `run_event`, interactions, child tasks, time since task creation) and can be overridden by the strategy via `StrategyResult.metrics`.
