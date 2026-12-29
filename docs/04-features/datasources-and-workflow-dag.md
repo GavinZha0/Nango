@@ -1,7 +1,7 @@
 # Data Sources, DuckDB/Parquet Cache & Code-Mode Deterministic Workflow
 
 > **Scope**: Multi-source database adapters (`postgres`, `mysql`, `mariadb`, `sqlite`; planned `vertica`), embedded DuckDB 2.0 + immutable Parquet generation caching (`packages/domains/datasource`), and deterministic **Code-as-Workflow** execution inside a QuickJS WASM sandbox with host-mediated primitives (`nango.sql`, `nango.python`, `nango.mcp`, `nango.chart`), automatic DAG lineage visualization, async cancellable refresh, and explicit snapshots (planned `packages/domains/workflow`).  
-> **Status**: Implemented — `datasources.yaml`, native drivers (`pg`, `mysql2`, `node:sqlite`), SQL AST guards, embedded DuckDB 2.0 → Parquet per-user slot cache, tools `list_data_sources` / `describe_data_source` / `extract_dataset_by_sql` / `run_skill_sql_script`, DataSource UI. Planned — Vertica, immutable workflow generations & GC, `TableData` contract, the entire Code-Mode Workflow engine (`packages/domains/workflow`, `nango.*` bridges, lineage, authoring tools, Refresh/Snapshot UI).  
+> **Status**: Implemented — `datasources.yaml`, native drivers (`pg`, `mysql2`, `node:sqlite`), SQL AST guards, embedded DuckDB 2.0 → Parquet per-user slot cache, tools `describe_data_source` / `extract_dataset_by_sql` / `run_skill_sql_on_db`, DataSource UI. Planned — Vertica, immutable workflow generations & GC, `TableData` contract, the entire Code-Mode Workflow engine (`packages/domains/workflow`, `nango.*` bridges, lineage, authoring tools, Refresh/Snapshot UI).  
 > **Related Specs**: [Local Tools, SSH & Sandbox](./local-tools-ssh-sandbox.md) · [Credentials & Auth](../01-architecture/credentials-and-auth.md) · [Safety Guardrails](../01-architecture/security-and-guardrails.md)
 
 ---
@@ -70,10 +70,10 @@ In V2:
 - **Bounded Disk Lifecycle (Planned)**: Boot-time sweep removes orphaned `.tmp-*` and stale generations; lazy TTL GC keeps disk usage bounded without a heavy background daemon.
 
 ### 2.4 DataSource Agent Tools
-Mounted only for data sources bound to the agent (`dataSources: [...]`), whose summaries are injected under `## Bound Data Sources`.
-- `list_data_sources` / `describe_data_source`: List bound sources and inspect tables/columns.
-- `extract_dataset_by_sql(dataSourceId, datasetName, sql, previewLimit?, forceRefresh?)`: Validates single-statement read-only SQL via the `sql-hard` / `sql-policy` guards, writes Parquet, and returns a bounded preview (`columns`, `totalRows`, `returnedRows` — default 10 / max 200, `rows`, `truncated`, `cacheHit`, `replacedPrior`, and virtual mount path `./tmp/data/<datasetName>/`).
-- `run_skill_sql_script`: Reads reviewed `.sql` from `~/Nango/space/skills/` and reuses the exact same extraction service (see [skills-and-kb.md](./skills-and-kb.md)).
+Mounted only for data sources bound to the agent (`dataSources: [...]`), whose summaries are injected under `## Available Data Sources`.
+- `describe_data_source`: Inspect tables/columns of a bound source.
+- `extract_dataset_by_sql(dataSourceId, sql, datasetName?, previewLimit?, forceRefresh?)`: Validates single-statement read-only SQL via the `sql-hard` / `sql-policy` guards, writes Parquet (defaulting `datasetName` to `<dataSourceId>_<sha256(sql)[0..8]>`), and returns the resolved `datasetName` plus a bounded preview (`columns`, `totalRows`, `returnedRows` — default 10 / max 200, `rows`, `truncated`, `cacheHit`, `replacedPrior`, and virtual mount path `./tmp/data/<datasetName>/`).
+- `run_skill_sql_on_db`: Reads reviewed `.sql` from `~/Nango/space/skills/` and reuses the exact same extraction service (see [skills-and-kb.md](./skills-and-kb.md)).
 
 ---
 

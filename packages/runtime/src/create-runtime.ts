@@ -317,8 +317,9 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
     };
   };
 
-  const addStrategyTools = (agentId: string, mounted: Set<string>): void => {
+  const addStrategyTools = (agentId: string, mounted: Set<string>, unattended = false): void => {
     const agent = workspace.getSnapshot().agents.get(agentId);
+    const denied = new Set(agent?.deniedTools ?? []);
     const isSupervisor =
       agent?.strategy === "supervisor" || agent?.role === "supervisor" || agentId === "supervisor";
     if (isSupervisor) {
@@ -326,7 +327,10 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
       mounted.add("delegate_parallel");
       mounted.add("handoff");
       mounted.add("update_plan");
-      mounted.add("ask");
+    }
+    if (!unattended) {
+      if (!denied.has("ask")) mounted.add("ask");
+      if (!denied.has("suggest_replies")) mounted.add("suggest_replies");
     }
   };
 
@@ -526,6 +530,8 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
         contextWindowTokens: resolveContextWindowTokens({ agent, vault, userId: ctx.userId }),
       };
     },
+    resolveDeniedTools: (agentId: string) =>
+      workspace.getSnapshot().agents.get(agentId)?.deniedTools,
     resolveTools: async (
       agentId: string,
       ctx: {
@@ -552,7 +558,7 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
       });
 
       const mounted = new Set<string>(Object.keys(built.tools));
-      addStrategyTools(agentId, mounted);
+      addStrategyTools(agentId, mounted, ctx.unattended);
       if (mountedToolsByRun.size > 200) mountedToolsByRun.clear();
       mountedToolsByRun.set(ctx.run.id, mounted);
 

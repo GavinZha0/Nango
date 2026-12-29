@@ -56,6 +56,7 @@ export interface StrategyDeps {
   ) =>
     | { maxSteps?: number; maxConsecutiveToolErrors?: number; contextWindowTokens?: number }
     | undefined;
+  resolveDeniedTools?: (agentId: string) => readonly string[] | undefined;
   resolveDelegateTarget?: (targetId: string) => ResolvedSubmissionTarget;
   resolveCallToolMeta?: (
     toolName: string,
@@ -166,10 +167,15 @@ function formatChildOutcomesTurnContext(
   return `## Delegated Subtask Outcomes\n${lines.join("\n")}`;
 }
 
-export function buildHumanInteractionTools(ctx: RunContext, store: KernelStore): ToolSet {
+export function buildHumanInteractionTools(
+  ctx: RunContext,
+  store: KernelStore,
+  deniedTools?: readonly string[],
+): ToolSet {
+  const denied = new Set(deniedTools ?? []);
   const isAsyncChild = ctx.task.parentTaskId !== null && ctx.task.deliveryMode === "notify";
-  const allowAsk = !ctx.unattended || isAsyncChild;
-  const allowSuggest = !ctx.unattended;
+  const allowAsk = (!ctx.unattended || isAsyncChild) && !denied.has("ask");
+  const allowSuggest = !ctx.unattended && !denied.has("suggest_replies");
   const tools: ToolSet = {};
 
   if (allowAsk) {
@@ -279,7 +285,11 @@ export function createReactStrategy(deps: StrategyDeps): OrchestrationStrategy {
     async execute(ctx, signal): Promise<StrategyResult> {
       const resolved = await deps.resolveTools?.(ctx.agentId, ctx, signal);
       const limits = deps.resolveLimits?.(ctx.agentId, ctx);
-      const interactionTools = buildHumanInteractionTools(ctx, deps.store);
+      const interactionTools = buildHumanInteractionTools(
+        ctx,
+        deps.store,
+        deps.resolveDeniedTools?.(ctx.agentId),
+      );
       const mergedTools: ToolSet = { ...(resolved?.tools ?? {}), ...interactionTools };
       const out = await runAgentLoop(
         ctx,
@@ -521,7 +531,7 @@ export function createSupervisorStrategy(deps: DelegatingStrategyDeps): Orchestr
             return { count: steps.length };
           },
         }),
-        ...buildHumanInteractionTools(ctx, deps.store),
+        ...buildHumanInteractionTools(ctx, deps.store, deps.resolveDeniedTools?.(ctx.agentId)),
       };
 
       const wakeGroupId =
@@ -790,7 +800,11 @@ export function createPlanExecuteStrategy(deps: DelegatingStrategyDeps): Orchest
           .join("\n\n");
 
         const limits = deps.resolveLimits?.(ctx.agentId, ctx);
-        const synthesisTools = buildHumanInteractionTools(ctx, deps.store);
+        const synthesisTools = buildHumanInteractionTools(
+          ctx,
+          deps.store,
+          deps.resolveDeniedTools?.(ctx.agentId),
+        );
         const out = await runAgentLoop(
           ctx,
           {
@@ -901,7 +915,7 @@ export function createPlanExecuteStrategy(deps: DelegatingStrategyDeps): Orchest
             return { stepCount: steps.length };
           },
         }),
-        ...buildHumanInteractionTools(ctx, deps.store),
+        ...buildHumanInteractionTools(ctx, deps.store, deps.resolveDeniedTools?.(ctx.agentId)),
       };
 
       const baseSystem = deps.resolveSystem?.(ctx.agentId, ctx);

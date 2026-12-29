@@ -147,8 +147,8 @@ Knowledge is organized like a developer's personal wiki (compatible with VS Code
    Returns relative page paths, byte sizes, and optional one-line `description` (parsed from Markdown YAML frontmatter or the first prose paragraph) for a folder subtree.
 3. **Level 3 — Page Read (`read_kb_page`)**:
    Reads the exact page with optional line windowing (`offset`, `limit`, 64 KB response cap) so large reference pages never blow up context.
-4. **Immutable Raw Sources (`list_kb_sources`, `read_kb_source`)**:
-   Read-only inspection of raw reference materials stored under `_sources/`.
+4. **Immutable Raw Sources (`list_kb_pages(includeSources: true)`, `read_kb_page`)**:
+   Read-only inspection of raw reference materials stored under `_sources/` (merged into `list_kb_pages` and `read_kb_page`; writes to `_sources/` remain hard-blocked).
 5. **Lightweight Search (`search_kb`)**:
    Substring and path search across `INDEX.md` and all KB pages (capped at 3 hits per page, 20 total)—zero embedding model or vector server required.
 6. **Single-KB Import (Local Folder & GitHub URL)**:
@@ -168,7 +168,7 @@ Unlike V1's read-only KB, V2 treats KB as a **living personal wiki** that grows 
 ## 5. Security Boundaries for File-First Skills & KB
 
 1. **Preventing Skill Poisoning** (Planned): Because `scripts-on-ssh` and `scripts-on-db` scripts bypass raw command allowlists on the assumption that they were human-reviewed, `SecurityGateway` should treat any write targeting `~/Nango/space/skills/` as **`critical`** (always requires explicit human confirmation in `auto` mode, and `skills/` is excluded from autonomous agent write scopes by default). On shared team servers, skills declaring `scripts-on-ssh` or `scripts-on-db` must enter through Git PR human review.
-2. **Symlink & Path Isolation**: All `get_skill_file`, `run_skill_*`, and `read/write_kb_page` calls validate canonical real paths against their owning skill/collection root.
+2. **Symlink & Path Isolation**: All `read_skill_file`, `run_skill_*`, and `read/write_kb_page` calls validate canonical real paths against their owning skill/collection root.
 3. **Auditability**: Every script execution records `{ skill, script, scriptSha256, target, durationMs }` in `run_event` for Trace inspection.
 
 ---
@@ -182,8 +182,8 @@ Unlike V1's read-only KB, V2 treats KB as a **living personal wiki** that grows 
    - Parse `scripts-on-ssh` / `scripts-on-db` from `SKILL.md` frontmatter and validate script existence + UTF-8.
    - Scan `~/Nango/space/kb/<id>/` to derive folder outlines, `_sources/`, `assets/`, and page counts on snapshot reload.
 3. **Runtime Providers** (`packages/runtime/src/skills/`, `packages/runtime/src/kb/`):
-   - `SkillToolProvider`: `get_skill`, `list_skill_files`, `get_skill_file`, plus conditional script execution delegated to Sandbox / SSH / DataSource providers.
-   - `KbToolProvider`: `list_kb_pages`, `read_kb_page`, `search_kb`, `list_kb_sources`, `read_kb_source`, and `write_kb_page` (approval-gated).
+   - `SkillToolProvider`: `read_skill` (with optional folder/query file listing), `read_skill_file`, plus conditional script execution delegated to Sandbox / SSH / DataSource providers.
+   - `KbToolProvider`: `list_kb_pages` (with optional `includeSources`), `read_kb_page`, `search_kb`, and `write_kb_page` (approval-gated).
 4. **Prompt Assembly** (`packages/runtime/src/create-runtime.ts`):
    - Inject compact `## Available Skills` and `## Available Knowledge` Level-1 blocks only for skills/KBs bound to the active agent (`formatAvailableSkillsPrompt`, `formatAvailableKbsPrompt`).
 5. **Verification Tests** (`packages/runtime/tests/skills.test.ts`, `packages/runtime/tests/kb.test.ts`):

@@ -74,7 +74,7 @@ Even under `approvalMode: "never"`, Layer 1 cannot be skipped:
 
 #### Stage B: Approval Classification (`isWrite` + `requiresApproval` + `riskLevel`)
 Each `ToolDefinition` declares `isWrite`, `requiresApproval`, and `riskLevel` (`low` / `high` / `critical`), with parameter-level dynamic evaluation by `policy` guards. Under `auto`, a call needs approval when `requiresApproval` is `true`, risk is `critical`, a `require_approval` rule/guard matches, or it is a write / `high`-risk call that is unattended or the agent lacks `allowWrites`:
-- **Built-in Tools**: Read-only tools (`read_file`, `list_dir`, KB/memory reads, `list_ssh_hosts`, sandbox) are `low`; `write_file`, `run_cmd`, and `write_kb_page` are writes; `run_skill_script_on_ssh` and `ssh_push_file` always set `requiresApproval: true`.
+- **Built-in Tools**: Read-only tools (`read_file`, `list_dir`, `find_files`, `grep_files`, KB/memory reads, sandbox) are `low`; `write_file`, `edit_file`, `run_cmd`, and `write_kb_page` are writes; `run_skill_script_on_ssh` and `ssh_upload_file` always set `requiresApproval: true`.
   - `run_cmd` / `run_ssh_command`: the `shell-policy` guard requires approval for anything other than simple read-only commands.
   - Data source tools: `sql-policy` requires approval for write SQL; `sql-hard` denies violations of read-only / table policy.
 - **MCP Tools**: Derived from MCP annotations (`destructiveHint: true` → `critical` + `requiresApproval`; `readOnlyHint: false` → write / `high`; otherwise `low`).

@@ -336,7 +336,7 @@ stateDiagram-v2
 | **ReAct** | 单个 `run` 的自控循环（默认模式） |
 | **Plan-Execute** | Planner 输出计划 → `update_plan` →（可选）`ask` 等用户确认 → 按 DAG 依赖 `spawn` 子任务 → `join` → 失败时有限次 Re-plan |
 | **Router**（已移除，由 Supervisor 覆盖） | 规则或低成本小模型做一次分类 → 直接 `handoff`（接管对话）或 `spawn`（后台委派） |
-| **Multi-Agent / Supervisor** | Supervisor `delegate`（`sync` / `background_notify`）或 `delegate_parallel`（`join_all`）→ 子任务终态由 `finishRun` 原子投递，父任务按唤醒回执恢复 |
+| **Multi-Agent / Supervisor** | Supervisor `delegate`（`sync` / `async`）或 `delegate_parallel`（`join_all`）→ 子任务终态由 `finishRun` 原子投递，父任务按唤醒回执恢复 |
 | **运行时 Handoff** | 调用 `handoff` 切换 `session.active_agent_id`，后续用户消息直接由新 Agent 携带摘要承接，不触发 UI 整树重挂载 |
 | **并行 Fan-out / Join** | 一次性 `spawn` 多个子任务共享同一 `join_group_id` + `join` → 全部完成后只唤醒一次并汇总 |
 | **群聊 / 辩论（扩展）** | 协调器策略循环：选下一发言者 → `send` / `spawn` → 汇总裁决（无需改内核） |

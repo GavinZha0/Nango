@@ -100,7 +100,7 @@ Provides a uniform `ISandboxAdapter` for executing LLM-generated data analysis s
 
 ```mermaid
 flowchart TD
-    Caller["Agent (run_code_in_sandbox) /<br/>Skills / Workflow DAG"] --> Pre["SecurityGateway PreCheck<br/>(Static Scan: block js bridge / syscalls)"]
+    Caller["Agent (run_code) /<br/>Skills / Workflow DAG"] --> Pre["SecurityGateway PreCheck<br/>(Static Scan: block js bridge / syscalls)"]
     Pre --> Reg["SandboxToolProvider.getAdapter (sandbox.mode)"]
 
     Reg -->|"wasm (Default)"| Wasm["PyodideSandboxAdapter<br/>Node 26 --permission child + Pyodide MEMFS<br/>IPC read-only Parquet + RSS watchdog"]
@@ -142,13 +142,13 @@ Selected explicitly in `settings.yaml` (no silent fallback between backends):
 ## 5. Implementation & Verification Checklist
 
 ### Already Implemented
-- `LocalFsToolProvider` (`read_file`, `list_dir`, `write_file`, `run_cmd`) in [packages/domains/local-fs/src/index.ts](../../packages/domains/local-fs/src/index.ts).
-- `SshToolProvider` (`list_ssh_hosts`, `run_ssh_command`, `ssh_pull_file`, `ssh_push_file`, `run_skill_script_on_ssh`) with strict host-key pinning, connection pooling, agent host/skill isolation, and shared shell guardrails in `packages/domains/ssh/`.
-- `SandboxToolProvider` (`run_code_in_sandbox`, `run_skill_script`) with `PyodideSandboxAdapter` (`wasm` default) and `OpenSandboxAdapter` (`opensandbox` mode), plus the standalone QuickJS helper, in `packages/domains/sandbox/`.
+- `LocalFsToolProvider` (`read_file`, `list_dir`, `find_files`, `grep_files`, `write_file`, `edit_file`, `run_cmd`) in [packages/domains/local-fs/src/index.ts](../../packages/domains/local-fs/src/index.ts).
+- `SshToolProvider` (`run_ssh_command`, `ssh_download_file`, `ssh_upload_file`, `run_skill_script_on_ssh`) with strict host-key pinning, connection pooling, agent host/skill isolation, and shared shell guardrails in `packages/domains/ssh/`.
+- `SandboxToolProvider` (`run_code`, `run_skill_script`) with `PyodideSandboxAdapter` (`wasm` default) and `OpenSandboxAdapter` (`opensandbox` mode), plus the standalone QuickJS helper, in `packages/domains/sandbox/`.
 
 ### Follow-Up Work
-1. **Local FS & Binary Approval Hardening**:
-   - Add `find_files`, `grep_files`, `edit_file`; add cross-platform process-tree termination in `run_cmd` (env is already allowlisted).
+1. **CLI Process-Tree Hardening**:
+   - Add cross-platform process-tree termination in `run_cmd` (env is already allowlisted).
 2. **Async Long-Running Sandbox Jobs**:
    - Wire `AsyncToolPendingHandle` (`__asyncPending`) for long-running sandbox executions into `agent-loop.ts` and `AsyncJobPoller` with dead-PID recovery.
 
