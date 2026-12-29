@@ -45,8 +45,8 @@ memory({
   action: "add" | "replace" | "remove" | "read",
   target: "user" | "memory",
   content?: string,     // for add
-  old_text?: string,    // short unique substring for replace / remove
-  new_content?: string, // for replace
+  oldText?: string,     // short unique substring for replace / remove
+  newContent?: string,  // for replace
 })
 ```
 

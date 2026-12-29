@@ -291,6 +291,28 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return data;
 }
 
+export interface AgentPromptPreviewBlock {
+  id: string;
+  slot: string;
+  placement: "system" | "turn";
+  source: string;
+  title?: string;
+  chars: number;
+  tokenEstimate: number;
+  truncated: boolean;
+  text: string;
+}
+
+export interface AgentPromptPreviewDto {
+  agentId: string;
+  mountedTools: string[];
+  system?: string;
+  turnContext?: string;
+  blocks: AgentPromptPreviewBlock[];
+  totalChars: number;
+  totalTokenEstimate: number;
+}
+
 export const api = {
   authStatus: () => request<AuthStatusResponse>("/api/auth/status"),
   authSetup: async (email: string, displayName: string, password: string) => {
@@ -382,6 +404,12 @@ export const api = {
     request<{ ok: boolean }>(`/api/workspace/agents/${encodeURIComponent(id)}`, {
       method: "DELETE",
     }),
+  getAgentPromptPreview: (id: string, timezone?: string) => {
+    const qs = timezone ? `?timezone=${encodeURIComponent(timezone)}` : "";
+    return request<AgentPromptPreviewDto>(
+      `/api/agents/${encodeURIComponent(id)}/prompt-preview${qs}`,
+    );
+  },
   saveExternalEndpoint: (id: string, data: Record<string, unknown>) =>
     request<{ item: ExternalEndpointConfig }>(
       `/api/workspace/external-endpoints/${encodeURIComponent(id)}`,

@@ -1,7 +1,7 @@
 # Local Files & CLI, SSH Hosts & Offline Code Sandbox
 
 > **Scope**: Lean cross-platform local file tools + optional local CLI (`packages/domains/local-fs`), file-first SSH host management & controlled execution (`packages/domains/ssh`), and offline dual-mode code sandbox (`packages/domains/sandbox` — Pyodide WASM default + optional OpenSandbox container).  
-> **Status**: Implemented — `read_file` (with 1-based line numbers), `list_dir` (recursive), `find_files`, `grep_files`, `write_file`, `edit_file`, `run_cmd` (full output bounded by `ToolInvoker`); SSH tools with host-key pinning & pooling; `run_code_in_sandbox` / `run_skill_script` on Pyodide `wasm` or `opensandbox`. Planned — process-tree termination for `run_cmd`, async long-running sandbox jobs, team execution baseline.  
+> **Status**: Implemented — `read_file` (with 1-based line numbers), `list_dir` (recursive), `find_files`, `grep_files`, `write_file`, `edit_file`, `run_cmd` (full output bounded by `ToolInvoker`); SSH tools (`run_ssh_command`, `run_skill_script_on_ssh`, `ssh_download_file`, `ssh_upload_file`) with host-key pinning & pooling; `run_code` / `run_skill_script` on Pyodide `wasm` or `opensandbox`. Planned — process-tree termination for `run_cmd`, async long-running sandbox jobs, team execution baseline.  
 > **Related Specs**: [Safety Guardrails & Approval](../01-architecture/security-and-guardrails.md) · [Credentials & Auth](../01-architecture/credentials-and-auth.md) · [Skills & KB](./skills-and-kb.md) · [Long-Running Tasks](../02-kernel/long-running-tasks.md)
 
 ---
@@ -12,7 +12,7 @@
 |---|---|---|---|---|
 | **Local FS** | `packages/domains/local-fs` | `settings.yaml` (`host.authorized_paths`) + `task.workingDir` | None | Read tools: none; `write_file` (`isWrite`): standard write gate |
 | **Local CLI** | `packages/domains/local-fs` | `settings.yaml` (`host.shell.enabled`, `host.shell.default_shell`) | None (allowlisted env) | Non-read-only commands: approval (`shell-policy` guard); read-only commands: standard write gate (`run_cmd` is `isWrite`) |
-| **SSH Hosts** | `packages/domains/ssh` | `~/Nango/space/config/ssh.yaml` | `serviceType: "ssh"` (`basic_auth` / `private_key`) | `list_ssh_hosts`: none; `run_ssh_command`: dynamic (read-only & allowed → none, else approval); `ssh_pull_file`: write gate (writes locally); `ssh_push_file`, `run_skill_script_on_ssh`: `true` |
+| **SSH Hosts** | `packages/domains/ssh` | `~/Nango/space/config/ssh.yaml` | `serviceType: "ssh"` (`basic_auth` / `private_key`) | `run_ssh_command` (`isWrite: true, riskLevel: high`): dynamic (`shell-policy` guard downgrades read-only & allowed → allow, else approval); `ssh_download_file`: write gate (writes locally); `ssh_upload_file`, `run_skill_script_on_ssh`: `high` |
 | **Code Sandbox** | `packages/domains/sandbox` | `settings.yaml` (`sandbox.*`) | None for WASM; optional `sandbox.opensandbox.api_key_ref` vault credential for OpenSandbox | none (static-scan hard guard in `wasm` mode) |
 
 ### Team Server Execution Baseline (Planned)
@@ -87,16 +87,16 @@ hosts:
 5. **Skill Scripts over SSH (`run_skill_script_on_ssh`)**: Mounted only when an agent binds both an SSH host and a skill declaring `scripts-on-ssh`. Streams UTF-8 validated script bytes via `stdin` (`{\n<script>\n} < /dev/null\n` for `bash -s`, `python3 -` for `.py`), logs `scriptSha256`, bypasses raw command regexes for the human-reviewed script body, and still enforces approval on LLM-supplied `args`.
 
 ### 3.3 Tool Surface
-- `list_ssh_hosts` (no approval) — Returns bound hosts and their policy summaries.
-- `run_ssh_command` (dynamic: read-only commands allowed by `commandAllow`/`commandDeny` run directly, others require approval) — Runs a single command using the agent's `toolTimeoutSec` timeout (512 KB stream safety cap + `ToolInvoker` `BlobStore` externalization).
-- `ssh_pull_file` (`isWrite`, low risk) / `ssh_push_file` (`requiresApproval: true`) — Auto-mounted only when at least one bound host sets `sftpEnabled: true`; local paths are strictly jailed via `@nango/kernel` Path Jail.
-- `run_skill_script_on_ssh` (`requiresApproval: true`) — See [skills-and-kb.md](./skills-and-kb.md).
+Bound hosts and their policy summaries are injected into the system prompt via `SshToolProvider.promptBlocks()` (`## Available SSH Hosts`):
+- `run_ssh_command` (`isWrite: true, riskLevel: high`; `shell-policy` guard dynamically downgrades read-only commands allowed by `commandAllow`/`commandDeny` to `allow`, others require approval) — Runs a single command using the agent's `toolTimeoutSec` timeout (512 KB stream safety cap + `ToolInvoker` `BlobStore` externalization).
+- `ssh_download_file` (`isWrite`, low risk) / `ssh_upload_file` (`isWrite`, high risk) — Auto-mounted only when at least one bound host sets `sftpEnabled: true`; local paths are strictly jailed via `@nango/kernel` Path Jail.
+- `run_skill_script_on_ssh` (`isWrite`, high risk, takes `skill`, `path`, `hostId`, `args?`) — See [skills-and-kb.md](./skills-and-kb.md).
 
 ---
 
 ## 4. Offline Code Execution Sandbox (`packages/domains/sandbox`)
 
-Provides a uniform `ISandboxAdapter` for executing LLM-generated data analysis scripts (`run_code_in_sandbox`), skill scripts (`run_skill_script`), and (planned) deterministic Workflow DAG `code` nodes. A separate zero-I/O QuickJS helper (`runQuickJsScript`, `evaluateJsAssertion`) exists for planned JS test assertions.
+Provides a uniform `ISandboxAdapter` for executing LLM-generated data analysis scripts (`run_code` — with mode- and binding-dependent schema hiding `language`/`packages` in `wasm` mode and hiding `datasets` when no data sources are bound), skill scripts (`run_skill_script`), and (planned) deterministic Workflow DAG `code` nodes. A separate zero-I/O QuickJS helper (`runQuickJsScript`, `evaluateJsAssertion`) exists for planned JS test assertions.
 
 ```mermaid
 flowchart TD

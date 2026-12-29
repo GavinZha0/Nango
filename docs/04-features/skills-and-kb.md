@@ -13,7 +13,7 @@ Both **Skills** and **KB** live as plain, Git-friendly, IDE-editable files under
 | Dimension | Agent Skills (`~/Nango/space/skills/`) | Personal KB / LLM Wiki (`~/Nango/space/kb/`) |
 |---|---|---|
 | **Purpose** | Reusable **procedural playbooks** with references and executable scripts guiding agents to perform specific tasks | Long-lived **declarative knowledge** (architecture notes, domain rules, runbooks, project wiki) accumulated over time |
-| **Disclosure Model** | 3-level progressive disclosure (`## Available Skills` → `get_skill` → `list_skill_files` / `get_skill_file`) | 3-level progressive navigation (Collection + folder outline → `list_kb_pages` → `read_kb_page`) |
+| **Disclosure Model** | 3-level progressive disclosure (`## Available Skills` → `read_skill` → `read_skill_file`) | 3-level progressive navigation (Collection + folder outline → `list_kb_pages` → `read_kb_page`) |
 | **Executable Code** | Yes — `scripts/` routed cleanly to **Sandbox**, **SSH Host**, or **DataSource SQL** | No — pure text/Markdown/CSV/YAML/JSON knowledge |
 | **Agent Write Path** | Draft/edit via Co-Editing (`propose_page_edit`); direct disk writes (`write_file`) go through the standard `SecurityGateway` write approval | **Agent-assisted accumulation**: Co-Editing diff + approval-gated `write_kb_page` (unlike V1's strict read-only KB) |
 | **Retrieval Strategy** | Metadata routing in prompt (zero vector DB) | Structural folder navigation + substring/path search (`search_kb`, zero vector DB) |
@@ -75,16 +75,15 @@ scripts-on-db:
 - **`description`**: Level-1 routing signal injected into `## Available Skills` (≤ 2048 chars).
 - **`scripts-on-ssh`**: Relative paths under `scripts/` (`.sh` or `.py`) explicitly authorized to run on a bound SSH host.
 - **`scripts-on-db`**: Relative paths under `scripts/` (`.sql`) explicitly authorized to run against a bound DataSource.
-- **Validation**: Every helper file read/write is confined to the skill directory via symlink-safe path jail; binary files are detected via NUL-byte heuristic and refused as text in `get_skill_file`.
+- **Validation**: Every helper file read/write is confined to the skill directory via symlink-safe path jail; binary files are detected via NUL-byte heuristic and refused as text in `read_skill_file`.
 
 ### 3.2 Progressive Disclosure Tools
-When an agent binds skills (`agents/*.md` → `skills: [...]`), only `id: description` lines are injected into the system prompt under `## Available Skills`:
+When an agent binds skills (`agents/*.md` → `skills: [...]`), only `` `id`: description `` lines are injected into the system prompt under `## Available Skills`:
 
 | Tool | Disclosure Level | Behavior |
 |---|---|---|
-| `get_skill(name)` | Level 2 | Returns full `SKILL.md` + top-level folder summary (`[{ folder, count }]`) + inline `files` list when total files ≤ 20 + declared script targets |
-| `list_skill_files(name, folder?, query?)` | Level 3 (index) | Lists relative file paths (optional folder prefix and substring filter, capped at 200 results) |
-| `get_skill_file(name, path)` | Level 3 (body) | Reads a UTF-8 helper file (strictly jailed to the skill dir; capped at 512 KB) |
+| `read_skill(skill, folder?, query?)` | Level 2 / 3 (index) | Returns full `SKILL.md` + top-level folder summary (`[{ folder, count }]`) + inline `files` list when total files ≤ 20 or when `folder`/`query` filters are supplied (capped at 200 results) + declared script targets |
+| `read_skill_file(skill, path, offset?, limit?)` | Level 3 (body) | Reads a UTF-8 helper file with optional 1-based line window (strictly jailed to the skill dir; capped at 512 KB) |
 
 **Clean Failure Envelopes (V1 Invariant Preserved)**: Errors state only the reason (`No skill named "..." is available`, `File not found: ...`)—never leaking unbound skills or directory listings.
 
@@ -96,7 +95,7 @@ flowchart TD
 
     Check -->|"Default: scripts/*.py<br/>(not in ssh/db lists)"| T1["run_skill_script"]
     Check -->|"Declared in scripts-on-ssh<br/>(requires bound SSH host)"| T2["run_skill_script_on_ssh"]
-    Check -->|"Declared in scripts-on-db<br/>(requires bound DataSource)"| T3["run_skill_sql_script"]
+    Check -->|"Declared in scripts-on-db<br/>(requires bound DataSource)"| T3["run_skill_sql_on_db"]
 
     T1 --> Sbx["Sandbox<br/>(Pyodide WASM / OpenSandbox)<br/>Mounted Parquet datasets"]
     T2 --> SSH["Bound SSH Host<br/>Stream bytes via stdin<br/>LLM args risk-checked"]
@@ -104,20 +103,20 @@ flowchart TD
 ```
 
 1. **Sandbox Target (`run_skill_script`)**:
-   - Executes undeclared `.py` files under `scripts/` inside the same Sandbox (`sandbox.mode`: Pyodide `wasm` / `opensandbox` container) as `run_code_in_sandbox`, mounting requested Parquet datasets. Mounted only when a bound skill ships a `scripts/*.py` file.
+   - Executes undeclared `.py` files under `scripts/` inside the same Sandbox (`sandbox.mode`: Pyodide `wasm` / `opensandbox` container) as `run_code`, mounting requested Parquet datasets. Mounted only when a bound skill ships a `scripts/*.py` file.
    - **Never silently downgrades**: If a script is declared in `scripts-on-ssh` or `scripts-on-db`, `run_skill_script` refuses with `SSH_SCRIPT` or `DB_SCRIPT` rather than running a host/DB script inside the local sandbox.
 2. **SSH Host Target (`run_skill_script_on_ssh`)**:
    - Mounted **only** when at least one bound skill declares `scripts-on-ssh` **and** the agent has at least one bound SSH host.
    - **Stdin Streaming**: Script bytes are read server-side from disk, verified as valid UTF-8 (BOM stripped, no NUL bytes), and streamed over `stdin` (`bash -s` wrapped in `{\n<script>\n} < /dev/null\n` so inner commands cannot consume script lines; `python3 -` for `.py`).
    - **Security**: Reviewed script source bytes bypass raw SSH `commandAllow`/`commandDeny` regexes, while **LLM-supplied `args` are always scanned by `SecurityGateway`** (escalating to `critical` on dangerous patterns). `scriptSha256` is logged in `run_event` for Trace audit.
-3. **Database SQL Target (`run_skill_sql_script`)**:
+3. **Database SQL Target (`run_skill_sql_on_db`)**:
    - Mounted **only** when at least one bound skill declares `scripts-on-db` **and** the agent has at least one bound DataSource.
    - Reads the reviewed `.sql` file directly from disk (never accepts ad-hoc LLM SQL), validates single-statement `SELECT`/`WITH` + DataSource policy, and reuses the `DataSource → embedded DuckDB → Parquet` extraction cache (`ParquetSlotCache`). Returns dataset handle + preview + `scriptSha256`.
-   - For modified or ad-hoc queries, the agent reads the SQL via `get_skill_file` and calls `extract_dataset_by_sql`.
+   - For modified or ad-hoc queries, the agent reads the SQL via `read_skill_file` and calls `extract_dataset_by_sql`.
 
 ### 3.4 Unifying Local Skills & Skills over MCP
 Remote skills discovered via MCP 2026-07-28 (`skills/list`, `skills/get` + SHA-256 verification + Resources fetch, `packages/domains/mcp-hub/src/skills-ext.ts`) are browsed in the MCP Inspector `Skills` tab and installed into local `~/Nango/space/skills/` (see import below):
-- Planned: expose remote skills live through the same `SkillProvider` interface so they appear directly in `## Available Skills`, `get_skill`, `list_skill_files`, and `get_skill_file` without import.
+- Planned: expose remote skills live through the same `SkillProvider` interface so they appear directly in `## Available Skills`, `read_skill`, and `read_skill_file` without import.
 - **Trust Boundary**: Remote MCP skills default to **read-only / sandbox-only**—they can **never** auto-declare `scripts-on-ssh` or `scripts-on-db` without explicit local human import and review.
 
 ### 3.5 Source-Agnostic Skill Import & Provenance (No Git Assumption)

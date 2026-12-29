@@ -16,6 +16,7 @@ import { useWorkbenchStore } from "../../store/workbench";
 import { DeleteConfirmDialog } from "../DeleteConfirmDialog";
 import { AgentIconPicker } from "./AgentIconPicker";
 import { AgentToolTabs, type BuiltinCapabilityItem } from "./AgentToolTabs";
+import { PromptPreview } from "./PromptPreview";
 
 interface BuiltinAgentEditorProps {
   agentId: string;
@@ -114,6 +115,8 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
   const [aiProposed, setAiProposed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [rightTab, setRightTab] = useState<"prompt" | "preview">("prompt");
+  const [previewRefreshKey, setPreviewRefreshKey] = useState(0);
   const [deleting, setDeleting] = useState(false);
   const [missingFields, setMissingFields] = useState<Set<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
@@ -734,19 +737,49 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
           />
         </div>
 
-        {/* RIGHT COLUMN — System Prompt */}
+        {/* RIGHT COLUMN — System Prompt & Prompt Preview */}
         <div className="flex min-h-0 flex-col lg:overflow-hidden">
-          <div className="shrink-0 border-b border-border/60 bg-muted/25 px-4 py-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            System Prompt
+          <div className="flex shrink-0 items-center gap-4 border-b border-border/60 bg-muted/25 px-4 py-2 text-xs font-semibold uppercase tracking-wider">
+            <button
+              type="button"
+              onClick={() => setRightTab("prompt")}
+              className={`transition-colors ${
+                rightTab === "prompt"
+                  ? "text-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              System Prompt
+            </button>
+            {!isNew && (
+              <button
+                type="button"
+                onClick={() => {
+                  setRightTab("preview");
+                  setPreviewRefreshKey((k) => k + 1);
+                }}
+                className={`transition-colors ${
+                  rightTab === "preview"
+                    ? "text-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Prompt Preview
+              </button>
+            )}
           </div>
-          <div className="flex min-h-0 flex-1 flex-col p-4">
-            <textarea
-              value={String(draft.systemPrompt ?? "")}
-              onChange={(e) => setDraft({ ...draft, systemPrompt: e.target.value })}
-              placeholder="Define this agent's role, constraints, and workflow instructions…"
-              className="min-h-[320px] flex-1 resize-none overflow-y-auto rounded-md border border-input bg-background p-3 font-mono text-xs leading-relaxed outline-none focus:border-indigo-400 lg:min-h-0"
-            />
-          </div>
+          {rightTab === "preview" && !isNew ? (
+            <PromptPreview key={previewRefreshKey} agentId={agentId} isDirty={dirty} />
+          ) : (
+            <div className="flex min-h-0 flex-1 flex-col p-4">
+              <textarea
+                value={String(draft.systemPrompt ?? "")}
+                onChange={(e) => setDraft({ ...draft, systemPrompt: e.target.value })}
+                placeholder="Define this agent's role, constraints, and workflow instructions…"
+                className="min-h-[320px] flex-1 resize-none overflow-y-auto rounded-md border border-input bg-background p-3 font-mono text-xs leading-relaxed outline-none focus:border-indigo-400 lg:min-h-0"
+              />
+            </div>
+          )}
         </div>
       </div>
 
