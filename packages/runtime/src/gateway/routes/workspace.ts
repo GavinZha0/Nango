@@ -66,6 +66,20 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
     return c.json({ ok: true, loadedAt: snap.loadedAt, errors: snap.errors });
   });
 
+  app.get("/api/agents/:id/prompt-preview", async (c) => {
+    const agentId = c.req.param("id");
+    const userId = ctx.getRequestUserId(c);
+    const timezone = c.req.query("timezone") || undefined;
+    if (!ctx.previewAgentPrompt) {
+      return c.json({ code: "INVALID_STATE", error: "Prompt preview is not configured" }, 503);
+    }
+    const preview = await ctx.previewAgentPrompt(agentId, userId, timezone);
+    if (!preview) {
+      return c.json({ code: "NOT_FOUND", error: `Agent not found: '${agentId}'` }, 404);
+    }
+    return c.json(preview);
+  });
+
   app.put("/api/workspace/agents/:id", async (c) => {
     const body = await c.req.json().catch(() => null);
     if (!body || typeof body !== "object") {

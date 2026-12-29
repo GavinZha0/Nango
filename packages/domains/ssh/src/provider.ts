@@ -7,6 +7,7 @@ import {
   NangoError,
   evaluateShellCommandPolicy,
   type CapabilityGrant,
+  type PromptBlock,
   type SkillDefinition,
   type SshHostConfig,
   type ToolDefinition,
@@ -95,6 +96,39 @@ export class SshToolProvider implements ToolProvider {
       if (sk && sk.scriptsOnSsh.length > 0) return true;
     }
     return false;
+  }
+
+  promptBlocks(caps: CapabilityGrant): PromptBlock[] {
+    const bound = this.resolveBoundHosts(caps);
+    if (bound.length === 0) return [];
+    const lines = [
+      "Use `run_ssh_command` with `hostId` to execute commands on bound hosts. Built-in read-only diagnostics run automatically; mutating commands require approval.",
+    ];
+    for (const h of bound) {
+      const flags = [
+        h.loginShell ? "login-shell" : "raw-exec",
+        ...(h.sftpEnabled ? ["sftp"] : []),
+        ...(h.commandAllow.length > 0 ? [`allow:${h.commandAllow.length}`] : []),
+        ...(h.commandDeny.length > 0 ? [`deny:${h.commandDeny.length}`] : []),
+      ];
+      const desc = h.description?.trim() ? ` — ${h.description.trim()}` : "";
+      lines.push(`- \`${h.id}\` (${h.name}, ${h.host}:${h.port}, ${flags.join(", ")})${desc}`);
+    }
+    return [
+      {
+        id: "ssh.catalog",
+        slot: "capabilities",
+        placement: "system",
+        title: "Available SSH Hosts",
+        text: lines.join("\n"),
+        requiresTools: [
+          "run_ssh_command",
+          "run_skill_script_on_ssh",
+          "ssh_download_file",
+          "ssh_upload_file",
+        ],
+      },
+    ];
   }
 
   async listTools(caps: CapabilityGrant): Promise<ToolDefinition[]> {

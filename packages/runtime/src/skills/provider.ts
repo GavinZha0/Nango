@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   NangoError,
   type CapabilityGrant,
+  type PromptBlock,
   type SkillDefinition,
   type ToolDefinition,
   type ToolExecContext,
@@ -181,6 +182,34 @@ export class SkillToolProvider implements ToolProvider {
     }
 
     throw new NangoError("NOT_FOUND", `Unknown skills tool: ${toolName}`);
+  }
+
+  promptBlocks(caps: CapabilityGrant): PromptBlock[] {
+    const all = this.opts.getSkills();
+    const bound: SkillDefinition[] = [];
+    const seen = new Set<string>();
+    for (const ref of caps.skills ?? []) {
+      const skill = all.get(ref) ?? [...all.values()].find((s) => s.name === ref);
+      if (skill && !seen.has(skill.id)) {
+        seen.add(skill.id);
+        bound.push(skill);
+      }
+    }
+    if (bound.length === 0) return [];
+    const lines = bound.map((s) =>
+      s.description ? `- \`${s.id}\`: ${s.description.slice(0, 240)}` : `- \`${s.id}\``,
+    );
+    return [
+      {
+        id: "skills.catalog",
+        slot: "capabilities",
+        placement: "system",
+        title: "Available Skills",
+        text: `Use \`read_skill\` when a task matches a skill below:\n${lines.join("\n")}`,
+        requiresTools: ["read_skill", "read_skill_file"],
+        overflowHint: "use read_skill",
+      },
+    ];
   }
 
   private scopeKey(agentId: string, userId?: string): string {

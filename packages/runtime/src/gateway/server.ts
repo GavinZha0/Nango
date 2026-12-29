@@ -116,6 +116,11 @@ export interface GatewayRouteContext {
   scheduleTrigger?: ScheduleTriggerGatewayBridge;
   memory?: MemoryStore;
   marketCatalog: readonly unknown[];
+  previewAgentPrompt?: (
+    agentId: string,
+    userId: string,
+    timezone?: string | null,
+  ) => Promise<unknown | null>;
   getRequestUserId(c: Context): string;
   getRequestIdentity(c: Context): AuthIdentity | null;
   redactExternal(value: unknown): unknown;
@@ -136,6 +141,11 @@ export interface RuntimeGatewayOptions {
   sandboxRuntime?: PyodideRuntimeManager;
   openSandbox?: OpenSandboxAdapter;
   marketCatalog?: readonly unknown[];
+  previewAgentPrompt?: (
+    agentId: string,
+    userId: string,
+    timezone?: string | null,
+  ) => Promise<unknown | null>;
 }
 
 interface PendingClientTool {
@@ -160,6 +170,7 @@ export class RuntimeGateway {
   private readonly sandboxRuntime?: PyodideRuntimeManager;
   private readonly openSandbox?: OpenSandboxAdapter;
   private readonly marketCatalog: readonly unknown[];
+  private readonly previewAgentPrompt?: RuntimeGatewayOptions["previewAgentPrompt"];
   private readonly sockets = new Set<WSContext>();
   private readonly socketUsers = new Map<WSContext, string>();
   private readonly socketSessions = new Map<WSContext, Set<string>>();
@@ -206,6 +217,7 @@ export class RuntimeGateway {
     this.sandboxRuntime = opts.sandboxRuntime;
     this.openSandbox = opts.openSandbox;
     this.marketCatalog = opts.marketCatalog ?? [];
+    this.previewAgentPrompt = opts.previewAgentPrompt;
     this.app = new Hono();
 
     const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app: this.app });
@@ -649,6 +661,7 @@ export class RuntimeGateway {
       scheduleTrigger: this.scheduleTrigger,
       memory: this.memory,
       marketCatalog: this.marketCatalog,
+      previewAgentPrompt: this.previewAgentPrompt,
       getRequestUserId: (c) => this.getRequestUserId(c),
       getRequestIdentity: (c) => this.getRequestIdentity(c),
       redactExternal: (v) => this.redactExternal(v),

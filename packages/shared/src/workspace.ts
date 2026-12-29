@@ -133,6 +133,8 @@ export const McpServerConfigSchema = z.object({
   enabled: z.boolean().default(true),
   toolFilter: z.array(z.string()).optional(),
   maxResponseChars: z.number().int().positive().optional(),
+  // SECURITY: Opt-in admin flag; third-party MCP server instructions are NOT injected into system prompt by default.
+  trustInstructions: z.boolean().default(false).optional(),
 });
 export type McpServerConfig = z.infer<typeof McpServerConfigSchema>;
 

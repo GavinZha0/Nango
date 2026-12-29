@@ -170,11 +170,37 @@ export interface ToolExecContext {
   signal: AbortSignal;
 }
 
+export type PromptBlockSlot =
+  | "instructions"
+  | "memory"
+  | "capabilities"
+  | "delegation"
+  | "user"
+  | "handoff"
+  | "time"
+  | "workspace"
+  | "compaction"
+  | "outcomes";
+
+export interface PromptBlock {
+  id: string;
+  slot: PromptBlockSlot;
+  placement: "system" | "turn";
+  title?: string;
+  text: string;
+  source?: string;
+  requiresTools?: string[];
+  requiresAllTools?: string[];
+  maxChars?: number;
+  overflowHint?: string;
+}
+
 // 3. ToolProvider
 export interface ToolProvider {
   readonly namespace: string;
   listTools(caps: CapabilityGrant): Promise<ToolDefinition[]>;
   invoke(toolName: string, args: unknown, ctx: ToolExecContext): Promise<unknown>;
+  promptBlocks?(caps: CapabilityGrant, mountedTools: ReadonlySet<string>): PromptBlock[];
 }
 
 export type SecurityDecision =

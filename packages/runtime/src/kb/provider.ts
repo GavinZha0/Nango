@@ -6,6 +6,7 @@ import {
   alphabeticCompare,
   type CapabilityGrant,
   type KbDefinition,
+  type PromptBlock,
   type ToolDefinition,
   type ToolExecContext,
   type ToolProvider,
@@ -333,6 +334,50 @@ export class KbToolProvider implements ToolProvider {
     }
 
     throw new NangoError("NOT_FOUND", `Unknown kb tool: ${toolName}`);
+  }
+
+  promptBlocks(caps: CapabilityGrant): PromptBlock[] {
+    const all = this.opts.getKbs();
+    const bound: KbDefinition[] = [];
+    const seen = new Set<string>();
+    for (const ref of caps.kbs ?? []) {
+      const kb = all.get(ref) ?? [...all.values()].find((k) => k.name === ref);
+      if (kb && kb.enabled && !seen.has(kb.id)) {
+        seen.add(kb.id);
+        bound.push(kb);
+      }
+    }
+    if (bound.length === 0) return [];
+    const sorted = [...bound].sort((a, b) => alphabeticCompare(a.id, b.id));
+    const lines: string[] = [
+      "When a question matches a knowledge base below, call `list_kb_pages(kbId)` or `search_kb(kbId, query)`, then `read_kb_page(kbId, path)`. Page bodies are never shown here.",
+    ];
+    for (const kb of sorted) {
+      const desc = flatten(kb.description);
+      lines.push(desc ? `- \`${kb.id}\`: ${desc}` : `- \`${kb.id}\``);
+      const topLevelCount = kb.pages.filter((p) => !p.includes("/")).length;
+      if (topLevelCount > 0) {
+        lines.push(`  - (${topLevelCount} top-level ${topLevelCount === 1 ? "page" : "pages"})`);
+      }
+      for (const f of kb.folders) {
+        const depth = f.folder.split("/").length;
+        const indent = "  ".repeat(depth);
+        lines.push(
+          `${indent}- ${flatten(f.folder)} (${f.pageCount} ${f.pageCount === 1 ? "page" : "pages"})`,
+        );
+      }
+    }
+    return [
+      {
+        id: "kb.catalog",
+        slot: "capabilities",
+        placement: "system",
+        title: "Available Knowledge",
+        text: lines.join("\n"),
+        requiresTools: ["list_kb_pages", "read_kb_page", "search_kb"],
+        overflowHint: "use search_kb",
+      },
+    ];
   }
 
   private scopeKey(agentId: string, userId?: string): string {

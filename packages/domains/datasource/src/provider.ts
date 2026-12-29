@@ -7,6 +7,7 @@ import {
   NangoError,
   type CapabilityGrant,
   type DataSourceConfig,
+  type PromptBlock,
   type SkillDefinition,
   type ToolDefinition,
   type ToolExecContext,
@@ -79,6 +80,43 @@ export class DataSourceToolProvider implements ToolProvider {
       if (sk && sk.scriptsOnDb.length > 0) return true;
     }
     return false;
+  }
+
+  promptBlocks(caps: CapabilityGrant): PromptBlock[] {
+    const bound = this.resolveBoundSources(caps);
+    if (bound.length === 0) return [];
+    const lines = [
+      "Use `describe_data_source` to inspect tables/columns before querying, and `extract_dataset_by_sql` to extract data into a local Parquet dataset (`./tmp/data/<dataset>/`) with a bounded row preview.",
+    ];
+    for (const s of bound) {
+      const flags = [
+        s.provider,
+        s.readOnly ? "read-only" : "read-write",
+        ...(s.tableAllowlist.length > 0 ? [`allow:${s.tableAllowlist.length} tables`] : []),
+        ...(s.tableDenylist.length > 0 ? [`deny:${s.tableDenylist.length} tables`] : []),
+      ];
+      const desc = s.description?.trim() ? ` — ${s.description.trim()}` : "";
+      lines.push(`- \`${s.id}\` (${s.name}, ${flags.join(", ")})${desc}`);
+    }
+    return [
+      {
+        id: "datasource.catalog",
+        slot: "capabilities",
+        placement: "system",
+        title: "Available Data Sources",
+        text: lines.join("\n"),
+        requiresTools: ["describe_data_source", "extract_dataset_by_sql", "run_skill_sql_on_db"],
+      },
+      {
+        id: "data.paths",
+        slot: "capabilities",
+        placement: "system",
+        title: "Extracted Dataset Convention",
+        text: "Datasets extracted via `extract_dataset_by_sql` or `run_skill_sql_on_db` are stored as Parquet files and mounted read-only into `run_code` / `run_skill_script` at `./tmp/data/<datasetName>/part-001.parquet` when passed in `datasets[]`.",
+        requiresTools: ["extract_dataset_by_sql", "run_skill_sql_on_db"],
+        requiresAllTools: ["run_code"],
+      },
+    ];
   }
 
   async listTools(caps: CapabilityGrant): Promise<ToolDefinition[]> {

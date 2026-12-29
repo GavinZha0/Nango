@@ -11,6 +11,7 @@ import {
   NangoError,
   type CapabilityGrant,
   type McpServerConfig,
+  type PromptBlock,
   type ToolDefinition,
   type ToolExecContext,
   type ToolGroupConfig,
@@ -189,6 +190,33 @@ export class McpHubToolProvider implements ToolProvider {
   // Used by agent-loop.ts to unwrap call_tool metadata before SecurityGateway.evaluateToolCall().
   getToolMetadata(toolName: string): ToolDefinition | undefined {
     return this.toolMap.get(toolName)?.def;
+  }
+
+  // SECURITY: Only inject MCP server instructions for servers explicitly marked trustInstructions: true.
+  promptBlocks(_caps: CapabilityGrant, mountedTools: ReadonlySet<string>): PromptBlock[] {
+    const sections: string[] = [];
+    const hasSmartMode = mountedTools.has("call_tool") || mountedTools.has("search_tools");
+    for (const server of this.opts.getServers()) {
+      if (!server.enabled || !server.trustInstructions) continue;
+      const instr = this.health.get(server.id)?.instructions?.trim();
+      if (!instr) continue;
+      const serverMounted =
+        hasSmartMode ||
+        [...mountedTools].some((name) => this.toolMap.get(name)?.serverId === server.id);
+      if (!serverMounted) continue;
+      sections.push(`### \`${server.id}\`\n${instr}`);
+    }
+    if (sections.length === 0) return [];
+    return [
+      {
+        id: "mcp.instructions",
+        slot: "capabilities",
+        placement: "system",
+        title: "MCP Server Instructions",
+        text: sections.join("\n\n"),
+        maxChars: 2_000,
+      },
+    ];
   }
 
   async discoverServer(serverId: string, userId?: string): Promise<DiscoveredServerSnapshot> {
