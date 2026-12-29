@@ -2,7 +2,6 @@
 import type {
   ApprovalMode,
   ApprovalModeSource,
-  BlobRef,
   CanonicalEvent,
   DeliveryMode,
   InboxRecord,
@@ -16,7 +15,6 @@ import type {
   RunEventRecord,
   RunRecord,
   RunStatus,
-  ScheduleStateRecord,
   SessionKind,
   SessionRecord,
   SessionState,
@@ -35,10 +33,13 @@ import {
   mapOutbox,
   mapRun,
   mapRunEvent,
-  mapScheduleState,
   mapSession,
   mapTask,
 } from "./db/schema.js";
+import { SessionHistoryStore } from "./store/history.js";
+import { McpHistoryStore } from "./store/mcp-history.js";
+import { OutboxStore } from "./store/outbox.js";
+import { ScheduleStateStore } from "./store/schedules.js";
 
 const nowIso = () => new Date().toISOString();
 
@@ -90,10 +91,18 @@ export interface StepCheckpointInput {
 export class KernelStore {
   readonly db: KernelDb;
   readonly blobs: BlobStore;
+  readonly schedules: ScheduleStateStore;
+  readonly notifications: OutboxStore;
+  readonly mcpHistory: McpHistoryStore;
+  readonly history: SessionHistoryStore;
 
   constructor(db: KernelDb, blobs: BlobStore) {
     this.db = db;
     this.blobs = blobs;
+    this.schedules = new ScheduleStateStore(db);
+    this.notifications = new OutboxStore(db);
+    this.mcpHistory = new McpHistoryStore(db, blobs);
+    this.history = new SessionHistoryStore(db, this);
   }
 
   // --- Session ---
@@ -450,53 +459,6 @@ export class KernelStore {
     this.db.sqlite.prepare(`UPDATE task SET ${sets.join(", ")} WHERE id = ?`).run(...args);
   }
 
-  // --- Schedule State ---
-  getScheduleState(scheduleId: string): ScheduleStateRecord | null {
-    const row = this.db.sqlite
-      .prepare(`SELECT * FROM schedule_state WHERE schedule_id = ?`)
-      .get(scheduleId) as Record<string, unknown> | undefined;
-    return row ? mapScheduleState(row) : null;
-  }
-
-  listScheduleStates(): ScheduleStateRecord[] {
-    const rows = this.db.sqlite.prepare(`SELECT * FROM schedule_state`).all() as Array<
-      Record<string, unknown>
-    >;
-    return rows.map(mapScheduleState);
-  }
-
-  upsertScheduleState(input: {
-    scheduleId: string;
-    lastFiredAt?: string | null;
-    lastTaskId?: string | null;
-    lastError?: string | null;
-  }): ScheduleStateRecord {
-    const existing = this.getScheduleState(input.scheduleId);
-    const now = nowIso();
-    const lastFiredAt =
-      input.lastFiredAt !== undefined ? input.lastFiredAt : (existing?.lastFiredAt ?? null);
-    const lastTaskId =
-      input.lastTaskId !== undefined ? input.lastTaskId : (existing?.lastTaskId ?? null);
-    const lastError =
-      input.lastError !== undefined ? input.lastError : (existing?.lastError ?? null);
-    this.db.sqlite
-      .prepare(
-        `INSERT INTO schedule_state (schedule_id, last_fired_at, last_task_id, last_error, updated_at)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(schedule_id) DO UPDATE SET
-           last_fired_at = excluded.last_fired_at,
-           last_task_id = excluded.last_task_id,
-           last_error = excluded.last_error,
-           updated_at = excluded.updated_at`,
-      )
-      .run(input.scheduleId, lastFiredAt, lastTaskId, lastError, now);
-    return this.getScheduleState(input.scheduleId)!;
-  }
-
-  deleteScheduleState(scheduleId: string): void {
-    this.db.sqlite.prepare(`DELETE FROM schedule_state WHERE schedule_id = ?`).run(scheduleId);
-  }
-
   // --- Run & Events ---
   createRun(input: { taskId: string; executorKind: string; agentId: string }): RunRecord {
     const row = this.db.sqlite
@@ -659,27 +621,6 @@ export class KernelStore {
     return rows.map(mapRunEvent);
   }
 
-  // SECURITY: Verify that a BlobStore path was produced by a tool.result owned by this userId.
-  hasUserBlobRef(userId: string, blobPath: string): boolean {
-    const row = this.db.sqlite
-      .prepare(
-        `SELECT 1 AS found FROM run_event re
-         JOIN run r ON r.id = re.run_id
-         JOIN task t ON t.id = r.task_id
-         JOIN session s ON s.id = t.session_id
-         WHERE s.user_id = ?
-           AND re.event_type = 'tool.result'
-           AND (
-             json_extract(re.payload_json, '$.result.blobRef') = ?
-             OR json_extract(re.payload_json, '$.result.__blobRef.path') = ?
-             OR json_extract(re.payload_json, '$.blobRef.path') = ?
-           )
-         LIMIT 1`,
-      )
-      .get(userId, blobPath, blobPath, blobPath);
-    return Boolean(row);
-  }
-
   listTaskEvents(taskId: string): RunEventRecord[] {
     const rows = this.db.sqlite
       .prepare(
@@ -728,48 +669,6 @@ export class KernelStore {
           )
           .all(sessionId) as Array<Record<string, unknown>>);
     return rows.map(mapRunEvent);
-  }
-
-  listSessionEventsForReplay(
-    sessionId: string,
-    afterEventId?: string | null,
-  ): Array<RunEventRecord & { taskId: string }> {
-    const rows = afterEventId
-      ? (this.db.sqlite
-          .prepare(
-            `SELECT re.*, r.task_id FROM run_event re
-             JOIN run r ON r.id = re.run_id
-             JOIN task t ON t.id = r.task_id
-             WHERE t.session_id = ?
-               AND re.event_type != 'step.messages'
-               AND re.rowid > COALESCE((SELECT rowid FROM run_event WHERE id = ?), 0)
-             ORDER BY re.rowid ASC`,
-          )
-          .all(sessionId, afterEventId) as Array<Record<string, unknown>>)
-      : (this.db.sqlite
-          .prepare(
-            `SELECT re.*, r.task_id FROM run_event re
-             JOIN run r ON r.id = re.run_id
-             JOIN task t ON t.id = r.task_id
-             WHERE t.session_id = ?
-               AND re.event_type != 'step.messages'
-             ORDER BY re.rowid ASC`,
-          )
-          .all(sessionId) as Array<Record<string, unknown>>);
-    return rows.map((row) => ({ ...mapRunEvent(row), taskId: row.task_id as string }));
-  }
-
-  getLastSessionEventId(sessionId: string): string | null {
-    const row = this.db.sqlite
-      .prepare(
-        `SELECT re.id FROM run_event re
-         JOIN run r ON r.id = re.run_id
-         JOIN task t ON t.id = r.task_id
-         WHERE t.session_id = ? AND re.event_type != 'step.messages'
-         ORDER BY re.rowid DESC LIMIT 1`,
-      )
-      .get(sessionId) as { id: string } | undefined;
-    return row?.id ?? null;
   }
 
   // CONTRACT: single ACID transaction committing events, cursor, interactions, outbox, and inbox together.
@@ -1043,7 +942,7 @@ export class KernelStore {
       .run(status, ...ids);
   }
 
-  // --- Outbox ---
+  // --- Outbox write (core transactional intent; read/delivery lives on store.notifications) ---
   enqueueOutbox(
     taskId: string,
     channel: string,
@@ -1078,499 +977,5 @@ export class KernelStore {
       unknown
     >;
     return mapOutbox(row);
-  }
-
-  listPendingOutbox(now = nowIso()): OutboxRecord[] {
-    const rows = this.db.sqlite
-      .prepare(
-        `SELECT * FROM outbox
-         WHERE status = 'pending' AND (next_retry_at IS NULL OR next_retry_at <= ?)
-         ORDER BY created_at ASC`,
-      )
-      .all(now) as Array<Record<string, unknown>>;
-    return rows.map(mapOutbox);
-  }
-
-  listOutbox(taskId?: string): OutboxRecord[] {
-    const rows = (
-      taskId
-        ? this.db.sqlite
-            .prepare(`SELECT * FROM outbox WHERE task_id = ? ORDER BY created_at ASC`)
-            .all(taskId)
-        : this.db.sqlite.prepare(`SELECT * FROM outbox ORDER BY created_at ASC`).all()
-    ) as Array<Record<string, unknown>>;
-    return rows.map(mapOutbox);
-  }
-
-  markOutboxSent(id: string): void {
-    this.db.sqlite
-      .prepare(
-        `UPDATE outbox SET status = 'sent', attempts = attempts + 1, next_retry_at = NULL WHERE id = ?`,
-      )
-      .run(id);
-  }
-
-  markOutboxRetry(id: string, error: string, nextRetryAt: string | null): void {
-    const status = nextRetryAt ? "pending" : "failed";
-    this.db.sqlite
-      .prepare(
-        `UPDATE outbox SET status = ?, attempts = attempts + 1, last_error = ?, next_retry_at = ? WHERE id = ?`,
-      )
-      .run(status, error, nextRetryAt, id);
-  }
-
-  listNotificationsForUser(
-    userId: string,
-    opts?: { unreadOnly?: boolean; limit?: number },
-  ): OutboxRecord[] {
-    const limit = Math.max(1, Math.min(opts?.limit ?? 50, 200));
-    const unreadClause = opts?.unreadOnly ? "AND o.read_at IS NULL" : "";
-    const rows = this.db.sqlite
-      .prepare(
-        `SELECT o.* FROM outbox o
-         JOIN task t ON t.id = o.task_id
-         JOIN session s ON s.id = t.session_id
-         WHERE s.user_id = ? ${unreadClause}
-         ORDER BY o.created_at DESC
-         LIMIT ?`,
-      )
-      .all(userId, limit) as Array<Record<string, unknown>>;
-    return rows.map(mapOutbox);
-  }
-
-  markOutboxRead(id: string, userId: string): OutboxRecord | null {
-    const row = this.db.sqlite
-      .prepare(
-        `SELECT o.* FROM outbox o
-         JOIN task t ON t.id = o.task_id
-         JOIN session s ON s.id = t.session_id
-         WHERE o.id = ? AND s.user_id = ?`,
-      )
-      .get(id, userId) as Record<string, unknown> | undefined;
-    if (!row) return null;
-    const ts = nowIso();
-    this.db.sqlite
-      .prepare(`UPDATE outbox SET read_at = COALESCE(read_at, ?) WHERE id = ?`)
-      .run(ts, id);
-    const updated = this.db.sqlite.prepare(`SELECT * FROM outbox WHERE id = ?`).get(id) as Record<
-      string,
-      unknown
-    >;
-    return mapOutbox(updated);
-  }
-
-  markAllOutboxRead(userId: string): number {
-    const ts = nowIso();
-    const res = this.db.sqlite
-      .prepare(
-        `UPDATE outbox SET read_at = ?
-         WHERE read_at IS NULL
-           AND task_id IN (
-             SELECT t.id FROM task t
-             JOIN session s ON s.id = t.session_id
-             WHERE s.user_id = ?
-           )`,
-      )
-      .run(ts, userId);
-    return Number(res.changes);
-  }
-
-  // --- MCP Tool Execution History (BlobStore-backed for >8KB outputs) ---
-  saveMcpToolHistory(input: {
-    userId?: string;
-    serverId: string;
-    toolName: string;
-    args: unknown;
-    result: unknown;
-    isError?: boolean;
-    durationMs?: number;
-    maxUnpinned?: number;
-  }): {
-    id: string;
-    serverId: string;
-    toolName: string;
-    args: unknown;
-    result: unknown;
-    isError: boolean;
-    durationMs: number;
-    pinned: boolean;
-    createdAt: string;
-  } {
-    const userId = input.userId ?? DEFAULT_USER_ID;
-    const id = createId("mth");
-    const now = nowIso();
-    const maxUnpinned = input.maxUnpinned ?? 30;
-    const ext = this.blobs.maybeExternalize(input.result);
-    const storedResult = ext.blobRef ? { blobRef: ext.blobRef } : input.result;
-
-    this.db.tx(() => {
-      this.db.sqlite
-        .prepare(
-          `INSERT INTO mcp_tool_history (id, user_id, server_id, tool_name, args_json, result_json, is_error, duration_ms, pinned, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
-        )
-        .run(
-          id,
-          userId,
-          input.serverId,
-          input.toolName,
-          JSON.stringify(input.args ?? {}),
-          JSON.stringify(storedResult ?? null),
-          input.isError ? 1 : 0,
-          Math.max(0, Math.round(input.durationMs ?? 0)),
-          now,
-        );
-      // Evict oldest unpinned entries beyond cap; pinned entries are never evicted.
-      this.db.sqlite
-        .prepare(
-          `DELETE FROM mcp_tool_history
-           WHERE id IN (
-             SELECT id FROM mcp_tool_history
-             WHERE user_id = ? AND server_id = ? AND tool_name = ? AND pinned = 0
-             ORDER BY created_at DESC
-             LIMIT -1 OFFSET ?
-           )`,
-        )
-        .run(userId, input.serverId, input.toolName, maxUnpinned);
-    });
-
-    return {
-      id,
-      serverId: input.serverId,
-      toolName: input.toolName,
-      args: input.args ?? {},
-      result: input.result,
-      isError: Boolean(input.isError),
-      durationMs: Math.max(0, Math.round(input.durationMs ?? 0)),
-      pinned: false,
-      createdAt: now,
-    };
-  }
-
-  listMcpToolHistory(filter: { userId?: string; serverId: string; toolName: string }): Array<{
-    id: string;
-    serverId: string;
-    toolName: string;
-    args: unknown;
-    result: unknown;
-    isError: boolean;
-    durationMs: number;
-    pinned: boolean;
-    createdAt: string;
-  }> {
-    const userId = filter.userId ?? DEFAULT_USER_ID;
-    const rows = this.db.sqlite
-      .prepare(
-        `SELECT * FROM mcp_tool_history
-         WHERE user_id = ? AND server_id = ? AND tool_name = ?
-         ORDER BY pinned DESC, created_at DESC`,
-      )
-      .all(userId, filter.serverId, filter.toolName) as Array<Record<string, unknown>>;
-
-    return rows.map((r) => {
-      let result: unknown = r.result_json ? JSON.parse(r.result_json as string) : null;
-      if (result && typeof result === "object" && "blobRef" in result) {
-        const ref = (result as { blobRef: BlobRef }).blobRef;
-        try {
-          const text = this.blobs.readText(ref);
-          result = ref.contentType === "application/json" ? JSON.parse(text) : text;
-        } catch {
-          result = ref.preview;
-        }
-      }
-      return {
-        id: r.id as string,
-        serverId: r.server_id as string,
-        toolName: r.tool_name as string,
-        args: JSON.parse(r.args_json as string),
-        result,
-        isError: Boolean(r.is_error),
-        durationMs: Number(r.duration_ms ?? 0),
-        pinned: Boolean(r.pinned),
-        createdAt: r.created_at as string,
-      };
-    });
-  }
-
-  toggleMcpToolHistoryPin(id: string, userId = DEFAULT_USER_ID): { id: string; pinned: boolean } {
-    const row = this.db.sqlite
-      .prepare(`SELECT id, pinned FROM mcp_tool_history WHERE id = ? AND user_id = ?`)
-      .get(id, userId) as { id: string; pinned: number } | undefined;
-    if (!row) throw new NangoError("NOT_FOUND", `History entry not found: ${id}`);
-    const next = row.pinned ? 0 : 1;
-    this.db.sqlite.prepare(`UPDATE mcp_tool_history SET pinned = ? WHERE id = ?`).run(next, id);
-    return { id, pinned: Boolean(next) };
-  }
-
-  deleteMcpToolHistory(id: string, userId = DEFAULT_USER_ID): void {
-    const res = this.db.sqlite
-      .prepare(`DELETE FROM mcp_tool_history WHERE id = ? AND user_id = ?`)
-      .run(id, userId);
-    if (res.changes === 0) throw new NangoError("NOT_FOUND", `History entry not found: ${id}`);
-  }
-
-  updateMcpToolHistoryResult(
-    id: string,
-    userId: string,
-    patch: { result: unknown; isError?: boolean; durationMs: number },
-  ): void {
-    const ext = this.blobs.maybeExternalize(patch.result);
-    const storedResult = ext.blobRef ? { blobRef: ext.blobRef } : patch.result;
-    const res = this.db.sqlite
-      .prepare(
-        `UPDATE mcp_tool_history SET result_json = ?, is_error = ?, duration_ms = ? WHERE id = ? AND user_id = ?`,
-      )
-      .run(
-        JSON.stringify(storedResult ?? null),
-        patch.isError ? 1 : 0,
-        Math.max(0, Math.round(patch.durationMs)),
-        id,
-        userId,
-      );
-    if (res.changes === 0) throw new NangoError("NOT_FOUND", `History entry not found: ${id}`);
-  }
-
-  // --- Cross-Session Episodic Search (SQLite FTS5 trigram index over text.message) ---
-  searchSessionMessages(opts: {
-    userId: string;
-    query?: string;
-    fromIso?: string;
-    toIso?: string;
-    excludeSessionId?: string;
-    limit?: number;
-  }): Array<{
-    sessionId: string;
-    sessionTitle: string | null;
-    agentId: string;
-    eventId: string;
-    role: string;
-    createdAt: string;
-    snippet: string;
-  }> {
-    const limit = Math.max(1, Math.min(20, opts.limit ?? 8));
-    const tokens = (opts.query ?? "")
-      .trim()
-      .split(/\s+/)
-      .map((t) => t.trim())
-      .filter(Boolean);
-
-    // Browse past sessions by time window when no keyword query is supplied.
-    if (tokens.length === 0) {
-      const msgConds: string[] = ["f.user_id = ?"];
-      const args: Array<string | number> = [opts.userId];
-      if (opts.excludeSessionId) {
-        msgConds.push("f.session_id != ?");
-        args.push(opts.excludeSessionId);
-      }
-      if (opts.fromIso) {
-        msgConds.push("f.created_at >= ?");
-        args.push(opts.fromIso);
-      }
-      if (opts.toIso) {
-        msgConds.push("f.created_at < ?");
-        args.push(opts.toIso);
-      }
-      args.push(limit);
-      const rows = this.db.sqlite
-        .prepare(
-          `SELECT f.session_id, s.title AS session_title, s.active_agent_id AS agent_id,
-                  f.event_id, f.role, f.created_at, f.text
-           FROM session_message_fts f
-           JOIN session s ON s.id = f.session_id
-           WHERE ${msgConds.join(" AND ")}
-           GROUP BY f.session_id
-           HAVING f.created_at = MAX(f.created_at)
-           ORDER BY f.created_at DESC
-           LIMIT ?`,
-        )
-        .all(...args) as Array<Record<string, unknown>>;
-      return rows.map((r) => {
-        const full = String(r.text ?? "")
-          .replace(/\s+/g, " ")
-          .trim();
-        return {
-          sessionId: String(r.session_id),
-          sessionTitle: (r.session_title as string | null) ?? null,
-          agentId: String(r.agent_id),
-          eventId: String(r.event_id ?? ""),
-          role: String(r.role ?? "user"),
-          createdAt: String(r.created_at),
-          snippet: full.length > 180 ? `${full.slice(0, 180)}…` : full,
-        };
-      });
-    }
-
-    const ftsTokens = tokens.filter((t) => t.length >= 3);
-    const shortTokens = tokens.filter((t) => t.length < 3);
-
-    const conds: string[] = ["f.user_id = ?"];
-    const args: Array<string | number> = [opts.userId];
-    if (opts.excludeSessionId) {
-      conds.push("f.session_id != ?");
-      args.push(opts.excludeSessionId);
-    }
-    if (opts.fromIso) {
-      conds.push("f.created_at >= ?");
-      args.push(opts.fromIso);
-    }
-    if (opts.toIso) {
-      conds.push("f.created_at < ?");
-      args.push(opts.toIso);
-    }
-    if (ftsTokens.length > 0) {
-      const ftsQuery = ftsTokens.map((t) => `"${t.replace(/"/g, '""')}"`).join(" ");
-      conds.push("session_message_fts MATCH ?");
-      args.push(ftsQuery);
-    }
-    for (const st of shortTokens) {
-      const escaped = st.replace(/[\\%_]/g, "\\$&");
-      conds.push("lower(f.text) LIKE lower(?) ESCAPE '\\'");
-      args.push(`%${escaped}%`);
-    }
-
-    const orderBy =
-      ftsTokens.length > 0 ? "bm25(session_message_fts), f.created_at DESC" : "f.created_at DESC";
-    args.push(limit);
-
-    const rows = this.db.sqlite
-      .prepare(
-        `SELECT f.event_id, f.session_id, f.role, f.created_at, f.text,
-                s.title AS session_title, s.active_agent_id AS agent_id
-         FROM session_message_fts f
-         JOIN session s ON s.id = f.session_id
-         WHERE ${conds.join(" AND ")}
-         ORDER BY ${orderBy}
-         LIMIT ?`,
-      )
-      .all(...args) as Array<Record<string, unknown>>;
-
-    const firstToken = tokens[0]!.toLowerCase();
-    return rows.map((r) => {
-      const full = String(r.text ?? "")
-        .replace(/\s+/g, " ")
-        .trim();
-      const idx = full.toLowerCase().indexOf(firstToken);
-      let snippet: string;
-      if (full.length <= 180) {
-        snippet = full;
-      } else if (idx >= 0) {
-        const start = Math.max(0, idx - 60);
-        const end = Math.min(full.length, start + 180);
-        snippet = `${start > 0 ? "…" : ""}${full.slice(start, end)}${end < full.length ? "…" : ""}`;
-      } else {
-        snippet = `${full.slice(0, 180)}…`;
-      }
-      return {
-        sessionId: String(r.session_id),
-        sessionTitle: (r.session_title as string | null) ?? null,
-        agentId: String(r.agent_id),
-        eventId: String(r.event_id),
-        role: String(r.role),
-        createdAt: String(r.created_at),
-        snippet,
-      };
-    });
-  }
-
-  getSessionMessageContext(opts: {
-    userId: string;
-    sessionId: string;
-    eventId?: string;
-    window?: number;
-  }): {
-    sessionId: string;
-    title: string | null;
-    agentId: string;
-    messages: Array<{ eventId: string; role: string; text: string; createdAt: string }>;
-  } {
-    const session = this.assertSessionOwner(opts.sessionId, opts.userId);
-    const allEvents = this.listSessionEvents(session.id);
-    const msgs: Array<{ eventId: string; role: string; text: string; createdAt: string }> = [];
-    for (const ev of allEvents) {
-      if (ev.eventType !== "text.message" || !ev.payload || typeof ev.payload !== "object")
-        continue;
-      const p = ev.payload as { role?: unknown; text?: unknown };
-      if ((p.role === "user" || p.role === "assistant") && typeof p.text === "string") {
-        const text = p.text.length > 2_000 ? `${p.text.slice(0, 2_000)}…` : p.text;
-        msgs.push({ eventId: ev.id, role: p.role, text, createdAt: ev.createdAt });
-      }
-    }
-    const win = Math.max(1, Math.min(10, opts.window ?? 3));
-    let sliced = msgs;
-    if (opts.eventId) {
-      const idx = msgs.findIndex((m) => m.eventId === opts.eventId);
-      if (idx >= 0) {
-        sliced = msgs.slice(Math.max(0, idx - win), Math.min(msgs.length, idx + win + 1));
-      } else {
-        sliced = msgs.slice(-(win * 2));
-      }
-    } else {
-      sliced = msgs.slice(-(win * 2));
-    }
-    return {
-      sessionId: session.id,
-      title: session.title,
-      agentId: session.activeAgentId,
-      messages: sliced,
-    };
-  }
-
-  // Rebuild disposable FTS5 index from run_event source of truth.
-  rebuildSessionSearchIndex(): number {
-    this.db.tx(() => {
-      this.db.sqlite.exec(`DELETE FROM session_message_fts;`);
-      this.db.sqlite.exec(`
-        INSERT INTO session_message_fts (event_id, session_id, user_id, role, created_at, text)
-        SELECT
-          e.id,
-          t.session_id,
-          s.user_id,
-          json_extract(e.payload_json, '$.role'),
-          e.created_at,
-          json_extract(e.payload_json, '$.text')
-        FROM run_event e
-        JOIN run r ON r.id = e.run_id
-        JOIN task t ON t.id = r.task_id
-        JOIN session s ON s.id = t.session_id
-        WHERE e.event_type = 'text.message'
-          AND json_extract(e.payload_json, '$.role') IN ('user', 'assistant')
-          AND length(trim(COALESCE(json_extract(e.payload_json, '$.text'), ''))) > 0;
-      `);
-    });
-    const row = this.db.sqlite.prepare(`SELECT COUNT(*) AS cnt FROM session_message_fts`).get() as {
-      cnt: number;
-    };
-    return row.cnt;
-  }
-
-  // Export readable transcript on demand.
-  exportSessionMarkdown(sessionId: string): string {
-    const session = this.getSessionOrThrow(sessionId);
-    const tasks = this.listTasks({ sessionId });
-    const lines = [
-      `# Session ${session.id}`,
-      "",
-      `- Active agent: \`${session.activeAgentId}\``,
-      `- State: \`${session.state}\``,
-      "",
-    ];
-    for (const t of tasks) {
-      lines.push(`## Task: ${t.title} (\`${t.status}\`)`, "", `> ${t.goal}`, "");
-      const events = this.listTaskEvents(t.id);
-      for (const e of events) {
-        const p = e.payload as Record<string, unknown>;
-        if (e.eventType === "text.message") {
-          lines.push(`**${String(p.role)}**: ${String(p.text)}`, "");
-        } else if (e.eventType === "tool.call") {
-          lines.push(`- Tool call \`${String(p.toolName)}\`: \`${JSON.stringify(p.args)}\``);
-        } else if (e.eventType === "tool.result") {
-          const ref = p.blobRef as BlobRef | undefined;
-          const summary = ref ? `${ref.preview} (blob: ${ref.path})` : JSON.stringify(p.result);
-          lines.push(`- Tool result \`${String(p.toolName)}\`: \`${summary}\``);
-        }
-      }
-      if (t.outcomeSummary) lines.push("", `**Summary**: ${t.outcomeSummary}`, "");
-    }
-    return lines.join("\n");
   }
 }

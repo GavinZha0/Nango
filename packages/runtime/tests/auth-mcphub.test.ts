@@ -489,7 +489,7 @@ describe("P2.1: AuthResolver & Complete MCP Hub (OpenAPI, Groups, FTS5 Smart Mod
 
     // 4. SQLite-backed MCP tool history: BlobStore externalization + pinned protection on eviction
     const bigPayload = { data: "x".repeat(12_000) };
-    const h1 = kernel.store.saveMcpToolHistory({
+    const h1 = kernel.store.mcpHistory.saveMcpToolHistory({
       serverId: "orders_api",
       toolName: "orders_listOrders",
       args: { status: "open" },
@@ -497,8 +497,8 @@ describe("P2.1: AuthResolver & Complete MCP Hub (OpenAPI, Groups, FTS5 Smart Mod
       durationMs: 42,
       maxUnpinned: 1,
     });
-    kernel.store.toggleMcpToolHistoryPin(h1.id);
-    kernel.store.saveMcpToolHistory({
+    kernel.store.mcpHistory.toggleMcpToolHistoryPin(h1.id);
+    kernel.store.mcpHistory.saveMcpToolHistory({
       serverId: "orders_api",
       toolName: "orders_listOrders",
       args: { status: "closed" },
@@ -506,7 +506,7 @@ describe("P2.1: AuthResolver & Complete MCP Hub (OpenAPI, Groups, FTS5 Smart Mod
       durationMs: 12,
       maxUnpinned: 1,
     });
-    kernel.store.saveMcpToolHistory({
+    kernel.store.mcpHistory.saveMcpToolHistory({
       serverId: "orders_api",
       toolName: "orders_listOrders",
       args: { status: "pending" },
@@ -514,7 +514,7 @@ describe("P2.1: AuthResolver & Complete MCP Hub (OpenAPI, Groups, FTS5 Smart Mod
       durationMs: 15,
       maxUnpinned: 1,
     });
-    const hist = kernel.store.listMcpToolHistory({
+    const hist = kernel.store.mcpHistory.listMcpToolHistory({
       serverId: "orders_api",
       toolName: "orders_listOrders",
     });

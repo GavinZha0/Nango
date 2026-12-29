@@ -293,21 +293,33 @@ describe("Transcript replay, deferred ask results, and token-based compaction", 
       await kAsk.shutdown();
     }
 
-    // 4. Token-budget compaction: when lastInputTokens is under window threshold, large char counts
-    // do NOT trigger premature char-budget compaction; when over threshold, blobRef is preserved.
-    const underTokenBudget = compactMessages(
-      [
-        { role: "user", content: "Turn 0" },
-        { role: "assistant", content: "A".repeat(20_000) },
-        { role: "user", content: "Turn 1" },
-        { role: "assistant", content: "B".repeat(20_000) },
-        { role: "user", content: "Turn 2" },
-        { role: "assistant", content: "ok" },
-      ],
-      { lastInputTokens: 12_000, contextWindowTokens: 128_000, keepRecent: 2 },
-    );
-    expect(underTokenBudget.compacted).toBe(false);
+    // 4. Token-budget & window-derived char-fallback compaction tests:
+    // (a) Char fallback derives from contextWindow (128k * 0.75 * 1.5 = 144k chars):
+    //     ~100k chars (>=10 msgs) does NOT compact; ~200k chars DOES compact.
+    const makeHistory = (count: number, charsPerMsg: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        role: i % 2 === 0 ? ("user" as const) : ("assistant" as const),
+        content: `${i}:${"A".repeat(charsPerMsg)}`,
+      }));
 
+    const underFallback = compactMessages(makeHistory(10, 10_000), {
+      contextWindowTokens: 128_000,
+    });
+    expect(underFallback.compacted).toBe(false);
+
+    const overFallback = compactMessages(makeHistory(10, 20_000), {
+      contextWindowTokens: 128_000,
+    });
+    expect(overFallback.compacted).toBe(true);
+
+    // (b) Token usage takes precedence over char count: lastInputTokens = 20_000 with ~200k chars -> no compaction.
+    const tokenTakesPrecedence = compactMessages(makeHistory(10, 20_000), {
+      lastInputTokens: 20_000,
+      contextWindowTokens: 128_000,
+    });
+    expect(tokenTakesPrecedence.compacted).toBe(false);
+
+    // (c) Tier 1 pruning preserves blobRef from BoundedToolOutput JSON shape.
     const blobPreserved = compactMessages(
       [
         { role: "user", content: "Read big log" },
@@ -323,13 +335,13 @@ describe("Transcript replay, deferred ask results, and token-based compaction", 
               toolCallId: "tc_big",
               toolName: "read_file",
               output: {
-                type: "text",
-                value: JSON.stringify({
+                type: "json",
+                value: {
                   truncated: true,
                   totalChars: 50_000,
                   blobRef: "2026-12/abcdef0123456789",
                   previewHead: "X".repeat(3_500),
-                }),
+                },
               },
             },
           ],
@@ -363,5 +375,198 @@ describe("Transcript replay, deferred ask results, and token-based compaction", 
     });
     expect(p1.system).toBe(p2.system);
     expect(p1.turnContext).not.toBe(p2.turnContext);
+  });
+
+  it("carries lastInputTokens across turns via step.messages and avoids re-compacting on turn 2", async () => {
+    // Part A: Turn 1 returns inputTokens=20_000 with >32k chars + tail marker on tool result;
+    // Turn 2 step 1 restores lastInputTokens=20_000 and does NOT compact.
+    const dirA = makeTemp();
+    const kA = new NangoKernel({ dataDir: dirA });
+    const tailMarker = "__KEEP_TAIL_ON_TURN_2__";
+    let turnAStep = 0;
+    let turn2Prompt: unknown[] = [];
+
+    const modelA = new MockLanguageModelV4({
+      doStream: async (opts) => {
+        turnAStep++;
+        if (turnAStep === 1) {
+          return streamChunks([
+            {
+              type: "tool-call",
+              toolCallId: "tc_large_1",
+              toolName: "read_chunk",
+              input: JSON.stringify({ n: 1 }),
+            },
+            {
+              type: "finish",
+              finishReason: { unified: "tool-calls", raw: "tool_calls" },
+              usage: {
+                inputTokens: { total: 10_000, noCache: 10_000, cacheRead: 0, cacheWrite: 0 },
+                outputTokens: { total: 50, text: 50, reasoning: 0 },
+              },
+            },
+          ]);
+        }
+        if (turnAStep === 2) {
+          return streamChunks([
+            { type: "text-start", id: "t1_end" },
+            { type: "text-delta", id: "t1_end", delta: `Summary: ${"S".repeat(22_000)}` },
+            { type: "text-end", id: "t1_end" },
+            {
+              type: "finish",
+              finishReason: { unified: "stop", raw: "stop" },
+              usage: {
+                inputTokens: { total: 20_000, noCache: 20_000, cacheRead: 0, cacheWrite: 0 },
+                outputTokens: { total: 100, text: 100, reasoning: 0 },
+              },
+            },
+          ]);
+        }
+        turn2Prompt = opts.prompt;
+        return streamChunks([
+          { type: "text-start", id: "t2" },
+          { type: "text-delta", id: "t2", delta: "Turn 2 ok." },
+          { type: "text-end", id: "t2" },
+          FINISH_STOP,
+        ]);
+      },
+    });
+
+    const execA = new BuiltinExecutor();
+    execA.registerStrategy(
+      createReactStrategy({
+        store: kA.store,
+        inbox: kA.inbox,
+        resolveModel: () => modelA,
+        resolveLimits: () => ({ contextWindowTokens: 128_000 }),
+        resolveTools: () => ({
+          tools: {
+            read_chunk: tool({
+              description: "Return large text with tail marker",
+              inputSchema: z.object({ n: z.number() }),
+              execute: async () => `${"L".repeat(15_000)}${tailMarker}`,
+            }),
+          },
+        }),
+      }),
+    );
+    kA.registerExecutor(execA);
+    kA.boot();
+    try {
+      const sesA = kA.createSession({ activeAgentId: "worker" });
+      const t1 = kA.submitTask({ sessionId: sesA.id, title: "T1", goal: "Read chunk" });
+      await kA.waitForIdle();
+
+      const t1StepMsgs = kA.store
+        .listTaskEvents(t1.id)
+        .filter((e) => e.eventType === "step.messages");
+      const lastStepPayload = t1StepMsgs[t1StepMsgs.length - 1]?.payload as {
+        inputTokens?: number;
+      };
+      expect(lastStepPayload?.inputTokens).toBe(20_000);
+
+      kA.submitTask({ sessionId: sesA.id, title: "T2", goal: "Follow up" });
+      await kA.waitForIdle();
+
+      expect(JSON.stringify(turn2Prompt)).toContain(tailMarker);
+      expect(kA.store.getSessionOrThrow(sesA.id).compactionSummary).toBeNull();
+    } finally {
+      await kA.shutdown();
+    }
+
+    // Part B: After compaction triggers in Turn 1 (step 2 sees high inputTokens), the post-compaction
+    // step records a small inputTokens; Turn 2 step 1 must NOT immediately re-compact.
+    const dirB = makeTemp();
+    const kB = new NangoKernel({ dataDir: dirB });
+    let stepB = 0;
+    const modelB = new MockLanguageModelV4({
+      doStream: async () => {
+        stepB++;
+        // Generate enough tool steps so messages.length > DEFAULT_KEEP_RECENT (8).
+        if (stepB <= 5) {
+          const highTokens = stepB === 5 ? 100_000 : 10_000;
+          return streamChunks([
+            {
+              type: "tool-call",
+              toolCallId: `tc_b_${stepB}`,
+              toolName: "ping",
+              input: JSON.stringify({ step: stepB }),
+            },
+            {
+              type: "finish",
+              finishReason: { unified: "tool-calls", raw: "tool_calls" },
+              usage: {
+                inputTokens: {
+                  total: highTokens,
+                  noCache: highTokens,
+                  cacheRead: 0,
+                  cacheWrite: 0,
+                },
+                outputTokens: { total: 20, text: 20, reasoning: 0 },
+              },
+            },
+          ]);
+        }
+        if (stepB === 6) {
+          // Step 6 runs AFTER compaction triggered in prepareStep -> returns small post-compaction usage.
+          return streamChunks([
+            { type: "text-start", id: "b6" },
+            { type: "text-delta", id: "b6", delta: "Turn 1 done after compaction." },
+            { type: "text-end", id: "b6" },
+            {
+              type: "finish",
+              finishReason: { unified: "stop", raw: "stop" },
+              usage: {
+                inputTokens: { total: 12_000, noCache: 12_000, cacheRead: 0, cacheWrite: 0 },
+                outputTokens: { total: 20, text: 20, reasoning: 0 },
+              },
+            },
+          ]);
+        }
+        return streamChunks([
+          { type: "text-start", id: "b7" },
+          { type: "text-delta", id: "b7", delta: "Turn 2 clean." },
+          { type: "text-end", id: "b7" },
+          FINISH_STOP,
+        ]);
+      },
+    });
+
+    const execB = new BuiltinExecutor();
+    execB.registerStrategy(
+      createReactStrategy({
+        store: kB.store,
+        inbox: kB.inbox,
+        resolveModel: () => modelB,
+        resolveLimits: () => ({ contextWindowTokens: 128_000 }),
+        resolveTools: () => ({
+          tools: {
+            ping: tool({
+              description: "Ping",
+              inputSchema: z.object({ step: z.number() }),
+              execute: async ({ step }) => ({ pong: step }),
+            }),
+          },
+        }),
+      }),
+    );
+    kB.registerExecutor(execB);
+    kB.boot();
+    try {
+      const sesB = kB.createSession({ activeAgentId: "worker" });
+      kB.submitTask({ sessionId: sesB.id, title: "T1 compact", goal: "Run 5 pings" });
+      await kB.waitForIdle();
+      const summaryAfterT1 = kB.store.getSessionOrThrow(sesB.id).compactionSummary;
+      const watermarkAfterT1 = kB.store.getSessionOrThrow(sesB.id).compactedBeforeEventId;
+      expect(summaryAfterT1).toBeTruthy();
+
+      kB.submitTask({ sessionId: sesB.id, title: "T2 no recompact", goal: "Continue" });
+      await kB.waitForIdle();
+      // Compaction summary & watermark must remain unchanged on Turn 2 (no immediate re-compaction).
+      expect(kB.store.getSessionOrThrow(sesB.id).compactionSummary).toBe(summaryAfterT1);
+      expect(kB.store.getSessionOrThrow(sesB.id).compactedBeforeEventId).toBe(watermarkAfterT1);
+    } finally {
+      await kB.shutdown();
+    }
   });
 });

@@ -377,9 +377,9 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
       const userId = ctx.getRequestUserId(c);
       const session = ctx.kernel.store.assertSessionOwner(c.req.param("id"), userId);
       const afterEventId = c.req.query("afterEventId")?.trim() || null;
-      const events = ctx.kernel.store.listSessionEventsForReplay(session.id, afterEventId);
+      const events = ctx.kernel.store.history.listSessionEventsForReplay(session.id, afterEventId);
       const lastEventId =
-        events[events.length - 1]?.id ?? ctx.kernel.store.getLastSessionEventId(session.id);
+        events[events.length - 1]?.id ?? ctx.kernel.store.history.getLastSessionEventId(session.id);
       const boardItems = ctx.kernel.getTaskBoard({ sessionId: session.id, userId });
       const activeTask =
         boardItems.find(
@@ -414,7 +414,7 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
         c.req.param("id"),
         ctx.getRequestUserId(c),
       );
-      const md = ctx.kernel.store.exportSessionMarkdown(session.id);
+      const md = ctx.kernel.store.history.exportSessionMarkdown(session.id);
       return c.text(md, 200, { "content-type": "text/markdown; charset=utf-8" });
     } catch (err) {
       const status = isNangoError(err)

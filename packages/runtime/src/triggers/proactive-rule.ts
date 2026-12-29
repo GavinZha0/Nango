@@ -1,6 +1,6 @@
-// Opt-in proactive rule engine and deterministic digest check.
+// Opt-in proactive rule engine.
 // CONTRACT: Disabled by default; notification-only events and idle boards spend zero tokens.
-import { matchesWaitCondition, type KernelStore, type NangoKernel } from "@nango/kernel";
+import { matchesWaitCondition, type NangoKernel } from "@nango/kernel";
 import type { InboxRecord, TaskRecord } from "@nango/shared";
 import type { ResolvedSubmissionTarget } from "../harness/target-resolver.js";
 
@@ -18,35 +18,19 @@ const DEFAULT_COOLDOWN_MS = 5 * 60_000;
 const DEFAULT_MAX_TASKS_PER_HOUR = 6;
 const HOUR_MS = 60 * 60_000;
 
-// Deterministic secretary digest gate: returns true only when durable board/interaction state changed.
-export function hasBoardChangesSince(
-  store: KernelStore,
-  sessionId: string,
-  sinceIso: string,
-): boolean {
-  const sinceMs = Date.parse(sinceIso);
-  if (!Number.isFinite(sinceMs)) return false;
-  const tasks = store.listTasks({ sessionId });
-  if (tasks.some((t) => Date.parse(t.updatedAt) > sinceMs)) return true;
-  for (const t of tasks) {
-    const ints = store.listInteractions({ taskId: t.id });
-    if (ints.some((i) => Date.parse(i.resolvedAt ?? i.createdAt) > sinceMs)) return true;
-  }
-  return false;
-}
-
 export class ProactiveRuleEngine {
   private readonly kernel: NangoKernel;
   private readonly getRule: () => ProactiveRuleConfig;
-  private readonly resolveTarget?: (agentId: string) => ResolvedSubmissionTarget;
+  private readonly resolveTarget: (agentId: string) => ResolvedSubmissionTarget;
   private readonly lastTriggeredBySession = new Map<string, number>();
   private readonly triggerTimestamps: number[] = [];
   private timer: ReturnType<typeof setInterval> | null = null;
+  private lastWarnError: string | null = null;
 
   constructor(opts: {
     kernel: NangoKernel;
     rule: ProactiveRuleConfig | (() => ProactiveRuleConfig);
-    resolveTarget?: (agentId: string) => ResolvedSubmissionTarget;
+    resolveTarget: (agentId: string) => ResolvedSubmissionTarget;
   }) {
     this.kernel = opts.kernel;
     this.getRule =
@@ -59,8 +43,13 @@ export class ProactiveRuleEngine {
     this.timer = setInterval(() => {
       try {
         this.evaluate();
-      } catch {
-        // Non-fatal: misconfigured proactive target must not crash the daemon loop.
+        this.lastWarnError = null;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (message !== this.lastWarnError) {
+          this.lastWarnError = message;
+          console.warn("[ProactiveRuleEngine] evaluate failed:", message);
+        }
       }
     }, intervalMs);
     this.timer.unref();
@@ -77,6 +66,9 @@ export class ProactiveRuleEngine {
     const rule = this.getRule();
     // CONTRACT: Opt-in only — disabled rule creates zero tasks and spends zero tokens.
     if (!rule.enabled || rule.eventTypes.length === 0) return [];
+
+    // Resolve target once up front before scanning or consuming any inbox events.
+    const resolved = this.resolveTarget(rule.targetAgentId);
 
     const allowedTypes = new Set(rule.eventTypes);
     const cooldownMs = rule.cooldownMs ?? DEFAULT_COOLDOWN_MS;
@@ -129,10 +121,11 @@ export class ProactiveRuleEngine {
       if (!session) continue;
 
       const clientRequestId = `proactive:${rule.id}:${sessionId}:${items[0]!.id}`;
+      // SECURITY: Never concatenate untrusted event payloads into goal; pass them via input.inboxEvents
+      // so AgentLoop injects them through formatInboxAsData() as untrusted read_inbox tool data.
       const goal =
         rule.goalTemplate ??
         `Handle ${items.length} coalesced event(s): ${items.map((i) => i.eventType).join(", ")}`;
-      const resolved = this.resolveTarget ? this.resolveTarget(rule.targetAgentId) : null;
 
       const task = this.kernel.db.tx(() => {
         const existing = this.kernel.store.getTaskByClientRequestId(sessionId, clientRequestId);
@@ -143,18 +136,22 @@ export class ProactiveRuleEngine {
         if (existing) return existing;
         return this.kernel.store.createTask({
           sessionId,
-          agentId: resolved?.agentId ?? rule.targetAgentId,
-          executorKind: resolved?.executorKind ?? null,
-          strategy: resolved?.strategy ?? "react",
+          agentId: resolved.agentId,
+          executorKind: resolved.executorKind,
+          strategy: resolved.strategy,
+          approvalMode: resolved.approvalMode,
+          approvalModeSource: resolved.approvalModeSource,
           title: `[Proactive] ${rule.id}`,
           goal,
           input: {
             proactiveRuleId: rule.id,
             eventIds: items.map((i) => i.id),
-            events: items.map((i) => ({
+            inboxEvents: items.map((i) => ({
               id: i.id,
+              source: i.source,
               eventType: i.eventType,
               payload: i.payload,
+              createdAt: i.createdAt,
             })),
           },
           deliveryMode: "notify",

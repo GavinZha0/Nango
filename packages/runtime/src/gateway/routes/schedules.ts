@@ -7,7 +7,9 @@ import type { GatewayRouteContext } from "../server.js";
 export function registerScheduleRoutes(app: Hono, ctx: GatewayRouteContext): void {
   app.get("/api/workspace/schedules", (c) => {
     const snap = ctx.workspace.getSnapshot();
-    const states = new Map(ctx.kernel.store.listScheduleStates().map((s) => [s.scheduleId, s]));
+    const states = new Map(
+      ctx.kernel.store.schedules.listScheduleStates().map((s) => [s.scheduleId, s]),
+    );
     const items = [...snap.schedules.values()]
       .sort((a, b) => alphabeticCompare(a.name, b.name))
       .map((s) => {
@@ -70,13 +72,13 @@ export function registerScheduleRoutes(app: Hono, ctx: GatewayRouteContext): voi
         (prev.intervalUnit ?? null) !== (saved.intervalUnit ?? null) ||
         prev.timezone !== saved.timezone);
     if (saved.enabled && (timingChanged || (prev !== undefined && !prev.enabled))) {
-      ctx.kernel.store.upsertScheduleState({
+      ctx.kernel.store.schedules.upsertScheduleState({
         scheduleId: id,
         lastFiredAt: null,
         lastError: null,
       });
     }
-    const st = ctx.kernel.store.getScheduleState(id);
+    const st = ctx.kernel.store.schedules.getScheduleState(id);
     return c.json({
       item: {
         ...saved,
@@ -91,7 +93,7 @@ export function registerScheduleRoutes(app: Hono, ctx: GatewayRouteContext): voi
   app.delete("/api/workspace/schedules/:id", (c) => {
     const id = c.req.param("id");
     deleteScheduleConfig(ctx.workspace.rootDir, id);
-    ctx.kernel.store.deleteScheduleState(id);
+    ctx.kernel.store.schedules.deleteScheduleState(id);
     ctx.workspace.reload();
     return c.json({ ok: true });
   });

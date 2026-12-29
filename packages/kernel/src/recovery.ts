@@ -1,6 +1,6 @@
 // Boot recovery, reconciliation, and graceful shutdown semantics.
 // See docs/02-kernel/state-machine-and-recovery.md.
-import { isTerminalTaskStatus, NangoError, type TaskRecord } from "@nango/shared";
+import { NangoError, type TaskRecord } from "@nango/shared";
 import { InboxManager, matchesWaitCondition } from "./inbox-outbox.js";
 import { finishRun, type LifecycleDeps } from "./lifecycle.js";
 import type { KernelStore } from "./store.js";
@@ -225,34 +225,6 @@ export function recoverOnBoot(store: KernelStore, opts?: RecoveryOptions): Recov
             reconciledParents.add(parent.id);
           }
         }
-      }
-    }
-
-    for (const child of store.listTasks()) {
-      if (
-        child.parentTaskId &&
-        child.deliveryMode === "continue" &&
-        !child.joinGroupId &&
-        isTerminalTaskStatus(child.status)
-      ) {
-        const parent = store.getTask(child.parentTaskId);
-        if (!parent || parent.status !== "sleeping") continue;
-        const runs = store.listRuns({ taskId: child.id });
-        const attemptNo = runs[runs.length - 1]?.attemptNo ?? 0;
-        const { wokenTasks } = inbox.enqueue({
-          sessionId: parent.sessionId,
-          source: "task_result",
-          eventType: "subtask.completed",
-          dedupeKey: `subtask_done:${child.id}:${attemptNo}`,
-          payload: {
-            taskId: child.id,
-            title: child.title,
-            status: child.status,
-            summary: child.outcomeSummary,
-            error: child.error,
-          },
-        });
-        for (const t of wokenTasks) reconciledParents.add(t.id);
       }
     }
 

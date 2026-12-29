@@ -114,7 +114,7 @@ describe("node:sqlite kernel db & BlobStore", () => {
       expect(payload.blobRef?.sizeBytes).toBe(bigText.length);
       expect(blobs.readText(payload.blobRef!)).toBe(bigText);
 
-      const md = store.exportSessionMarkdown(session.id);
+      const md = store.history.exportSessionMarkdown(session.id);
       expect(md).toContain("Big Output");
       expect(md).toContain("blob:");
     } finally {

@@ -276,7 +276,7 @@ export class ScheduleTrigger {
     try {
       for (const sched of this.getSchedules()) {
         if (!sched.enabled) continue;
-        const state = this.kernel.store.getScheduleState(sched.id);
+        const state = this.kernel.store.schedules.getScheduleState(sched.id);
         const due = nextFireAt(sched, state?.lastFiredAt, now);
         if (!due || due.getTime() > now.getTime()) continue;
 
@@ -284,7 +284,7 @@ export class ScheduleTrigger {
         if (state?.lastTaskId) {
           const prevTask = this.kernel.store.getTask(state.lastTaskId);
           if (prevTask && !isTerminalTaskStatus(prevTask.status)) {
-            this.kernel.store.upsertScheduleState({
+            this.kernel.store.schedules.upsertScheduleState({
               scheduleId: sched.id,
               lastFiredAt: due.toISOString(),
               lastError: `Skipped overlap: previous task ${prevTask.id} still ${prevTask.status}`,
@@ -346,7 +346,7 @@ export class ScheduleTrigger {
           unattended: true,
           status: "queued",
         });
-        this.kernel.store.upsertScheduleState({
+        this.kernel.store.schedules.upsertScheduleState({
           scheduleId: sched.id,
           ...(scheduledFireIso ? { lastFiredAt: scheduledFireIso } : {}),
           lastTaskId: created.id,
@@ -358,7 +358,7 @@ export class ScheduleTrigger {
       return task;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      this.kernel.store.upsertScheduleState({
+      this.kernel.store.schedules.upsertScheduleState({
         scheduleId: sched.id,
         ...(scheduledFireIso ? { lastFiredAt: scheduledFireIso } : {}),
         lastError: msg,

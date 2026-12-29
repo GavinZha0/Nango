@@ -1,4 +1,5 @@
-// Authoritative model transcript reconstruction from step.messages checkpoints with legacy fallback.
+// Authoritative model transcript reconstruction from step.messages checkpoints, with fallback for
+// external executor and approval-resume events.
 import type { KernelStore } from "@nango/kernel";
 import type { MessageAttachment, RunContext } from "@nango/shared";
 import type { ModelMessage } from "ai";
@@ -84,7 +85,7 @@ function sanitizeStepMessage(msg: ModelMessage): ModelMessage | null {
 export function reconstructTranscript(
   store: KernelStore,
   ctx: RunContext,
-): { messages: ModelMessage[]; eventIds: Array<string | null> } {
+): { messages: ModelMessage[]; eventIds: Array<string | null>; lastInputTokens: number } {
   const session = store.getSession(ctx.sessionId);
   const events =
     ctx.task.parentTaskId === null
@@ -120,12 +121,16 @@ export function reconstructTranscript(
   }
 
   const emittedToolResults = new Set<string>();
+  let lastInputTokens = 0;
 
   for (const e of events) {
     const p = (e.payload ?? {}) as Record<string, unknown>;
     const stepKey = `${e.runId}:${e.stepNo}`;
 
     if (e.eventType === "step.messages") {
+      if (typeof p.inputTokens === "number" && p.inputTokens > 0) {
+        lastInputTokens = p.inputTokens;
+      }
       const stepMsgs = Array.isArray(p.messages) ? (p.messages as ModelMessage[]) : [];
       for (const rawMsg of stepMsgs) {
         const m = sanitizeStepMessage(rawMsg);
@@ -272,5 +277,5 @@ export function reconstructTranscript(
     }
   }
 
-  return { messages, eventIds };
+  return { messages, eventIds, lastInputTokens };
 }

@@ -50,7 +50,7 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
       input: spec.input,
       strategy: spec.strategy ?? "react",
       joinGroupId: spec.joinGroupId ?? null,
-      deliveryMode: spec.deliveryMode ?? "continue",
+      deliveryMode: spec.deliveryMode ?? "notify",
       workingDir: spec.workingDir ?? parent.workingDir ?? session.workingDir,
       unattended,
       ...(inheritApproval

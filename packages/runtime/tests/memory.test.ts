@@ -276,7 +276,7 @@ describe("MemoryStore & MemoryToolProvider", () => {
     expect("read_session_context" in built.tools).toBe(false);
 
     // Index is disposable and rebuilds cleanly from run_event.
-    expect(kernel.store.rebuildSessionSearchIndex()).toBe(3);
+    expect(kernel.store.history.rebuildSessionSearchIndex()).toBe(3);
 
     // Deleting a session purges its FTS5 entries.
     kernel.store.deleteSession(sesAlice.id);

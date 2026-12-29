@@ -171,7 +171,9 @@ describe("ScheduleTrigger, DST calendar math, overlap guard, and ScheduleToolPro
     // Second fire at 11:00 while first task is still running -> skipped by overlap guard
     const fired2 = await trigger.tick(new Date("2026-06-01T11:00:05.000Z"));
     expect(fired2).toHaveLength(0);
-    expect(kernel.store.getScheduleState("hourly-check")?.lastError).toMatch(/Skipped overlap/);
+    expect(kernel.store.schedules.getScheduleState("hourly-check")?.lastError).toMatch(
+      /Skipped overlap/,
+    );
 
     // Complete first task -> triggerNow succeeds and shows up in schedule history
     holdResolve();
@@ -196,10 +198,14 @@ describe("ScheduleTrigger, DST calendar math, overlap guard, and ScheduleToolPro
     const provider = new ScheduleToolProvider({
       rootDir,
       getSchedules: () => snap.schedules,
-      getScheduleState: (id) => kernel.store.getScheduleState(id),
+      getScheduleState: (id) => kernel.store.schedules.getScheduleState(id),
       resetScheduleState: (id) =>
-        kernel.store.upsertScheduleState({ scheduleId: id, lastFiredAt: null, lastError: null }),
-      deleteScheduleState: (id) => kernel.store.deleteScheduleState(id),
+        kernel.store.schedules.upsertScheduleState({
+          scheduleId: id,
+          lastFiredAt: null,
+          lastError: null,
+        }),
+      deleteScheduleState: (id) => kernel.store.schedules.deleteScheduleState(id),
       onChanged: () => {
         snap = loadWorkspaceSnapshot(rootDir);
       },
@@ -235,7 +241,7 @@ describe("ScheduleTrigger, DST calendar math, overlap guard, and ScheduleToolPro
     expect(snap.schedules.has(created.schedule.id)).toBe(true);
 
     // Rescheduling via update_schedule resets stale lastFiredAt/lastError to re-arm the schedule.
-    kernel.store.upsertScheduleState({
+    kernel.store.schedules.upsertScheduleState({
       scheduleId: created.schedule.id,
       lastFiredAt: "2027-01-01T09:00:00.000Z",
       lastError: "previous error",
@@ -245,7 +251,7 @@ describe("ScheduleTrigger, DST calendar math, overlap guard, and ScheduleToolPro
       { id: created.schedule.id, startAt: "2027-01-02T10:00:00.000Z" },
       ctx,
     );
-    const rearmed = kernel.store.getScheduleState(created.schedule.id);
+    const rearmed = kernel.store.schedules.getScheduleState(created.schedule.id);
     expect(rearmed?.lastFiredAt).toBeNull();
     expect(rearmed?.lastError).toBeNull();
 

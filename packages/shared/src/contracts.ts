@@ -19,7 +19,7 @@ export type TaskStatus =
 
 export type TaskStrategy = "react" | "plan_execute" | "supervisor" | "workflow" | "external";
 
-export type DeliveryMode = "notify" | "continue" | "join_all";
+export type DeliveryMode = "notify" | "join_all";
 
 export type RunStatus =
   | "running"

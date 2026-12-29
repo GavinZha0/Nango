@@ -5,7 +5,7 @@ import { ExternalAgentHub } from "@nango/domain-executors";
 import { BlobStore, KernelStore, NangoKernel, openKernelDb } from "@nango/kernel";
 import type { ExternalEndpointConfig } from "@nango/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AsyncJobPoller, ProactiveRuleEngine, hasBoardChangesSince } from "../src/index.js";
+import { AsyncJobPoller, ProactiveRuleEngine } from "../src/index.js";
 
 const dirs: string[] = [];
 const makeTemp = () => {
@@ -553,7 +553,7 @@ describe("AsyncJobPoller & A2A sleep/restart/HITL recovery", () => {
     }
   });
 
-  it("enforces opt-in proactive rule coalescing, caps, no self-triggering, and deterministic idle checks (A-4)", async () => {
+  it("enforces opt-in proactive rule: disabled, enabled+inboxEvents, cooldown, missing target, and sleeping wait", async () => {
     const dir = makeTemp();
     const kernel = new NangoKernel({ dataDir: dir });
     let executorRuns = 0;
@@ -576,10 +576,15 @@ describe("AsyncJobPoller & A2A sleep/restart/HITL recovery", () => {
 
     try {
       const ses = kernel.createSession();
-      const idleCheckStart = new Date(Date.now() + 10).toISOString();
-      expect(hasBoardChangesSince(kernel.store, ses.id, idleCheckStart)).toBe(false);
+      const resolveTarget = (agentId: string) => ({
+        agentId: `resolved:${agentId}`,
+        executorKind: "builtin",
+        strategy: "react" as const,
+        approvalMode: "auto" as const,
+        approvalModeSource: "agent" as const,
+      });
 
-      // 1. Disabled by default: unread events spend 0 tokens and create 0 tasks.
+      // 1. Disabled by default: returns [], event stays unread, 0 tasks created.
       kernel.submitInboxEvent({
         sessionId: ses.id,
         source: "trigger",
@@ -587,8 +592,10 @@ describe("AsyncJobPoller & A2A sleep/restart/HITL recovery", () => {
         dedupeKey: "alert_1",
         payload: { severity: "high" },
       });
+      const ev1Id = kernel.store.listInbox({ sessionId: ses.id })[0]!.id;
       const disabledEngine = new ProactiveRuleEngine({
         kernel,
+        resolveTarget,
         rule: {
           id: "alert-triage",
           enabled: false,
@@ -597,15 +604,53 @@ describe("AsyncJobPoller & A2A sleep/restart/HITL recovery", () => {
         },
       });
       expect(disabledEngine.evaluate()).toHaveLength(0);
+      expect(kernel.store.getInbox(ev1Id)?.status).toBe("unread");
       expect(executorRuns).toBe(0);
 
-      // 2. Opt-in rule coalesces burst into 1 unattended task, ignores self-triggered events, enforces cooldown.
+      // 2. Missing target: evaluate() throws before consuming any inbox events or creating tasks.
+      const missingTargetEngine = new ProactiveRuleEngine({
+        kernel,
+        resolveTarget: () => {
+          throw new Error("Agent not found: 'ghost'");
+        },
+        rule: {
+          id: "alert-triage",
+          enabled: true,
+          eventTypes: ["webhook.alert"],
+          targetAgentId: "ghost",
+        },
+      });
+      expect(() => missingTargetEngine.evaluate()).toThrow(/Agent not found/);
+      expect(kernel.store.getInbox(ev1Id)?.status).toBe("unread");
+      expect(kernel.store.listTasks({ sessionId: ses.id })).toHaveLength(0);
+
+      // 3. Event owned by a sleeping task's waitFor is skipped and remains unread.
+      const sleeperSes = kernel.createSession();
+      const sleeper = kernel.store.createTask({
+        sessionId: sleeperSes.id,
+        title: "Waiting task",
+        goal: "Wait for webhook.alert",
+        status: "sleeping",
+      });
+      kernel.store.updateTask(sleeper.id, {
+        waitFor: { eventTypes: ["webhook.alert"], meta: { ticket: "T-1" } },
+      });
+      const waitedEv = kernel.store.enqueueInbox({
+        sessionId: sleeperSes.id,
+        source: "trigger",
+        eventType: "webhook.alert",
+        dedupeKey: "alert_waited",
+        payload: { ticket: "T-1" },
+      });
+
+      // 4. Enabled rule coalesces eligible events into 1 unattended task with full inboxEvents,
+      // uses resolver's agent/strategy/approvalMode, ignores self-triggered events, and marks consumed.
       kernel.submitInboxEvent({
         sessionId: ses.id,
         source: "trigger",
         eventType: "webhook.alert",
         dedupeKey: "alert_2",
-        payload: { severity: "high" },
+        payload: { severity: "critical" },
       });
       kernel.submitInboxEvent({
         sessionId: ses.id,
@@ -618,6 +663,7 @@ describe("AsyncJobPoller & A2A sleep/restart/HITL recovery", () => {
       const now = Date.now();
       const enabledEngine = new ProactiveRuleEngine({
         kernel,
+        resolveTarget,
         rule: {
           id: "alert-triage",
           enabled: true,
@@ -629,11 +675,40 @@ describe("AsyncJobPoller & A2A sleep/restart/HITL recovery", () => {
       });
       const created = enabledEngine.evaluate(now);
       expect(created).toHaveLength(1);
-      expect(created[0]?.unattended).toBe(true);
+      const task = created[0]!;
+      expect(task.agentId).toBe("resolved:supervisor");
+      expect(task.executorKind).toBe("builtin");
+      expect(task.strategy).toBe("react");
+      expect(task.approvalMode).toBe("auto");
+      expect(task.unattended).toBe(true);
+      expect(task.goal).not.toContain("critical"); // Never concatenate untrusted payload into goal
+      const inboxEvents = (
+        task.input as {
+          inboxEvents?: Array<{
+            id: string;
+            source: string;
+            eventType: string;
+            payload: unknown;
+            createdAt: string;
+          }>;
+        }
+      )?.inboxEvents;
+      expect(inboxEvents).toHaveLength(2);
+      expect(inboxEvents?.[0]).toMatchObject({
+        id: ev1Id,
+        source: "trigger",
+        eventType: "webhook.alert",
+        payload: { severity: "high" },
+      });
+      expect(typeof inboxEvents?.[0]?.createdAt).toBe("string");
+      expect(kernel.store.getInbox(ev1Id)?.status).toBe("consumed");
+      // Sleeping task's event was NOT stolen.
+      expect(kernel.store.getInbox(waitedEv.record.id)?.status).toBe("unread");
+
       await kernel.waitForIdle();
       expect(executorRuns).toBe(1);
 
-      // Repeated trigger within cooldown cannot chain unboundedly.
+      // 5. Repeated evaluation within cooldown does not create a second task.
       kernel.submitInboxEvent({
         sessionId: ses.id,
         source: "trigger",
@@ -643,11 +718,6 @@ describe("AsyncJobPoller & A2A sleep/restart/HITL recovery", () => {
       });
       expect(enabledEngine.evaluate(now + 1000)).toHaveLength(0);
       expect(executorRuns).toBe(1);
-
-      // Deterministic digest check detects board change after the proactive task ran.
-      expect(hasBoardChangesSince(kernel.store, ses.id, new Date(now - 10_000).toISOString())).toBe(
-        true,
-      );
     } finally {
       await kernel.shutdown();
     }

@@ -188,11 +188,15 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
     new ScheduleToolProvider({
       rootDir: spaceDir,
       getSchedules: () => workspace.getSnapshot().schedules,
-      getScheduleState: (id) => kernel.store.getScheduleState(id),
+      getScheduleState: (id) => kernel.store.schedules.getScheduleState(id),
       hasExecutor: (kind) => kernel.hasExecutor(kind),
       resetScheduleState: (id) =>
-        kernel.store.upsertScheduleState({ scheduleId: id, lastFiredAt: null, lastError: null }),
-      deleteScheduleState: (id) => kernel.store.deleteScheduleState(id),
+        kernel.store.schedules.upsertScheduleState({
+          scheduleId: id,
+          lastFiredAt: null,
+          lastError: null,
+        }),
+      deleteScheduleState: (id) => kernel.store.schedules.deleteScheduleState(id),
       onChanged: () => workspace.reload(),
     }),
   );
@@ -505,9 +509,7 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
         id: "default-proactive-rule",
         enabled: config.get("proactive.enabled"),
         eventTypes,
-        targetAgentId: config.get("proactive.target_agent_id"),
-        cooldownMs: config.get("proactive.cooldown_sec") * 1_000,
-        maxTasksPerHour: config.get("proactive.max_tasks_per_hour"),
+        targetAgentId: kernel.defaultAgentId,
       };
     },
     resolveTarget: (targetId) =>

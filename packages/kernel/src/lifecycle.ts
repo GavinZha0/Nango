@@ -246,24 +246,6 @@ export function finishRun(deps: LifecycleDeps, input: FinishRunInput): FinishRun
           }
         }
       }
-    } else if (finalTask.deliveryMode === "continue" && finalTask.parentTaskId) {
-      const parent = store.getTask(finalTask.parentTaskId);
-      if (parent) {
-        const { wokenTasks } = inbox.enqueue({
-          sessionId: parent.sessionId,
-          source: "task_result",
-          eventType: "subtask.completed",
-          dedupeKey: `subtask_done:${finalTask.id}:${attemptNo}`,
-          payload: {
-            taskId: finalTask.id,
-            title: finalTask.title,
-            status: finalTask.status,
-            summary: finalTask.outcomeSummary,
-            error: finalTask.error,
-          },
-        });
-        for (const t of wokenTasks) wokenTaskIds.push(t.id);
-      }
     }
 
     // Deduped outbox notification intent inside the same transaction.

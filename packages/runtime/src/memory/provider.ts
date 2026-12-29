@@ -196,7 +196,7 @@ export class MemoryToolProvider implements ToolProvider {
       const dateTo = typeof input.dateTo === "string" ? input.dateTo : undefined;
       const { fromIso, toIso } = resolveSessionTimeWindow(timeRange, dateFrom, dateTo);
       const limit = typeof input.limit === "number" ? input.limit : undefined;
-      const hits = this.opts.kernelStore.searchSessionMessages({
+      const hits = this.opts.kernelStore.history.searchSessionMessages({
         userId: ctx.userId ?? DEFAULT_USER_ID,
         query,
         fromIso,
@@ -223,7 +223,7 @@ export class MemoryToolProvider implements ToolProvider {
       const eventId =
         typeof input.eventId === "string" ? input.eventId.trim() || undefined : undefined;
       const windowSize = typeof input.window === "number" ? input.window : undefined;
-      return this.opts.kernelStore.getSessionMessageContext({
+      return this.opts.kernelStore.history.getSessionMessageContext({
         userId: ctx.userId ?? DEFAULT_USER_ID,
         sessionId,
         eventId,

@@ -1,0 +1,168 @@
+// WebSocket RPC message dispatch extracted from RuntimeGateway.
+import type { NangoKernel } from "@nango/kernel";
+import {
+  NangoError,
+  WsClientMessageSchema,
+  isNangoError,
+  type WorkspaceContext,
+  type WsServerMessage,
+} from "@nango/shared";
+import type { WSContext } from "hono/ws";
+import { resolveSubmissionTarget, type ExternalAgentRef } from "../harness/target-resolver.js";
+import type { WorkspaceManager } from "../workspace/watcher.js";
+
+export interface WsHandlerHost {
+  kernel: NangoKernel;
+  workspace: WorkspaceManager;
+  getExternalAgents(): ExternalAgentRef[];
+  getSocketUser(ws: WSContext): string | undefined;
+  bindSessionToSocket(ws: WSContext, sessionId: string, clearPrevious?: boolean): void;
+  setSessionContext(sessionId: string, ctx: WorkspaceContext): void;
+  resolveValidatedWorkingDir(raw: string | null | undefined): string | null | undefined;
+  resolvePendingClientTool(callId: string, ok: boolean, result?: unknown, error?: string): void;
+  send(ws: WSContext, msg: WsServerMessage): void;
+}
+
+export function handleGatewayWsMessage(host: WsHandlerHost, ws: WSContext, raw: string): void {
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(raw);
+  } catch {
+    host.send(ws, { type: "error", code: "INVALID_JSON", message: "Malformed JSON frame" });
+    return;
+  }
+
+  const parsed = WsClientMessageSchema.safeParse(parsedJson);
+  if (!parsed.success) {
+    host.send(ws, {
+      type: "error",
+      code: "INVALID_MESSAGE",
+      message: parsed.error.issues[0]?.message ?? "Invalid WS message",
+    });
+    return;
+  }
+
+  const msg = parsed.data;
+  if (msg.type === "ping") {
+    host.send(ws, { type: "pong" });
+    return;
+  }
+
+  if (msg.type === "client_tool.result") {
+    host.resolvePendingClientTool(msg.callId, msg.ok, msg.result, msg.error);
+    return;
+  }
+
+  const ackOk = (data?: unknown) => {
+    if (msg.requestId) host.send(ws, { type: "rpc.ack", requestId: msg.requestId, ok: true, data });
+  };
+
+  const userId = host.getSocketUser(ws);
+  if (!userId) {
+    ws.close(1008, "Authentication required");
+    return;
+  }
+  try {
+    if (msg.type === "session.create") {
+      const workingDir = host.resolveValidatedWorkingDir(msg.workingDir);
+      const session = host.kernel.createSession({
+        userId,
+        activeAgentId: msg.activeAgentId,
+        workingDir,
+      });
+      host.bindSessionToSocket(ws, session.id);
+      ackOk({ session });
+    } else if (msg.type === "session.subscribe") {
+      const session = host.kernel.store.assertSessionOwner(msg.sessionId, userId);
+      host.bindSessionToSocket(ws, msg.sessionId, true);
+      const board = host.kernel.getTaskBoard({ sessionId: msg.sessionId, userId });
+      const pendingInteractions = board.flatMap((b) => b.pendingInteractions);
+      const events = msg.afterEventId
+        ? host.kernel.store.history.listSessionEventsForReplay(msg.sessionId, msg.afterEventId)
+        : undefined;
+      const lastEventId =
+        events && events.length > 0
+          ? events[events.length - 1]!.id
+          : host.kernel.store.history.getLastSessionEventId(msg.sessionId);
+      ackOk({
+        sessionId: msg.sessionId,
+        session,
+        board,
+        pendingInteractions,
+        lastEventId,
+        ...(events ? { events } : {}),
+      });
+    } else if (msg.type === "run.start") {
+      const attachments = msg.attachments ?? [];
+      if (!msg.goal.trim() && attachments.length === 0) {
+        throw new NangoError("INVALID_STATE", "Message text or attachment is required.");
+      }
+      const session = host.kernel.store.assertSessionOwner(msg.sessionId, userId);
+      host.bindSessionToSocket(ws, msg.sessionId);
+      if (msg.workspaceContext) {
+        host.setSessionContext(msg.sessionId, msg.workspaceContext);
+      }
+      const validatedWorkingDir = host.resolveValidatedWorkingDir(msg.workingDir);
+      const fallbackTitle = attachments[0]?.name ?? "Image attachment";
+      if (!session.title) {
+        const autoTitle = (msg.title ?? (msg.goal.trim() || fallbackTitle)).trim().slice(0, 80);
+        if (autoTitle) host.kernel.store.updateSession(msg.sessionId, { title: autoTitle });
+      }
+      if (validatedWorkingDir !== undefined && validatedWorkingDir !== session.workingDir) {
+        host.kernel.store.updateSession(msg.sessionId, { workingDir: validatedWorkingDir });
+      }
+      const resolvedTarget = resolveSubmissionTarget({
+        workspace: host.workspace.getSnapshot(),
+        externalAgents: host.getExternalAgents(),
+        targetId: session.activeAgentId,
+        requestedStrategy: msg.strategy,
+      });
+      const effectiveApprovalMode = msg.approvalMode ?? resolvedTarget.approvalMode;
+      const effectiveApprovalSource = msg.approvalMode
+        ? ("chat_override" as const)
+        : resolvedTarget.approvalModeSource;
+      const task = host.kernel.submitTask({
+        sessionId: msg.sessionId,
+        userId,
+        agentId: resolvedTarget.agentId,
+        executorKind: resolvedTarget.executorKind,
+        title: msg.title ?? (msg.goal.trim() || fallbackTitle).slice(0, 60),
+        goal: msg.goal,
+        input: attachments.length > 0 ? { attachments } : undefined,
+        strategy: resolvedTarget.strategy,
+        workingDir: validatedWorkingDir,
+        approvalMode: effectiveApprovalMode,
+        approvalModeSource: effectiveApprovalSource,
+        clientRequestId: msg.clientRequestId ?? null,
+      });
+      ackOk({ task });
+    } else if (msg.type === "steering.send") {
+      const item = host.kernel.enqueueSteering(msg.sessionId, msg.text, userId);
+      host.bindSessionToSocket(ws, msg.sessionId);
+      ackOk({ item });
+    } else if (msg.type === "followup.send") {
+      const item = host.kernel.enqueueFollowUp(msg.sessionId, msg.text, userId);
+      host.bindSessionToSocket(ws, msg.sessionId);
+      ackOk({ item });
+    } else if (msg.type === "interaction.resolve") {
+      const interaction = host.kernel.resolveInteraction(msg.interactionId, msg.decision, userId);
+      ackOk({ interaction });
+    } else if (msg.type === "task.cancel") {
+      host.kernel.cancelTask(msg.taskId, userId);
+      ackOk({ taskId: msg.taskId });
+    } else if (msg.type === "task.retry") {
+      const task = host.kernel.retryTask(msg.taskId, userId);
+      ackOk({ task });
+    } else if (msg.type === "board.get") {
+      ackOk({ items: host.kernel.getTaskBoard({ sessionId: msg.sessionId, userId }) });
+    }
+  } catch (err) {
+    const code = isNangoError(err) ? err.code : "INTERNAL";
+    const error = err instanceof Error ? err.message : String(err);
+    if (msg.requestId) {
+      host.send(ws, { type: "rpc.ack", requestId: msg.requestId, ok: false, code, error });
+    } else {
+      host.send(ws, { type: "error", code, message: error });
+    }
+  }
+}

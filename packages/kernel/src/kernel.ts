@@ -208,7 +208,7 @@ export class NangoKernel extends EventEmitter {
     workingDir?: string | null;
     parentTaskId?: string | null;
     joinGroupId?: string | null;
-    deliveryMode?: "notify" | "continue" | "join_all";
+    deliveryMode?: "notify" | "join_all";
     unattended?: boolean;
     approvalMode?: ApprovalMode | null;
     approvalModeSource?: ApprovalModeSource | null;
@@ -680,7 +680,7 @@ export class NangoKernel extends EventEmitter {
 
         await this.outbox.flush();
         if (finalSessionState === "idle" && isTerminalTaskStatus(finalTask.status)) {
-          const nextFollowUp = this.inbox.shiftFollowUpForSession(session.id);
+          const nextFollowUp = this.inbox.peekFollowUpForSession(session.id);
           if (nextFollowUp) {
             const text = String((nextFollowUp.payload as { text?: string })?.text ?? "");
             if (text) {
@@ -690,7 +690,10 @@ export class NangoKernel extends EventEmitter {
                 agentId: session.activeAgentId,
                 inboxId: nextFollowUp.id,
                 text,
+                consume: () => this.store.markInboxStatus([nextFollowUp.id], "consumed"),
               });
+            } else {
+              this.store.markInboxStatus([nextFollowUp.id], "consumed");
             }
           }
           this.emit("session.idle", session.id);

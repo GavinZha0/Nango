@@ -384,9 +384,10 @@ describe("recovery & graceful shutdown", () => {
     expect(kernel.getTaskBoard({ userId: "alice" }).map((b) => b.task.id)).toEqual([taskAlice.id]);
     expect(kernel.getTaskBoard({ userId: "bob" }).map((b) => b.task.id)).toEqual([taskBob.id]);
     expect(seenEventUsers.every((u) => u === "alice" || u === "bob")).toBe(true);
-    expect((kernel.store.listOutbox(taskAlice.id)[0]?.payload as { userId?: string })?.userId).toBe(
-      "alice",
-    );
+    expect(
+      (kernel.store.notifications.listOutbox(taskAlice.id)[0]?.payload as { userId?: string })
+        ?.userId,
+    ).toBe("alice");
 
     // Cross-user mutations are rejected with POLICY_DENIED.
     expect(() =>
@@ -469,7 +470,7 @@ describe("recovery & graceful shutdown", () => {
       });
       await kernel.waitForIdle();
       expect(kernel.store.getTaskOrThrow(boom.id).status).toBe("failed");
-      expect(kernel.store.listOutbox(boom.id)).toHaveLength(1);
+      expect(kernel.store.notifications.listOutbox(boom.id)).toHaveLength(1);
 
       // K-3: Stale attempt's late finishRun is rejected.
       const staleTask = kernel.store.createTask({
@@ -515,7 +516,7 @@ describe("recovery & graceful shutdown", () => {
       releaseCancelRace();
       await kernel.waitForIdle();
       expect(kernel.store.getTaskOrThrow(raceTask.id).status).toBe("cancelled");
-      expect(kernel.store.listOutbox(raceTask.id)).toHaveLength(1);
+      expect(kernel.store.notifications.listOutbox(raceTask.id)).toHaveLength(1);
 
       // K-4: Parent sleeping for group B must NOT wake when group A finishes; wakes once on group B.
       const parent = kernel.store.createTask({

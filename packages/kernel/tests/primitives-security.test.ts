@@ -164,7 +164,7 @@ describe("7 primitives & SecurityGateway", () => {
     });
     expect(store.getInteractionOrThrow(interactionId).status).toBe("pending");
     expect(store.getTaskOrThrow(task.id).status).toBe("waiting_interaction");
-    expect(store.listOutbox(task.id)).toHaveLength(1);
+    expect(store.notifications.listOutbox(task.id)).toHaveLength(1);
 
     db.close();
   });

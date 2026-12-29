@@ -210,7 +210,7 @@ describe("LaneScheduler, InboxManager & OutboxDispatcher", () => {
       },
     });
     expect((await outbox.flush()).failed).toBe(1);
-    const pending = store.listOutbox(parent.id)[0]!;
+    const pending = store.notifications.listOutbox(parent.id)[0]!;
     expect(pending.status).toBe("pending");
     expect(pending.attempts).toBe(1);
 

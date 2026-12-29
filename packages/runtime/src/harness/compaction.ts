@@ -10,11 +10,11 @@ export interface CompactionOptions {
   triggerRatio?: number;
 }
 
-const DEFAULT_MAX_CHARS = 32_000;
 const DEFAULT_KEEP_RECENT = 8;
 const DEFAULT_TOOL_MAX_CHARS = 2_000;
 const DEFAULT_CONTEXT_WINDOW_TOKENS = 128_000;
 const DEFAULT_TRIGGER_RATIO = 0.75;
+const FALLBACK_CHARS_PER_TOKEN = 1.5;
 
 function estimateContentChars(content: ModelMessage["content"]): number {
   if (typeof content === "string") return content.length;
@@ -55,30 +55,14 @@ export function estimateChars(messages: ModelMessage[]): number {
 
 function extractBlobRefFromToolOutput(output: unknown): string | null {
   if (!output || typeof output !== "object") return null;
-  const record = output as Record<string, unknown>;
-  if (typeof record.blobRef === "string" && record.blobRef.length > 0) {
-    return record.blobRef;
-  }
-  if ("value" in record) {
-    const val = record.value;
-    if (
-      val &&
-      typeof val === "object" &&
-      typeof (val as Record<string, unknown>).blobRef === "string"
-    ) {
-      return String((val as Record<string, unknown>).blobRef);
-    }
-    if (typeof val === "string" && val.includes("blobRef")) {
-      try {
-        const parsed = JSON.parse(val) as Record<string, unknown>;
-        if (typeof parsed.blobRef === "string" && parsed.blobRef.length > 0) {
-          return parsed.blobRef;
-        }
-      } catch {
-        const match = val.match(/"blobRef"\s*:\s*"([^"]+)"/);
-        if (match?.[1]) return match[1];
-      }
-    }
+  const val = (output as { value?: unknown }).value;
+  if (
+    val &&
+    typeof val === "object" &&
+    (val as { truncated?: unknown }).truncated === true &&
+    typeof (val as { blobRef?: unknown }).blobRef === "string"
+  ) {
+    return (val as { blobRef: string }).blobRef;
   }
   return null;
 }
@@ -87,11 +71,14 @@ export function compactMessages(
   messages: ModelMessage[],
   opts: CompactionOptions = {},
 ): { messages: ModelMessage[]; compacted: boolean; summary?: string; compactedCount: number } {
-  const maxChars = opts.maxChars ?? DEFAULT_MAX_CHARS;
   const keepRecent = opts.keepRecent ?? DEFAULT_KEEP_RECENT;
   const toolMaxChars = opts.toolResultMaxChars ?? DEFAULT_TOOL_MAX_CHARS;
   const contextWindow = opts.contextWindowTokens ?? DEFAULT_CONTEXT_WINDOW_TOKENS;
   const triggerRatio = opts.triggerRatio ?? DEFAULT_TRIGGER_RATIO;
+  // Derive fallback char budget from the model context window so step 1 (before usage is known)
+  // never compacts prematurely on a fixed small threshold.
+  const maxChars =
+    opts.maxChars ?? Math.floor(contextWindow * triggerRatio * FALLBACK_CHARS_PER_TOKEN);
 
   const hasTokenUsage = opts.lastInputTokens !== undefined && opts.lastInputTokens > 0;
   const overTokenBudget =

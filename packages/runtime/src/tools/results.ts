@@ -113,7 +113,7 @@ export class OutputReaderToolProvider implements ToolProvider {
     }
     const userId = ctx.userId ?? DEFAULT_USER_ID;
     // SECURITY: Verify this blobRef belongs to a tool.result owned by the requesting userId.
-    if (!this.opts.store.hasUserBlobRef(userId, ref)) {
+    if (!this.opts.store.history.hasUserBlobRef(userId, ref)) {
       throw new NangoError(
         "POLICY_DENIED",
         `Tool output reference '${ref}' is not accessible to this user`,

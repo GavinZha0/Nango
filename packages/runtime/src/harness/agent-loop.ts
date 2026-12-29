@@ -21,6 +21,7 @@ import { formatLlmError } from "../llm/provider.js";
 import { ToolInvoker, type InvokeContext } from "../tools/invoker.js";
 import { compactMessages } from "./compaction.js";
 import { composePrompt } from "./prompt-composer.js";
+import { applyResumeInteractions } from "./resume.js";
 import { buildUserMessageContent, reconstructTranscript } from "./transcript.js";
 
 export interface AgentLoopConfig {
@@ -35,7 +36,6 @@ export interface AgentLoopConfig {
   toolRisks?: ReadonlyMap<string, ToolRiskLevel>;
   maxSteps?: number;
   maxConsecutiveToolErrors?: number;
-  maxContextChars?: number;
   contextWindowTokens?: number;
   resolveCallToolMeta?: (
     toolName: string,
@@ -225,7 +225,11 @@ export async function runAgentLoop(
   const maxSteps = cfg.maxSteps ?? DEFAULT_MAX_STEPS;
   const maxConsecutiveToolErrors = cfg.maxConsecutiveToolErrors ?? 3;
   const reconstructed = cfg.initialMessages
-    ? { messages: [...cfg.initialMessages], eventIds: [] as Array<string | null> }
+    ? {
+        messages: [...cfg.initialMessages],
+        eventIds: [] as Array<string | null>,
+        lastInputTokens: 0,
+      }
     : reconstructTranscript(store, ctx);
   const messages = reconstructed.messages;
   const historyEventIds = reconstructed.eventIds;
@@ -249,6 +253,13 @@ export async function runAgentLoop(
       ...(attachments ? { attachments } : {}),
     });
     historyEventIds.push(evt.id);
+
+    // SECURITY: Inject task-bound proactive inboxEvents as untrusted read_inbox tool data via
+    // formatInboxAsData() — never concatenated into the user goal.
+    const rawInboxEvents = (ctx.task.input as { inboxEvents?: unknown } | null)?.inboxEvents;
+    if (Array.isArray(rawInboxEvents) && rawInboxEvents.length > 0) {
+      appendInboxMessages(messages, store, ctx.run.id, 0, rawInboxEvents as InboxRecord[]);
+    }
   }
 
   const rawTools = cfg.tools ?? {};
@@ -299,171 +310,17 @@ export async function runAgentLoop(
   };
 
   // Resume from resolved HITL interactions (supports multi-tool approval in a single step).
-  for (const r of ctx.resumeInteractions) {
-    // SECURITY: Fail-closed — approval must be explicitly true.
-    const approved = (r.decision as { approved?: boolean } | null)?.approved === true;
-
-    if (r.kind === "approval" && r.toolCallId) {
-      const frozen = (r.payload ?? {}) as { toolName?: string; args?: unknown };
-      const toolName = frozen.toolName ?? "unknown";
-      const targetTool = rawTools[toolName] as
-        | {
-            execute?: (
-              input: unknown,
-              opts: { toolCallId: string; messages: ModelMessage[]; abortSignal: AbortSignal },
-            ) => Promise<unknown>;
-          }
-        | undefined;
-
-      let toolOutput: unknown;
-      let isError = false;
-      let durationMs = 0;
-      let blobRef: unknown;
-      if (approved && targetTool?.execute) {
-        // SECURITY: Route HITL approval resume through ToolInvoker so Layer 1 & current deny rules
-        // are rechecked after the wait, and timeout/redaction/output-bounding match normal calls.
-        const execTool = targetTool.execute;
-        const outcome = await invoker.invoke(
-          {
-            toolCallId: r.toolCallId,
-            name: toolName,
-            args: frozen.args ?? {},
-            isWrite: cfg.writeTools?.has(toolName) ?? false,
-            riskLevel: cfg.toolRisks?.get(toolName),
-          },
-          baseInvokeCtx({
-            approvalReceipt: { interactionId: r.id, toolName },
-          }),
-          async (args, execSignal) =>
-            execTool(args, {
-              toolCallId: r.toolCallId!,
-              messages,
-              abortSignal: execSignal,
-            }),
-          {
-            onBeforeExecute: () => {
-              // CONTRACT: Record interaction.resolved + tool.call atomically before executing so a mid-tool crash backfills.
-              store.db.tx(() => {
-                store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "interaction.resolved", {
-                  interactionId: r.id,
-                  approved,
-                  decision: r.decision,
-                });
-                store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "tool.call", {
-                  toolCallId: r.toolCallId,
-                  toolName,
-                  args: frozen.args ?? {},
-                });
-              });
-            },
-          },
-        );
-        if (outcome.kind === "denied") {
-          isError = true;
-          durationMs = outcome.durationMs;
-          toolOutput = { isError: true, status: "denied", message: outcome.reason };
-          const deniedEvt = store.db.tx(() => {
-            store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "interaction.resolved", {
-              interactionId: r.id,
-              approved,
-              decision: r.decision,
-            });
-            return store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "policy.denied", {
-              toolCallId: r.toolCallId,
-              toolName,
-              reason: outcome.reason,
-            });
-          });
-          emitPersisted(
-            "policy.denied",
-            deniedEvt.stepNo,
-            deniedEvt.seq,
-            deniedEvt.payload,
-            deniedEvt.createdAt,
-          );
-        } else if (outcome.kind === "result") {
-          toolOutput = outcome.output;
-          isError = outcome.isError;
-          durationMs = outcome.durationMs;
-          blobRef = outcome.blobRef;
-        } else {
-          isError = true;
-          toolOutput = { isError: true, status: "denied", message: outcome.reason };
-        }
-      } else {
-        store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "interaction.resolved", {
-          interactionId: r.id,
-          approved,
-          decision: r.decision,
-        });
-        isError = true;
-        toolOutput = approved
-          ? { status: "error", message: `Approved tool '${toolName}' is not registered` }
-          : { status: "denied", message: "Tool call denied by user" };
-      }
-
-      const resEvt = store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "tool.result", {
-        toolCallId: r.toolCallId,
-        toolName,
-        result: toolOutput,
-        isError,
-        durationMs,
-        ...(blobRef ? { blobRef } : {}),
-      });
-      emitPersisted("tool.result", resEvt.stepNo, resEvt.seq, resEvt.payload, resEvt.createdAt);
-      messages.push({
-        role: "tool",
-        content: [
-          {
-            type: "tool-result",
-            toolCallId: r.toolCallId,
-            toolName,
-            output: { type: "json", value: (toolOutput ?? null) as never },
-          },
-        ],
-      });
-    } else if (r.toolCallId) {
-      // Tool-originated ask/question/form returns its human answer as a deferred tool-result
-      // correlated to the original toolCallId (never as an uncorrelated user message).
-      const resEvt = store.db.tx(() => {
-        store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "interaction.resolved", {
-          interactionId: r.id,
-          approved,
-          decision: r.decision,
-        });
-        return store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "tool.result", {
-          toolCallId: r.toolCallId,
-          toolName: "ask",
-          result: r.decision ?? null,
-          isError: false,
-        });
-      });
-      emitPersisted("tool.result", resEvt.stepNo, resEvt.seq, resEvt.payload, resEvt.createdAt);
-      messages.push({
-        role: "tool",
-        content: [
-          {
-            type: "tool-result",
-            toolCallId: r.toolCallId,
-            toolName: "ask",
-            output: { type: "json", value: (r.decision ?? null) as never },
-          },
-        ],
-      });
-    } else {
-      store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "interaction.resolved", {
-        interactionId: r.id,
-        approved,
-        decision: r.decision,
-      });
-      const decisionMsg = `Interaction ${r.id} (${r.kind}) resolved: ${JSON.stringify(r.decision)}`;
-      messages.push({ role: "user", content: decisionMsg });
-      store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "text.message", {
-        role: "user",
-        text: decisionMsg,
-      });
-    }
-  }
+  await applyResumeInteractions({
+    ctx,
+    store,
+    invoker,
+    rawTools,
+    writeTools: cfg.writeTools,
+    toolRisks: cfg.toolRisks,
+    messages,
+    baseInvokeCtx,
+    emitPersisted,
+  });
 
   // Zero always-on prompt tax: inject unread inbox items only when present.
   store.db.tx(() => {
@@ -620,7 +477,7 @@ export async function runAgentLoop(
   let stepReasoningText = "";
   let stepReasoningStartMs: number | null = null;
   let stepReasoningEndMs: number | null = null;
-  let lastStepInputTokens = 0;
+  let lastStepInputTokens = reconstructed.lastInputTokens;
   const pendingApprovals: Array<{
     toolCallId: string;
     toolName: string;
@@ -653,7 +510,6 @@ export async function runAgentLoop(
         summary,
         compactedCount,
       } = compactMessages(next, {
-        maxChars: cfg.maxContextChars,
         lastInputTokens: lastStepInputTokens,
         contextWindowTokens: cfg.contextWindowTokens,
       });
@@ -808,7 +664,13 @@ export async function runAgentLoop(
         payload: unknown;
       }> =
         stepTranscript.length > 0
-          ? [{ eventType: "step.messages", payload: { messages: stepTranscript } }, ...events]
+          ? [
+              {
+                eventType: "step.messages",
+                payload: { messages: stepTranscript, inputTokens: usage.inputTokens },
+              },
+              ...events,
+            ]
           : [...events];
 
       const committed = store.commitStepCheckpoint({

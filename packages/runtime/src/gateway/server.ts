@@ -13,7 +13,6 @@ import {
   NangoError,
   ResetPasswordRequestSchema,
   UpdateUserRequestSchema,
-  WsClientMessageSchema,
   createId,
   isNangoError,
   type CanonicalEvent,
@@ -43,6 +42,7 @@ import { registerMcpRoutes } from "./routes/mcp.js";
 import { registerScheduleRoutes } from "./routes/schedules.js";
 import { registerSshRoutes } from "./routes/ssh.js";
 import { registerWorkspaceRoutes } from "./routes/workspace.js";
+import { handleGatewayWsMessage } from "./ws-handler.js";
 
 const SESSION_COOKIE = "nango_session";
 const MAX_SESSION_CONTEXTS = 200;
@@ -177,6 +177,7 @@ export class RuntimeGateway {
         agentId: string;
         inboxId: string;
         text: string;
+        consume: () => void;
       }) => void)
     | null = null;
   private onWorkspaceUpdated: ((snap: WorkspaceSnapshot) => void) | null = null;
@@ -666,20 +667,23 @@ export class RuntimeGateway {
       const rawLimit = Number(c.req.query("limit"));
       const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : 50;
       return c.json({
-        items: this.kernel.store.listNotificationsForUser(userId, { unreadOnly, limit }),
+        items: this.kernel.store.notifications.listNotificationsForUser(userId, {
+          unreadOnly,
+          limit,
+        }),
       });
     });
 
     this.app.post("/api/notifications/:id/read", (c) => {
       const userId = this.getRequestUserId(c);
-      const updated = this.kernel.store.markOutboxRead(c.req.param("id"), userId);
+      const updated = this.kernel.store.notifications.markOutboxRead(c.req.param("id"), userId);
       if (!updated) return c.json({ code: "NOT_FOUND", error: "Notification not found" }, 404);
       return c.json({ item: updated });
     });
 
     this.app.post("/api/notifications/read-all", (c) => {
       const userId = this.getRequestUserId(c);
-      const updated = this.kernel.store.markAllOutboxRead(userId);
+      const updated = this.kernel.store.notifications.markAllOutboxRead(userId);
       return c.json({ ok: true, updated });
     });
 
@@ -816,6 +820,8 @@ export class RuntimeGateway {
           approvalMode: resolved.approvalMode,
           approvalModeSource: resolved.approvalModeSource,
         });
+        // Consume follow-up only after submission succeeds so a resolver error never drops it.
+        payload.consume();
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         const owner = this.sessionOwners.get(payload.sessionId);
@@ -856,153 +862,27 @@ export class RuntimeGateway {
   }
 
   private handleWsMessage(ws: WSContext, raw: string): void {
-    let parsedJson: unknown;
-    try {
-      parsedJson = JSON.parse(raw);
-    } catch {
-      this.send(ws, { type: "error", code: "INVALID_JSON", message: "Malformed JSON frame" });
-      return;
-    }
-
-    const parsed = WsClientMessageSchema.safeParse(parsedJson);
-    if (!parsed.success) {
-      this.send(ws, {
-        type: "error",
-        code: "INVALID_MESSAGE",
-        message: parsed.error.issues[0]?.message ?? "Invalid WS message",
-      });
-      return;
-    }
-
-    const msg = parsed.data;
-    if (msg.type === "ping") {
-      this.send(ws, { type: "pong" });
-      return;
-    }
-
-    if (msg.type === "client_tool.result") {
-      const pending = this.pendingClientTools.get(msg.callId);
-      if (pending) {
-        clearTimeout(pending.timer);
-        this.pendingClientTools.delete(msg.callId);
-        if (msg.ok) pending.resolve(msg.result);
-        else pending.reject(new NangoError("INTERNAL", msg.error ?? "Client tool failed"));
-      }
-      return;
-    }
-
-    const ackOk = (data?: unknown) => {
-      if (msg.requestId)
-        this.send(ws, { type: "rpc.ack", requestId: msg.requestId, ok: true, data });
-    };
-
-    const userId = this.socketUsers.get(ws);
-    if (!userId) {
-      ws.close(1008, "Authentication required");
-      return;
-    }
-    try {
-      if (msg.type === "session.create") {
-        const workingDir = this.resolveValidatedWorkingDir(msg.workingDir);
-        const session = this.kernel.createSession({
-          userId,
-          activeAgentId: msg.activeAgentId,
-          workingDir,
-        });
-        this.bindSessionToSocket(ws, session.id);
-        ackOk({ session });
-      } else if (msg.type === "session.subscribe") {
-        const session = this.kernel.store.assertSessionOwner(msg.sessionId, userId);
-        this.bindSessionToSocket(ws, msg.sessionId, true);
-        const board = this.kernel.getTaskBoard({ sessionId: msg.sessionId, userId });
-        const pendingInteractions = board.flatMap((b) => b.pendingInteractions);
-        const events = msg.afterEventId
-          ? this.kernel.store.listSessionEventsForReplay(msg.sessionId, msg.afterEventId)
-          : undefined;
-        const lastEventId =
-          events && events.length > 0
-            ? events[events.length - 1]!.id
-            : this.kernel.store.getLastSessionEventId(msg.sessionId);
-        ackOk({
-          sessionId: msg.sessionId,
-          session,
-          board,
-          pendingInteractions,
-          lastEventId,
-          ...(events ? { events } : {}),
-        });
-      } else if (msg.type === "run.start") {
-        const attachments = msg.attachments ?? [];
-        if (!msg.goal.trim() && attachments.length === 0) {
-          throw new NangoError("INVALID_STATE", "Message text or attachment is required.");
-        }
-        const session = this.kernel.store.assertSessionOwner(msg.sessionId, userId);
-        this.bindSessionToSocket(ws, msg.sessionId);
-        if (msg.workspaceContext) {
-          this.setSessionContext(msg.sessionId, msg.workspaceContext);
-        }
-        const validatedWorkingDir = this.resolveValidatedWorkingDir(msg.workingDir);
-        const fallbackTitle = attachments[0]?.name ?? "Image attachment";
-        if (!session.title) {
-          const autoTitle = (msg.title ?? (msg.goal.trim() || fallbackTitle)).trim().slice(0, 80);
-          if (autoTitle) this.kernel.store.updateSession(msg.sessionId, { title: autoTitle });
-        }
-        if (validatedWorkingDir !== undefined && validatedWorkingDir !== session.workingDir) {
-          this.kernel.store.updateSession(msg.sessionId, { workingDir: validatedWorkingDir });
-        }
-        const resolvedTarget = resolveSubmissionTarget({
-          workspace: this.workspace.getSnapshot(),
-          externalAgents: (this.externalHub?.getAgents() ?? []) as ExternalAgentRef[],
-          targetId: session.activeAgentId,
-          requestedStrategy: msg.strategy,
-        });
-        const effectiveApprovalMode = msg.approvalMode ?? resolvedTarget.approvalMode;
-        const effectiveApprovalSource = msg.approvalMode
-          ? ("chat_override" as const)
-          : resolvedTarget.approvalModeSource;
-        const task = this.kernel.submitTask({
-          sessionId: msg.sessionId,
-          userId,
-          agentId: resolvedTarget.agentId,
-          executorKind: resolvedTarget.executorKind,
-          title: msg.title ?? (msg.goal.trim() || fallbackTitle).slice(0, 60),
-          goal: msg.goal,
-          input: attachments.length > 0 ? { attachments } : undefined,
-          strategy: resolvedTarget.strategy,
-          workingDir: validatedWorkingDir,
-          approvalMode: effectiveApprovalMode,
-          approvalModeSource: effectiveApprovalSource,
-          clientRequestId: msg.clientRequestId ?? null,
-        });
-        ackOk({ task });
-      } else if (msg.type === "steering.send") {
-        const item = this.kernel.enqueueSteering(msg.sessionId, msg.text, userId);
-        this.bindSessionToSocket(ws, msg.sessionId);
-        ackOk({ item });
-      } else if (msg.type === "followup.send") {
-        const item = this.kernel.enqueueFollowUp(msg.sessionId, msg.text, userId);
-        this.bindSessionToSocket(ws, msg.sessionId);
-        ackOk({ item });
-      } else if (msg.type === "interaction.resolve") {
-        const interaction = this.kernel.resolveInteraction(msg.interactionId, msg.decision, userId);
-        ackOk({ interaction });
-      } else if (msg.type === "task.cancel") {
-        this.kernel.cancelTask(msg.taskId, userId);
-        ackOk({ taskId: msg.taskId });
-      } else if (msg.type === "task.retry") {
-        const task = this.kernel.retryTask(msg.taskId, userId);
-        ackOk({ task });
-      } else if (msg.type === "board.get") {
-        ackOk({ items: this.kernel.getTaskBoard({ sessionId: msg.sessionId, userId }) });
-      }
-    } catch (err) {
-      const code = isNangoError(err) ? err.code : "INTERNAL";
-      const error = err instanceof Error ? err.message : String(err);
-      if (msg.requestId) {
-        this.send(ws, { type: "rpc.ack", requestId: msg.requestId, ok: false, code, error });
-      } else {
-        this.send(ws, { type: "error", code, message: error });
-      }
-    }
+    handleGatewayWsMessage(
+      {
+        kernel: this.kernel,
+        workspace: this.workspace,
+        getExternalAgents: () => (this.externalHub?.getAgents() ?? []) as ExternalAgentRef[],
+        getSocketUser: (s) => this.socketUsers.get(s),
+        bindSessionToSocket: (s, sid, clearPrev) => this.bindSessionToSocket(s, sid, clearPrev),
+        setSessionContext: (sid, ctx) => this.setSessionContext(sid, ctx),
+        resolveValidatedWorkingDir: (dir) => this.resolveValidatedWorkingDir(dir),
+        resolvePendingClientTool: (callId, ok, result, error) => {
+          const pending = this.pendingClientTools.get(callId);
+          if (!pending) return;
+          clearTimeout(pending.timer);
+          this.pendingClientTools.delete(callId);
+          if (ok) pending.resolve(result);
+          else pending.reject(new NangoError("INTERNAL", error ?? "Client tool failed"));
+        },
+        send: (s, msg) => this.send(s, msg),
+      },
+      ws,
+      raw,
+    );
   }
 }

@@ -190,6 +190,13 @@ export class InboxManager {
     return unread;
   }
 
+  peekFollowUpForSession(sessionId: string): InboxRecord | null {
+    return (
+      this.store.listInbox({ sessionId, status: "unread" }).find((i) => i.source === "followup") ??
+      null
+    );
+  }
+
   shiftFollowUpForSession(sessionId: string): InboxRecord | null {
     return this.store.db.tx(() => {
       const next = this.store
@@ -247,7 +254,7 @@ export class OutboxDispatcher {
     if (this.flushing) return { sent: 0, failed: 0 };
     this.flushing = true;
     try {
-      const pending = this.store.listPendingOutbox();
+      const pending = this.store.notifications.listPendingOutbox();
       let sent = 0;
       let failed = 0;
       for (const item of pending) {
@@ -255,7 +262,7 @@ export class OutboxDispatcher {
         if (!ch) continue;
         try {
           await ch.send(item);
-          this.store.markOutboxSent(item.id);
+          this.store.notifications.markOutboxSent(item.id);
           sent++;
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
@@ -264,7 +271,7 @@ export class OutboxDispatcher {
             attempts >= this.maxAttempts
               ? null
               : new Date(Date.now() + 1000 * 2 ** attempts).toISOString();
-          this.store.markOutboxRetry(item.id, msg, nextRetry);
+          this.store.notifications.markOutboxRetry(item.id, msg, nextRetry);
           failed++;
         }
       }

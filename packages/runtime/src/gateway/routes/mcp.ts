@@ -149,7 +149,7 @@ export function registerMcpRoutes(app: Hono, ctx: GatewayRouteContext): void {
 
     const { output: result, isError, durationMs } = outcome;
     const historyItem = body.serverId
-      ? ctx.kernel.store.saveMcpToolHistory({
+      ? ctx.kernel.store.mcpHistory.saveMcpToolHistory({
           userId,
           serverId: body.serverId,
           toolName: body.toolName,
@@ -314,13 +314,13 @@ export function registerMcpRoutes(app: Hono, ctx: GatewayRouteContext): void {
       return c.json({ code: "INVALID_STATE", error: "serverId and toolName are required" }, 400);
     }
     return c.json({
-      items: ctx.kernel.store.listMcpToolHistory({ userId, serverId, toolName }),
+      items: ctx.kernel.store.mcpHistory.listMcpToolHistory({ userId, serverId, toolName }),
     });
   });
 
   app.patch("/api/mcp/history/:id/pin", (c) => {
     const userId = ctx.getRequestUserId(c);
-    return c.json(ctx.kernel.store.toggleMcpToolHistoryPin(c.req.param("id"), userId));
+    return c.json(ctx.kernel.store.mcpHistory.toggleMcpToolHistoryPin(c.req.param("id"), userId));
   });
 
   app.patch("/api/mcp/history/:id", async (c) => {
@@ -331,7 +331,7 @@ export function registerMcpRoutes(app: Hono, ctx: GatewayRouteContext): void {
       durationMs?: number;
     };
     const result = ctx.redactExternal(body.result);
-    ctx.kernel.store.updateMcpToolHistoryResult(c.req.param("id"), userId, {
+    ctx.kernel.store.mcpHistory.updateMcpToolHistoryResult(c.req.param("id"), userId, {
       result,
       isError: Boolean(body.isError),
       durationMs: Number(body.durationMs ?? 0),
@@ -341,7 +341,7 @@ export function registerMcpRoutes(app: Hono, ctx: GatewayRouteContext): void {
 
   app.delete("/api/mcp/history/:id", (c) => {
     const userId = ctx.getRequestUserId(c);
-    ctx.kernel.store.deleteMcpToolHistory(c.req.param("id"), userId);
+    ctx.kernel.store.mcpHistory.deleteMcpToolHistory(c.req.param("id"), userId);
     return c.json({ ok: true });
   });
 }
