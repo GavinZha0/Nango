@@ -51,31 +51,27 @@ export function openKernelDb(dbPath: string): KernelDb {
 
   let txDepth = 0;
 
+  const assertSyncResult = <T>(value: T): T => {
+    if (
+      value !== null &&
+      (typeof value === "object" || typeof value === "function") &&
+      typeof (value as { then?: unknown }).then === "function"
+    ) {
+      throw new Error("KernelDb.tx() callbacks must be synchronous");
+    }
+    return value;
+  };
+
   return {
     sqlite,
     tx<T>(fn: () => T): T {
       if (txDepth > 0) {
-        const nestedResult = fn();
-        if (
-          nestedResult !== null &&
-          (typeof nestedResult === "object" || typeof nestedResult === "function") &&
-          typeof (nestedResult as { then?: unknown }).then === "function"
-        ) {
-          throw new Error("KernelDb.tx() callbacks must be synchronous");
-        }
-        return nestedResult;
+        return assertSyncResult(fn());
       }
       sqlite.exec("BEGIN IMMEDIATE;");
       txDepth++;
       try {
-        const result = fn();
-        if (
-          result !== null &&
-          (typeof result === "object" || typeof result === "function") &&
-          typeof (result as { then?: unknown }).then === "function"
-        ) {
-          throw new Error("KernelDb.tx() callbacks must be synchronous");
-        }
+        const result = assertSyncResult(fn());
         sqlite.exec("COMMIT;");
         return result;
       } catch (err) {

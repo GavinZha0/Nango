@@ -252,6 +252,34 @@ export class KernelStore {
     this.db.sqlite.prepare(`UPDATE session SET ${sets.join(", ")} WHERE id = ?`).run(...args);
   }
 
+  refreshSessionState(sessionId: string): SessionRecord["state"] {
+    const tasks = this.listTasks({ sessionId });
+    const hasRunning = tasks.some((t) => t.status === "running");
+    const hasSleeping = tasks.some((t) => t.status === "sleeping");
+    const nextState: SessionRecord["state"] = hasRunning
+      ? "busy"
+      : hasSleeping
+        ? "sleeping"
+        : "idle";
+    this.updateSession(sessionId, { state: nextState });
+    return nextState;
+  }
+
+  refreshBusySessions(): void {
+    this.db.sqlite
+      .prepare(
+        `UPDATE session
+         SET state = CASE
+           WHEN EXISTS (SELECT 1 FROM task WHERE task.session_id = session.id AND task.status = 'sleeping')
+           THEN 'sleeping'
+           ELSE 'idle'
+         END,
+         updated_at = ?
+         WHERE state = 'busy'`,
+      )
+      .run(nowIso());
+  }
+
   deleteSession(id: string): void {
     const res = this.db.sqlite.prepare(`DELETE FROM session WHERE id = ?`).run(id);
     if (res.changes === 0) throw new NangoError("NOT_FOUND", `Session not found: ${id}`);

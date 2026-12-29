@@ -152,7 +152,11 @@ export class NangoKernel extends EventEmitter {
     this.dirLock?.setPort(port);
   }
 
-  async shutdown(): Promise<void> {
+  releaseLock(): void {
+    this.dirLock?.release();
+  }
+
+  async shutdown(opts?: { releaseLock?: boolean }): Promise<void> {
     if (this.timeoutTimer) {
       clearInterval(this.timeoutTimer);
       this.timeoutTimer = null;
@@ -169,7 +173,9 @@ export class NangoKernel extends EventEmitter {
     try {
       this.db.close();
     } finally {
-      this.dirLock?.release();
+      if (opts?.releaseLock !== false) {
+        this.dirLock?.release();
+      }
     }
   }
 
@@ -410,21 +416,31 @@ export class NangoKernel extends EventEmitter {
     const prevRuns = this.store.listRuns({ taskId: task.id });
     const resumeFromSleep = prevRuns[prevRuns.length - 1]?.status === "sleeping";
 
-    const run = this.store.createRun({
-      taskId: task.id,
-      executorKind: executor.kind,
-      agentId: effectiveAgentId,
-    });
-    if (task.approvalMode && task.approvalModeSource === "chat_override") {
-      this.store.appendRunEvent(run.id, 0, "policy.approval_mode", {
-        approvalMode: task.approvalMode,
-        source: task.approvalModeSource,
-        userId: session.userId,
+    // CONTRACT: Atomically claim queued task, create run, record chat approval override, and mark session busy.
+    const run = this.db.tx(() => {
+      const claimed = this.db.sqlite
+        .prepare(
+          `UPDATE task SET status = 'running', updated_at = ? WHERE id = ? AND status = 'queued'`,
+        )
+        .run(new Date().toISOString(), task.id);
+      if (Number(claimed.changes) !== 1) return null;
+      const created = this.store.createRun({
         taskId: task.id,
+        executorKind: executor.kind,
+        agentId: effectiveAgentId,
       });
-    }
-    this.store.updateTask(task.id, { status: "running" });
-    this.store.updateSession(session.id, { state: "busy" });
+      if (task.approvalMode && task.approvalModeSource === "chat_override") {
+        this.store.appendRunEvent(created.id, 0, "policy.approval_mode", {
+          approvalMode: task.approvalMode,
+          source: task.approvalModeSource,
+          userId: session.userId,
+          taskId: task.id,
+        });
+      }
+      this.store.updateSession(session.id, { state: "busy" });
+      return created;
+    });
+    if (!run) return;
 
     const controller = new AbortController();
     this.activeRuns.set(run.id, { runId: run.id, task, controller });
@@ -627,23 +643,8 @@ export class NangoKernel extends EventEmitter {
             usage: outcome.usage ?? finishedUsage,
             metrics: outcome.metrics,
           });
-        } else if (outcome?.status === "suspended") {
-          const latestTask = this.store.getTaskOrThrow(task.id);
-          if (latestTask.status === "running") {
-            this.finishRun({
-              taskId: task.id,
-              runId: run.id,
-              status: "failed",
-              stepNo: currentStep,
-              error: "executor_no_outcome",
-            });
-          } else if (finishedUsage) {
-            this.store.db.sqlite
-              .prepare(`UPDATE run SET usage_json = COALESCE(?, usage_json) WHERE id = ?`)
-              .run(JSON.stringify(finishedUsage), run.id);
-          }
         } else if (outcome?.status !== "interrupted") {
-          // K-2: Stream ended without an explicit outcome. Only confirmed suspensions are valid.
+          // Suspended or stream ended without an explicit outcome: only confirmed suspensions are valid.
           const latestTask = this.store.getTaskOrThrow(task.id);
           if (latestTask.status === "running") {
             this.finishRun({
@@ -675,11 +676,7 @@ export class NangoKernel extends EventEmitter {
       this.activeRuns.delete(run.id);
       if (!(controller.signal.aborted && this.store.getTask(task.id)?.status === "running")) {
         const finalTask = this.store.getTaskOrThrow(task.id);
-        const sessionTasks = this.store.listTasks({ sessionId: session.id });
-        const hasRunning = sessionTasks.some((t) => t.status === "running");
-        const hasSleeping = sessionTasks.some((t) => t.status === "sleeping");
-        const finalSessionState = hasRunning ? "busy" : hasSleeping ? "sleeping" : "idle";
-        this.store.updateSession(session.id, { state: finalSessionState });
+        const finalSessionState = this.store.refreshSessionState(session.id);
 
         await this.outbox.flush();
         if (finalSessionState === "idle" && isTerminalTaskStatus(finalTask.status)) {

@@ -537,15 +537,19 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
       if (stopped) return;
       stopped = true;
       // CONTRACT: Stop triggers and intake first, drain active runs while providers remain live,
-      // then close providers (kernel.shutdown drains runs and closes SQLite).
-      scheduleTrigger.stop();
-      asyncPoller.stop();
-      workspace.stop();
-      await gateway.close();
-      await kernel.shutdown();
-      await openSandboxAdapter.closeAll();
-      sshPool.closeAll();
-      await mcpHub.closeAll();
+      // close providers, and release the data-dir lock last so no second daemon starts mid-teardown.
+      try {
+        scheduleTrigger.stop();
+        asyncPoller.stop();
+        workspace.stop();
+        await gateway.close();
+        await kernel.shutdown({ releaseLock: false });
+        await openSandboxAdapter.closeAll();
+        sshPool.closeAll();
+        await mcpHub.closeAll();
+      } finally {
+        kernel.releaseLock();
+      }
     },
   };
 }

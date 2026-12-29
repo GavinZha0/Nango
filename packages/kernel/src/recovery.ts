@@ -199,20 +199,20 @@ export function recoverOnBoot(store: KernelStore, opts?: RecoveryOptions): Recov
     // K-6: Idempotent boot reconciliation for sleeping parents whose join group or continue child
     // already reached terminal state before the previous process exited.
     for (const parent of store.listTasks({ status: "sleeping" })) {
-      const groupId =
-        parent.waitFor?.meta && typeof parent.waitFor.meta.groupId === "string"
-          ? parent.waitFor.meta.groupId
+      const joinGroupId =
+        parent.waitFor?.meta && typeof parent.waitFor.meta.joinGroupId === "string"
+          ? parent.waitFor.meta.joinGroupId
           : null;
       if (
-        groupId &&
+        joinGroupId &&
         parent.waitFor &&
         matchesWaitCondition(parent.waitFor, {
           eventType: "join_group.completed",
           source: "task_result",
-          payload: { joinGroupId: groupId, parentTaskId: parent.id },
+          payload: { joinGroupId, parentTaskId: parent.id },
         })
       ) {
-        const joinState = inbox.checkJoinGroupCompletion(groupId, parent.id);
+        const joinState = inbox.checkJoinGroupCompletion(joinGroupId, parent.id);
         if (joinState.completed) {
           const woke = store.db.sqlite
             .prepare(
@@ -257,18 +257,7 @@ export function recoverOnBoot(store: KernelStore, opts?: RecoveryOptions): Recov
     }
 
     // Reset any session stuck in 'busy' (preserving 'sleeping' if it has sleeping tasks).
-    store.db.sqlite
-      .prepare(
-        `UPDATE session
-         SET state = CASE
-           WHEN EXISTS (SELECT 1 FROM task WHERE task.session_id = session.id AND task.status = 'sleeping')
-           THEN 'sleeping'
-           ELSE 'idle'
-         END,
-         updated_at = ?
-         WHERE state = 'busy'`,
-      )
-      .run(now);
+    store.refreshBusySessions();
 
     const preservedInteractions = store.listInteractions({ status: "pending" }).length;
     return {
@@ -349,17 +338,6 @@ export function markGracefulShutdown(
         }
       }
     }
-    store.db.sqlite
-      .prepare(
-        `UPDATE session
-         SET state = CASE
-           WHEN EXISTS (SELECT 1 FROM task WHERE task.session_id = session.id AND task.status = 'sleeping')
-           THEN 'sleeping'
-           ELSE 'idle'
-         END,
-         updated_at = ?
-         WHERE state = 'busy'`,
-      )
-      .run(now);
+    store.refreshBusySessions();
   });
 }

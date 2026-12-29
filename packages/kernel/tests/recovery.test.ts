@@ -218,7 +218,7 @@ describe("recovery & graceful shutdown", () => {
       status: "sleeping",
     });
     kernel.store.updateTask(parent.id, {
-      waitFor: { eventTypes: ["join_group.completed"], meta: { groupId: "g_cancel" } },
+      waitFor: { eventTypes: ["join_group.completed"], meta: { joinGroupId: "g_cancel" } },
     });
     const child = kernel.store.createTask({
       sessionId: ses.id,
@@ -525,7 +525,7 @@ describe("recovery & graceful shutdown", () => {
         status: "sleeping",
       });
       kernel.store.updateTask(parent.id, {
-        waitFor: { eventTypes: ["join_group.completed"], meta: { groupId: "grp_B" } },
+        waitFor: { eventTypes: ["join_group.completed"], meta: { joinGroupId: "grp_B" } },
       });
       const childA = kernel.store.createTask({
         sessionId: ses.id,
@@ -680,7 +680,7 @@ describe("recovery & graceful shutdown", () => {
       status: "sleeping",
     });
     store.updateTask(parent1.id, {
-      waitFor: { eventTypes: ["join_group.completed"], meta: { groupId: "grp_crash" } },
+      waitFor: { eventTypes: ["join_group.completed"], meta: { joinGroupId: "grp_crash" } },
     });
     const child1 = store.createTask({
       sessionId: ses.id,
@@ -701,7 +701,7 @@ describe("recovery & graceful shutdown", () => {
       status: "sleeping",
     });
     store.updateTask(parent2.id, {
-      waitFor: { eventTypes: ["join_group.completed"], meta: { groupId: "grp_post" } },
+      waitFor: { eventTypes: ["join_group.completed"], meta: { joinGroupId: "grp_post" } },
     });
     store.createTask({
       sessionId: ses.id,

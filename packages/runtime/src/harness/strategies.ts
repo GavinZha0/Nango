@@ -416,7 +416,7 @@ export function createSupervisorStrategy(deps: DelegatingStrategyDeps): Orchestr
 
       const wakeGroupId =
         ctx.wakeEvent?.eventType === "join_group.completed"
-          ? String((ctx.wakeEvent.payload as { groupId?: string } | null)?.groupId ?? "") ||
+          ? String((ctx.wakeEvent.payload as { joinGroupId?: string } | null)?.joinGroupId ?? "") ||
             undefined
           : undefined;
       const childOutcomesCtx = ctx.resumeFromSleep

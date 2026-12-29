@@ -112,7 +112,7 @@ describe("7 primitives & SecurityGateway", () => {
     expect(store.listInbox({ sessionId: child.sessionId, status: "unread" })).toHaveLength(1);
 
     // waitFor marks both task and run sleeping, and respects meta.groupId
-    await prim.waitFor({ eventTypes: ["join_group.completed"], meta: { groupId: "grp1" } });
+    await prim.waitFor({ eventTypes: ["join_group.completed"], meta: { joinGroupId: "grp1" } });
     expect(store.getTaskOrThrow(task.id).status).toBe("sleeping");
     expect(store.getRunOrThrow(run.id).status).toBe("sleeping");
 
@@ -149,7 +149,10 @@ describe("7 primitives & SecurityGateway", () => {
       stepNo: () => 2,
       scheduleTask: (id) => scheduled.push(id),
     });
-    await fastPrim.waitFor({ eventTypes: ["join_group.completed"], meta: { groupId: "grp_fast" } });
+    await fastPrim.waitFor({
+      eventTypes: ["join_group.completed"],
+      meta: { joinGroupId: "grp_fast" },
+    });
     expect(store.getTaskOrThrow(task.id).status).toBe("queued");
     expect(store.getRunOrThrow(fastRun.id).status).toBe("sleeping");
 

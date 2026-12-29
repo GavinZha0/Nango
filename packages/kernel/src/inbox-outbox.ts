@@ -22,8 +22,7 @@ export function matchesWaitCondition(
         ? (event.payload as Record<string, unknown>)
         : {};
     for (const [key, expected] of Object.entries(cond.meta)) {
-      const actual = key === "groupId" ? (payload.joinGroupId ?? payload.groupId) : payload[key];
-      if (actual !== expected) return false;
+      if (payload[key] !== expected) return false;
     }
   }
   return true;

@@ -287,12 +287,7 @@ export function finishRun(deps: LifecycleDeps, input: FinishRunInput): FinishRun
     }
 
     // Recompute session state atomically.
-    const sessionTasks = store.listTasks({ sessionId: finalTask.sessionId });
-    const hasRunning = sessionTasks.some((t) => t.status === "running");
-    const hasSleeping = sessionTasks.some((t) => t.status === "sleeping");
-    store.updateSession(finalTask.sessionId, {
-      state: hasRunning ? "busy" : hasSleeping ? "sleeping" : "idle",
-    });
+    store.refreshSessionState(finalTask.sessionId);
 
     return { transitioned: true, task: finalTask, terminalEvent, wokenTaskIds };
   });
