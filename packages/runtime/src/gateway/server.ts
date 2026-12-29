@@ -524,7 +524,7 @@ export class RuntimeGateway {
       await next();
     });
 
-    // Short-lived single-use WS ticket endpoint (G-2)
+    // Short-lived single-use WS ticket endpoint
     this.app.post("/api/auth/ws-ticket", (c) => {
       const identity = this.getRequestIdentity(c)!;
       return c.json(this.auth.issueWsTicket(identity.userId));
@@ -702,7 +702,7 @@ export class RuntimeGateway {
       return c.json(this.sandboxRuntime.getStatus());
     });
 
-    // SECURITY (G-2): Never accept long-lived bearer tokens in WS query strings; allow Bearer header,
+    // SECURITY: Never accept long-lived bearer tokens in WS query strings; allow Bearer header,
     // same-origin HttpOnly session cookie, or short-lived single-use ?ticket= from /api/auth/ws-ticket.
     this.app.use("/ws", async (c, next) => {
       const ticket = c.req.query("ticket");

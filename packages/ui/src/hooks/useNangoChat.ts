@@ -561,7 +561,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
         try {
           const listed = await api.listSessions(50);
           setSessions(listed.items);
-          // A-1: Preserve selected conversation per user across reconnects and catch up snapshot/events.
+          // Preserve selected conversation per user across reconnects and catch up snapshot/events.
           const currentId = sessionIdRef.current ?? loadSavedSessionId();
           const exists = currentId ? listed.items.some((s) => s.id === currentId) : false;
           if (currentId && exists) {

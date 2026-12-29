@@ -103,7 +103,7 @@ function startWorker(dataDir: string, phase: "1" | "2"): WorkerClient {
 }
 
 describe("Kernel orchestration & crash recovery (real child process SIGKILL)", () => {
-  it("runs Plan-Execute, parallel fan-out, HITL approval, SIGKILL crash recovery, join_all single-wake, steering, and router handoff", async () => {
+  it("runs Plan-Execute, parallel fan-out, HITL approval, SIGKILL crash recovery, join_all single-wake, steering, and supervisor handoff", async () => {
     const dataDir = makeTemp();
 
     // --- Process 1 ---
@@ -178,8 +178,8 @@ describe("Kernel orchestration & crash recovery (real child process SIGKILL)", (
       const notifications = resumed.notifications as unknown[];
       expect(notifications.length).toBeGreaterThanOrEqual(1);
 
-      // 6. Router -> runtime Handoff switches session.activeAgentId.
-      const routed = await w2.call("router_handoff");
+      // 6. Supervisor handoff switches session.activeAgentId.
+      const routed = await w2.call("supervisor_handoff");
       expect((routed.session as { activeAgentId: string }).activeAgentId).toBe("sql-expert");
       expect((routed.task as { outcomeSummary: string }).outcomeSummary).toBe(
         "HANDOFF_TO_SQL_EXPERT_OK",

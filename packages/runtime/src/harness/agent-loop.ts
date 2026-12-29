@@ -320,7 +320,7 @@ export async function runAgentLoop(
       let durationMs = 0;
       let blobRef: unknown;
       if (approved && targetTool?.execute) {
-        // I-1: Route HITL approval resume through ToolInvoker so Layer 1 & current deny rules
+        // SECURITY: Route HITL approval resume through ToolInvoker so Layer 1 & current deny rules
         // are rechecked after the wait, and timeout/redaction/output-bounding match normal calls.
         const execTool = targetTool.execute;
         const outcome = await invoker.invoke(
@@ -423,7 +423,7 @@ export async function runAgentLoop(
         ],
       });
     } else if (r.toolCallId) {
-      // I-4: Tool-originated ask/question/form returns its human answer as a deferred tool-result
+      // Tool-originated ask/question/form returns its human answer as a deferred tool-result
       // correlated to the original toolCallId (never as an uncorrelated user message).
       const resEvt = store.db.tx(() => {
         store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "interaction.resolved", {
@@ -600,7 +600,7 @@ export async function runAgentLoop(
   };
 
   const sessionRec = store.getSession(ctx.sessionId);
-  // I-5: Keep system prompt stable across turns for prompt caching; move dynamic wsCtx and
+  // Keep system prompt stable across turns for prompt caching; move dynamic wsCtx and
   // compactionSummary into turnContext injected in prepareStep.
   const composedPrompt = composePrompt({
     staticParts: [
@@ -718,7 +718,7 @@ export async function runAgentLoop(
       let stepOutcomes = 0;
       for (const tr of step.toolResults) {
         resolvedToolCallIds.add(tr.toolCallId);
-        // I-4: Suspended tool calls (e.g. ask()) emit their real tool.result on resume.
+        // Suspended tool calls (e.g. ask()) emit their real tool.result on resume.
         if (pendingInteractionCallIds.has(tr.toolCallId)) continue;
         stepOutcomes++;
         const started = toolStartTimes.get(tr.toolCallId);
@@ -795,7 +795,7 @@ export async function runAgentLoop(
       totalUsage.outputTokens += usage.outputTokens;
       totalUsage.totalTokens += usage.totalTokens;
 
-      // I-4: Persist authoritative AI SDK response.messages for faithful replay across restarts.
+      // Persist authoritative AI SDK response.messages for faithful replay across restarts.
       const stepTranscript = sanitizeResponseMessages(
         step.response.messages as ModelMessage[],
         pendingInteractionCallIds,

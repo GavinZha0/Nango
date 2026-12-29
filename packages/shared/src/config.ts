@@ -88,6 +88,36 @@ export const CONFIG_DEFAULTS = {
     valueType: "number",
     description: "Idle TTL in seconds for per-session OpenSandbox containers (60-7200)",
   },
+  "proactive.enabled": {
+    defaultValue: false,
+    valueType: "boolean",
+    description:
+      "Opt-in proactive rule: create deduplicated unattended tasks on selected inbox events",
+  },
+  "proactive.event_types": {
+    defaultValue: "[]",
+    valueType: "string",
+    description: "JSON array of inbox event types eligible for the opt-in proactive rule",
+  },
+  "proactive.target_agent_id": {
+    defaultValue: "supervisor",
+    valueType: "string",
+    description: "Agent ID invoked when the opt-in proactive rule triggers",
+  },
+  "proactive.cooldown_sec": {
+    defaultValue: 300,
+    valueType: "number",
+    min: 10,
+    max: 86400,
+    description: "Per-session cooldown in seconds between proactive rule triggers",
+  },
+  "proactive.max_tasks_per_hour": {
+    defaultValue: 6,
+    valueType: "number",
+    min: 1,
+    max: 60,
+    description: "Maximum proactive tasks created per rolling hour across all sessions",
+  },
 } as const;
 
 export type ConfigKey = keyof typeof CONFIG_DEFAULTS;

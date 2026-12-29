@@ -1,4 +1,4 @@
-// Unified host-path jail shared by SecurityGateway, local-fs, and Gateway workingDir validation (I-2).
+// Unified host-path jail shared by SecurityGateway, local-fs, and Gateway workingDir validation.
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
@@ -256,7 +256,7 @@ export function evaluatePathAccess(
   return { allowed: true, resolvedPath: realTarget };
 }
 
-// Host-side workingDir validation for Gateway session/task endpoints (D4).
+// Host-side workingDir validation for Gateway session/task endpoints.
 export function validateWorkingDir(
   rawPath: string,
   blockedPaths: readonly string[] = DEFAULT_BLOCKED_PATHS,

@@ -220,7 +220,7 @@ export class NangoKernel extends EventEmitter {
       this.store.getSessionOrThrow(input.sessionId);
     }
     const unattended = input.unattended ?? input.parentTaskId != null;
-    // D3: Scheduled/unattended tasks never receive a chat-level approval override.
+    // SECURITY: Scheduled/unattended tasks never receive a chat-level approval override.
     const approvalMode =
       unattended && input.approvalModeSource === "chat_override"
         ? null

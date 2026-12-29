@@ -92,7 +92,7 @@ export function registerMcpRoutes(app: Hono, ctx: GatewayRouteContext): void {
     const manualRequestId = createId("req");
     let kind: "result" | "task" = "result";
     let task: unknown;
-    // I-1: Route Inspector invocation through ToolInvoker with real manualRequestId (no fake taskId).
+    // Route Inspector invocation through ToolInvoker with real manualRequestId (no fake taskId).
     const outcome = await ctx.invoker.invoke(
       {
         toolCallId: manualRequestId,

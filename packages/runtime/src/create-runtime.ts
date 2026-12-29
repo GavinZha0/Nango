@@ -47,6 +47,7 @@ import { ToolInvoker } from "./tools/invoker.js";
 import { ToolRegistry } from "./tools/registry.js";
 import { OutputReaderToolProvider } from "./tools/results.js";
 import { AsyncJobPoller } from "./triggers/async-poller.js";
+import { ProactiveRuleEngine } from "./triggers/proactive-rule.js";
 import { ScheduleToolProvider } from "./triggers/schedule-tools.js";
 import { ScheduleTrigger } from "./triggers/schedule-trigger.js";
 import { resolveDefaultHomeDir } from "./workspace/loader.js";
@@ -73,6 +74,7 @@ export interface NangoRuntime {
   readonly mcpHub: McpHubToolProvider;
   readonly externalHub: ExternalAgentHub;
   readonly sshPool: SshConnectionPool;
+  readonly proactiveRule: ProactiveRuleEngine;
   start(port?: number): Promise<{ port: number; url: string }>;
   stop(): Promise<void>;
 }
@@ -272,7 +274,7 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
     }),
   );
 
-  // Single shared ToolInvoker across agent loop, HITL resume, and MCP Inspector (I-1).
+  // Single shared ToolInvoker across agent loop, HITL resume, and MCP Inspector.
   const invoker = new ToolInvoker({
     security: kernel.security,
     blobs: kernel.blobs,
@@ -487,6 +489,35 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
       }),
   });
 
+  const proactiveRule = new ProactiveRuleEngine({
+    kernel,
+    rule: () => {
+      let eventTypes: string[] = [];
+      try {
+        const parsed = JSON.parse(config.get("proactive.event_types")) as unknown;
+        if (Array.isArray(parsed)) {
+          eventTypes = parsed.filter((x): x is string => typeof x === "string" && x.length > 0);
+        }
+      } catch {
+        eventTypes = [];
+      }
+      return {
+        id: "default-proactive-rule",
+        enabled: config.get("proactive.enabled"),
+        eventTypes,
+        targetAgentId: config.get("proactive.target_agent_id"),
+        cooldownMs: config.get("proactive.cooldown_sec") * 1_000,
+        maxTasksPerHour: config.get("proactive.max_tasks_per_hour"),
+      };
+    },
+    resolveTarget: (targetId) =>
+      resolveSubmissionTarget({
+        workspace: workspace.getSnapshot(),
+        externalAgents: externalHub.getAgents() as ExternalAgentRef[],
+        targetId,
+      }),
+  });
+
   const gateway = new RuntimeGateway({
     kernel,
     workspace,
@@ -519,11 +550,13 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
     mcpHub,
     externalHub,
     sshPool,
+    proactiveRule,
     async start(port?: number) {
       if (watchWorkspace) workspace.startWatching();
       kernel.boot();
       asyncPoller.start();
       scheduleTrigger.start();
+      proactiveRule.start();
       const info = await gateway.start(port ?? defaultPort);
       kernel.setDaemonPort(info.port);
       if (warmUp) {
@@ -539,6 +572,7 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
       // CONTRACT: Stop triggers and intake first, drain active runs while providers remain live,
       // close providers, and release the data-dir lock last so no second daemon starts mid-teardown.
       try {
+        proactiveRule.stop();
         scheduleTrigger.stop();
         asyncPoller.stop();
         workspace.stop();

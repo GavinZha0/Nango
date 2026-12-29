@@ -1,4 +1,4 @@
-// Boot recovery, reconciliation, and graceful shutdown semantics (K-6, K-7).
+// Boot recovery, reconciliation, and graceful shutdown semantics.
 // See docs/02-kernel/state-machine-and-recovery.md.
 import { isTerminalTaskStatus, NangoError, type TaskRecord } from "@nango/shared";
 import { InboxManager, matchesWaitCondition } from "./inbox-outbox.js";
@@ -37,7 +37,7 @@ function resolveRecoveryPollEventType(
   return ref.pollEventType;
 }
 
-// Shared unknown-effect backfill used by both crash recovery and graceful shutdown (K-7).
+// Shared unknown-effect backfill used by both crash recovery and graceful shutdown.
 export function backfillUnmatchedToolCalls(store: KernelStore, runId: string): number {
   const events = store.listRunEvents(runId);
   const completed = new Set<string>();
@@ -127,7 +127,7 @@ export function recoverOnBoot(store: KernelStore, opts?: RecoveryOptions): Recov
         .run(now, run.id);
       recoveredRuns.push(run.id);
 
-      // K-6: Route crashed task through finishRun so parent delivery & deduped outbox commit atomically.
+      // Route crashed task through finishRun so parent delivery & deduped outbox commit atomically.
       const res = finishRun(lifecycleDeps, {
         taskId: run.taskId,
         status: "failed",
@@ -196,7 +196,7 @@ export function recoverOnBoot(store: KernelStore, opts?: RecoveryOptions): Recov
       }
     }
 
-    // K-6: Idempotent boot reconciliation for sleeping parents whose join group or continue child
+    // CONTRACT: Idempotent boot reconciliation for sleeping parents whose join group or continue child
     // already reached terminal state before the previous process exited.
     for (const parent of store.listTasks({ status: "sleeping" })) {
       const joinGroupId =
@@ -274,7 +274,7 @@ export function recoverOnBoot(store: KernelStore, opts?: RecoveryOptions): Recov
   });
 }
 
-// Graceful shutdown applies the same unknown-effect rule as crash recovery (K-7):
+// Graceful shutdown applies the same unknown-effect rule as crash recovery:
 // - Remote pollable handles (e.g. A2A) transition to sleeping for inspection on reboot.
 // - Runs with an unmatched journaled tool.call get INTERRUPTED_TOOL_RESULT and fail for explicit review.
 // - Runs at a safe boundary (no unmatched tool.call) requeue to resume transparently on next boot.

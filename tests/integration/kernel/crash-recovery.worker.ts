@@ -131,7 +131,7 @@ const deps: DelegatingStrategyDeps = {
           return { stream: textStream("STEERED_OK") };
         }
 
-        // Router -> Handoff test
+        // Supervisor handoff specialist target
         if (agentId === "sql-expert") {
           return { stream: textStream("HANDOFF_TO_SQL_EXPERT_OK") };
         }
@@ -178,7 +178,7 @@ const deps: DelegatingStrategyDeps = {
           return { stream: textStream("Dataset C retried and OK") };
         }
 
-        // Supervisor handoff check (replaces deleted router strategy)
+        // Supervisor handoff check
         if (ctx.task.title === "SQLQuestion") {
           const hasHandoff = kernel.store
             .listTaskEvents(ctx.task.id)
@@ -260,7 +260,7 @@ rl.on("line", async (line) => {
         publishReportCalls,
         inbox: kernel.store.listInbox().filter((i) => i.eventType === "join_group.completed"),
       });
-    } else if (cmd.op === "router_handoff") {
+    } else if (cmd.op === "supervisor_handoff") {
       const ses = kernel.createSession({ activeAgentId: "supervisor" });
       const task = kernel.submitTask({
         sessionId: ses.id,

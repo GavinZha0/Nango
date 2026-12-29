@@ -1,4 +1,4 @@
-// Kernel-owned atomic task/run terminal lifecycle transitions (K-3, K-4).
+// Kernel-owned atomic task/run terminal lifecycle transitions.
 import {
   DEFAULT_USER_ID,
   isTerminalTaskStatus,

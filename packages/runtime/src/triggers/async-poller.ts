@@ -109,7 +109,7 @@ export class AsyncJobPoller {
     handler: AsyncJobPollHandler,
   ): Promise<void> {
     this.inFlight.add(task.id);
-    // A-3: Capture wait identity before polling so late results cannot wake a superseded wait.
+    // CONTRACT: Capture wait identity before polling so late results cannot wake a superseded wait.
     const waitUpdatedAt = task.updatedAt;
     const waitTimeoutAt = task.waitFor?.timeoutAt ?? null;
     try {

@@ -243,7 +243,7 @@ export class SecurityGateway implements SecurityCheck {
     }
 
     // Layer 4: 2-tier approval gate (auto | never). Layer 1 invariants above are never bypassed.
-    // Q-1: Chat-level temporary 'never' override still honors operator-configured policies.yaml
+    // SECURITY: Chat-level temporary 'never' override still honors operator-configured policies.yaml
     // require_approval rules; only agent-configured 'never' skips them.
     const approvalMode = req.approvalMode ?? grant?.approvalMode ?? "auto";
     const approvalSource =
@@ -261,7 +261,7 @@ export class SecurityGateway implements SecurityCheck {
       return { action: "require_approval", reason: policyRequireApproval };
     }
 
-    // D2: Two risk levels (low | high). Under 'auto', high-risk calls, unattended writes,
+    // SECURITY: Two risk levels (low | high). Under 'auto', high-risk calls, unattended writes,
     // and writes without allowWrites always suspend for human approval.
     const allowWrites = grant ? grant.allowWrites : this.defaultAllowWrites;
     const risk: ToolRiskLevel = req.riskLevel ?? "low";

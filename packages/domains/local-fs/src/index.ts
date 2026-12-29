@@ -1,4 +1,4 @@
-// Path-jailed host file & local CLI ToolProvider sharing @nango/kernel PathJail (I-2).
+// Path-jailed host file & local CLI ToolProvider sharing @nango/kernel PathJail.
 import { execFile } from "node:child_process";
 import {
   appendFileSync,

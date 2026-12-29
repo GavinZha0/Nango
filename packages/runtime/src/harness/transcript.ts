@@ -1,4 +1,4 @@
-// Authoritative model transcript reconstruction from step.messages checkpoints with legacy fallback (I-4).
+// Authoritative model transcript reconstruction from step.messages checkpoints with legacy fallback.
 import type { KernelStore } from "@nango/kernel";
 import type { MessageAttachment, RunContext } from "@nango/shared";
 import type { ModelMessage } from "ai";

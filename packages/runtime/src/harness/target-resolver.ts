@@ -1,4 +1,4 @@
-// Server-side target and strategy resolution for chat, schedule, and delegated submissions (O-1a).
+// Server-side target and strategy resolution for chat, schedule, and delegated submissions.
 import {
   NangoError,
   type ApprovalMode,

@@ -8,17 +8,22 @@ Server-centric personal & equal-rights small-team distributed AI engineering wor
 
 ```text
 packages/
-├── shared/     # Canonical events, record contracts, and 8 extension point interfaces
+├── shared/     # Canonical events, record contracts, config defaults, and 8 extension points
 ├── kernel/     # Pure-TS micro-kernel (zero external runtime deps, node:sqlite WAL)
-└── runtime/    # Self-controlled AI SDK v7 loop, steering, compaction, strategies
+├── domains/    # Domain adapters: mcp-hub, executors (A2A/AG-UI/REST/CLI/ACP), local-fs, ssh, sandbox, datasource
+├── runtime/    # Self-controlled AI SDK v7 loop, ToolInvoker, strategies, gateway, triggers, auth
+└── ui/         # Thin React 19 + Vite + Tailwind CSS 4 workbench UI
 docs/
 ├── README.md
 ├── 01-architecture/
 ├── 02-kernel/
+├── 03-protocols/
+├── 04-features/
 └── adr/
 tests/
 ├── integration/
-│   └── kernel/ # Cross-package orchestration & crash-recovery tests
+│   └── kernel/ # Cross-package orchestration & SIGKILL crash-recovery tests
+├── e2e/        # Playwright UI end-to-end tests
 └── smoke/      # Optional real-LLM smoke tests
 ```
 

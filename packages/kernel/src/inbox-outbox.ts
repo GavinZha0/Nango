@@ -152,7 +152,7 @@ export class InboxManager {
   }
 
   drainUnreadForSession(sessionId: string): InboxRecord[] {
-    // K-5: Never steal inbox receipts bound to other non-terminal tasks in the same session.
+    // CONTRACT: Never steal inbox receipts bound to other non-terminal tasks in the same session.
     const reservedReceiptIds = new Set<string>();
     for (const t of this.store.listTasks({ sessionId })) {
       if (!isTerminalTaskStatus(t.status) && t.wakeReceiptId) {

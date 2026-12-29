@@ -1,4 +1,4 @@
-// Cache-friendly prompt composition separating stable system prefix from dynamic turn context (I-5).
+// Cache-friendly prompt composition separating stable system prefix from dynamic turn context.
 
 export interface ComposePromptInput {
   // Stable across turns (hits provider prompt cache): agent prompt, frozen memory, catalogs, user name, handoff.

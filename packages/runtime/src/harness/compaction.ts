@@ -1,4 +1,4 @@
-// Two-tier token- and char-budget context compaction preserving tool-call/result pairs (I-5).
+// Two-tier token- and char-budget context compaction preserving tool-call/result pairs.
 import type { ModelMessage } from "ai";
 
 export interface CompactionOptions {

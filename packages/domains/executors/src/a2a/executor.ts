@@ -229,7 +229,7 @@ export class A2aExecutor implements Executor {
       const polled =
         extractWakePollResult(ctx) ?? (await this.pollTask(prevTaskRef, combinedSignal));
       if (polled.state === "running") {
-        // A-3: Separate wait expiry from overall job deadline — re-sleep before deadline; cancel only per policy.
+        // Separate wait expiry from overall job deadline — re-sleep before deadline; cancel only per policy.
         const rawDeadline =
           typeof prevTaskRef.meta?.deadlineAt === "string" ? prevTaskRef.meta.deadlineAt : null;
         const deadlineMs = rawDeadline ? Date.parse(rawDeadline) : NaN;

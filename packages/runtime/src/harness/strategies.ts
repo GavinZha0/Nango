@@ -612,7 +612,7 @@ export function createPlanExecuteStrategy(deps: DelegatingStrategyDeps): Orchest
             };
           });
 
-          // K-4: Commit ready wave, kernel-issued joinGroupId, and parent waitFor atomically.
+          // CONTRACT: Commit ready wave, kernel-issued joinGroupId, and parent waitFor atomically.
           const children = await ctx.primitives.spawnBatch(specs, { waitForJoin: true });
           const spawnedByStepId = new Map(readySteps.map((s, i) => [s.id, children[i]?.id]));
           const updated: PlanStep[] = plan.map((s) => {

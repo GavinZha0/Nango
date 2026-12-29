@@ -1,7 +1,8 @@
-// Opt-in proactive rule engine and deterministic digest check (A-4).
+// Opt-in proactive rule engine and deterministic digest check.
 // CONTRACT: Disabled by default; notification-only events and idle boards spend zero tokens.
 import { matchesWaitCondition, type KernelStore, type NangoKernel } from "@nango/kernel";
 import type { InboxRecord, TaskRecord } from "@nango/shared";
+import type { ResolvedSubmissionTarget } from "../harness/target-resolver.js";
 
 export interface ProactiveRuleConfig {
   id: string;
@@ -36,22 +37,50 @@ export function hasBoardChangesSince(
 
 export class ProactiveRuleEngine {
   private readonly kernel: NangoKernel;
-  private readonly rule: ProactiveRuleConfig;
+  private readonly getRule: () => ProactiveRuleConfig;
+  private readonly resolveTarget?: (agentId: string) => ResolvedSubmissionTarget;
   private readonly lastTriggeredBySession = new Map<string, number>();
   private readonly triggerTimestamps: number[] = [];
+  private timer: ReturnType<typeof setInterval> | null = null;
 
-  constructor(opts: { kernel: NangoKernel; rule: ProactiveRuleConfig }) {
+  constructor(opts: {
+    kernel: NangoKernel;
+    rule: ProactiveRuleConfig | (() => ProactiveRuleConfig);
+    resolveTarget?: (agentId: string) => ResolvedSubmissionTarget;
+  }) {
     this.kernel = opts.kernel;
-    this.rule = opts.rule;
+    this.getRule =
+      typeof opts.rule === "function" ? opts.rule : () => opts.rule as ProactiveRuleConfig;
+    this.resolveTarget = opts.resolveTarget;
+  }
+
+  start(intervalMs = 30_000): void {
+    if (this.timer) return;
+    this.timer = setInterval(() => {
+      try {
+        this.evaluate();
+      } catch {
+        // Non-fatal: misconfigured proactive target must not crash the daemon loop.
+      }
+    }, intervalMs);
+    this.timer.unref();
+  }
+
+  stop(): void {
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
   }
 
   evaluate(now = Date.now()): TaskRecord[] {
+    const rule = this.getRule();
     // CONTRACT: Opt-in only — disabled rule creates zero tasks and spends zero tokens.
-    if (!this.rule.enabled || this.rule.eventTypes.length === 0) return [];
+    if (!rule.enabled || rule.eventTypes.length === 0) return [];
 
-    const allowedTypes = new Set(this.rule.eventTypes);
-    const cooldownMs = this.rule.cooldownMs ?? DEFAULT_COOLDOWN_MS;
-    const maxPerHour = this.rule.maxTasksPerHour ?? DEFAULT_MAX_TASKS_PER_HOUR;
+    const allowedTypes = new Set(rule.eventTypes);
+    const cooldownMs = rule.cooldownMs ?? DEFAULT_COOLDOWN_MS;
+    const maxPerHour = rule.maxTasksPerHour ?? DEFAULT_MAX_TASKS_PER_HOUR;
 
     // Prune rolling 1-hour rate window.
     while (this.triggerTimestamps.length > 0 && now - this.triggerTimestamps[0]! > HOUR_MS) {
@@ -99,10 +128,11 @@ export class ProactiveRuleEngine {
       const session = this.kernel.store.getSession(sessionId);
       if (!session) continue;
 
-      const clientRequestId = `proactive:${this.rule.id}:${sessionId}:${items[0]!.id}`;
+      const clientRequestId = `proactive:${rule.id}:${sessionId}:${items[0]!.id}`;
       const goal =
-        this.rule.goalTemplate ??
+        rule.goalTemplate ??
         `Handle ${items.length} coalesced event(s): ${items.map((i) => i.eventType).join(", ")}`;
+      const resolved = this.resolveTarget ? this.resolveTarget(rule.targetAgentId) : null;
 
       const task = this.kernel.db.tx(() => {
         const existing = this.kernel.store.getTaskByClientRequestId(sessionId, clientRequestId);
@@ -113,11 +143,13 @@ export class ProactiveRuleEngine {
         if (existing) return existing;
         return this.kernel.store.createTask({
           sessionId,
-          agentId: this.rule.targetAgentId,
-          title: `[Proactive] ${this.rule.id}`,
+          agentId: resolved?.agentId ?? rule.targetAgentId,
+          executorKind: resolved?.executorKind ?? null,
+          strategy: resolved?.strategy ?? "react",
+          title: `[Proactive] ${rule.id}`,
           goal,
           input: {
-            proactiveRuleId: this.rule.id,
+            proactiveRuleId: rule.id,
             eventIds: items.map((i) => i.id),
             events: items.map((i) => ({
               id: i.id,

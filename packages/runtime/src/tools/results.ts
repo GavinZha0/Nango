@@ -1,4 +1,4 @@
-// Production-time tool output bounding (BlobStore externalization) & owner-checked read_tool_output (I-5).
+// Production-time tool output bounding (BlobStore externalization) & owner-checked read_tool_output.
 import type { BlobStore, KernelStore } from "@nango/kernel";
 import {
   DEFAULT_USER_ID,

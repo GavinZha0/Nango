@@ -38,7 +38,7 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
     });
 
     const unattended = spec.unattended ?? true;
-    // D3: Only synchronous (attended) delegated children inherit a parent's interactive approval override.
+    // SECURITY: Only synchronous (attended) delegated children inherit a parent's interactive approval override.
     const inheritApproval = !unattended && parent.approvalMode != null;
     return store.createTask({
       sessionId: childSession.id,
@@ -69,7 +69,7 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
 
     // CONTRACT: Create all fan-out children in one SQLite transaction before scheduling any of them
     // so an early-finishing child can never trigger premature join_all completion.
-    // When waitForJoin is true (K-4), also issue a kernel-owned joinGroupId and commit the parent's
+    // When waitForJoin is true, also issue a kernel-owned joinGroupId and commit the parent's
     // sleeping state + waitFor condition in the same transaction.
     async spawnBatch(specs: SpawnSpec[], opts?: SpawnBatchOptions): Promise<TaskRecord[]> {
       if (specs.length === 0) return [];

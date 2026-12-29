@@ -1,4 +1,4 @@
-// Single runtime tool-invocation pipeline for agent loop, HITL resume, Inspector, and automation (I-1).
+// Single runtime tool-invocation pipeline for agent loop, HITL resume, Inspector, and automation.
 import type { BlobStore } from "@nango/kernel";
 import type {
   ApprovalMode,
