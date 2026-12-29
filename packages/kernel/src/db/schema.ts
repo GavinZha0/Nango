@@ -30,19 +30,26 @@ import type { PlanStep, TokenUsage } from "@nango/shared";
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS session (
   id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL DEFAULT 'local',
   kind TEXT NOT NULL DEFAULT 'chat',
   active_agent_id TEXT NOT NULL,
+  title TEXT,
+  pinned INTEGER NOT NULL DEFAULT 0,
   state TEXT NOT NULL DEFAULT 'idle',
   working_dir TEXT,
-  summary TEXT,
+  handoff_summary TEXT,
+  compaction_summary TEXT,
+  compacted_before_event_id TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_session_user_updated ON session(user_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS task (
   id TEXT PRIMARY KEY,
   session_id TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE,
   parent_task_id TEXT REFERENCES task(id) ON DELETE SET NULL,
+  schedule_id TEXT,
   agent_id TEXT,
   executor_kind TEXT,
   title TEXT NOT NULL,
@@ -53,8 +60,12 @@ CREATE TABLE IF NOT EXISTS task (
   join_group_id TEXT,
   delivery_mode TEXT NOT NULL DEFAULT 'notify',
   wait_for_json TEXT,
+  wake_receipt_id TEXT,
   working_dir TEXT,
   unattended INTEGER NOT NULL DEFAULT 0,
+  approval_mode TEXT,
+  approval_mode_source TEXT,
+  client_request_id TEXT,
   status TEXT NOT NULL DEFAULT 'queued',
   outcome_summary TEXT,
   error TEXT,
@@ -65,6 +76,9 @@ CREATE TABLE IF NOT EXISTS task (
 CREATE INDEX IF NOT EXISTS idx_task_session_status ON task(session_id, status);
 CREATE INDEX IF NOT EXISTS idx_task_join_group ON task(join_group_id) WHERE join_group_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_task_parent ON task(parent_task_id) WHERE parent_task_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_task_schedule ON task(schedule_id, created_at DESC) WHERE schedule_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_task_client_request
+  ON task(session_id, client_request_id) WHERE client_request_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS run (
   id TEXT PRIMARY KEY,
@@ -74,6 +88,7 @@ CREATE TABLE IF NOT EXISTS run (
   attempt_no INTEGER NOT NULL,
   step_cursor INTEGER NOT NULL DEFAULT 0,
   usage_json TEXT,
+  external_ref_json TEXT,
   status TEXT NOT NULL DEFAULT 'running',
   started_at TEXT NOT NULL,
   finished_at TEXT,
@@ -133,37 +148,14 @@ CREATE TABLE IF NOT EXISTS outbox (
   attempts INTEGER NOT NULL DEFAULT 0,
   next_retry_at TEXT,
   last_error TEXT,
+  read_at TEXT,
+  dedupe_key TEXT,
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_outbox_status ON outbox(status, next_retry_at);
-`;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_outbox_dedupe_key
+  ON outbox(dedupe_key) WHERE dedupe_key IS NOT NULL;
 
-export interface SchemaMigration {
-  readonly version: number;
-  readonly sql: string;
-}
-
-// Forward-only SQLite migrations tracked via PRAGMA user_version (zero external ORM deps).
-export const MIGRATIONS: readonly SchemaMigration[] = [
-  { version: 1, sql: SCHEMA_SQL },
-  {
-    version: 2,
-    sql: `
-ALTER TABLE session ADD COLUMN user_id TEXT NOT NULL DEFAULT 'local';
-CREATE INDEX IF NOT EXISTS idx_session_user_updated ON session(user_id, updated_at DESC);
-`,
-  },
-  {
-    version: 3,
-    sql: `
-ALTER TABLE session ADD COLUMN handoff_summary TEXT;
-ALTER TABLE session ADD COLUMN compaction_summary TEXT;
-ALTER TABLE session ADD COLUMN compacted_before_event_id TEXT;
-`,
-  },
-  {
-    version: 4,
-    sql: `
 CREATE TABLE IF NOT EXISTS mcp_tool_history (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL DEFAULT 'local',
@@ -178,26 +170,7 @@ CREATE TABLE IF NOT EXISTS mcp_tool_history (
 );
 CREATE INDEX IF NOT EXISTS idx_mcp_history_lookup
   ON mcp_tool_history(user_id, server_id, tool_name, pinned DESC, created_at DESC);
-`,
-  },
-  {
-    version: 5,
-    sql: `
-ALTER TABLE session ADD COLUMN title TEXT;
-ALTER TABLE session ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
-`,
-  },
-  {
-    version: 6,
-    sql: `
-ALTER TABLE run ADD COLUMN external_ref_json TEXT;
-`,
-  },
-  {
-    version: 7,
-    sql: `
-ALTER TABLE task ADD COLUMN schedule_id TEXT;
-CREATE INDEX IF NOT EXISTS idx_task_schedule ON task(schedule_id, created_at DESC) WHERE schedule_id IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS schedule_state (
   schedule_id TEXT PRIMARY KEY,
   last_fired_at TEXT,
@@ -205,11 +178,7 @@ CREATE TABLE IF NOT EXISTS schedule_state (
   last_error TEXT,
   updated_at TEXT NOT NULL
 );
-`,
-  },
-  {
-    version: 8,
-    sql: `
+
 CREATE VIRTUAL TABLE IF NOT EXISTS session_message_fts USING fts5(
   event_id UNINDEXED,
   session_id UNINDEXED,
@@ -219,59 +188,15 @@ CREATE VIRTUAL TABLE IF NOT EXISTS session_message_fts USING fts5(
   text,
   tokenize = 'trigram'
 );
-INSERT INTO session_message_fts (event_id, session_id, user_id, role, created_at, text)
-SELECT
-  e.id,
-  t.session_id,
-  s.user_id,
-  json_extract(e.payload_json, '$.role'),
-  e.created_at,
-  json_extract(e.payload_json, '$.text')
-FROM run_event e
-JOIN run r ON r.id = e.run_id
-JOIN task t ON t.id = r.task_id
-JOIN session s ON s.id = t.session_id
-WHERE e.event_type = 'text.message'
-  AND json_extract(e.payload_json, '$.role') IN ('user', 'assistant')
-  AND length(trim(COALESCE(json_extract(e.payload_json, '$.text'), ''))) > 0;
-`,
-  },
-  {
-    version: 9,
-    sql: `
-ALTER TABLE outbox ADD COLUMN read_at TEXT;
-`,
-  },
-  {
-    version: 10,
-    sql: `
-ALTER TABLE outbox ADD COLUMN dedupe_key TEXT;
-CREATE UNIQUE INDEX IF NOT EXISTS idx_outbox_dedupe_key
-  ON outbox(dedupe_key) WHERE dedupe_key IS NOT NULL;
-`,
-  },
-  {
-    version: 11,
-    sql: `
-ALTER TABLE task ADD COLUMN wake_receipt_id TEXT;
-`,
-  },
-  {
-    version: 12,
-    sql: `
-ALTER TABLE task ADD COLUMN approval_mode TEXT;
-ALTER TABLE task ADD COLUMN approval_mode_source TEXT;
-`,
-  },
-  {
-    version: 13,
-    sql: `
-ALTER TABLE task ADD COLUMN client_request_id TEXT;
-CREATE UNIQUE INDEX IF NOT EXISTS idx_task_client_request
-  ON task(session_id, client_request_id) WHERE client_request_id IS NOT NULL;
-`,
-  },
-];
+`;
+
+export interface SchemaMigration {
+  readonly version: number;
+  readonly sql: string;
+}
+
+// Forward-only SQLite migrations tracked via PRAGMA user_version (zero external ORM deps).
+export const MIGRATIONS: readonly SchemaMigration[] = [{ version: 1, sql: SCHEMA_SQL }];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;
 

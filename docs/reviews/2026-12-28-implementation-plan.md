@@ -203,7 +203,7 @@ Re-implement, do not copy. No feature may bring its own scheduler, approval path
 | Three-OS native validation per phase | Before release only; CI on Node 26 per change. | Cost vs team size. |
 | Supervisor-first release-readiness T0–T3 as a single test | Split into three Phase 3 tests. | Lower maintenance, same coverage. |
 
-**S-1 (housekeeping, unscheduled):** when Phase 2 schemas are stable, propose to the owner a single baseline migration and a clean `nango.db` reset; do it in one commit with no compatibility code.
+**S-1 (Done):** merged migrations v1–v13 into a single clean v1 baseline (`CURRENT_SCHEMA_VERSION = 1`) with fail-fast rejection of mismatched higher `user_version` DBs and reset local test `nango.db` / `auth.json` / `blobs/`.
 
 ## 7. Traceability (review finding → plan item)
 

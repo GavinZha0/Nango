@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { MIGRATIONS } from "./schema.js";
+import { CURRENT_SCHEMA_VERSION, MIGRATIONS } from "./schema.js";
 
 export interface KernelDb {
   readonly sqlite: DatabaseSync;
@@ -12,6 +12,11 @@ export interface KernelDb {
 function applyMigrations(sqlite: DatabaseSync): void {
   const row = sqlite.prepare("PRAGMA user_version").get() as { user_version: number };
   const currentVersion = Number(row.user_version);
+  if (currentVersion > CURRENT_SCHEMA_VERSION) {
+    throw new Error(
+      `Unsupported SQLite schema version ${currentVersion} (expected <= ${CURRENT_SCHEMA_VERSION}). Remove nango.db to recreate from the clean baseline.`,
+    );
+  }
   for (const m of MIGRATIONS) {
     if (m.version > currentVersion) {
       sqlite.exec("BEGIN IMMEDIATE;");
@@ -37,7 +42,12 @@ export function openKernelDb(dbPath: string): KernelDb {
   sqlite.exec("PRAGMA synchronous = NORMAL;");
   sqlite.exec("PRAGMA foreign_keys = ON;");
   sqlite.exec("PRAGMA busy_timeout = 5000;");
-  applyMigrations(sqlite);
+  try {
+    applyMigrations(sqlite);
+  } catch (err) {
+    sqlite.close();
+    throw err;
+  }
 
   let txDepth = 0;
 

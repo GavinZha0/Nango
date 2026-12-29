@@ -61,29 +61,27 @@ describe("node:sqlite kernel db & BlobStore", () => {
     db.close();
   });
 
-  it("upgrades a v1 database cleanly to v2 with session.user_id defaulting to 'local'", () => {
+  it("isolates per-user sessions on v1 baseline and rejects incompatible higher schema versions (S-1)", () => {
     const dir = makeTemp();
-    const dbPath = join(dir, "legacy-v1.db");
-    const raw = new DatabaseSync(dbPath);
-    raw.exec(SCHEMA_SQL);
-    raw.exec("PRAGMA user_version = 1;");
-    raw
-      .prepare(
-        `INSERT INTO session (id, kind, active_agent_id, state, created_at, updated_at)
-         VALUES ('ses_legacy', 'chat', 'supervisor', 'idle', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
-      )
-      .run();
-    raw.close();
-
+    const dbPath = join(dir, "baseline.db");
     const db = openKernelDb(dbPath);
     const store = new KernelStore(db, new BlobStore(join(dir, "blobs")));
-    expect(CURRENT_SCHEMA_VERSION).toBeGreaterThanOrEqual(2);
-    expect(store.getSessionOrThrow("ses_legacy").userId).toBe("local");
+    expect(CURRENT_SCHEMA_VERSION).toBe(1);
+    const localSes = store.createSession({ activeAgentId: "supervisor" });
+    expect(localSes.userId).toBe("local");
     const alice = store.createSession({ userId: "alice", activeAgentId: "supervisor" });
     expect(alice.userId).toBe("alice");
     expect(store.listSessions(10, { userId: "alice" }).map((s) => s.id)).toEqual([alice.id]);
-    expect(store.listSessions(10, { userId: "local" }).map((s) => s.id)).toEqual(["ses_legacy"]);
+    expect(store.listSessions(10, { userId: "local" }).map((s) => s.id)).toEqual([localSes.id]);
     db.close();
+
+    // Opening a DB stamped with an older pre-S1 version (e.g. v13) fails fast instead of silently skipping.
+    const stalePath = join(dir, "stale-v13.db");
+    const raw = new DatabaseSync(stalePath);
+    raw.exec(SCHEMA_SQL);
+    raw.exec("PRAGMA user_version = 13;");
+    raw.close();
+    expect(() => openKernelDb(stalePath)).toThrow(/Unsupported SQLite schema version 13/);
   });
 
   it("externalizes oversized tool results into content-addressed BlobStore and exports markdown", () => {
