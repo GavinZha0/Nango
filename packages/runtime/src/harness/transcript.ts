@@ -1,7 +1,13 @@
 // Authoritative model transcript reconstruction from step.messages checkpoints, with fallback for
 // external executor and approval-resume events.
 import type { KernelStore } from "@nango/kernel";
-import type { MessageAttachment, RunContext } from "@nango/shared";
+import {
+  isToolErrorOutcome,
+  toToolModelOutput,
+  toolError,
+  type MessageAttachment,
+  type RunContext,
+} from "@nango/shared";
 import type { ModelMessage } from "ai";
 
 const BLOB_PATH_RE = /^\d{4}-\d{2}\/[a-f0-9]{64}$/;
@@ -157,12 +163,12 @@ export function reconstructTranscript(
                     toolCallId: c.id,
                     toolName: c.name,
                     output: {
-                      type: "json",
-                      value: {
-                        isError: true,
-                        status: "error",
-                        message: "Tool call failed or was interrupted before recording a result.",
-                      } as never,
+                      type: "error-json",
+                      value: toolError(
+                        "INTERRUPTED",
+                        "Tool call failed or was interrupted before recording a result.",
+                        { hint: "Verify external state before deciding whether to retry." },
+                      ).error as never,
                     },
                   },
                 ],
@@ -246,12 +252,12 @@ export function reconstructTranscript(
               toolCallId: callId,
               toolName,
               output: {
-                type: "json",
-                value: {
-                  isError: true,
-                  status: "error",
-                  message: "Tool call failed or was interrupted before recording a result.",
-                } as never,
+                type: "error-json",
+                value: toolError(
+                  "INTERRUPTED",
+                  "Tool call failed or was interrupted before recording a result.",
+                  { hint: "Verify external state before deciding whether to retry." },
+                ).error as never,
               },
             },
           ],
@@ -269,6 +275,12 @@ export function reconstructTranscript(
         continue;
       }
       emittedToolResults.add(callId);
+      const rawRes = p.result ?? null;
+      const isErr = p.ok === false || p.isError === true;
+      const modelOut =
+        isErr && !isToolErrorOutcome(rawRes)
+          ? { type: "error-json" as const, value: rawRes as never }
+          : toToolModelOutput(rawRes);
       messages.push({
         role: "tool",
         content: [
@@ -276,7 +288,7 @@ export function reconstructTranscript(
             type: "tool-result",
             toolCallId: callId,
             toolName: String(p.toolName),
-            output: { type: "json", value: (p.result ?? null) as never },
+            output: modelOut,
           },
         ],
       });

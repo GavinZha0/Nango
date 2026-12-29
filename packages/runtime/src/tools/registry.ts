@@ -1,10 +1,14 @@
 // Unified ToolRegistry assembling ToolProviders into AI SDK ToolSets with structured error wrapping.
-import type {
-  CapabilityGrant,
-  PromptBlock,
-  ToolExecContext,
-  ToolProvider,
-  ToolRiskLevel,
+import {
+  isToolOutcome,
+  toToolError,
+  toToolModelOutput,
+  toolOk,
+  type CapabilityGrant,
+  type PromptBlock,
+  type ToolExecContext,
+  type ToolProvider,
+  type ToolRiskLevel,
 } from "@nango/shared";
 import { jsonSchema, tool, type ToolSet } from "ai";
 
@@ -53,16 +57,14 @@ export class ToolRegistry {
         tools[def.name] = tool({
           description: def.description,
           inputSchema: jsonSchema(def.inputSchema),
-          // CONTRACT: Never throw out of tool execute; return structured failure so the LLM can recover.
+          toModelOutput: ({ output }) => toToolModelOutput(output),
+          // CONTRACT: Never throw out of tool execute; normalize into unified ToolOutcome.
           execute: async (input: unknown) => {
             try {
-              return await provider.invoke(def.name, input, ctx);
+              const raw = await provider.invoke(def.name, input, ctx);
+              return isToolOutcome(raw) ? raw : toolOk(raw);
             } catch (err) {
-              return {
-                isError: true,
-                toolName: def.name,
-                message: err instanceof Error ? err.message : String(err),
-              };
+              return { ok: false as const, error: toToolError(err) };
             }
           },
         });

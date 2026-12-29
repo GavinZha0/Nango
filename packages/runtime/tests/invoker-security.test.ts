@@ -312,11 +312,15 @@ describe("ToolInvoker, approval overrides, secret redaction, and read_tool_outpu
       );
       const bounded = (
         bigResEvt?.payload as {
-          result?: { truncated?: boolean; blobRef?: string; previewTail?: string };
+          result?: {
+            truncated?: boolean;
+            blobRef?: string;
+            preview?: { head?: string; tail?: string };
+          };
         }
       )?.result;
       expect(bounded?.truncated).toBe(true);
-      expect(bounded?.previewTail).toContain(tailMarker);
+      expect(bounded?.preview?.tail).toContain(tailMarker);
       expect(bounded?.blobRef).toMatch(/^\d{4}-\d{2}\/[a-f0-9]{64}$/);
 
       const errResEvt = t2Events.find(

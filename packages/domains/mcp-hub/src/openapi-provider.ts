@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import {
   NangoError,
+  toolError,
   type McpServerConfig,
   type ToolDefinition,
   type ToolRiskLevel,
@@ -236,7 +237,10 @@ export async function invokeOpenApiTool(
         : text;
 
     if (!res.ok) {
-      return { isError: true, status: res.status, message: trimmed.slice(0, 500) };
+      return toolError(res.status >= 500 ? "UNAVAILABLE" : "TOOL_ERROR", trimmed.slice(0, 500), {
+        retryable: res.status >= 500 || res.status === 429,
+        details: { httpStatus: res.status },
+      });
     }
     try {
       return JSON.parse(trimmed);

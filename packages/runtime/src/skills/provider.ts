@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   NangoError,
+  toolError,
   type CapabilityGrant,
   type PromptBlock,
   type SkillDefinition,
@@ -156,10 +157,10 @@ export class SkillToolProvider implements ToolProvider {
         this.opts.maxFileBytes,
       );
       if (file.encoding === "base64") {
-        return {
-          isError: true,
-          message: `File '${relPath}' is binary (${file.size} bytes) and cannot be read as text`,
-        };
+        return toolError(
+          "INVALID_ARGUMENT",
+          `File '${relPath}' is binary (${file.size} bytes) and cannot be read as text.`,
+        );
       }
       if (typeof input.offset === "number" || typeof input.limit === "number") {
         const lines = file.content.split(/\r?\n/);

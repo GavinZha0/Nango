@@ -233,7 +233,12 @@ export class SshToolProvider implements ToolProvider {
     const all = this.opts.getHosts();
     const host = all.get(hostRef) ?? [...all.values()].find((h) => h.name === hostRef);
     if (!host || !host.enabled || !this.isHostBoundToAgent(host, agentId)) {
-      throw new NangoError("NOT_FOUND", `SSH host not found or disabled: '${hostRef}'`);
+      const boundIds = [...all.values()]
+        .filter((h) => h.enabled && this.isHostBoundToAgent(h, agentId))
+        .map((h) => h.id);
+      throw new NangoError("NOT_FOUND", `SSH host not found or disabled: '${hostRef}'`, {
+        ...(boundIds.length > 0 ? { hint: `Available hostIds: ${boundIds.join(", ")}` } : {}),
+      });
     }
     return host;
   }

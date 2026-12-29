@@ -553,14 +553,16 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
     expect(
       tr!.payload as {
         toolCallId: string;
+        ok?: boolean;
         isError?: boolean;
-        result: { status: string; message: string };
+        result: { code: string; message: string };
       },
     ).toMatchObject({
       toolCallId: "tc_denied_1",
+      ok: false,
       isError: true,
       result: {
-        status: "denied",
+        code: "POLICY_DENIED",
         message: "Importing 'subprocess' is forbidden",
       },
     });

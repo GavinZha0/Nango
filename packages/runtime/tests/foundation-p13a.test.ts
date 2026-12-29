@@ -296,22 +296,35 @@ describe("P1.3A foundation: config, credentials, session history, ToolRegistry, 
       ok: boolean;
     };
     expect(wRes.ok).toBe(true);
-    const rRes = (await readExec({ path: "notes.txt" })) as { content: string };
-    expect(rRes.content).toContain("line2");
+    const rRes = (await readExec({ path: "notes.txt" })) as {
+      ok: boolean;
+      data: { content: string };
+    };
+    expect(rRes.ok).toBe(true);
+    expect(rRes.data.content).toContain("line2");
 
     // Read from ro extra root succeeds; write to ro extra root returns structured error (never throws)
-    const roRead = (await readExec({ path: join(roDir, "guide.txt") })) as { content: string };
-    expect(roRead.content).toContain("hello ro");
-    const roWrite = (await writeExec({ path: join(roDir, "hack.txt"), content: "no" })) as {
-      isError?: boolean;
-      message?: string;
+    const roRead = (await readExec({ path: join(roDir, "guide.txt") })) as {
+      ok: boolean;
+      data: { content: string };
     };
-    expect(roWrite.isError).toBe(true);
-    expect(roWrite.message).toMatch(/read-only/i);
+    expect(roRead.ok).toBe(true);
+    expect(roRead.data.content).toContain("hello ro");
+    const roWrite = (await writeExec({ path: join(roDir, "hack.txt"), content: "no" })) as {
+      ok: boolean;
+      error?: { code?: string; message?: string };
+    };
+    expect(roWrite.ok).toBe(false);
+    expect(roWrite.error?.code).toBe("POLICY_DENIED");
+    expect(roWrite.error?.message).toMatch(/read-only/i);
 
     // Path traversal outside authorized roots is blocked
-    const escape = (await readExec({ path: "../../etc/passwd" })) as { isError?: boolean };
-    expect(escape.isError).toBe(true);
+    const escape = (await readExec({ path: "../../etc/passwd" })) as {
+      ok: boolean;
+      error?: { code?: string };
+    };
+    expect(escape.ok).toBe(false);
+    expect(escape.error?.code).toBe("POLICY_DENIED");
 
     // SECURITY: run_cmd must not inherit arbitrary secret env vars from process.env.
     const prevSecret = process.env.NANGO_TEST_SECRET_LEAK;
@@ -322,9 +335,13 @@ describe("P1.3A foundation: config, credentials, session history, ToolRegistry, 
         process.platform === "win32"
           ? 'Write-Output "VAL=$env:NANGO_TEST_SECRET_LEAK"'
           : "printf 'VAL=%s' \"$NANGO_TEST_SECRET_LEAK\"";
-      const out = (await cmdExec({ command: echoCmd })) as { exitCode: number; stdout: string };
-      expect(out.exitCode).toBe(0);
-      expect(out.stdout).not.toContain("should-not-leak");
+      const out = (await cmdExec({ command: echoCmd })) as {
+        ok: boolean;
+        data: { exitCode: number; stdout: string };
+      };
+      expect(out.ok).toBe(true);
+      expect(out.data.exitCode).toBe(0);
+      expect(out.data.stdout).not.toContain("should-not-leak");
     } finally {
       if (prevSecret === undefined) delete process.env.NANGO_TEST_SECRET_LEAK;
       else process.env.NANGO_TEST_SECRET_LEAK = prevSecret;

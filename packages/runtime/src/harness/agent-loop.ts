@@ -8,7 +8,14 @@ import type {
   TokenUsage,
   ToolRiskLevel,
 } from "@nango/shared";
-import { DEFAULT_MAX_STEPS, createId } from "@nango/shared";
+import {
+  DEFAULT_MAX_STEPS,
+  createId,
+  isToolErrorOutcome,
+  isToolOutcome,
+  toToolModelOutput,
+  toolError,
+} from "@nango/shared";
 import {
   isStepCount,
   streamText,
@@ -111,9 +118,7 @@ function injectTurnContext(messages: ModelMessage[], turnContext: string): Model
 }
 
 function isToolOutputError(output: unknown): boolean {
-  if (!output || typeof output !== "object") return false;
-  const o = output as { isError?: unknown; status?: unknown };
-  return o.isError === true || o.status === "error" || o.status === "denied";
+  return isToolErrorOutcome(output);
 }
 
 function sanitizeResponseMessages(
@@ -397,13 +402,14 @@ export async function runAgentLoop(
       const riskLevel = cfg.toolRisks?.get(name);
       tools[name] = {
         ...def,
+        toModelOutput: ({ output }: { output: unknown }) => toToolModelOutput(output),
         execute: async (input: unknown, opts: { toolCallId: string }) => {
           if (checkRunSuspended()) {
-            return { isError: true, status: "skipped", message: "Task already suspended" };
+            return toolError("CANCELLED", "Task already suspended");
           }
           const runTool = async () => {
             if (checkRunSuspended()) {
-              return { isError: true, status: "skipped", message: "Task already suspended" };
+              return toolError("CANCELLED", "Task already suspended");
             }
             const outcome = await invoker.invoke(
               {
@@ -444,7 +450,7 @@ export async function runAgentLoop(
               if (isUntrustedExternalTool(name)) runTainted = true;
               return outcome.output;
             }
-            return { isError: true, status: "denied", message: outcome.reason };
+            return toolError("POLICY_DENIED", outcome.reason);
           };
           let effectiveIsWrite = isWrite;
           if (name === "call_tool" && input && typeof input === "object") {
@@ -647,12 +653,18 @@ export async function runAgentLoop(
         toolStartTimes.delete(tr.toolCallId);
         const isErr = isToolOutputError(tr.output);
         if (isErr) stepErrors++;
+        const unwrappedResult = isToolOutcome(tr.output)
+          ? tr.output.ok
+            ? tr.output.data
+            : tr.output.error
+          : tr.output;
         events.push({
           eventType: "tool.result",
           payload: {
             toolCallId: tr.toolCallId,
             toolName: tr.toolName,
-            result: tr.output,
+            ok: !isErr,
+            result: unwrappedResult,
             ...(isErr ? { isError: true } : {}),
             ...(durationMs !== undefined ? { durationMs } : {}),
           },
@@ -680,7 +692,8 @@ export async function runAgentLoop(
             payload: {
               toolCallId: tc.toolCallId,
               toolName: tc.toolName,
-              result: { isError: true, status: "denied", message: deniedReason },
+              ok: false,
+              result: toolError("POLICY_DENIED", deniedReason).error,
               isError: true,
             },
           });
@@ -696,7 +709,8 @@ export async function runAgentLoop(
             payload: {
               toolCallId: tc.toolCallId,
               toolName: tc.toolName,
-              result: { isError: true, status: "error", message: errMsg },
+              ok: false,
+              result: toolError("TOOL_ERROR", errMsg).error,
               isError: true,
             },
           });

@@ -807,9 +807,9 @@ describe("recovery & graceful shutdown", () => {
         sawBackfillInHistory = events.some(
           (e) =>
             e.eventType === "tool.result" &&
-            (e.payload as { toolCallId?: string; result?: { status?: string } }).toolCallId ===
+            (e.payload as { toolCallId?: string; result?: { code?: string } }).toolCallId ===
               "tc_write_graceful" &&
-            (e.payload as { result?: { status?: string } }).result?.status === "interrupted",
+            (e.payload as { result?: { code?: string } }).result?.code === "INTERRUPTED",
         );
         return {
           [Symbol.asyncIterator]: () => ({

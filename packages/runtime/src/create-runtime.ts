@@ -15,6 +15,7 @@ import { NangoKernel } from "@nango/kernel";
 import {
   DEFAULT_DATA_SUBDIR,
   DEFAULT_SPACE_SUBDIR,
+  toolError,
   type CapabilityGrant,
   type PromptBlock,
 } from "@nango/shared";
@@ -392,6 +393,21 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
 
     blocks.push(...tools.collectPromptBlocks(grant, composeOpts.mountedTools));
 
+    if (composeOpts.mountedTools.size > 0) {
+      blocks.push({
+        id: "tool.error_policy",
+        slot: "capabilities",
+        placement: "system",
+        source: "runtime",
+        title: "Tool Error Handling",
+        text: [
+          "- When a tool returns an error, inspect `code`, `message`, and `hint` before acting; do not retry the exact same call with identical arguments.",
+          "- `INTERRUPTED` means the tool's side-effect outcome is unknown — verify external state before deciding whether to retry.",
+          "- `POLICY_DENIED` or `APPROVAL_DENIED` means the action is forbidden or rejected — do not try to work around the restriction; explain it to the user.",
+        ].join("\n"),
+      });
+    }
+
     // Delegation catalog (built-in + external agents) and concise delegation guide.
     const catalogLines: string[] = [];
     for (const a of snap.agents.values()) {
@@ -551,7 +567,7 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
           }),
           execute: async ({ resourceType, draftData }) => {
             const gw = gatewayRef.current;
-            if (!gw) return { isError: true, message: "Gateway unavailable" };
+            if (!gw) return toolError("UNAVAILABLE", "Gateway unavailable");
             return await gw.invokeClientTool({
               sessionId: ctx.sessionId,
               taskId: ctx.task.id,
@@ -567,7 +583,7 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
           }),
           execute: async ({ resourceType }) => {
             const gw = gatewayRef.current;
-            if (!gw) return { isError: true, message: "Gateway unavailable" };
+            if (!gw) return toolError("UNAVAILABLE", "Gateway unavailable");
             return await gw.invokeClientTool({
               sessionId: ctx.sessionId,
               taskId: ctx.task.id,

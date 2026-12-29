@@ -9,12 +9,15 @@ import type {
 } from "@modelcontextprotocol/client/ext/tasks";
 import {
   NangoError,
+  toolError,
+  toolOk,
   type CapabilityGrant,
   type McpServerConfig,
   type PromptBlock,
   type ToolDefinition,
   type ToolExecContext,
   type ToolGroupConfig,
+  type ToolMediaContentWrapper,
   type ToolProvider,
   type ToolRiskLevel,
 } from "@nango/shared";
@@ -153,6 +156,61 @@ export function classifyMcpToolWrite(annotations?: {
   }
   // Unannotated MCP tools default to low-risk write (allowed when attended + allowWrites, suspended when unattended).
   return { isWrite: true, riskLevel: "low" };
+}
+
+// Normalize MCP CallToolResult: map isError -> TOOL_ERROR, dedupe structuredContent vs text,
+// flatten text blocks, and preserve image parts as AI SDK content media.
+export function normalizeMcpToolResult(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object") return raw;
+  const r = raw as {
+    isError?: unknown;
+    structuredContent?: unknown;
+    content?: unknown;
+  };
+  if (r.isError === undefined && r.structuredContent === undefined && !Array.isArray(r.content)) {
+    return raw;
+  }
+  const parts = Array.isArray(r.content)
+    ? (r.content as Array<{ type?: string; text?: string; data?: string; mimeType?: string }>)
+    : [];
+  const textParts = parts
+    .filter((p) => p?.type === "text" && typeof p.text === "string")
+    .map((p) => p.text!);
+  const imageParts = parts.filter(
+    (p) => p?.type === "image" && typeof p.data === "string" && typeof p.mimeType === "string",
+  );
+
+  if (r.isError === true) {
+    const msg =
+      textParts.join("\n").trim() ||
+      (r.structuredContent !== undefined
+        ? JSON.stringify(r.structuredContent)
+        : "MCP tool execution failed.");
+    return toolError("TOOL_ERROR", msg);
+  }
+  if (r.structuredContent !== undefined && imageParts.length === 0) {
+    // Drop duplicate content[0].text when structuredContent is present.
+    return toolOk(r.structuredContent);
+  }
+  if (imageParts.length > 0) {
+    const media: Array<
+      { type: "text"; text: string } | { type: "image-data"; data: string; mediaType: string }
+    > = [];
+    if (r.structuredContent !== undefined) {
+      media.push({ type: "text", text: JSON.stringify(r.structuredContent) });
+    } else if (textParts.length > 0) {
+      media.push({ type: "text", text: textParts.join("\n") });
+    }
+    for (const img of imageParts) {
+      media.push({ type: "image-data", data: img.data!, mediaType: img.mimeType! });
+    }
+    const wrapped: ToolMediaContentWrapper = { nangoMediaContent: media };
+    return toolOk(wrapped);
+  }
+  if (textParts.length > 0) {
+    return toolOk(textParts.join("\n"));
+  }
+  return raw;
 }
 
 export class McpHubToolProvider implements ToolProvider {
@@ -476,13 +534,14 @@ export class McpHubToolProvider implements ToolProvider {
     }
 
     const pooled = await this.pool.getOrConnect(server, ctx.userId);
-    return pooled.client.callTool(
+    const raw = await pooled.client.callTool(
       {
         name: mapping.rawName,
         arguments: (args && typeof args === "object" ? args : {}) as Record<string, unknown>,
       },
       { timeout: ctx.timeoutMs ?? timeouts.executionSec * 1000, signal: ctx.signal },
     );
+    return normalizeMcpToolResult(raw);
   }
 
   // Task-aware tool invocation used by Inspector & Verification.

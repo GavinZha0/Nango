@@ -1,12 +1,18 @@
 // Single runtime tool-invocation pipeline for agent loop, HITL resume, Inspector, and automation.
 import type { BlobStore } from "@nango/kernel";
-import type {
-  ApprovalMode,
-  ApprovalModeSource,
-  BlobRef,
-  SecurityCheck,
-  SecurityDecision,
-  ToolRiskLevel,
+import {
+  isToolOutcome,
+  toToolError,
+  toolError,
+  toolOk,
+  type ApprovalMode,
+  type ApprovalModeSource,
+  type BlobRef,
+  type SecurityCheck,
+  type SecurityDecision,
+  type ToolError,
+  type ToolOutcome,
+  type ToolRiskLevel,
 } from "@nango/shared";
 import { DEFAULT_TOOL_OUTPUT_MAX_CHARS, boundToolOutput } from "./results.js";
 
@@ -51,7 +57,7 @@ export interface PreflightResult {
 export type InvokeOutcome =
   | {
       kind: "result";
-      output: unknown;
+      output: ToolOutcome;
       isError: boolean;
       durationMs: number;
       blobRef?: BlobRef;
@@ -71,12 +77,6 @@ export interface ToolInvokerOptions {
 }
 
 const DEFAULT_TIMEOUT_MS = 60_000;
-
-function isOutputError(output: unknown): boolean {
-  if (!output || typeof output !== "object") return false;
-  const o = output as Record<string, unknown>;
-  return o.isError === true || o.status === "error" || o.status === "denied";
-}
 
 export class ToolInvoker {
   private readonly opts: ToolInvokerOptions;
@@ -182,44 +182,63 @@ export class ToolInvoker {
     const combinedSignal =
       timeoutMs > 0 ? AbortSignal.any([ctx.signal, AbortSignal.timeout(timeoutMs)]) : ctx.signal;
 
-    let rawOutput: unknown;
-    let isError = false;
+    let normalized: ToolOutcome;
     try {
-      rawOutput = await executeFn(call.args, combinedSignal);
+      const raw = await executeFn(call.args, combinedSignal);
+      if (isToolOutcome(raw)) {
+        normalized = raw;
+      } else if (
+        raw &&
+        typeof raw === "object" &&
+        (raw as { isError?: unknown }).isError === true
+      ) {
+        const msg = (raw as { message?: unknown }).message;
+        normalized = toolError(
+          "TOOL_ERROR",
+          typeof msg === "string" && msg.length > 0 ? msg : "Tool execution failed",
+        );
+      } else {
+        normalized = toolOk(raw);
+      }
     } catch (err) {
-      isError = true;
-      const msg = err instanceof Error ? err.message : String(err);
-      rawOutput = { isError: true, status: "error", message: msg };
+      normalized = { ok: false, error: toToolError(err) };
     }
 
-    // SECURITY: Sanitize both success results AND error payloads consistently across all origins.
-    const sanitized = this.opts.sanitizeOutput
-      ? this.opts.sanitizeOutput(pre.effectiveName, rawOutput, { origin: ctx.origin })
-      : rawOutput;
-
-    if (isOutputError(sanitized)) {
-      isError = true;
+    // SECURITY: Sanitize both success payloads AND error envelopes consistently across all origins.
+    if (this.opts.sanitizeOutput) {
+      if (normalized.ok) {
+        normalized = toolOk(
+          this.opts.sanitizeOutput(pre.effectiveName, normalized.data, { origin: ctx.origin }),
+          normalized.blobRef,
+        );
+      } else {
+        const sanitizedErr = this.opts.sanitizeOutput(pre.effectiveName, normalized.error, {
+          origin: ctx.origin,
+        }) as ToolError;
+        normalized = { ok: false, error: sanitizedErr };
+      }
     }
 
     const shouldBound =
       hooks?.boundLargeOutput ??
       (ctx.origin !== "inspector" && pre.effectiveName !== "read_tool_output");
-    let finalOutput = sanitized;
     let blobRef: BlobRef | undefined;
-    if (shouldBound && this.opts.blobs) {
+    if (normalized.ok && shouldBound && this.opts.blobs) {
       const bounded = boundToolOutput(
-        sanitized,
+        normalized.data,
         this.opts.blobs,
         this.opts.maxOutputChars ?? DEFAULT_TOOL_OUTPUT_MAX_CHARS,
       );
-      finalOutput = bounded.output;
-      blobRef = bounded.blobRef;
+      if (bounded.blobRef) {
+        blobRef = bounded.blobRef;
+        normalized = toolOk(bounded.output, bounded.blobRef.path);
+      }
     }
 
     return {
       kind: "result",
-      output: finalOutput,
-      isError,
+      output: normalized,
+      isError: !normalized.ok,
       durationMs: Date.now() - startMs,
       ...(blobRef ? { blobRef } : {}),
     };

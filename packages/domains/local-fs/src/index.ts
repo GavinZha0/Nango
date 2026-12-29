@@ -335,16 +335,14 @@ export class LocalFsToolProvider implements ToolProvider {
       const parts = existing.split(oldText);
       const count = parts.length - 1;
       if (count === 0) {
-        throw new NangoError(
-          "INVALID_STATE",
-          `oldText not found in '${target}'. Read the file and pass the exact verbatim text (without line-number prefixes).`,
-        );
+        throw new NangoError("INVALID_STATE", `oldText not found in '${target}'.`, {
+          hint: "Call read_file and pass the exact verbatim text (without line-number prefixes).",
+        });
       }
       if (count > 1 && !replaceAll) {
-        throw new NangoError(
-          "INVALID_STATE",
-          `oldText matched ${count} times in '${target}'. Provide more surrounding context for a unique match or pass replaceAll: true.`,
-        );
+        throw new NangoError("INVALID_STATE", `oldText matched ${count} times in '${target}'.`, {
+          hint: "Provide more surrounding context for a unique match or pass replaceAll: true.",
+        });
       }
       const firstIndex = existing.indexOf(oldText);
       const updated = replaceAll

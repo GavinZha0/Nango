@@ -1,6 +1,6 @@
 // Boot recovery, reconciliation, and graceful shutdown semantics.
 // See docs/02-kernel/state-machine-and-recovery.md.
-import { NangoError, type TaskRecord } from "@nango/shared";
+import { NangoError, toolError, type TaskRecord } from "@nango/shared";
 import { InboxManager, matchesWaitCondition } from "./inbox-outbox.js";
 import { finishRun, type LifecycleDeps } from "./lifecycle.js";
 import type { KernelStore } from "./store.js";
@@ -22,11 +22,11 @@ export interface RecoveryOptions {
   defaultNotifyChannels?: readonly string[];
 }
 
-export const INTERRUPTED_TOOL_RESULT = {
-  status: "interrupted",
-  message:
-    "Process interrupted before tool completed; outcome is unknown. Verify external state before retrying.",
-} as const;
+export const INTERRUPTED_TOOL_RESULT = toolError(
+  "INTERRUPTED",
+  "Process interrupted before tool completed; outcome is unknown.",
+  { hint: "Verify external state before deciding whether to retry." },
+).error;
 
 const DEFAULT_RECOVERY_SLEEP_TIMEOUT_MS = 30 * 60 * 1000;
 
@@ -55,6 +55,7 @@ export function backfillUnmatchedToolCalls(store: KernelStore, runId: string): n
         store.appendRunEvent(runId, e.stepNo, "tool.result", {
           toolCallId: p.toolCallId,
           toolName: p.toolName ?? "unknown",
+          ok: false,
           result: INTERRUPTED_TOOL_RESULT,
           isError: true,
         });

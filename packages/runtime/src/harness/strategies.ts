@@ -8,7 +8,7 @@ import type {
   TaskRecord,
   ToolRiskLevel,
 } from "@nango/shared";
-import { NangoError, isTerminalTaskStatus } from "@nango/shared";
+import { NangoError, isTerminalTaskStatus, toolError, type ToolOutcome } from "@nango/shared";
 import type { LanguageModel, ToolSet } from "ai";
 import { tool } from "ai";
 import { z } from "zod";
@@ -232,32 +232,27 @@ export function createSupervisorStrategy(deps: DelegatingStrategyDeps): Orchestr
         briefs: readonly DelegationBrief[],
       ):
         | { ok: true; targets: ResolvedSubmissionTarget[] }
-        | { ok: false; error: { isError: true; status: "denied"; message: string } } => {
+        | { ok: false; error: Extract<ToolOutcome, { ok: false }> } => {
         if (briefs.length === 0) {
           return {
             ok: false,
-            error: { isError: true, status: "denied", message: "At least one task is required" },
+            error: toolError("INVALID_ARGUMENT", "At least one task is required"),
           };
         }
         if (delegationRounds >= MAX_DELEGATION_ROUNDS) {
           return {
             ok: false,
-            error: {
-              isError: true,
-              status: "denied",
-              message: `Delegation round limit reached (max ${MAX_DELEGATION_ROUNDS})`,
-            },
+            error: toolError(
+              "POLICY_DENIED",
+              `Delegation round limit reached (max ${MAX_DELEGATION_ROUNDS})`,
+            ),
           };
         }
         const budget = checkDelegationBudget(deps.store, ctx.task.id, briefs.length);
         if (!budget.ok) {
           return {
             ok: false,
-            error: {
-              isError: true,
-              status: "denied",
-              message: budget.reason ?? "Delegation budget exceeded",
-            },
+            error: toolError("POLICY_DENIED", budget.reason ?? "Delegation budget exceeded"),
           };
         }
         const targets: ResolvedSubmissionTarget[] = [];
@@ -265,11 +260,10 @@ export function createSupervisorStrategy(deps: DelegatingStrategyDeps): Orchestr
           if (brief.targetAgentId === ctx.agentId) {
             return {
               ok: false,
-              error: {
-                isError: true,
-                status: "denied",
-                message: `Self-delegation to '${ctx.agentId}' is not allowed`,
-              },
+              error: toolError(
+                "POLICY_DENIED",
+                `Self-delegation to '${ctx.agentId}' is not allowed`,
+              ),
             };
           }
           try {
@@ -277,11 +271,7 @@ export function createSupervisorStrategy(deps: DelegatingStrategyDeps): Orchestr
           } catch (err) {
             return {
               ok: false,
-              error: {
-                isError: true,
-                status: "denied",
-                message: err instanceof Error ? err.message : String(err),
-              },
+              error: toolError("NOT_FOUND", err instanceof Error ? err.message : String(err)),
             };
           }
         }
@@ -776,11 +766,10 @@ export function createPlanExecuteStrategy(deps: DelegatingStrategyDeps): Orchest
           execute: async ({ steps: rawSteps }) => {
             const depthBudget = checkDelegationBudget(deps.store, ctx.task.id, 0);
             if (!depthBudget.ok) {
-              return {
-                isError: true,
-                status: "invalid_plan",
-                message: depthBudget.reason ?? "Delegation depth limit reached",
-              };
+              return toolError(
+                "POLICY_DENIED",
+                depthBudget.reason ?? "Delegation depth limit reached",
+              );
             }
             const steps: PlanStep[] = rawSteps.map((s) => ({
               id: s.id,
@@ -796,11 +785,10 @@ export function createPlanExecuteStrategy(deps: DelegatingStrategyDeps): Orchest
                 if (s.agentId) deps.resolveDelegateTarget(s.agentId);
               }
             } catch (err) {
-              return {
-                isError: true,
-                status: "invalid_plan",
-                message: err instanceof Error ? err.message : String(err),
-              };
+              return toolError(
+                "INVALID_ARGUMENT",
+                err instanceof Error ? err.message : String(err),
+              );
             }
             submittedSteps = steps;
             await ctx.primitives.updatePlan(steps);

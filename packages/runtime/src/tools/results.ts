@@ -21,8 +21,10 @@ export interface BoundedToolOutput {
   truncated: true;
   totalChars: number;
   blobRef: string;
-  previewHead: string;
-  previewTail: string;
+  preview: {
+    head: string;
+    tail: string;
+  };
   hint: string;
 }
 
@@ -46,8 +48,10 @@ export function boundToolOutput(
     truncated: true,
     totalChars: serialized.length,
     blobRef: blobRef.path,
-    previewHead: serialized.slice(0, PREVIEW_HEAD_CHARS),
-    previewTail: serialized.slice(-PREVIEW_TAIL_CHARS),
+    preview: {
+      head: serialized.slice(0, PREVIEW_HEAD_CHARS),
+      tail: serialized.slice(-PREVIEW_TAIL_CHARS),
+    },
     hint: `Output exceeded ${maxChars} chars (${serialized.length} total). Use read_tool_output(ref="${blobRef.path}", offset, limit) to read more.`,
   };
   return { output: bounded, blobRef };

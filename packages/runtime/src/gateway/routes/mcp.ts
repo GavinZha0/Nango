@@ -1,4 +1,4 @@
-import { NangoError, createId, type ToolExecContext } from "@nango/shared";
+import { NangoError, createId, toolError, type ToolExecContext } from "@nango/shared";
 import type { Hono } from "hono";
 import {
   commitStagedSkills,
@@ -140,14 +140,15 @@ export function registerMcpRoutes(app: Hono, ctx: GatewayRouteContext): void {
 
     if (outcome.kind === "denied" || outcome.kind === "needs_approval") {
       const durationMs = outcome.kind === "denied" ? outcome.durationMs : 0;
-      const result = { isError: true, status: "denied", message: outcome.reason };
+      const result = toolError("POLICY_DENIED", outcome.reason).error;
       return c.json(
         { ok: false, kind: "result", result, isError: true, durationMs, manualRequestId },
         403,
       );
     }
 
-    const { output: result, isError, durationMs } = outcome;
+    const { output, isError, durationMs } = outcome;
+    const result = output.ok ? output.data : output.error;
     const historyItem = body.serverId
       ? ctx.kernel.store.mcpHistory.saveMcpToolHistory({
           userId,

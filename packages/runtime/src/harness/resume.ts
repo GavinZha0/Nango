@@ -1,6 +1,13 @@
 // HITL interaction resume handling for AgentLoop (approvals, deferred ask/question/form results).
 import type { KernelStore } from "@nango/kernel";
-import type { CanonicalEvent, RunContext, ToolRiskLevel } from "@nango/shared";
+import {
+  isToolOutcome,
+  toToolModelOutput,
+  toolError,
+  type CanonicalEvent,
+  type RunContext,
+  type ToolRiskLevel,
+} from "@nango/shared";
 import type { ModelMessage, ToolSet } from "ai";
 import type { InvokeContext, ToolInvoker } from "../tools/invoker.js";
 
@@ -99,7 +106,7 @@ export async function applyResumeInteractions(params: ResumeInteractionsParams):
         if (outcome.kind === "denied") {
           isError = true;
           durationMs = outcome.durationMs;
-          toolOutput = { isError: true, status: "denied", message: outcome.reason };
+          toolOutput = toolError("POLICY_DENIED", outcome.reason);
           const deniedEvt = store.db.tx(() => {
             store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "interaction.resolved", {
               interactionId: r.id,
@@ -126,7 +133,7 @@ export async function applyResumeInteractions(params: ResumeInteractionsParams):
           blobRef = outcome.blobRef;
         } else {
           isError = true;
-          toolOutput = { isError: true, status: "denied", message: outcome.reason };
+          toolOutput = toolError("APPROVAL_DENIED", outcome.reason);
         }
       } else {
         store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "interaction.resolved", {
@@ -136,14 +143,20 @@ export async function applyResumeInteractions(params: ResumeInteractionsParams):
         });
         isError = true;
         toolOutput = approved
-          ? { status: "error", message: `Approved tool '${toolName}' is not registered` }
-          : { status: "denied", message: "Tool call denied by user" };
+          ? toolError("NOT_FOUND", `Approved tool '${toolName}' is not registered`)
+          : toolError("APPROVAL_DENIED", "Tool call denied by user");
       }
 
+      const unwrappedResult = isToolOutcome(toolOutput)
+        ? toolOutput.ok
+          ? toolOutput.data
+          : toolOutput.error
+        : toolOutput;
       const resEvt = store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "tool.result", {
         toolCallId: r.toolCallId,
         toolName,
-        result: toolOutput,
+        ok: !isError,
+        result: unwrappedResult,
         isError,
         durationMs,
         ...(blobRef ? { blobRef } : {}),
@@ -156,7 +169,7 @@ export async function applyResumeInteractions(params: ResumeInteractionsParams):
             type: "tool-result",
             toolCallId: r.toolCallId,
             toolName,
-            output: { type: "json", value: (toolOutput ?? null) as never },
+            output: toToolModelOutput(toolOutput),
           },
         ],
       });
@@ -173,6 +186,7 @@ export async function applyResumeInteractions(params: ResumeInteractionsParams):
         return store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "tool.result", {
           toolCallId: r.toolCallId,
           toolName: "ask",
+          ok: true,
           result: r.decision ?? null,
           isError: false,
         });
