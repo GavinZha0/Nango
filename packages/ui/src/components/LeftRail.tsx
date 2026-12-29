@@ -19,15 +19,15 @@ type NavIcon = ComponentType<{ className?: string }>;
 
 const TOP_ITEMS: Array<{ id: NavSection; label: string; icon: NavIcon }> = [
   { id: "tasks", label: "Tasks & Approvals", icon: ListTodo },
+  { id: "schedules", label: "Schedules", icon: CalendarClock },
   { id: "agents", label: "Agents", icon: Bot },
   { id: "teams", label: "Teams", icon: Users },
+  { id: "mcp", label: "MCP Servers", icon: McpIcon },
   { id: "skills", label: "Skills", icon: BicepsFlexed },
   { id: "kb", label: "Knowledge", icon: BookOpen },
-  { id: "memory", label: "Memory", icon: Brain },
-  { id: "schedules", label: "Schedules", icon: CalendarClock },
   { id: "ssh", label: "SSH Hosts", icon: Terminal },
   { id: "datasources", label: "Data Sources", icon: Database },
-  { id: "mcp", label: "MCP Servers", icon: McpIcon },
+  { id: "memory", label: "Memory", icon: Brain },
 ];
 
 const BOTTOM_ITEMS: Array<{ id: NavSection; label: string; icon: NavIcon }> = [
