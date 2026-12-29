@@ -80,20 +80,24 @@ export class ProactiveRuleEngine {
     }
 
     const sleepingTasks = this.kernel.store.listTasks({ status: "sleeping" });
+    const reservedReceiptIds = this.kernel.inbox.reservedReceiptIds();
     const unread = this.kernel.store.listInbox({ status: "unread" });
 
     // Coalesce eligible unhandled events per session.
     const bySession = new Map<string, InboxRecord[]>();
     for (const item of unread) {
       if (!allowedTypes.has(item.eventType)) continue;
-      // Never trigger on internal notification-only or steering/followup/interaction events.
+      // Never trigger on internal notification-only, task_result, or steering/followup/interaction events.
       if (
         item.source === "steering" ||
         item.source === "followup" ||
-        item.source === "interaction"
+        item.source === "interaction" ||
+        item.source === "task_result"
       ) {
         continue;
       }
+      // Never steal events already reserved by a woken non-terminal task's wakeReceiptId.
+      if (reservedReceiptIds.has(item.id)) continue;
       // Prevent self-triggering loops from events originated by proactive tasks.
       const payload = (item.payload ?? {}) as Record<string, unknown>;
       if (payload.proactiveRuleId) continue;

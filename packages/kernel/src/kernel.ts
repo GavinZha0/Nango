@@ -684,10 +684,11 @@ export class NangoKernel extends EventEmitter {
           if (nextFollowUp) {
             const text = String((nextFollowUp.payload as { text?: string })?.text ?? "");
             if (text) {
+              const latestSession = this.store.getSession(session.id) ?? session;
               this.emit("followup.ready", {
                 sessionId: session.id,
                 userId: session.userId,
-                agentId: session.activeAgentId,
+                agentId: latestSession.activeAgentId,
                 inboxId: nextFollowUp.id,
                 text,
                 consume: () => this.store.markInboxStatus([nextFollowUp.id], "consumed"),

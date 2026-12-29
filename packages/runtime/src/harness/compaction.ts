@@ -6,6 +6,8 @@ export interface CompactionOptions {
   keepRecent?: number;
   toolResultMaxChars?: number;
   lastInputTokens?: number;
+  measuredMessageCount?: number;
+  eventIds?: ReadonlyArray<string | null>;
   contextWindowTokens?: number;
   triggerRatio?: number;
 }
@@ -80,9 +82,19 @@ export function compactMessages(
   const maxChars =
     opts.maxChars ?? Math.floor(contextWindow * triggerRatio * FALLBACK_CHARS_PER_TOKEN);
 
+  const tokenThreshold = Math.floor(contextWindow * triggerRatio);
   const hasTokenUsage = opts.lastInputTokens !== undefined && opts.lastInputTokens > 0;
-  const overTokenBudget =
-    hasTokenUsage && opts.lastInputTokens! >= Math.floor(contextWindow * triggerRatio);
+  let effectiveTokens = 0;
+  if (hasTokenUsage) {
+    const measuredCount =
+      opts.measuredMessageCount !== undefined
+        ? Math.min(Math.max(0, opts.measuredMessageCount), messages.length)
+        : messages.length;
+    const addedChars =
+      measuredCount < messages.length ? estimateChars(messages.slice(measuredCount)) : 0;
+    effectiveTokens = opts.lastInputTokens! + Math.ceil(addedChars / FALLBACK_CHARS_PER_TOKEN);
+  }
+  const overTokenBudget = hasTokenUsage && effectiveTokens >= tokenThreshold;
   // Only fall back to char-budget estimation when provider token usage is unavailable.
   const overCharBudget = !hasTokenUsage && estimateChars(messages) > maxChars;
 
@@ -91,10 +103,27 @@ export function compactMessages(
     return { messages, compacted: false, compactedCount: 0 };
   }
 
-  // Never split a tool-result from its preceding assistant tool-call message.
   let splitIdx = messages.length - keepRecent;
-  while (splitIdx > 0 && messages[splitIdx]?.role === "tool") {
-    splitIdx--;
+  const eventIds = opts.eventIds;
+  let moved = true;
+  while (moved && splitIdx > 0) {
+    moved = false;
+    // Never split a tool-result from its preceding assistant tool-call message.
+    while (splitIdx > 0 && messages[splitIdx]?.role === "tool") {
+      splitIdx--;
+      moved = true;
+    }
+    // Never split inside a multi-message persisted event so advancing compactedBeforeEventId
+    // cannot drop kept messages on reload.
+    if (eventIds && splitIdx > 0 && splitIdx < eventIds.length) {
+      const keptId = eventIds[splitIdx];
+      if (keptId && eventIds[splitIdx - 1] === keptId) {
+        while (splitIdx > 0 && eventIds[splitIdx - 1] === keptId) {
+          splitIdx--;
+        }
+        moved = true;
+      }
+    }
   }
   if (splitIdx === 0) {
     return { messages, compacted: false, compactedCount: 0 };

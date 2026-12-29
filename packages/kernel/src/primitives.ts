@@ -1,5 +1,5 @@
 // The 7 orthogonal orchestration primitives. See docs/02-kernel/orchestration.md.
-import { createId, isTerminalTaskStatus } from "@nango/shared";
+import { NangoError, createId, isTerminalTaskStatus } from "@nango/shared";
 import type {
   AskSpec,
   KernelPrimitives,
@@ -38,8 +38,12 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
     });
 
     const unattended = spec.unattended ?? true;
-    // SECURITY: Only synchronous (attended) delegated children inherit a parent's interactive approval override.
-    const inheritApproval = !unattended && parent.approvalMode != null;
+    // SECURITY: Only synchronous (attended) delegated children inherit a parent's interactive
+    // chat approval override (or an already-inherited override), never the parent agent's own config.
+    const inheritApproval =
+      !unattended &&
+      parent.approvalMode != null &&
+      (parent.approvalModeSource === "chat_override" || parent.approvalModeSource === "inherited");
     return store.createTask({
       sessionId: childSession.id,
       parentTaskId: parent.id,
@@ -73,6 +77,24 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
     // sleeping state + waitFor condition in the same transaction.
     async spawnBatch(specs: SpawnSpec[], opts?: SpawnBatchOptions): Promise<TaskRecord[]> {
       if (specs.length === 0) return [];
+      if (opts?.plan && opts.plan.stepIds.length !== specs.length) {
+        throw new NangoError(
+          "INVALID_STATE",
+          `spawnBatch plan.stepIds length (${opts.plan.stepIds.length}) must match specs length (${specs.length})`,
+        );
+      }
+
+      const bindPlan = (children: TaskRecord[]): PlanStep[] | undefined => {
+        if (!opts?.plan) return undefined;
+        const spawnedByStepId = new Map(
+          opts.plan.stepIds.map((stepId, i) => [stepId, children[i]?.id]),
+        );
+        return opts.plan.steps.map((s) => {
+          const childId = spawnedByStepId.get(s.id);
+          return childId ? { ...s, status: "running", taskId: childId } : s;
+        });
+      };
+
       if (opts?.waitForJoin) {
         const groupId = createId("grp");
         const waitFor: WaitForCondition = {
@@ -80,7 +102,7 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
           meta: { joinGroupId: groupId },
           ...(opts.timeoutAt ? { timeoutAt: opts.timeoutAt } : {}),
         };
-        const { children, seq } = store.db.tx(() => {
+        const { children, committedEvents } = store.db.tx(() => {
           const created = specs.map((spec) =>
             createChildTask({
               ...spec,
@@ -88,23 +110,44 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
               deliveryMode: "join_all",
             }),
           );
+          const updatedPlan = bindPlan(created);
           const res = store.commitStepCheckpoint({
             runId: ctx.runId,
             taskId: ctx.taskId,
             stepNo: ctx.stepNo(),
-            events: [{ eventType: "run.finished", payload: { status: "sleeping" } }],
+            events: [
+              ...(updatedPlan
+                ? [{ eventType: "plan.updated" as const, payload: { steps: updatedPlan } }]
+                : []),
+              { eventType: "run.finished" as const, payload: { status: "sleeping" } },
+            ],
             runStatus: "sleeping",
             taskStatus: "sleeping",
             waitFor,
+            ...(updatedPlan ? { plan: updatedPlan } : {}),
           });
-          return { children: created, seq: res.events[0]?.seq };
+          return { children: created, committedEvents: res.events };
         });
-        ctx.onEvent?.("run.finished", { status: "sleeping" }, seq);
+        for (const evt of committedEvents) {
+          ctx.onEvent?.(evt.eventType, evt.payload, evt.seq);
+        }
         for (const child of children) ctx.scheduleTask(child.id);
         return children;
       }
 
-      const children = store.db.tx(() => specs.map((spec) => createChildTask(spec)));
+      const { children, planEvent } = store.db.tx(() => {
+        const created = specs.map((spec) => createChildTask(spec));
+        const updatedPlan = bindPlan(created);
+        if (!updatedPlan) return { children: created, planEvent: null };
+        store.updateTask(ctx.taskId, { plan: updatedPlan });
+        const evt = store.appendRunEvent(ctx.runId, ctx.stepNo(), "plan.updated", {
+          steps: updatedPlan,
+        });
+        return { children: created, planEvent: evt };
+      });
+      if (planEvent) {
+        ctx.onEvent?.(planEvent.eventType, planEvent.payload, planEvent.seq);
+      }
       for (const child of children) ctx.scheduleTask(child.id);
       return children;
     },

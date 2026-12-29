@@ -804,10 +804,12 @@ export class RuntimeGateway {
 
     this.onFollowUpReady = (payload) => {
       try {
+        const latestSession = this.kernel.store.getSession(payload.sessionId);
+        const targetAgentId = latestSession?.activeAgentId ?? payload.agentId;
         const resolved = resolveSubmissionTarget({
           workspace: this.workspace.getSnapshot(),
           externalAgents: (this.externalHub?.getAgents() ?? []) as ExternalAgentRef[],
-          targetId: payload.agentId,
+          targetId: targetAgentId,
         });
         this.kernel.submitTask({
           sessionId: payload.sessionId,
@@ -819,6 +821,7 @@ export class RuntimeGateway {
           strategy: resolved.strategy,
           approvalMode: resolved.approvalMode,
           approvalModeSource: resolved.approvalModeSource,
+          clientRequestId: `followup:${payload.inboxId}`,
         });
         // Consume follow-up only after submission succeeds so a resolver error never drops it.
         payload.consume();

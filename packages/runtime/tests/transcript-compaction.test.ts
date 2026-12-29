@@ -13,6 +13,7 @@ import {
   createReactStrategy,
   createSupervisorStrategy,
 } from "../src/index.js";
+import { reconstructTranscript } from "../src/harness/transcript.js";
 
 const dirs: string[] = [];
 const makeTemp = () => {
@@ -567,6 +568,120 @@ describe("Transcript replay, deferred ask results, and token-based compaction", 
       expect(kB.store.getSessionOrThrow(sesB.id).compactedBeforeEventId).toBe(watermarkAfterT1);
     } finally {
       await kB.shutdown();
+    }
+  });
+
+  it("resets stale inputTokens on 0-usage steps, adds delta char estimate, and aligns compaction watermark to event boundaries (P2-2, P2-3)", async () => {
+    const dir = makeTemp();
+    const kernel = new NangoKernel({ dataDir: dir });
+    try {
+      const ses = kernel.createSession({ activeAgentId: "worker" });
+      const task = kernel.store.createTask({
+        sessionId: ses.id,
+        title: "Transcript test",
+        goal: "Check usage",
+        status: "running",
+      });
+      const run = kernel.store.createRun({
+        taskId: task.id,
+        executorKind: "builtin",
+        agentId: "worker",
+      });
+
+      kernel.store.appendRunEvent(run.id, 0, "text.message", { role: "user", text: "Turn 1" });
+      kernel.store.appendRunEvent(run.id, 1, "step.messages", {
+        inputTokens: 20_000,
+        messages: [{ role: "assistant", content: "Step 1 reply" }],
+      });
+      // Later step has inputTokens = 0 -> must reset lastInputTokens to 0 (no stale 20_000).
+      kernel.store.appendRunEvent(run.id, 2, "step.messages", {
+        inputTokens: 0,
+        messages: [{ role: "assistant", content: "Step 2 reply" }],
+      });
+
+      const dummyCtx = {
+        sessionId: ses.id,
+        userId: ses.userId,
+        task,
+        run,
+        agentId: "worker",
+        workingDir: null,
+        unattended: false,
+        resumeFromSleep: false,
+        wakeEvent: null,
+        resumeInteractions: [],
+        primitives: {} as never,
+        security: kernel.security,
+        emit: () => {},
+        setExternalRef: () => {},
+      };
+
+      const recZero = reconstructTranscript(kernel.store, dummyCtx);
+      expect(recZero.lastInputTokens).toBe(0);
+      expect(recZero.lastMeasuredMessageCount).toBe(0);
+
+      // P2-2: 20k previous inputTokens + 30k chars added after measuredMessageCount on 32k window -> compacts.
+      const msgs = [
+        ...Array.from({ length: 10 }, (_, i) => ({
+          role: i % 2 === 0 ? ("user" as const) : ("assistant" as const),
+          content: `msg-${i}`,
+        })),
+        { role: "user" as const, content: "L".repeat(30_000) },
+      ];
+      const deltaCompact = compactMessages(msgs, {
+        lastInputTokens: 20_000,
+        measuredMessageCount: 10,
+        contextWindowTokens: 32_000,
+      });
+      expect(deltaCompact.compacted).toBe(true);
+      expect(deltaCompact.compactedCount).toBeGreaterThan(0);
+
+      // Without the delta (measuredMessageCount covers all messages), 20k < 24k (32k * 0.75) -> no compaction.
+      const noDeltaCompact = compactMessages(msgs, {
+        lastInputTokens: 20_000,
+        measuredMessageCount: msgs.length,
+        contextWindowTokens: 32_000,
+      });
+      expect(noDeltaCompact.compacted).toBe(false);
+
+      // P2-3: Split falling inside a multi-message event shifts backward to the start of that event.
+      // 10 messages total, keepRecent = 4 -> raw splitIdx = 6.
+      // Messages 5 and 6 share event "evt_multi", so splitIdx must shift back to 5.
+      const multiMsgs = Array.from({ length: 10 }, (_, i) => ({
+        role: i % 2 === 0 ? ("user" as const) : ("assistant" as const),
+        content: `m-${i}`,
+      }));
+      const eventIds = [
+        "evt_0",
+        "evt_1",
+        "evt_2",
+        "evt_3",
+        "evt_4",
+        "evt_multi",
+        "evt_multi",
+        "evt_7",
+        "evt_8",
+        "evt_9",
+      ];
+      const aligned = compactMessages(multiMsgs, {
+        keepRecent: 4,
+        lastInputTokens: 100_000,
+        contextWindowTokens: 128_000,
+        eventIds,
+      });
+      expect(aligned.compacted).toBe(true);
+      expect(aligned.compactedCount).toBe(5);
+      // Last compacted event is evt_4 (not evt_multi), so both messages of evt_multi stay in recent.
+      expect(eventIds[aligned.compactedCount - 1]).toBe("evt_4");
+      expect(aligned.messages.slice(1).map((m) => m.content)).toEqual([
+        "m-5",
+        "m-6",
+        "m-7",
+        "m-8",
+        "m-9",
+      ]);
+    } finally {
+      await kernel.shutdown();
     }
   });
 });

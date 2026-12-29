@@ -110,6 +110,82 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
     await kernel.shutdown();
   });
 
+  it("routes queued follow-up to the new activeAgentId after handoff and deduplicates replay (P2-1)", async () => {
+    const dir = makeTemp();
+    const kernel = new NangoKernel({ dataDir: dir });
+    const executedAgents: string[] = [];
+
+    kernel.registerExecutor({
+      kind: "builtin",
+      start(ctx) {
+        executedAgents.push(ctx.agentId);
+        return {
+          [Symbol.asyncIterator]: () => ({
+            next: async () => {
+              if (ctx.agentId === "agent-a") {
+                // User queues a follow-up while agent-a is running, then agent-a hands off to agent-b.
+                kernel.enqueueFollowUp(ctx.sessionId, "Continue with agent B");
+                await ctx.primitives.handoff("agent-b", "Specialist takeover");
+              }
+              return {
+                value: { status: "completed" as const, summary: `done by ${ctx.agentId}` },
+                done: true as const,
+              };
+            },
+          }),
+        };
+      },
+      async cancel() {},
+    });
+    kernel.boot();
+
+    const ses = kernel.createSession({ activeAgentId: "agent-a" });
+    const observedPayloads: Array<{
+      sessionId: string;
+      userId: string;
+      agentId: string;
+      inboxId: string;
+      text: string;
+      consume: () => void;
+    }> = [];
+
+    const handleFollowUp = (f: (typeof observedPayloads)[number]) => {
+      observedPayloads.push(f);
+      const latestSession = kernel.store.getSession(f.sessionId);
+      kernel.submitTask({
+        sessionId: f.sessionId,
+        userId: f.userId,
+        agentId: latestSession?.activeAgentId ?? f.agentId,
+        title: f.text.slice(0, 60),
+        goal: f.text,
+        strategy: "react",
+        clientRequestId: `followup:${f.inboxId}`,
+      });
+      f.consume();
+    };
+    kernel.on("followup.ready", handleFollowUp);
+
+    kernel.submitTask({
+      sessionId: ses.id,
+      agentId: "agent-a",
+      title: "Initial turn",
+      goal: "Start on agent A",
+    });
+    await kernel.waitForIdle();
+
+    expect(observedPayloads).toHaveLength(1);
+    expect(observedPayloads[0]!.agentId).toBe("agent-b");
+    expect(executedAgents).toEqual(["agent-a", "agent-b"]);
+
+    // Invoking the handler a second time for the same inboxId must be idempotent (no duplicate task).
+    const beforeCount = kernel.store.listTasks({ sessionId: ses.id }).length;
+    handleFollowUp(observedPayloads[0]!);
+    await kernel.waitForIdle();
+    expect(kernel.store.listTasks({ sessionId: ses.id }).length).toBe(beforeCount);
+
+    await kernel.shutdown();
+  });
+
   it("suspends multiple parallel write tool calls in one step and enforces fail-closed approval", async () => {
     const dir = makeTemp();
     const kernel = new NangoKernel({ dataDir: dir });

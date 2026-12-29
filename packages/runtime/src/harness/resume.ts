@@ -12,6 +12,7 @@ export interface ResumeInteractionsParams {
   writeTools?: ReadonlySet<string>;
   toolRisks?: ReadonlyMap<string, ToolRiskLevel>;
   messages: ModelMessage[];
+  eventIds?: Array<string | null>;
   baseInvokeCtx: (extra?: Partial<InvokeContext>) => InvokeContext;
   emitPersisted: (
     type: CanonicalEvent["type"],
@@ -31,6 +32,7 @@ export async function applyResumeInteractions(params: ResumeInteractionsParams):
     writeTools,
     toolRisks,
     messages,
+    eventIds,
     baseInvokeCtx,
     emitPersisted,
   } = params;
@@ -158,6 +160,7 @@ export async function applyResumeInteractions(params: ResumeInteractionsParams):
           },
         ],
       });
+      eventIds?.push(resEvt.id);
     } else if (r.toolCallId) {
       // Tool-originated ask/question/form returns its human answer as a deferred tool-result
       // correlated to the original toolCallId (never as an uncorrelated user message).
@@ -186,6 +189,7 @@ export async function applyResumeInteractions(params: ResumeInteractionsParams):
           },
         ],
       });
+      eventIds?.push(resEvt.id);
     } else {
       store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "interaction.resolved", {
         interactionId: r.id,
@@ -194,10 +198,11 @@ export async function applyResumeInteractions(params: ResumeInteractionsParams):
       });
       const decisionMsg = `Interaction ${r.id} (${r.kind}) resolved: ${JSON.stringify(r.decision)}`;
       messages.push({ role: "user", content: decisionMsg });
-      store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "text.message", {
+      const msgEvt = store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "text.message", {
         role: "user",
         text: decisionMsg,
       });
+      eventIds?.push(msgEvt.id);
     }
   }
 }

@@ -631,4 +631,248 @@ describe("7 primitives & SecurityGateway", () => {
     expect(readDaemonOwnerInfo(dir)?.pid).toBe(process.pid);
     await k2.shutdown();
   });
+
+  it("inherits approvalMode only from chat_override/inherited sources, never parent agent config (P1-1)", async () => {
+    const dir = makeTemp();
+    const db = openKernelDb(join(dir, "nango.db"));
+    const store = new KernelStore(db, new BlobStore(join(dir, "blobs")));
+    const inbox = new InboxManager(store);
+    const sec = new SecurityGateway({
+      pathOps: posix,
+      caseInsensitive: false,
+      homeDir: "/home/tester",
+      exists: () => false,
+    });
+    sec.setGrant({ agentId: "parent_never", allowWrites: true, approvalMode: "never" });
+    sec.setGrant({ agentId: "child_auto", allowWrites: false, approvalMode: "auto" });
+    sec.setGrant({ agentId: "parent_auto", allowWrites: false, approvalMode: "auto" });
+    sec.setGrant({ agentId: "child_never", allowWrites: true, approvalMode: "never" });
+
+    // Case 1: Parent agent 'never' (source=agent), child agent 'auto' -> child must NOT inherit 'never'.
+    const ses1 = store.createSession({ userId: "alice", activeAgentId: "parent_never" });
+    const p1 = store.createTask({
+      sessionId: ses1.id,
+      agentId: "parent_never",
+      title: "P1",
+      goal: "g",
+      unattended: false,
+      approvalMode: "never",
+      approvalModeSource: "agent",
+      status: "running",
+    });
+    const r1 = store.createRun({ taskId: p1.id, executorKind: "builtin", agentId: "parent_never" });
+    const prim1 = createPrimitives({
+      store,
+      inbox,
+      sessionId: ses1.id,
+      taskId: p1.id,
+      runId: r1.id,
+      stepNo: () => 1,
+      scheduleTask: () => {},
+    });
+    const c1 = await prim1.spawn({
+      title: "C1",
+      goal: "write",
+      agentId: "child_auto",
+      unattended: false,
+    });
+    expect(c1.approvalMode).toBeNull();
+    expect(c1.approvalModeSource).toBeNull();
+    expect(
+      sec.evaluateToolCall({
+        toolName: "write_file",
+        args: { path: "a.txt" },
+        agentId: "child_auto",
+        unattended: c1.unattended,
+        workingDir: "/work/repo",
+        isWrite: true,
+        approvalMode: c1.approvalMode ?? undefined,
+        approvalModeSource: c1.approvalModeSource ?? undefined,
+      }).action,
+    ).toBe("require_approval");
+
+    // Case 2: Parent agent 'auto' (source=agent), child agent 'never' -> child runs directly with its own 'never'.
+    const ses2 = store.createSession({ userId: "alice", activeAgentId: "parent_auto" });
+    const p2 = store.createTask({
+      sessionId: ses2.id,
+      agentId: "parent_auto",
+      title: "P2",
+      goal: "g",
+      unattended: false,
+      approvalMode: "auto",
+      approvalModeSource: "agent",
+      status: "running",
+    });
+    const r2 = store.createRun({ taskId: p2.id, executorKind: "builtin", agentId: "parent_auto" });
+    const prim2 = createPrimitives({
+      store,
+      inbox,
+      sessionId: ses2.id,
+      taskId: p2.id,
+      runId: r2.id,
+      stepNo: () => 1,
+      scheduleTask: () => {},
+    });
+    const c2 = await prim2.spawn({
+      title: "C2",
+      goal: "write",
+      agentId: "child_never",
+      unattended: false,
+    });
+    expect(c2.approvalMode).toBeNull();
+    expect(c2.approvalModeSource).toBeNull();
+    expect(
+      sec.evaluateToolCall({
+        toolName: "write_file",
+        args: { path: "b.txt" },
+        agentId: "child_never",
+        unattended: c2.unattended,
+        workingDir: "/work/repo",
+        isWrite: true,
+        approvalMode: c2.approvalMode ?? undefined,
+        approvalModeSource: c2.approvalModeSource ?? undefined,
+      }).action,
+    ).toBe("allow");
+
+    // Case 3: Multi-hop chat_override propagates through sync children as 'inherited', never to background children.
+    const ses3 = store.createSession({ userId: "alice", activeAgentId: "parent_auto" });
+    const root = store.createTask({
+      sessionId: ses3.id,
+      agentId: "parent_auto",
+      title: "Root",
+      goal: "g",
+      unattended: false,
+      approvalMode: "never",
+      approvalModeSource: "chat_override",
+      status: "running",
+    });
+    const rRoot = store.createRun({
+      taskId: root.id,
+      executorKind: "builtin",
+      agentId: "parent_auto",
+    });
+    const primRoot = createPrimitives({
+      store,
+      inbox,
+      sessionId: ses3.id,
+      taskId: root.id,
+      runId: rRoot.id,
+      stepNo: () => 1,
+      scheduleTask: () => {},
+    });
+    const hop1 = await primRoot.spawn({
+      title: "Hop 1",
+      goal: "g",
+      agentId: "child_auto",
+      unattended: false,
+    });
+    expect(hop1.approvalMode).toBe("never");
+    expect(hop1.approvalModeSource).toBe("inherited");
+
+    const bgChild = await primRoot.spawn({
+      title: "Bg",
+      goal: "g",
+      agentId: "child_auto",
+      unattended: true,
+    });
+    expect(bgChild.approvalMode).toBeNull();
+    expect(bgChild.approvalModeSource).toBeNull();
+
+    const rHop1 = store.createRun({
+      taskId: hop1.id,
+      executorKind: "builtin",
+      agentId: "child_auto",
+    });
+    const primHop1 = createPrimitives({
+      store,
+      inbox,
+      sessionId: hop1.sessionId,
+      taskId: hop1.id,
+      runId: rHop1.id,
+      stepNo: () => 1,
+      scheduleTask: () => {},
+    });
+    const hop2 = await primHop1.spawn({
+      title: "Hop 2",
+      goal: "g",
+      agentId: "child_auto",
+      unattended: false,
+    });
+    expect(hop2.approvalMode).toBe("never");
+    expect(hop2.approvalModeSource).toBe("inherited");
+
+    db.close();
+  });
+
+  it("commits spawnBatch children and plan step bindings atomically (P1-2)", async () => {
+    const dir = makeTemp();
+    const db = openKernelDb(join(dir, "nango.db"));
+    const store = new KernelStore(db, new BlobStore(join(dir, "blobs")));
+    const inbox = new InboxManager(store);
+
+    const ses = store.createSession({ userId: "alice", activeAgentId: "planner" });
+    const initialPlan = [
+      { id: "s1", title: "Step 1", status: "pending" as const },
+      { id: "s2", title: "Step 2", status: "pending" as const, dependsOn: ["s1"] },
+    ];
+    const parent = store.createTask({
+      sessionId: ses.id,
+      title: "Plan Task",
+      goal: "run plan",
+      status: "running",
+    });
+    store.updateTask(parent.id, { plan: initialPlan });
+    const run = store.createRun({ taskId: parent.id, executorKind: "builtin", agentId: "planner" });
+    const emitted: Array<{ type: string; seq?: number }> = [];
+    const scheduled: string[] = [];
+
+    try {
+      const prim = createPrimitives({
+        store,
+        inbox,
+        sessionId: ses.id,
+        taskId: parent.id,
+        runId: run.id,
+        stepNo: () => 1,
+        scheduleTask: (id) => scheduled.push(id),
+        onEvent: (type, _payload, seq) => emitted.push({ type, seq }),
+      });
+
+      // Inject failure inside commitStepCheckpoint -> neither child task nor plan update is persisted.
+      const origCommit = store.commitStepCheckpoint.bind(store);
+      store.commitStepCheckpoint = (() => {
+        throw new Error("injected_checkpoint_failure");
+      }) as typeof store.commitStepCheckpoint;
+
+      await expect(
+        prim.spawnBatch([{ title: "Step 1", goal: "do s1" }], {
+          waitForJoin: true,
+          plan: { steps: initialPlan, stepIds: ["s1"] },
+        }),
+      ).rejects.toThrow(/injected_checkpoint_failure/);
+
+      expect(store.listTasks({ parentTaskId: parent.id })).toHaveLength(0);
+      expect(store.getTaskOrThrow(parent.id).status).toBe("running");
+      expect(store.getTaskOrThrow(parent.id).plan).toEqual(initialPlan);
+      expect(scheduled).toHaveLength(0);
+
+      // Restore and commit normally -> child created, plan updated with taskId+running, events in order.
+      store.commitStepCheckpoint = origCommit;
+      const children = await prim.spawnBatch([{ title: "Step 1", goal: "do s1" }], {
+        waitForJoin: true,
+        plan: { steps: initialPlan, stepIds: ["s1"] },
+      });
+      expect(children).toHaveLength(1);
+      const updatedParent = store.getTaskOrThrow(parent.id);
+      expect(updatedParent.status).toBe("sleeping");
+      expect(updatedParent.plan).toEqual([
+        { id: "s1", title: "Step 1", status: "running", taskId: children[0]!.id },
+        { id: "s2", title: "Step 2", status: "pending", dependsOn: ["s1"] },
+      ]);
+      expect(emitted.map((e) => e.type)).toEqual(["plan.updated", "run.finished"]);
+      expect(scheduled).toEqual([children[0]!.id]);
+    } finally {
+      db.close();
+    }
+  });
 });

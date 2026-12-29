@@ -97,6 +97,37 @@ function countActiveDescendants(store: KernelStore, rootTaskId: string): number 
   return active;
 }
 
+export interface DelegationBudgetResult {
+  ok: boolean;
+  allowedCount: number;
+  reason?: string;
+}
+
+export function checkDelegationBudget(
+  store: KernelStore,
+  parentTaskId: string,
+  requestedCount: number,
+): DelegationBudgetResult {
+  const { rootTaskId, depth } = getRootTaskAndDepth(store, parentTaskId);
+  if (depth >= MAX_DELEGATION_DEPTH) {
+    return {
+      ok: false,
+      allowedCount: 0,
+      reason: `Delegation depth limit reached (max ${MAX_DELEGATION_DEPTH})`,
+    };
+  }
+  const activeCount = countActiveDescendants(store, rootTaskId);
+  const remaining = Math.max(0, MAX_ACTIVE_CHILDREN_PER_ROOT - activeCount);
+  if (requestedCount > remaining) {
+    return {
+      ok: false,
+      allowedCount: remaining,
+      reason: `Active child limit exceeded (${activeCount} active + ${requestedCount} > max ${MAX_ACTIVE_CHILDREN_PER_ROOT})`,
+    };
+  }
+  return { ok: true, allowedCount: requestedCount };
+}
+
 // CONTRACT: Children receive only a structured brief (never parent transcript or credentials).
 function formatBriefGoal(brief: DelegationBrief): string {
   const parts: string[] = [brief.goal];
@@ -208,17 +239,6 @@ export function createSupervisorStrategy(deps: DelegatingStrategyDeps): Orchestr
             error: { isError: true, status: "denied", message: "At least one task is required" },
           };
         }
-        const { rootTaskId, depth } = getRootTaskAndDepth(deps.store, ctx.task.id);
-        if (depth >= MAX_DELEGATION_DEPTH) {
-          return {
-            ok: false,
-            error: {
-              isError: true,
-              status: "denied",
-              message: `Delegation depth limit reached (max ${MAX_DELEGATION_DEPTH})`,
-            },
-          };
-        }
         if (delegationRounds >= MAX_DELEGATION_ROUNDS) {
           return {
             ok: false,
@@ -229,14 +249,14 @@ export function createSupervisorStrategy(deps: DelegatingStrategyDeps): Orchestr
             },
           };
         }
-        const activeCount = countActiveDescendants(deps.store, rootTaskId);
-        if (activeCount + briefs.length > MAX_ACTIVE_CHILDREN_PER_ROOT) {
+        const budget = checkDelegationBudget(deps.store, ctx.task.id, briefs.length);
+        if (!budget.ok) {
           return {
             ok: false,
             error: {
               isError: true,
               status: "denied",
-              message: `Active child limit exceeded (${activeCount} active + ${briefs.length} > max ${MAX_ACTIVE_CHILDREN_PER_ROOT})`,
+              message: budget.reason ?? "Delegation budget exceeded",
             },
           };
         }
@@ -583,7 +603,19 @@ export function createPlanExecuteStrategy(deps: DelegatingStrategyDeps): Orchest
         );
 
         if (readySteps.length > 0) {
-          const specs = readySteps.map((step) => {
+          const budget = checkDelegationBudget(deps.store, task.id, readySteps.length);
+          if (budget.allowedCount === 0) {
+            await ctx.primitives.updatePlan(plan);
+            if (plan.some((s) => s.status === "running")) {
+              return { action: "sleep" };
+            }
+            throw new NangoError(
+              "INVALID_STATE",
+              budget.reason ?? "Delegation budget exhausted before plan wave dispatch",
+            );
+          }
+          const waveSteps = readySteps.slice(0, budget.allowedCount);
+          const specs = waveSteps.map((step) => {
             const depNotes = (step.dependsOn ?? [])
               .map((depId) => {
                 const depStep = byId.get(depId);
@@ -612,14 +644,11 @@ export function createPlanExecuteStrategy(deps: DelegatingStrategyDeps): Orchest
             };
           });
 
-          // CONTRACT: Commit ready wave, kernel-issued joinGroupId, and parent waitFor atomically.
-          const children = await ctx.primitives.spawnBatch(specs, { waitForJoin: true });
-          const spawnedByStepId = new Map(readySteps.map((s, i) => [s.id, children[i]?.id]));
-          const updated: PlanStep[] = plan.map((s) => {
-            const childId = spawnedByStepId.get(s.id);
-            return childId ? { ...s, status: "running", taskId: childId } : s;
+          // CONTRACT: Commit ready wave, plan step bindings, kernel-issued joinGroupId, and parent waitFor atomically.
+          await ctx.primitives.spawnBatch(specs, {
+            waitForJoin: true,
+            plan: { steps: plan, stepIds: waveSteps.map((s) => s.id) },
           });
-          await ctx.primitives.updatePlan(updated);
           return { action: "sleep" };
         }
 
@@ -744,6 +773,14 @@ export function createPlanExecuteStrategy(deps: DelegatingStrategyDeps): Orchest
             "Submit a validated DAG of execution steps for user confirmation. Call this tool once with all steps.",
           inputSchema: SubmitPlanInputSchema,
           execute: async ({ steps: rawSteps }) => {
+            const depthBudget = checkDelegationBudget(deps.store, ctx.task.id, 0);
+            if (!depthBudget.ok) {
+              return {
+                isError: true,
+                status: "invalid_plan",
+                message: depthBudget.reason ?? "Delegation depth limit reached",
+              };
+            }
             const steps: PlanStep[] = rawSteps.map((s) => ({
               id: s.id,
               title: s.title,

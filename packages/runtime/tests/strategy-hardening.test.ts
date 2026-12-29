@@ -354,4 +354,155 @@ describe("Supervisor and Plan-Execute strategy hardening", () => {
       await kernel.shutdown();
     }
   });
+
+  it("enforces delegation depth limit and splits oversized ready waves in plan_execute (P2-4)", async () => {
+    const dir = makeTemp();
+    const kernel = new NangoKernel({ dataDir: dir });
+
+    let callIdx = 0;
+    const seenToolResults: string[] = [];
+    const model = new MockLanguageModelV4({
+      doStream: async (opts) => {
+        callIdx++;
+        const promptText = JSON.stringify(opts.prompt);
+        if (promptText.includes("Delegation depth limit reached")) {
+          seenToolResults.push(promptText);
+          return streamChunks([
+            { type: "text-start", id: `d_${callIdx}` },
+            { type: "text-delta", id: `d_${callIdx}`, delta: "Cannot nest further." },
+            { type: "text-end", id: `d_${callIdx}` },
+            FINISH_STOP,
+          ]);
+        }
+        if (promptText.includes("Nested depth test")) {
+          return streamChunks([
+            {
+              type: "tool-call",
+              toolCallId: `tc_nest_${callIdx}`,
+              toolName: "submit_plan",
+              input: JSON.stringify({
+                steps: [{ id: "n1", title: "Nested child", agentId: "planner" }],
+              }),
+            },
+            {
+              type: "finish",
+              finishReason: { unified: "tool-calls", raw: "tool_calls" },
+              usage: FINISH_STOP.usage,
+            },
+          ]);
+        }
+        if (promptText.includes("Run 10 parallel steps") && !promptText.includes("Synthesize")) {
+          const steps = Array.from({ length: 10 }, (_, i) => ({
+            id: `w${i + 1}`,
+            title: `Wave Step ${i + 1}`,
+          }));
+          return streamChunks([
+            {
+              type: "tool-call",
+              toolCallId: `tc_wide_${callIdx}`,
+              toolName: "submit_plan",
+              input: JSON.stringify({ steps }),
+            },
+            {
+              type: "finish",
+              finishReason: { unified: "tool-calls", raw: "tool_calls" },
+              usage: FINISH_STOP.usage,
+            },
+          ]);
+        }
+        return streamChunks([
+          { type: "text-start", id: `ok_${callIdx}` },
+          { type: "text-delta", id: `ok_${callIdx}`, delta: "OK" },
+          { type: "text-end", id: `ok_${callIdx}` },
+          FINISH_STOP,
+        ]);
+      },
+    });
+
+    const exec = new BuiltinExecutor();
+    const deps = {
+      store: kernel.store,
+      inbox: kernel.inbox,
+      resolveModel: () => model,
+      resolveDelegateTarget: (targetId: string) => ({
+        agentId: targetId,
+        executorKind: "builtin",
+        strategy: targetId === "planner" ? ("plan_execute" as const) : ("react" as const),
+        approvalMode: null,
+        approvalModeSource: null,
+      }),
+    };
+    exec.registerStrategy(createReactStrategy(deps));
+    exec.registerStrategy(createPlanExecuteStrategy(deps));
+    kernel.registerExecutor(exec);
+    kernel.boot();
+
+    try {
+      // 1. Depth limit: create a task chain at depth 3 (MAX_DELEGATION_DEPTH) -> submit_plan rejected.
+      const ses = kernel.createSession({ activeAgentId: "planner" });
+      const d0 = kernel.store.createTask({
+        sessionId: ses.id,
+        title: "D0",
+        goal: "d0",
+        status: "sleeping",
+      });
+      const d1 = kernel.store.createTask({
+        sessionId: ses.id,
+        parentTaskId: d0.id,
+        title: "D1",
+        goal: "d1",
+        status: "sleeping",
+      });
+      const d2 = kernel.store.createTask({
+        sessionId: ses.id,
+        parentTaskId: d1.id,
+        title: "D2",
+        goal: "d2",
+        status: "sleeping",
+      });
+      const d3 = kernel.submitTask({
+        sessionId: ses.id,
+        parentTaskId: d2.id,
+        title: "D3",
+        goal: "Nested depth test",
+        strategy: "plan_execute",
+      });
+      await kernel.waitForIdle();
+      expect(seenToolResults.length).toBeGreaterThanOrEqual(1);
+      expect(kernel.store.getTaskOrThrow(d3.id).status).toBe("failed");
+      expect(kernel.store.listTasks({ parentTaskId: d3.id })).toHaveLength(0);
+
+      // 2. Active child cap: 10 ready steps exceed MAX_ACTIVE_CHILDREN_PER_ROOT (8) -> split across 2 waves.
+      const wideSes = kernel.createSession({ activeAgentId: "planner" });
+      const wideTask = kernel.submitTask({
+        sessionId: wideSes.id,
+        title: "Wide Plan",
+        goal: "Run 10 parallel steps",
+        strategy: "plan_execute",
+      });
+      await kernel.waitForIdle();
+
+      const confirm = kernel.store.listInteractions({ taskId: wideTask.id, status: "pending" })[0]!;
+      kernel.resolveInteraction(confirm.id, { approved: true });
+      await kernel.waitForIdle();
+
+      const finalWide = kernel.store.getTaskOrThrow(wideTask.id);
+      expect(finalWide.status).toBe("completed");
+      expect(finalWide.plan).toHaveLength(10);
+      expect(finalWide.plan?.every((s) => s.status === "done")).toBe(true);
+
+      const children = kernel.store.listTasks({ parentTaskId: wideTask.id });
+      expect(children).toHaveLength(10);
+      const groupCounts = new Map<string, number>();
+      for (const c of children) {
+        if (c.joinGroupId) {
+          groupCounts.set(c.joinGroupId, (groupCounts.get(c.joinGroupId) ?? 0) + 1);
+        }
+      }
+      // 10 steps split into wave of 8 + wave of 2.
+      expect([...groupCounts.values()].sort((a, b) => b - a)).toEqual([8, 2]);
+    } finally {
+      await kernel.shutdown();
+    }
+  });
 });

@@ -151,14 +151,20 @@ export class InboxManager {
     };
   }
 
-  drainUnreadForSession(sessionId: string): InboxRecord[] {
-    // CONTRACT: Never steal inbox receipts bound to other non-terminal tasks in the same session.
-    const reservedReceiptIds = new Set<string>();
-    for (const t of this.store.listTasks({ sessionId })) {
+  // Collect inbox receipt IDs currently reserved by non-terminal tasks' wakeReceiptId.
+  reservedReceiptIds(sessionId?: string): Set<string> {
+    const reserved = new Set<string>();
+    for (const t of this.store.listTasks(sessionId ? { sessionId } : undefined)) {
       if (!isTerminalTaskStatus(t.status) && t.wakeReceiptId) {
-        reservedReceiptIds.add(t.wakeReceiptId);
+        reserved.add(t.wakeReceiptId);
       }
     }
+    return reserved;
+  }
+
+  drainUnreadForSession(sessionId: string): InboxRecord[] {
+    // CONTRACT: Never steal inbox receipts bound to other non-terminal tasks in the same session.
+    const reservedReceiptIds = this.reservedReceiptIds(sessionId);
     const unread = this.store
       .listInbox({ sessionId, status: "unread" })
       .filter(

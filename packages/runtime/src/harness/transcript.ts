@@ -85,7 +85,12 @@ function sanitizeStepMessage(msg: ModelMessage): ModelMessage | null {
 export function reconstructTranscript(
   store: KernelStore,
   ctx: RunContext,
-): { messages: ModelMessage[]; eventIds: Array<string | null>; lastInputTokens: number } {
+): {
+  messages: ModelMessage[];
+  eventIds: Array<string | null>;
+  lastInputTokens: number;
+  lastMeasuredMessageCount: number;
+} {
   const session = store.getSession(ctx.sessionId);
   const events =
     ctx.task.parentTaskId === null
@@ -122,15 +127,17 @@ export function reconstructTranscript(
 
   const emittedToolResults = new Set<string>();
   let lastInputTokens = 0;
+  let lastMeasuredMessageCount = 0;
 
   for (const e of events) {
     const p = (e.payload ?? {}) as Record<string, unknown>;
     const stepKey = `${e.runId}:${e.stepNo}`;
 
     if (e.eventType === "step.messages") {
-      if (typeof p.inputTokens === "number" && p.inputTokens > 0) {
-        lastInputTokens = p.inputTokens;
-      }
+      // Use the most recent step's inputTokens; reset to 0 when absent so compaction falls back to char estimation.
+      lastInputTokens = typeof p.inputTokens === "number" && p.inputTokens > 0 ? p.inputTokens : 0;
+      // inputTokens measures the prompt sent into this step (before appending this step's response messages).
+      lastMeasuredMessageCount = lastInputTokens > 0 ? messages.length : 0;
       const stepMsgs = Array.isArray(p.messages) ? (p.messages as ModelMessage[]) : [];
       for (const rawMsg of stepMsgs) {
         const m = sanitizeStepMessage(rawMsg);
@@ -277,5 +284,5 @@ export function reconstructTranscript(
     }
   }
 
-  return { messages, eventIds, lastInputTokens };
+  return { messages, eventIds, lastInputTokens, lastMeasuredMessageCount };
 }

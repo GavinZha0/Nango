@@ -722,4 +722,111 @@ describe("AsyncJobPoller & A2A sleep/restart/HITL recovery", () => {
       await kernel.shutdown();
     }
   });
+
+  it("never steals wakeReceiptId-reserved events or task_result events during queued wake window (P1-3)", async () => {
+    const dir = makeTemp();
+    const kernel = new NangoKernel({ dataDir: dir, maxConcurrentRuns: 1 });
+    let releaseBlocker!: () => void;
+    const blockerStarted = new Promise<void>((resolve) => {
+      kernel.registerExecutor({
+        kind: "builtin",
+        start(ctx) {
+          return {
+            [Symbol.asyncIterator]: () => ({
+              next: async () => {
+                if (ctx.task.title === "Blocker") {
+                  resolve();
+                  await new Promise<void>((r) => {
+                    releaseBlocker = r;
+                  });
+                }
+                return {
+                  value: {
+                    status: "completed" as const,
+                    summary: ctx.wakeEvent?.eventType ?? "ok",
+                  },
+                  done: true as const,
+                };
+              },
+            }),
+          };
+        },
+        async cancel() {},
+      });
+    });
+    kernel.boot();
+
+    try {
+      // 1. Occupy the single concurrency slot with a running blocker task.
+      const blockerSes = kernel.createSession();
+      kernel.submitTask({ sessionId: blockerSes.id, title: "Blocker", goal: "hold slot" });
+      await blockerStarted;
+
+      // 2. Create a sleeping task waiting on webhook.alert, then wake it via real submitInboxEvent.
+      const waiterSes = kernel.createSession();
+      const waiter = kernel.store.createTask({
+        sessionId: waiterSes.id,
+        title: "Waiter",
+        goal: "wait for alert",
+        status: "sleeping",
+      });
+      kernel.store.updateTask(waiter.id, {
+        waitFor: { eventTypes: ["webhook.alert"], meta: { ticket: "T-99" } },
+      });
+
+      const woken = kernel.submitInboxEvent({
+        sessionId: waiterSes.id,
+        source: "trigger",
+        eventType: "webhook.alert",
+        dedupeKey: "alert_woken_reserved",
+        payload: { ticket: "T-99" },
+      });
+      expect(woken.wokenTasks.map((t) => t.id)).toEqual([waiter.id]);
+      // Waiter is now queued with waitFor=null and wakeReceiptId set, while inbox event is still unread.
+      const queuedWaiter = kernel.store.getTaskOrThrow(waiter.id);
+      expect(queuedWaiter.status).toBe("queued");
+      expect(queuedWaiter.waitFor).toBeNull();
+      expect(queuedWaiter.wakeReceiptId).toBeTruthy();
+
+      // Also enqueue a task_result event matching the same eventType -> must be skipped too.
+      const taskResultSes = kernel.createSession();
+      kernel.submitInboxEvent({
+        sessionId: taskResultSes.id,
+        source: "task_result",
+        eventType: "webhook.alert",
+        dedupeKey: "task_result_should_skip",
+        payload: { ok: true },
+      });
+
+      // 3. Proactive scan during the queued window must NOT create any new task or steal the receipt.
+      const engine = new ProactiveRuleEngine({
+        kernel,
+        resolveTarget: (agentId) => ({
+          agentId,
+          executorKind: "builtin",
+          strategy: "react",
+          approvalMode: "auto",
+          approvalModeSource: "agent",
+        }),
+        rule: {
+          id: "alert-triage",
+          enabled: true,
+          eventTypes: ["webhook.alert"],
+          targetAgentId: "supervisor",
+        },
+      });
+      expect(engine.evaluate()).toHaveLength(0);
+      expect(kernel.store.getInbox(queuedWaiter.wakeReceiptId!)?.status).toBe("unread");
+
+      // Release blocker so the woken task completes and consumes its own wake receipt.
+      releaseBlocker();
+      await kernel.waitForIdle();
+      expect(kernel.store.getTaskOrThrow(waiter.id).status).toBe("completed");
+      expect(kernel.store.getTaskOrThrow(waiter.id).outcomeSummary).toBe("webhook.alert");
+      expect(kernel.store.getInbox(queuedWaiter.wakeReceiptId!)?.status).toBe("consumed");
+    } finally {
+      releaseBlocker?.();
+      await kernel.shutdown();
+    }
+  });
 });

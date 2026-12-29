@@ -99,6 +99,7 @@ export interface SpawnBatchOptions {
   waitForJoin?: boolean;
   label?: string;
   timeoutAt?: string;
+  plan?: { steps: PlanStep[]; stepIds: string[] };
 }
 
 export interface KernelPrimitives {

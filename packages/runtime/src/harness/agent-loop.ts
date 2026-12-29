@@ -174,6 +174,7 @@ function appendInboxMessages(
   runId: string,
   stepNo: number,
   items: InboxRecord[],
+  eventIds?: Array<string | null>,
 ): void {
   if (items.length === 0) return;
   const userSteering: string[] = [];
@@ -188,11 +189,12 @@ function appendInboxMessages(
   }
   for (const text of userSteering) {
     target.push({ role: "user", content: text });
-    store.appendRunEvent(runId, stepNo, "text.message", { role: "user", text });
+    const evt = store.appendRunEvent(runId, stepNo, "text.message", { role: "user", text });
+    eventIds?.push(evt.id);
   }
   if (externalItems.length > 0) {
     const data = formatInboxAsData(externalItems);
-    store.appendRunEvent(runId, stepNo, "inbox.injected", {
+    const evt = store.appendRunEvent(runId, stepNo, "inbox.injected", {
       inboxIds: externalItems.map((i) => i.id),
       count: externalItems.length,
       data,
@@ -213,6 +215,7 @@ function appendInboxMessages(
         },
       ],
     });
+    eventIds?.push(evt.id, evt.id);
   }
 }
 
@@ -227,8 +230,9 @@ export async function runAgentLoop(
   const reconstructed = cfg.initialMessages
     ? {
         messages: [...cfg.initialMessages],
-        eventIds: [] as Array<string | null>,
+        eventIds: cfg.initialMessages.map(() => null) as Array<string | null>,
         lastInputTokens: 0,
+        lastMeasuredMessageCount: 0,
       }
     : reconstructTranscript(store, ctx);
   const messages = reconstructed.messages;
@@ -258,7 +262,14 @@ export async function runAgentLoop(
     // formatInboxAsData() — never concatenated into the user goal.
     const rawInboxEvents = (ctx.task.input as { inboxEvents?: unknown } | null)?.inboxEvents;
     if (Array.isArray(rawInboxEvents) && rawInboxEvents.length > 0) {
-      appendInboxMessages(messages, store, ctx.run.id, 0, rawInboxEvents as InboxRecord[]);
+      appendInboxMessages(
+        messages,
+        store,
+        ctx.run.id,
+        0,
+        rawInboxEvents as InboxRecord[],
+        historyEventIds,
+      );
     }
   }
 
@@ -318,6 +329,7 @@ export async function runAgentLoop(
     writeTools: cfg.writeTools,
     toolRisks: cfg.toolRisks,
     messages,
+    eventIds: historyEventIds,
     baseInvokeCtx,
     emitPersisted,
   });
@@ -325,7 +337,7 @@ export async function runAgentLoop(
   // Zero always-on prompt tax: inject unread inbox items only when present.
   store.db.tx(() => {
     const items = inbox.drainUnreadForSession(ctx.sessionId);
-    appendInboxMessages(messages, store, ctx.run.id, ctx.run.stepCursor, items);
+    appendInboxMessages(messages, store, ctx.run.id, ctx.run.stepCursor, items, historyEventIds);
   });
 
   let suspendedStatus: "waiting" | "sleeping" | null = null;
@@ -478,6 +490,7 @@ export async function runAgentLoop(
   let stepReasoningStartMs: number | null = null;
   let stepReasoningEndMs: number | null = null;
   let lastStepInputTokens = reconstructed.lastInputTokens;
+  let lastMeasuredMessageCount = reconstructed.lastMeasuredMessageCount;
   const pendingApprovals: Array<{
     toolCallId: string;
     toolName: string;
@@ -500,9 +513,12 @@ export async function runAgentLoop(
     ],
     prepareStep: ({ messages: stepMsgs }) => {
       const next: ModelMessage[] = [...stepMsgs];
+      while (historyEventIds.length < next.length) {
+        historyEventIds.push(null);
+      }
       store.db.tx(() => {
         const items = inbox.drainSteeringForSession(ctx.sessionId);
-        appendInboxMessages(next, store, ctx.run.id, stepCounter, items);
+        appendInboxMessages(next, store, ctx.run.id, stepCounter, items, historyEventIds);
       });
       const {
         messages: compacted,
@@ -511,21 +527,38 @@ export async function runAgentLoop(
         compactedCount,
       } = compactMessages(next, {
         lastInputTokens: lastStepInputTokens,
+        measuredMessageCount: lastMeasuredMessageCount,
+        eventIds: historyEventIds,
         contextWindowTokens: cfg.contextWindowTokens,
       });
-      if (didCompact && summary) {
-        const watermarkIdx = Math.min(compactedCount - 1, historyEventIds.length - 1);
-        const watermarkId = watermarkIdx >= 0 ? (historyEventIds[watermarkIdx] ?? null) : undefined;
+      if (didCompact && summary && compactedCount > 0) {
+        let watermarkId: string | null = null;
+        for (let i = Math.min(compactedCount, historyEventIds.length) - 1; i >= 0; i--) {
+          if (historyEventIds[i]) {
+            watermarkId = historyEventIds[i]!;
+            break;
+          }
+        }
+        historyEventIds.splice(0, compactedCount, null);
         store.updateSession(ctx.sessionId, {
           compactionSummary: summary,
           ...(watermarkId ? { compactedBeforeEventId: watermarkId } : {}),
         });
       }
-      const withTurnContext: ModelMessage[] =
-        composedPrompt.turnContext && stepCounter === ctx.run.stepCursor
-          ? injectTurnContext(compacted, composedPrompt.turnContext)
-          : compacted;
+      const shouldInjectTurnContext =
+        Boolean(composedPrompt.turnContext) && stepCounter === ctx.run.stepCursor;
+      const withTurnContext: ModelMessage[] = shouldInjectTurnContext
+        ? injectTurnContext(compacted, composedPrompt.turnContext!)
+        : compacted;
+      if (shouldInjectTurnContext) {
+        const insertIdx =
+          compacted[compacted.length - 1]?.role === "user"
+            ? compacted.length - 1
+            : compacted.length;
+        historyEventIds.splice(insertIdx, 0, null);
+      }
       lastStepMessages = withTurnContext;
+      lastMeasuredMessageCount = withTurnContext.length;
       return { messages: withTurnContext };
     },
     onStepEnd: (step) => {
@@ -680,6 +713,11 @@ export async function runAgentLoop(
         events: stepEvents,
         usage,
       });
+      const stepMsgEventId =
+        committed.events.find((e) => e.eventType === "step.messages")?.id ?? null;
+      for (let i = 0; i < step.response.messages.length; i++) {
+        historyEventIds.push(stepMsgEventId);
+      }
       for (const e of committed.events) {
         if (e.eventType === "step.messages") continue;
         emitPersisted(
