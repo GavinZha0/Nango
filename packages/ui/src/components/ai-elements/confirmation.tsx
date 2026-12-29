@@ -2,12 +2,14 @@ import { useState, type ComponentProps, type FormEvent } from "react";
 import { Check, HelpCircle, Send, ShieldAlert, X } from "lucide-react";
 import type { InteractionDecisionPayload } from "../../hooks/useNangoChat";
 import { cn } from "../../lib/cn";
+import { ChoiceCard } from "../chat/ChoiceCard";
 
 export interface ConfirmationProps extends ComponentProps<"div"> {
   title: string;
   kind?: string;
   payload?: unknown;
   resolved?: boolean;
+  answeredBy?: string;
   onResolve: (decision: InteractionDecisionPayload) => void;
 }
 
@@ -20,19 +22,41 @@ function extractQuestionPrompt(payload: unknown): string | null {
   return null;
 }
 
+function extractPlaceholder(payload: unknown): string {
+  if (!payload || typeof payload !== "object") return "Type your response…";
+  const p = payload as Record<string, unknown>;
+  return typeof p.placeholder === "string" && p.placeholder.trim()
+    ? p.placeholder.trim()
+    : "Type your response…";
+}
+
 export function Confirmation({
   title,
   kind,
   payload,
   resolved = false,
+  answeredBy,
   onResolve,
   className,
   ...props
 }: ConfirmationProps) {
   const [reply, setReply] = useState("");
+  if (kind === "choice") {
+    return (
+      <ChoiceCard
+        title={title}
+        payload={payload}
+        resolved={resolved}
+        answeredBy={answeredBy}
+        onResolve={onResolve}
+        className={className}
+      />
+    );
+  }
   const isQuestion = kind === "question";
   const isPlanConfirm = kind === "plan_confirm";
   const questionPrompt = isQuestion ? extractQuestionPrompt(payload) : null;
+  const questionPlaceholder = isQuestion ? extractPlaceholder(payload) : "Type your response…";
 
   function handleQuestionSubmit(e: FormEvent) {
     e.preventDefault();
@@ -85,13 +109,15 @@ export function Confirmation({
       )}
 
       {resolved ? (
-        <p className="mt-2 text-[11px] text-muted-foreground">Response submitted.</p>
+        <p className="mt-2 text-[11px] text-muted-foreground">
+          {answeredBy === "chat" ? "Answered in chat." : "Response submitted."}
+        </p>
       ) : isQuestion ? (
         <form onSubmit={handleQuestionSubmit} className="mt-2.5 flex items-center gap-1.5">
           <input
             value={reply}
             onChange={(e) => setReply(e.target.value)}
-            placeholder="Type your response…"
+            placeholder={questionPlaceholder}
             className="h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-xs outline-none focus:border-sky-500"
           />
           <button

@@ -1,4 +1,5 @@
 // Canonical event union. See docs/01-architecture/protocol-and-gateway.md.
+import type { SuggestedReplyOption } from "./contracts.js";
 
 export interface EventEnvelope<T extends string = string, P = unknown> {
   type: T;
@@ -88,6 +89,7 @@ export type CanonicalEvent =
         metrics?: RunMetrics;
       }
     >
+  | EventEnvelope<"ui.suggestions", { options: SuggestedReplyOption[]; multiple?: boolean }>
   | EventEnvelope<"custom", { name: string; data: unknown }>;
 
 export interface MessageAttachment {

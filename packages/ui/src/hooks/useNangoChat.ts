@@ -8,6 +8,7 @@ import type {
   MessageAttachment,
   RunEventRecord,
   SessionRecord,
+  SuggestedReplyOption,
   TaskRecord,
   TaskStrategy,
   TokenUsage,
@@ -21,7 +22,14 @@ import { useWorkbenchStore } from "../store/workbench";
 export interface InteractionDecisionPayload {
   approved: boolean;
   answer?: string;
+  selected?: string[];
+  answeredBy?: string;
   feedback?: string;
+}
+
+export interface ChatSuggestions {
+  options: SuggestedReplyOption[];
+  multiple?: boolean;
 }
 
 export type ChatItem =
@@ -33,6 +41,7 @@ export type ChatItem =
       attachments?: MessageAttachment[];
       streaming?: boolean;
       usage?: TokenUsage;
+      suggestions?: ChatSuggestions;
     }
   | {
       id: string;
@@ -61,6 +70,7 @@ export type ChatItem =
       title: string;
       payload: unknown;
       resolved?: boolean;
+      answeredBy?: string;
     }
   | {
       id: string;
@@ -127,6 +137,7 @@ function eventsToChatItems(
 ): ChatItem[] {
   const out: ChatItem[] = [];
   const seenToolCalls = new Set<string>();
+  let pendingSuggestions: ChatSuggestions | null = null;
   for (const ev of events) {
     const p = (ev.payload ?? {}) as Record<string, unknown>;
     if (ev.eventType === "reasoning.message") {
@@ -151,7 +162,20 @@ function eventsToChatItems(
           role,
           text: String(p.text ?? ""),
           ...(attachments?.length ? { attachments } : {}),
+          ...(role === "assistant" && pendingSuggestions
+            ? { suggestions: pendingSuggestions }
+            : {}),
         });
+        if (role === "assistant" && pendingSuggestions) pendingSuggestions = null;
+      }
+    } else if (ev.eventType === "ui.suggestions") {
+      const options = Array.isArray(p.options) ? (p.options as SuggestedReplyOption[]) : [];
+      if (options.length > 0) {
+        const sugg: ChatSuggestions = {
+          options,
+          ...(p.multiple === true ? { multiple: true } : {}),
+        };
+        pendingSuggestions = sugg;
       }
     } else if (ev.eventType === "tool.call") {
       const callId = String(p.toolCallId);
@@ -202,6 +226,15 @@ function eventsToChatItems(
         kind: "notice",
         text: `Handed off to ${String(p.toAgentId)}: ${String(p.summary ?? "")}`,
       });
+    }
+  }
+  if (pendingSuggestions) {
+    for (let i = out.length - 1; i >= 0; i--) {
+      const it = out[i];
+      if (it && it.kind === "message" && it.role === "assistant") {
+        it.suggestions = pendingSuggestions;
+        break;
+      }
     }
   }
   for (const int of pendingInteractions) {
@@ -255,6 +288,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
   const [running, setRunning] = useState(false);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const [items, setItems] = useState<ChatItem[]>([]);
+  const pendingLiveSuggestionsRef = useRef<ChatSuggestions | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const reqSeq = useRef(0);
@@ -471,6 +505,37 @@ export function useNangoChat(opts: UseNangoChatOptions) {
         ];
       });
       optsRef.current.onBoardChange?.();
+    } else if (ev.type === "interaction.resolved") {
+      const dec = ev.payload.decision as { answeredBy?: string } | null | undefined;
+      setItems((prev) =>
+        prev.map((it) =>
+          it.kind === "interaction" && it.interactionId === ev.payload.interactionId
+            ? {
+                ...it,
+                resolved: true,
+                ...(dec?.answeredBy ? { answeredBy: dec.answeredBy } : {}),
+              }
+            : it,
+        ),
+      );
+      optsRef.current.onBoardChange?.();
+    } else if (ev.type === "ui.suggestions") {
+      const sugg: ChatSuggestions = {
+        options: ev.payload.options,
+        ...(ev.payload.multiple ? { multiple: true } : {}),
+      };
+      pendingLiveSuggestionsRef.current = sugg;
+      setItems((prev) => {
+        const next = [...prev];
+        for (let i = next.length - 1; i >= 0; i--) {
+          const it = next[i];
+          if (it && it.kind === "message" && it.role === "assistant") {
+            next[i] = { ...it, suggestions: sugg };
+            return next;
+          }
+        }
+        return prev;
+      });
     } else if (ev.type === "handoff.completed") {
       setActiveAgentId(ev.payload.toAgentId);
       setItems((prev) => [
@@ -499,14 +564,20 @@ export function useNangoChat(opts: UseNangoChatOptions) {
       setRunning(false);
       setActiveTaskId(null);
       const usage = ev.payload.usage;
+      const pendingSugg = pendingLiveSuggestionsRef.current;
+      pendingLiveSuggestionsRef.current = null;
       setItems((prev) => {
         const finalized = finalizeAllStreaming(prev);
-        if (!usage || usage.totalTokens <= 0) return finalized;
+        if ((!usage || usage.totalTokens <= 0) && !pendingSugg) return finalized;
         const next = [...finalized];
         for (let i = next.length - 1; i >= 0; i--) {
           const it = next[i];
           if (it && it.kind === "message" && it.role === "assistant") {
-            next[i] = { ...it, usage };
+            next[i] = {
+              ...it,
+              ...(usage && usage.totalTokens > 0 ? { usage } : {}),
+              ...(pendingSugg ? { suggestions: pendingSugg } : {}),
+            };
             break;
           }
         }
@@ -710,7 +781,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
         );
         const workspaceContext = optsRef.current.getWorkspaceContext?.() ?? undefined;
         const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
-        const res = await rpc<{ task?: TaskRecord }>({
+        const res = await rpc<{ task?: TaskRecord; answeredInteraction?: InteractionRecord }>({
           type: "run.start",
           clientRequestId: createClientRequestId(),
           sessionId: targetSessionId,
@@ -722,6 +793,16 @@ export function useNangoChat(opts: UseNangoChatOptions) {
           ...(browserTimeZone ? { timezone: browserTimeZone } : {}),
           ...(workspaceContext ? { workspaceContext } : {}),
         });
+        if (res?.answeredInteraction) {
+          const answeredId = res.answeredInteraction.id;
+          setItems((prev) =>
+            prev.map((it) =>
+              it.kind === "interaction" && it.interactionId === answeredId
+                ? { ...it, resolved: true, answeredBy: "chat" }
+                : it,
+            ),
+          );
+        }
         if (res?.task?.id) setActiveTaskId(res.task.id);
         optsRef.current.onBoardChange?.();
       }

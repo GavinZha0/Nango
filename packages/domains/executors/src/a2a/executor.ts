@@ -4,6 +4,7 @@ import {
   createId,
   parseExternalAgentKey,
   type CanonicalEvent,
+  type ChoiceOption,
   type DiscoveredExternalAgent,
   type Executor,
   type ExternalEndpointConfig,
@@ -31,6 +32,72 @@ export interface A2aPollResult {
   text?: string;
   usage?: { inputTokens: number; outputTokens: number; totalTokens: number };
   raw?: unknown;
+}
+
+function normalizeChoiceOption(raw: unknown): ChoiceOption | null {
+  if (typeof raw === "string" && raw.trim()) {
+    return { label: raw.trim() };
+  }
+  if (raw && typeof raw === "object") {
+    const o = raw as Record<string, unknown>;
+    const label =
+      typeof o.label === "string" && o.label.trim()
+        ? o.label.trim()
+        : typeof o.title === "string" && o.title.trim()
+          ? o.title.trim()
+          : typeof o.value === "string" && o.value.trim()
+            ? o.value.trim()
+            : "";
+    if (!label) return null;
+    const value = typeof o.value === "string" && o.value.trim() ? o.value.trim() : undefined;
+    const description =
+      typeof o.description === "string" && o.description.trim() ? o.description.trim() : undefined;
+    return {
+      label,
+      ...(value && value !== label ? { value } : {}),
+      ...(description ? { description } : {}),
+    };
+  }
+  return null;
+}
+
+function extractA2aChoiceOptions(raw: unknown): ChoiceOption[] {
+  if (!raw || typeof raw !== "object") return [];
+  const r = raw as {
+    metadata?: { options?: unknown };
+    status?: { message?: { metadata?: { options?: unknown }; parts?: unknown[] } };
+    parts?: unknown[];
+    artifacts?: Array<{ parts?: unknown[] }>;
+    artifact?: { parts?: unknown[] };
+  };
+  const candidates: unknown[] = [];
+  if (Array.isArray(r.metadata?.options)) candidates.push(...r.metadata.options);
+  if (Array.isArray(r.status?.message?.metadata?.options)) {
+    candidates.push(...r.status.message.metadata.options);
+  }
+  const allParts = [
+    ...(r.status?.message?.parts ?? []),
+    ...(r.parts ?? []),
+    ...(r.artifact?.parts ?? []),
+    ...(r.artifacts?.flatMap((a) => a.parts ?? []) ?? []),
+  ];
+  for (const part of allParts) {
+    if (!part || typeof part !== "object") continue;
+    const p = part as { kind?: unknown; type?: unknown; data?: { options?: unknown } };
+    if ((p.kind === "data" || p.type === "data") && Array.isArray(p.data?.options)) {
+      candidates.push(...p.data.options);
+    }
+  }
+  const out: ChoiceOption[] = [];
+  const seen = new Set<string>();
+  for (const c of candidates) {
+    const opt = normalizeChoiceOption(c);
+    if (opt && !seen.has(opt.label)) {
+      seen.add(opt.label);
+      out.push(opt);
+    }
+  }
+  return out;
 }
 
 interface A2aPart {
@@ -81,6 +148,23 @@ interface A2aResultEnvelope {
     };
   };
   final?: boolean;
+}
+
+function extractA2aPromptText(raw: unknown, fallback: string): string {
+  if (!raw || typeof raw !== "object") return fallback;
+  const r = raw as A2aResultEnvelope;
+  const parts = firstNonEmptyParts(
+    r.status?.message?.parts,
+    r.parts,
+    r.artifact?.parts,
+    r.artifacts?.flatMap((a) => a.parts ?? []),
+  );
+  const textOnly = parts
+    .filter((p) => typeof p?.text === "string" && p.text.trim().length > 0)
+    .map((p) => p.text!.trim())
+    .join("\n")
+    .trim();
+  return textOnly || fallback;
 }
 
 function firstNonEmptyParts(...sources: Array<readonly A2aPart[] | undefined>): A2aPart[] {
@@ -256,15 +340,28 @@ export class A2aExecutor implements Executor {
         throw new Error("Remote A2A task exceeded job deadline while still working");
       }
       if (polled.state === "input_required" || polled.state === "auth_required") {
+        const prompt = polled.text || "The remote agent requested additional input to continue.";
+        const options =
+          polled.state === "input_required" ? extractA2aChoiceOptions(polled.raw) : [];
+        const isChoice = options.length > 0;
+        const choiceQuestion = isChoice ? redact(extractA2aPromptText(polled.raw, prompt)) : prompt;
         await ctx.primitives.ask({
-          kind: "question",
+          kind: isChoice ? "choice" : "question",
           title:
             polled.state === "auth_required" ? "Authentication required" : "Agent requests input",
-          payload: {
-            remoteTaskId: prevTaskRef.remoteTaskId,
-            state: polled.state === "auth_required" ? "auth-required" : "input-required",
-            prompt: polled.text || "The remote agent requested additional input to continue.",
-          },
+          payload: isChoice
+            ? {
+                remoteTaskId: prevTaskRef.remoteTaskId,
+                state: "input-required",
+                question: choiceQuestion,
+                options,
+                allowOther: true,
+              }
+            : {
+                remoteTaskId: prevTaskRef.remoteTaskId,
+                state: polled.state === "auth_required" ? "auth-required" : "input-required",
+                prompt,
+              },
         });
         yield makeEvent("run.finished", {
           status: "waiting",
@@ -351,14 +448,26 @@ export class A2aExecutor implements Executor {
       if (state) lastRemoteState = state;
       if (state === "input-required" || state === "auth-required") {
         awaitingInput = true;
+        const prompt = text || "The remote agent requested additional input to continue.";
+        const options = state === "input-required" ? extractA2aChoiceOptions(result) : [];
+        const isChoice = options.length > 0;
+        const choiceQuestion = isChoice ? redact(extractA2aPromptText(result, prompt)) : prompt;
         await ctx.primitives.ask({
-          kind: "question",
+          kind: isChoice ? "choice" : "question",
           title: state === "auth-required" ? "Authentication required" : "Agent requests input",
-          payload: {
-            remoteTaskId: trackedTaskId,
-            state,
-            prompt: text || "The remote agent requested additional input to continue.",
-          },
+          payload: isChoice
+            ? {
+                remoteTaskId: trackedTaskId,
+                state,
+                question: choiceQuestion,
+                options,
+                allowOther: true,
+              }
+            : {
+                remoteTaskId: trackedTaskId,
+                state,
+                prompt,
+              },
         });
         return emitted;
       }

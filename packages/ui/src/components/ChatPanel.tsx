@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import type { ChatItem, InteractionDecisionPayload } from "../hooks/useNangoChat";
 import { api, getBlobRawUrl } from "../lib/api";
+import { SuggestionChips } from "./chat/SuggestionChips";
 import {
   CollapsibleUserMessage,
   Confirmation,
@@ -486,6 +487,19 @@ export function ChatPanel({
                             }
                           />
                         )}
+                        {item.role === "assistant" &&
+                          !running &&
+                          item.id === lastAssistantId &&
+                          item.suggestions &&
+                          item.suggestions.options.length > 0 && (
+                            <SuggestionChips
+                              options={item.suggestions.options}
+                              multiple={item.suggestions.multiple}
+                              onSelect={(text) => {
+                                onSend(text, strategy, approvalMode, workingDir);
+                              }}
+                            />
+                          )}
                       </Message>
                     );
                   }
@@ -497,6 +511,7 @@ export function ChatPanel({
                         kind={item.interactionKind}
                         payload={item.payload}
                         resolved={item.resolved}
+                        answeredBy={item.answeredBy}
                         onResolve={(decision) => onResolveInteraction(item.interactionId, decision)}
                       />
                     );

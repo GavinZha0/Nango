@@ -219,9 +219,9 @@ describe("Transcript replay, deferred ask results, and token-based compaction", 
               toolCallId: "tc_ask_env",
               toolName: "ask",
               input: JSON.stringify({
-                kind: "question",
-                title: "Which env?",
-                payload: { options: ["staging", "prod"] },
+                kind: "choice",
+                question: "Which env?",
+                options: [{ label: "staging" }, { label: "prod" }],
               }),
             },
             {

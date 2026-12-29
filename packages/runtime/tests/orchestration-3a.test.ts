@@ -516,9 +516,9 @@ describe("Phase 3A: Target/Strategy Resolution (O-1a), Nango Delegation (O-2a), 
                 memberAttempts++;
                 if (ctx.resumeInteractions.length === 0) {
                   return toolCallStream("tc_ask_rc", "ask", {
-                    kind: "question",
-                    title: "Which release candidate?",
-                    payload: { options: ["rc1", "rc2"] },
+                    kind: "choice",
+                    question: "Which release candidate?",
+                    options: [{ label: "rc1" }, { label: "rc2" }],
                   });
                 }
                 return textStream("Inspected rc2: ready.");

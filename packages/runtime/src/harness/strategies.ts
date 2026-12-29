@@ -166,6 +166,112 @@ function formatChildOutcomesTurnContext(
   return `## Delegated Subtask Outcomes\n${lines.join("\n")}`;
 }
 
+export function buildHumanInteractionTools(ctx: RunContext, store: KernelStore): ToolSet {
+  const isAsyncChild = ctx.task.parentTaskId !== null && ctx.task.deliveryMode === "notify";
+  const allowAsk = !ctx.unattended || isAsyncChild;
+  const allowSuggest = !ctx.unattended;
+  const tools: ToolSet = {};
+
+  if (allowAsk) {
+    tools.ask = tool({
+      description:
+        "Suspend the current task and wait for the user's answer when the task genuinely cannot continue without it. Use kind='choice' to present structured options or kind='question' for free-text input. For optional next-step suggestions at the end of a reply, use suggest_replies instead.",
+      inputSchema: z.object({
+        kind: z.enum(["choice", "question"]),
+        question: z.string().min(1).describe("The question or prompt to show the user"),
+        title: z.string().optional().describe("Short card title (defaults to the question)"),
+        options: z
+          .array(
+            z.object({
+              label: z.string().min(1),
+              value: z.string().optional(),
+              description: z.string().optional(),
+            }),
+          )
+          .optional()
+          .describe("Selectable options (required when kind='choice')"),
+        multiple: z.boolean().optional().describe("Allow selecting multiple options (choice only)"),
+        allowOther: z
+          .boolean()
+          .optional()
+          .describe("Allow a custom free-text 'Other' option (choice only)"),
+        placeholder: z.string().optional().describe("Input placeholder text (question only)"),
+      }),
+      execute: async (input, opts) => {
+        if (input.kind === "choice" && (!input.options || input.options.length === 0)) {
+          return toolError("INVALID_ARGUMENT", "ask(kind='choice') requires at least one option.", {
+            hint: "Pass a non-empty options array with { label, value?, description? } entries, or use kind='question'.",
+          });
+        }
+        const title = input.title?.trim() || input.question.trim().slice(0, 60);
+        const payload =
+          input.kind === "choice"
+            ? {
+                question: input.question,
+                options: input.options!,
+                ...(input.multiple !== undefined ? { multiple: input.multiple } : {}),
+                ...(input.allowOther !== undefined ? { allowOther: input.allowOther } : {}),
+              }
+            : {
+                question: input.question,
+                ...(input.placeholder ? { placeholder: input.placeholder } : {}),
+              };
+        return ctx.primitives.ask({
+          kind: input.kind,
+          title,
+          payload,
+          toolCallId: opts.toolCallId,
+        });
+      },
+    });
+  }
+
+  if (allowSuggest) {
+    tools.suggest_replies = tool({
+      description:
+        "Offer clickable follow-up reply suggestions under your final message without suspending the conversation. The user can click a chip or ignore them and type anything else.",
+      inputSchema: z.object({
+        options: z
+          .array(
+            z.object({
+              label: z.string().min(1),
+              value: z.string().optional(),
+            }),
+          )
+          .min(1)
+          .max(8),
+        multiple: z.boolean().optional(),
+      }),
+      execute: async ({ options, multiple }) => {
+        const payload = {
+          options,
+          ...(multiple !== undefined ? { multiple } : {}),
+        };
+        const evt = store.appendRunEvent(
+          ctx.run.id,
+          ctx.run.stepCursor + 1,
+          "ui.suggestions",
+          payload,
+        );
+        ctx.emit({
+          type: "ui.suggestions",
+          runId: ctx.run.id,
+          taskId: ctx.task.id,
+          sessionId: ctx.sessionId,
+          userId: ctx.userId,
+          stepNo: evt.stepNo,
+          seq: evt.seq,
+          timestamp: evt.createdAt,
+          payload,
+        });
+        return { offered: options.length };
+      },
+    });
+  }
+
+  return tools;
+}
+
 export function createReactStrategy(deps: StrategyDeps): OrchestrationStrategy {
   return {
     id: "react",
@@ -173,6 +279,8 @@ export function createReactStrategy(deps: StrategyDeps): OrchestrationStrategy {
     async execute(ctx, signal): Promise<StrategyResult> {
       const resolved = await deps.resolveTools?.(ctx.agentId, ctx, signal);
       const limits = deps.resolveLimits?.(ctx.agentId, ctx);
+      const interactionTools = buildHumanInteractionTools(ctx, deps.store);
+      const mergedTools: ToolSet = { ...(resolved?.tools ?? {}), ...interactionTools };
       const out = await runAgentLoop(
         ctx,
         {
@@ -182,7 +290,7 @@ export function createReactStrategy(deps: StrategyDeps): OrchestrationStrategy {
           model: deps.resolveModel(ctx.agentId, ctx),
           system: deps.resolveSystem?.(ctx.agentId, ctx),
           turnContext: deps.resolveTurnContext?.(ctx.agentId, ctx),
-          tools: resolved?.tools,
+          tools: Object.keys(mergedTools).length > 0 ? mergedTools : undefined,
           writeTools: resolved?.writeTools,
           toolRisks: resolved?.toolRisks,
           maxSteps: limits?.maxSteps,
@@ -410,19 +518,10 @@ export function createSupervisorStrategy(deps: DelegatingStrategyDeps): Orchestr
           }),
           execute: async ({ steps }) => {
             await ctx.primitives.updatePlan(steps);
-            return { ok: true, count: steps.length };
+            return { count: steps.length };
           },
         }),
-        ask: tool({
-          description: "Suspend and ask the user for confirmation or input.",
-          inputSchema: z.object({
-            kind: z.enum(["approval", "question", "form", "plan_confirm"]),
-            title: z.string(),
-            payload: z.unknown(),
-          }),
-          execute: async (input, opts) =>
-            ctx.primitives.ask({ ...input, toolCallId: opts.toolCallId }),
-        }),
+        ...buildHumanInteractionTools(ctx, deps.store),
       };
 
       const wakeGroupId =
@@ -691,6 +790,7 @@ export function createPlanExecuteStrategy(deps: DelegatingStrategyDeps): Orchest
           .join("\n\n");
 
         const limits = deps.resolveLimits?.(ctx.agentId, ctx);
+        const synthesisTools = buildHumanInteractionTools(ctx, deps.store);
         const out = await runAgentLoop(
           ctx,
           {
@@ -700,6 +800,7 @@ export function createPlanExecuteStrategy(deps: DelegatingStrategyDeps): Orchest
             model: deps.resolveModel(ctx.agentId, ctx),
             system: synthesisSystem,
             turnContext,
+            tools: Object.keys(synthesisTools).length > 0 ? synthesisTools : undefined,
             contextWindowTokens: limits?.contextWindowTokens,
             redactText: deps.redactText,
           },
@@ -797,9 +898,10 @@ export function createPlanExecuteStrategy(deps: DelegatingStrategyDeps): Orchest
               title: `Confirm plan (${steps.length} steps)`,
               payload: { steps },
             });
-            return { ok: true, stepCount: steps.length };
+            return { stepCount: steps.length };
           },
         }),
+        ...buildHumanInteractionTools(ctx, deps.store),
       };
 
       const baseSystem = deps.resolveSystem?.(ctx.agentId, ctx);

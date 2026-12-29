@@ -60,7 +60,7 @@ describe("Supervisor and Plan-Execute strategy hardening", () => {
             type: "tool-call",
             toolCallId: "tc_ask",
             toolName: "ask",
-            input: JSON.stringify({ kind: "question", title: "Need input", payload: {} }),
+            input: JSON.stringify({ kind: "question", question: "Need input" }),
           },
           {
             type: "tool-call",

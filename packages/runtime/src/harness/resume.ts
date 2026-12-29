@@ -177,20 +177,33 @@ export async function applyResumeInteractions(params: ResumeInteractionsParams):
     } else if (r.toolCallId) {
       // Tool-originated ask/question/form returns its human answer as a deferred tool-result
       // correlated to the original toolCallId (never as an uncorrelated user message).
-      const resEvt = store.db.tx(() => {
-        store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "interaction.resolved", {
-          interactionId: r.id,
-          approved,
-          decision: r.decision,
-        });
-        return store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "tool.result", {
+      const { resolvedEvt, resEvt } = store.db.tx(() => {
+        const resolved = store.appendRunEvent(
+          ctx.run.id,
+          ctx.run.stepCursor,
+          "interaction.resolved",
+          {
+            interactionId: r.id,
+            approved,
+            decision: r.decision,
+          },
+        );
+        const toolRes = store.appendRunEvent(ctx.run.id, ctx.run.stepCursor, "tool.result", {
           toolCallId: r.toolCallId,
           toolName: "ask",
           ok: true,
           result: r.decision ?? null,
           isError: false,
         });
+        return { resolvedEvt: resolved, resEvt: toolRes };
       });
+      emitPersisted(
+        "interaction.resolved",
+        resolvedEvt.stepNo,
+        resolvedEvt.seq,
+        resolvedEvt.payload,
+        resolvedEvt.createdAt,
+      );
       emitPersisted("tool.result", resEvt.stepNo, resEvt.seq, resEvt.payload, resEvt.createdAt);
       messages.push({
         role: "tool",

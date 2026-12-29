@@ -102,6 +102,28 @@ export function handleGatewayWsMessage(host: WsHandlerHost, ws: WSContext, raw: 
       if (msg.workspaceContext) {
         host.setSessionContext(msg.sessionId, msg.workspaceContext);
       }
+      // Answer-by-chat: if a top-level attended task in this session is waiting on a choice/question,
+      // route a plain user message to resolve that interaction instead of spawning a parallel task.
+      if (attachments.length === 0 && msg.goal.trim()) {
+        const waitingTopLevel = host.kernel.store
+          .listTasks({ sessionId: msg.sessionId, status: "waiting_interaction" })
+          .find((t) => t.parentTaskId === null && !t.unattended);
+        if (waitingTopLevel) {
+          const pending = host.kernel.store
+            .listInteractions({ taskId: waitingTopLevel.id, status: "pending" })
+            .find((i) => i.kind === "choice" || i.kind === "question");
+          if (pending) {
+            const text = msg.goal.trim();
+            const answeredInteraction = host.kernel.resolveInteraction(
+              pending.id,
+              { approved: true, answeredBy: "chat", text, answer: text },
+              userId,
+            );
+            ackOk({ task: waitingTopLevel, answeredInteraction });
+            return;
+          }
+        }
+      }
       const validatedWorkingDir = host.resolveValidatedWorkingDir(msg.workingDir);
       const fallbackTitle = attachments[0]?.name ?? "Image attachment";
       if (!session.title) {

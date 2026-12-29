@@ -31,8 +31,19 @@ export type RunStatus =
   | "failed"
   | "cancelled";
 
-export type InteractionKind = "approval" | "question" | "form" | "plan_confirm";
+export type InteractionKind = "approval" | "question" | "choice" | "form" | "plan_confirm";
 export type InteractionStatus = "pending" | "resolved" | "expired" | "cancelled";
+
+export interface ChoiceOption {
+  label: string;
+  value?: string;
+  description?: string;
+}
+
+export interface SuggestedReplyOption {
+  label: string;
+  value?: string;
+}
 
 export type InboxSource =
   | "user"
