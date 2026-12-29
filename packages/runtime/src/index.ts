@@ -28,6 +28,7 @@ export * from "./gateway/routes/ssh.js";
 export * from "./gateway/routes/datasources.js";
 export * from "./guardrails/index.js";
 export * from "./triggers/async-poller.js";
+export * from "./triggers/proactive-rule.js";
 export * from "./triggers/schedule-trigger.js";
 export * from "./triggers/schedule-tools.js";
 export * from "./create-runtime.js";

@@ -229,8 +229,31 @@ export class A2aExecutor implements Executor {
       const polled =
         extractWakePollResult(ctx) ?? (await this.pollTask(prevTaskRef, combinedSignal));
       if (polled.state === "running") {
-        await this.cancel(ctx.run.id, prevTaskRef);
-        throw new Error("Remote A2A task timed out while still working");
+        // A-3: Separate wait expiry from overall job deadline — re-sleep before deadline; cancel only per policy.
+        const rawDeadline =
+          typeof prevTaskRef.meta?.deadlineAt === "string" ? prevTaskRef.meta.deadlineAt : null;
+        const deadlineMs = rawDeadline ? Date.parse(rawDeadline) : NaN;
+        const nowMs = Date.now();
+        if (Number.isFinite(deadlineMs) && nowMs < deadlineMs) {
+          const waitWindowMs = Math.max(
+            1000,
+            Math.min(
+              deadlineMs - nowMs,
+              ((prevTaskRef.meta?.waitWindowSec as number | undefined) ?? 300) * 1000,
+            ),
+          );
+          await ctx.primitives.waitFor({
+            eventTypes: ["a2a.task.updated"],
+            meta: { kind: "a2a", remoteTaskId: prevTaskRef.remoteTaskId },
+            timeoutAt: new Date(nowMs + waitWindowMs).toISOString(),
+          });
+          return;
+        }
+        const cancelOnDeadline = prevTaskRef.meta?.cancelOnDeadline !== false;
+        if (cancelOnDeadline) {
+          await this.cancel(ctx.run.id, prevTaskRef);
+        }
+        throw new Error("Remote A2A task exceeded job deadline while still working");
       }
       if (polled.state === "input_required" || polled.state === "auth_required") {
         await ctx.primitives.ask({
@@ -425,15 +448,32 @@ export class A2aExecutor implements Executor {
       trackedTaskId &&
       (lastRemoteState === "working" || lastRemoteState === "submitted")
     ) {
-      const asyncTimeoutSec = Math.max(
+      const jobDeadlineSec = Math.max(
         endpointCfg.asyncTimeoutSec ?? 1800,
         endpointCfg.syncTimeoutSec,
       );
-      const timeoutAt = new Date(Date.now() + asyncTimeoutSec * 1000).toISOString();
+      const waitWindowSec = Math.min(jobDeadlineSec, 300);
+      const nowMs = Date.now();
+      const deadlineAt = new Date(nowMs + jobDeadlineSec * 1000).toISOString();
+      const waitExpiryAt = new Date(nowMs + waitWindowSec * 1000).toISOString();
+      ctx.setExternalRef?.({
+        kind: "a2a",
+        remoteTaskId: trackedTaskId,
+        endpoint: activeUrl,
+        pollEventType: "a2a.task.updated",
+        ...(trackedContextId ? { contextId: trackedContextId } : {}),
+        meta: {
+          endpointId: parsedKey.endpointId,
+          userId: ctx.userId,
+          deadlineAt,
+          waitWindowSec,
+          cancelOnDeadline: true,
+        },
+      });
       await ctx.primitives.waitFor({
         eventTypes: ["a2a.task.updated"],
         meta: { kind: "a2a", remoteTaskId: trackedTaskId },
-        timeoutAt,
+        timeoutAt: waitExpiryAt,
       });
       return;
     }

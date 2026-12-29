@@ -5,7 +5,7 @@ import { ExternalAgentHub } from "@nango/domain-executors";
 import { BlobStore, KernelStore, NangoKernel, openKernelDb } from "@nango/kernel";
 import type { ExternalEndpointConfig } from "@nango/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AsyncJobPoller } from "../src/index.js";
+import { AsyncJobPoller, ProactiveRuleEngine, hasBoardChangesSince } from "../src/index.js";
 
 const dirs: string[] = [];
 const makeTemp = () => {
@@ -472,6 +472,182 @@ describe("AsyncJobPoller & A2A sleep/restart/HITL recovery", () => {
       expect(seenMeta).toEqual([{ kind: "mcp", jobId: "mcp_job_42", toolCallId: "tc_1" }]);
       expect(resumedCalled).toBe(true);
       expect(kernel.store.getTaskOrThrow(task.id).status).toBe("completed");
+    } finally {
+      await kernel.shutdown();
+    }
+  });
+
+  it("re-sleeps slow remote A2A jobs on wait expiry before job deadline and only cancels after deadline (A-3)", async () => {
+    const dir = makeTemp();
+    let remoteState: "TASK_STATE_WORKING" | "TASK_STATE_COMPLETED" = "TASK_STATE_WORKING";
+    let cancelCalls = 0;
+
+    const mockFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { method?: string };
+      if (body.method === "message/stream" || body.method === "message/send") {
+        return Response.json({
+          jsonrpc: "2.0",
+          result: { kind: "task", id: "rt_slow_1", status: { state: "TASK_STATE_WORKING" } },
+        });
+      }
+      if (body.method === "tasks/get") {
+        return Response.json({
+          jsonrpc: "2.0",
+          result: {
+            kind: "task",
+            id: "rt_slow_1",
+            status: {
+              state: remoteState,
+              ...(remoteState === "TASK_STATE_COMPLETED"
+                ? { message: { parts: [{ kind: "text", text: "Slow remote finished!" }] } }
+                : {}),
+            },
+          },
+        });
+      }
+      if (body.method === "tasks/cancel") {
+        cancelCalls++;
+        return Response.json({ jsonrpc: "2.0", result: { ok: true } });
+      }
+      return new Response("Unexpected", { status: 500 });
+    }) as unknown as typeof fetch;
+
+    const inst = createWiredKernel(dir, mockFetch);
+    inst.kernel.boot();
+    try {
+      const ses = inst.kernel.createSession({ activeAgentId: "ext:remote-a2a:researcher" });
+      const task = inst.kernel.submitTask({
+        sessionId: ses.id,
+        title: "Slow A2A",
+        goal: "Run long report",
+      });
+      await inst.kernel.waitForIdle();
+      expect(inst.kernel.store.getTaskOrThrow(task.id).status).toBe("sleeping");
+
+      // Simulate first wait window expiring while job deadline is still far in the future.
+      inst.kernel.store.updateTask(task.id, {
+        waitFor: {
+          eventTypes: ["a2a.task.updated"],
+          meta: { kind: "a2a", remoteTaskId: "rt_slow_1" },
+          timeoutAt: new Date(Date.now() - 1000).toISOString(),
+        },
+      });
+      inst.kernel.tickTimeouts();
+      await inst.kernel.waitForIdle();
+
+      // Must NOT cancel the slow remote job — must re-sleep!
+      expect(cancelCalls).toBe(0);
+      expect(inst.kernel.store.getTaskOrThrow(task.id).status).toBe("sleeping");
+
+      // Now remote finishes -> poller wakes and completes it cleanly.
+      remoteState = "TASK_STATE_COMPLETED";
+      await inst.poller.tick();
+      await inst.kernel.waitForIdle();
+      expect(inst.kernel.store.getTaskOrThrow(task.id).status).toBe("completed");
+      expect(inst.kernel.store.getTaskOrThrow(task.id).outcomeSummary).toBe(
+        "Slow remote finished!",
+      );
+      expect(cancelCalls).toBe(0);
+    } finally {
+      await inst.kernel.shutdown();
+    }
+  });
+
+  it("enforces opt-in proactive rule coalescing, caps, no self-triggering, and deterministic idle checks (A-4)", async () => {
+    const dir = makeTemp();
+    const kernel = new NangoKernel({ dataDir: dir });
+    let executorRuns = 0;
+    kernel.registerExecutor({
+      kind: "builtin",
+      start() {
+        executorRuns++;
+        return {
+          [Symbol.asyncIterator]: () => ({
+            next: async () => ({
+              value: { status: "completed" as const, summary: "Handled alert" },
+              done: true,
+            }),
+          }),
+        };
+      },
+      async cancel() {},
+    });
+    kernel.boot();
+
+    try {
+      const ses = kernel.createSession();
+      const idleCheckStart = new Date(Date.now() + 10).toISOString();
+      expect(hasBoardChangesSince(kernel.store, ses.id, idleCheckStart)).toBe(false);
+
+      // 1. Disabled by default: unread events spend 0 tokens and create 0 tasks.
+      kernel.submitInboxEvent({
+        sessionId: ses.id,
+        source: "trigger",
+        eventType: "webhook.alert",
+        dedupeKey: "alert_1",
+        payload: { severity: "high" },
+      });
+      const disabledEngine = new ProactiveRuleEngine({
+        kernel,
+        rule: {
+          id: "alert-triage",
+          enabled: false,
+          eventTypes: ["webhook.alert"],
+          targetAgentId: "supervisor",
+        },
+      });
+      expect(disabledEngine.evaluate()).toHaveLength(0);
+      expect(executorRuns).toBe(0);
+
+      // 2. Opt-in rule coalesces burst into 1 unattended task, ignores self-triggered events, enforces cooldown.
+      kernel.submitInboxEvent({
+        sessionId: ses.id,
+        source: "trigger",
+        eventType: "webhook.alert",
+        dedupeKey: "alert_2",
+        payload: { severity: "high" },
+      });
+      kernel.submitInboxEvent({
+        sessionId: ses.id,
+        source: "trigger",
+        eventType: "webhook.alert",
+        dedupeKey: "alert_self",
+        payload: { proactiveRuleId: "alert-triage" },
+      });
+
+      const now = Date.now();
+      const enabledEngine = new ProactiveRuleEngine({
+        kernel,
+        rule: {
+          id: "alert-triage",
+          enabled: true,
+          eventTypes: ["webhook.alert"],
+          targetAgentId: "supervisor",
+          cooldownMs: 60_000,
+          maxTasksPerHour: 2,
+        },
+      });
+      const created = enabledEngine.evaluate(now);
+      expect(created).toHaveLength(1);
+      expect(created[0]?.unattended).toBe(true);
+      await kernel.waitForIdle();
+      expect(executorRuns).toBe(1);
+
+      // Repeated trigger within cooldown cannot chain unboundedly.
+      kernel.submitInboxEvent({
+        sessionId: ses.id,
+        source: "trigger",
+        eventType: "webhook.alert",
+        dedupeKey: "alert_3",
+        payload: { severity: "medium" },
+      });
+      expect(enabledEngine.evaluate(now + 1000)).toHaveLength(0);
+      expect(executorRuns).toBe(1);
+
+      // Deterministic digest check detects board change after the proactive task ran.
+      expect(hasBoardChangesSince(kernel.store, ses.id, new Date(now - 10_000).toISOString())).toBe(
+        true,
+      );
     } finally {
       await kernel.shutdown();
     }

@@ -243,5 +243,5 @@ Update this table as items ship (commit hash or PR link).
 | 2 | I-1 … I-6 | Done |
 | G | G-1, G-2 | Done |
 | 3 | O-1a … O-5a | Not started |
-| 4 | A-1 … A-4 | Not started |
+| 4 | A-1 … A-4 | Done |
 | 5 | F-1 … F-5 | Not started |

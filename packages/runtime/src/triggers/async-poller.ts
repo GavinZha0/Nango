@@ -109,9 +109,22 @@ export class AsyncJobPoller {
     handler: AsyncJobPollHandler,
   ): Promise<void> {
     this.inFlight.add(task.id);
+    // A-3: Capture wait identity before polling so late results cannot wake a superseded wait.
+    const waitUpdatedAt = task.updatedAt;
+    const waitTimeoutAt = task.waitFor?.timeoutAt ?? null;
     try {
       const outcome = await handler(task, meta, AbortSignal.timeout(this.pollTimeoutMs));
       if (this.stopped) return;
+      const latest = this.kernel.store.getTask(task.id);
+      if (
+        !latest ||
+        latest.status !== "sleeping" ||
+        latest.updatedAt !== waitUpdatedAt ||
+        (latest.waitFor?.timeoutAt ?? null) !== waitTimeoutAt
+      ) {
+        this.backoff.delete(task.id);
+        return;
+      }
       if (outcome.state === "running") {
         this.scheduleNext(task.id);
         return;
