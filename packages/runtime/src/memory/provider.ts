@@ -245,19 +245,32 @@ export class MemoryToolProvider implements ToolProvider {
     if (action === "read") {
       return this.opts.store.read(target, memCtx);
     }
-    if (action === "add") {
-      return this.opts.store.add(target, String(input.content ?? ""), memCtx);
-    }
-    if (action === "replace") {
-      return this.opts.store.replace(
-        target,
-        String(input.old_text ?? ""),
-        String(input.new_content ?? ""),
-        memCtx,
-      );
-    }
-    if (action === "remove") {
-      return this.opts.store.remove(target, String(input.old_text ?? ""), memCtx);
+    if (action === "add" || action === "replace" || action === "remove") {
+      const before = this.opts.store.read(target, memCtx).content;
+      const result =
+        action === "add"
+          ? this.opts.store.add(target, String(input.content ?? ""), memCtx)
+          : action === "replace"
+            ? this.opts.store.replace(
+                target,
+                String(input.old_text ?? ""),
+                String(input.new_content ?? ""),
+                memCtx,
+              )
+            : this.opts.store.remove(target, String(input.old_text ?? ""), memCtx);
+      const after = this.opts.store.read(target, memCtx).content;
+      if (this.opts.kernelStore && ctx.runId) {
+        this.opts.kernelStore.appendRunEvent(ctx.runId, 0, "memory.updated", {
+          target,
+          action,
+          before,
+          after,
+          userId: ctx.userId,
+          agentId: ctx.agentId,
+          taskId: ctx.taskId,
+        });
+      }
+      return result;
     }
     throw new NangoError("INVALID_STATE", `Unsupported memory action: '${action}'`);
   }

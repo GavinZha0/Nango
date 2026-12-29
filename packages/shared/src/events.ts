@@ -54,6 +54,18 @@ export type CanonicalEvent =
     >
   | EventEnvelope<"inbox.injected", { inboxIds: string[]; count: number }>
   | EventEnvelope<
+      "memory.updated",
+      {
+        target: "user" | "memory";
+        action: "add" | "replace" | "remove";
+        before: string;
+        after: string;
+        userId?: string;
+        agentId: string;
+        taskId: string;
+      }
+    >
+  | EventEnvelope<
       "run.finished",
       {
         status: "completed" | "waiting" | "sleeping" | "interrupted";

@@ -709,6 +709,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
           ),
         );
         const workspaceContext = optsRef.current.getWorkspaceContext?.() ?? undefined;
+        const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
         const res = await rpc<{ task?: TaskRecord }>({
           type: "run.start",
           clientRequestId: createClientRequestId(),
@@ -718,6 +719,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
           strategy,
           ...(approvalMode ? { approvalMode } : {}),
           ...(workingDir !== undefined ? { workingDir } : {}),
+          ...(browserTimeZone ? { timezone: browserTimeZone } : {}),
           ...(workspaceContext ? { workspaceContext } : {}),
         });
         if (res?.task?.id) setActiveTaskId(res.task.id);

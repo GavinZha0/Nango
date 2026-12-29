@@ -192,6 +192,7 @@ export interface ToolPolicyRequest {
   workingDir: string | null;
   isWrite?: boolean;
   riskLevel?: ToolRiskLevel;
+  tainted?: boolean;
   approvalMode?: ApprovalMode;
   approvalModeSource?: ApprovalModeSource;
 }

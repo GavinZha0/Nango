@@ -196,7 +196,10 @@ export interface SchemaMigration {
 }
 
 // Forward-only SQLite migrations tracked via PRAGMA user_version (zero external ORM deps).
-export const MIGRATIONS: readonly SchemaMigration[] = [{ version: 1, sql: SCHEMA_SQL }];
+export const MIGRATIONS: readonly SchemaMigration[] = [
+  { version: 1, sql: SCHEMA_SQL },
+  { version: 2, sql: `ALTER TABLE session ADD COLUMN timezone TEXT;` },
+];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;
 
@@ -215,6 +218,7 @@ export function mapSession(r: Row): SessionRecord {
     pinned: Boolean(r.pinned),
     state: r.state as SessionState,
     workingDir: (r.working_dir as string | null) ?? null,
+    timezone: (r.timezone as string | null) ?? null,
     handoffSummary: (r.handoff_summary as string | null) ?? null,
     compactionSummary: (r.compaction_summary as string | null) ?? null,
     compactedBeforeEventId: (r.compacted_before_event_id as string | null) ?? null,

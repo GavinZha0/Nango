@@ -114,12 +114,6 @@ export class SshToolProvider implements ToolProvider {
           properties: {
             hostId: { type: "string", description: "Bound SSH host id or name" },
             command: { type: "string", minLength: 1, maxLength: 16000 },
-            timeoutSeconds: {
-              type: "integer",
-              minimum: 1,
-              maximum: 300,
-              description: "Execution timeout in seconds (1-300, default 60)",
-            },
           },
           required: ["hostId", "command"],
         },
@@ -148,7 +142,6 @@ export class SshToolProvider implements ToolProvider {
               items: { type: "string" },
               description: "Optional CLI arguments passed to the script",
             },
-            timeoutSeconds: { type: "integer", minimum: 1, maximum: 300 },
           },
           required: ["skill", "filename", "hostId"],
         },
@@ -277,12 +270,8 @@ export class SshToolProvider implements ToolProvider {
       if (!decision.allowed) {
         throw new NangoError("POLICY_DENIED", decision.reason ?? "Command rejected by SSH policy.");
       }
-      const timeoutSec =
-        typeof input.timeoutSeconds === "number"
-          ? Math.max(1, Math.min(300, Math.round(input.timeoutSeconds)))
-          : 60;
       const res = await this.opts.pool.execCommand(target, auth, command, {
-        timeoutMs: timeoutSec * 1000,
+        timeoutMs: ctx.timeoutMs,
         signal: ctx.signal,
       });
       return { hostId: host.id, host: host.host, ...res };
@@ -327,12 +316,8 @@ export class SshToolProvider implements ToolProvider {
           ? `bash -s -- ${quotedArgs}`
           : "bash -s";
       const stdinPayload = isPython ? scriptText : wrapBashScriptForStdin(scriptText);
-      const timeoutSec =
-        typeof input.timeoutSeconds === "number"
-          ? Math.max(1, Math.min(300, Math.round(input.timeoutSeconds)))
-          : 60;
       const res = await this.opts.pool.execCommand(target, auth, interpreterCmd, {
-        timeoutMs: timeoutSec * 1000,
+        timeoutMs: ctx.timeoutMs,
         stdin: stdinPayload,
         signal: ctx.signal,
       });

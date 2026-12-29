@@ -51,7 +51,7 @@ memory({
 ```
 
 - **Hard Character Budgets (No Silent Auto-Eviction)**: Default caps `USER.md <= 2,000 chars`, `MEMORY.md <= 4,000 chars`. If an `add` or `replace` exceeds the budget, the tool **refuses the write** and returns `{ ok: false, error: "MEMORY_BUDGET_EXCEEDED", currentChars, budgetLimit, entries }` so the agent explicitly compresses or removes stale entries rather than silently losing critical facts.
-- **Security Scanning**: Every write is rejected if it contains prompt-control tags (`<system-reminder>`, `<system>`, `<|im_start|>`, …), secret-looking keys/tokens, or any active vault secret (preventing persisted secrets and prompt-injection payloads). Users can inspect or edit memory files anytime in the UI or any IDE.
+- **Security Scanning & Poisoning Defense**: Every write is rejected if it contains prompt-control tags (`<system-reminder>`, `<system>`, `<|im_start|>`, …), secret-looking keys/tokens, or any active vault secret (preventing persisted secrets and prompt-injection payloads). A `memory-poisoning` `SecurityGateway` policy guard additionally requires human approval before mutating shared `MEMORY.md` (`target: "memory"`) in unattended runs or after a run has ingested untrusted external data (`inbox.injected`, MCP/OpenAPI, or external agent tool results; taint survives HITL resume via persisted task events). Every mutation appends a `memory.updated` run event (`target`, `action`, `before`, `after`, `userId`, `agentId`, `taskId`) for audit/rollback. Users can inspect or edit memory files anytime in the UI or any IDE.
 
 ---
 

@@ -221,6 +221,7 @@ export class KernelStore {
       compactionSummary?: string | null;
       compactedBeforeEventId?: string | null;
       workingDir?: string | null;
+      timezone?: string | null;
     },
   ): void {
     const sets: string[] = ["updated_at = ?"];
@@ -256,6 +257,10 @@ export class KernelStore {
     if (patch.workingDir !== undefined) {
       sets.push("working_dir = ?");
       args.push(patch.workingDir);
+    }
+    if (patch.timezone !== undefined) {
+      sets.push("timezone = ?");
+      args.push(patch.timezone);
     }
     args.push(id);
     this.db.sqlite.prepare(`UPDATE session SET ${sets.join(", ")} WHERE id = ?`).run(...args);

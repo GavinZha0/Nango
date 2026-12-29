@@ -111,6 +111,9 @@ export function handleGatewayWsMessage(host: WsHandlerHost, ws: WSContext, raw: 
       if (validatedWorkingDir !== undefined && validatedWorkingDir !== session.workingDir) {
         host.kernel.store.updateSession(msg.sessionId, { workingDir: validatedWorkingDir });
       }
+      if (msg.timezone && msg.timezone !== session.timezone) {
+        host.kernel.store.updateSession(msg.sessionId, { timezone: msg.timezone });
+      }
       const resolvedTarget = resolveSubmissionTarget({
         workspace: host.workspace.getSnapshot(),
         externalAgents: host.getExternalAgents(),

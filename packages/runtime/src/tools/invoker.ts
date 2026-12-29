@@ -30,6 +30,7 @@ export interface InvokeContext {
   manualRequestId?: string;
   workingDir: string | null;
   unattended: boolean;
+  tainted?: boolean;
   approvalMode?: ApprovalMode;
   approvalModeSource?: ApprovalModeSource;
   // HITL resume receipt: proves the human approved this exact toolName; Layer 1 & deny rules are still rechecked.
@@ -112,6 +113,7 @@ export class ToolInvoker {
       workingDir: ctx.workingDir,
       isWrite,
       riskLevel,
+      tainted: ctx.tainted,
       approvalMode: ctx.approvalMode,
       approvalModeSource: ctx.approvalModeSource,
     });

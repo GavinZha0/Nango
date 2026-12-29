@@ -46,7 +46,7 @@ export interface ISandboxAdapter {
   run(input: SandboxInput): Promise<SandboxOutput>;
 }
 
-const MAX_STREAM_CHARS = 64 * 1024;
+const MAX_STREAM_CHARS = 512 * 1024;
 
 export function truncateSandboxStream(text: string): { text: string; truncated: boolean } {
   if (text.length <= MAX_STREAM_CHARS) return { text, truncated: false };

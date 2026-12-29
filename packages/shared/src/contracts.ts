@@ -63,6 +63,7 @@ export interface SessionRecord {
   pinned: boolean;
   state: SessionState;
   workingDir: string | null;
+  timezone?: string | null;
   handoffSummary: string | null;
   compactionSummary: string | null;
   compactedBeforeEventId: string | null;

@@ -240,4 +240,34 @@ export function registerDefaultGuards(
       },
     });
   }
+
+  // SECURITY: Protect shared MEMORY.md from unattended or tainted-run prompt injection writes.
+  security.registerGuard({
+    id: "memory-poisoning",
+    stage: "policy",
+    evaluate(req: ToolPolicyRequest) {
+      if (req.toolName !== "memory") return null;
+      const args = (req.args && typeof req.args === "object" ? req.args : {}) as Record<
+        string,
+        unknown
+      >;
+      const action = String(args.action ?? "");
+      const target = args.target === "user" ? "user" : "memory";
+      if (action === "read" || target !== "memory") return null;
+      if (req.unattended) {
+        return {
+          action: "require_approval",
+          reason: "Shared memory (MEMORY.md) writes in unattended runs require human approval.",
+        };
+      }
+      if (req.tainted) {
+        return {
+          action: "require_approval",
+          reason:
+            "Shared memory (MEMORY.md) writes after ingesting untrusted external data require human approval.",
+        };
+      }
+      return null;
+    },
+  });
 }

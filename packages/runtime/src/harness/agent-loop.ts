@@ -168,6 +168,10 @@ function sanitizeResponseMessages(
   return out;
 }
 
+function isUntrustedExternalTool(toolName: string): boolean {
+  return toolName === "call_tool" || toolName.includes("__") || toolName.startsWith("ext:");
+}
+
 function appendInboxMessages(
   target: ModelMessage[],
   store: KernelStore,
@@ -175,8 +179,8 @@ function appendInboxMessages(
   stepNo: number,
   items: InboxRecord[],
   eventIds?: Array<string | null>,
-): void {
-  if (items.length === 0) return;
+): boolean {
+  if (items.length === 0) return false;
   const userSteering: string[] = [];
   const externalItems: InboxRecord[] = [];
   for (const item of items) {
@@ -216,7 +220,9 @@ function appendInboxMessages(
       ],
     });
     eventIds?.push(evt.id, evt.id);
+    return true;
   }
+  return false;
 }
 
 export async function runAgentLoop(
@@ -239,6 +245,18 @@ export async function runAgentLoop(
   const historyEventIds = reconstructed.eventIds;
 
   const currentTaskEvents = store.listTaskEvents(ctx.task.id);
+  // SECURITY: Track whether this task has ingested untrusted external data (survives HITL resume via persisted events).
+  let runTainted =
+    currentTaskEvents.some(
+      (e) =>
+        e.eventType === "inbox.injected" ||
+        (e.eventType === "tool.result" &&
+          isUntrustedExternalTool(String((e.payload as { toolName?: unknown })?.toolName ?? ""))),
+    ) ||
+    (ctx.wakeEvent != null &&
+      ctx.wakeEvent.source !== "steering" &&
+      ctx.wakeEvent.source !== "followup" &&
+      ctx.wakeEvent.source !== "interaction");
   const taskHasUserTurn = currentTaskEvents.some(
     (e) => e.eventType === "text.message" && (e.payload as { role?: string }).role === "user",
   );
@@ -262,14 +280,18 @@ export async function runAgentLoop(
     // formatInboxAsData() — never concatenated into the user goal.
     const rawInboxEvents = (ctx.task.input as { inboxEvents?: unknown } | null)?.inboxEvents;
     if (Array.isArray(rawInboxEvents) && rawInboxEvents.length > 0) {
-      appendInboxMessages(
-        messages,
-        store,
-        ctx.run.id,
-        0,
-        rawInboxEvents as InboxRecord[],
-        historyEventIds,
-      );
+      if (
+        appendInboxMessages(
+          messages,
+          store,
+          ctx.run.id,
+          0,
+          rawInboxEvents as InboxRecord[],
+          historyEventIds,
+        )
+      ) {
+        runTainted = true;
+      }
     }
   }
 
@@ -293,6 +315,7 @@ export async function runAgentLoop(
     runId: ctx.run.id,
     workingDir: ctx.workingDir,
     unattended: ctx.unattended,
+    tainted: runTainted,
     approvalMode: ctx.task.approvalMode ?? undefined,
     approvalModeSource: ctx.task.approvalModeSource ?? undefined,
     suspendPolicy: "interaction",
@@ -337,7 +360,11 @@ export async function runAgentLoop(
   // Zero always-on prompt tax: inject unread inbox items only when present.
   store.db.tx(() => {
     const items = inbox.drainUnreadForSession(ctx.sessionId);
-    appendInboxMessages(messages, store, ctx.run.id, ctx.run.stepCursor, items, historyEventIds);
+    if (
+      appendInboxMessages(messages, store, ctx.run.id, ctx.run.stepCursor, items, historyEventIds)
+    ) {
+      runTainted = true;
+    }
   });
 
   let suspendedStatus: "waiting" | "sleeping" | null = null;
@@ -413,7 +440,10 @@ export async function runAgentLoop(
               },
             );
             checkRunSuspended();
-            if (outcome.kind === "result") return outcome.output;
+            if (outcome.kind === "result") {
+              if (isUntrustedExternalTool(name)) runTainted = true;
+              return outcome.output;
+            }
             return { isError: true, status: "denied", message: outcome.reason };
           };
           let effectiveIsWrite = isWrite;
@@ -518,7 +548,9 @@ export async function runAgentLoop(
       }
       store.db.tx(() => {
         const items = inbox.drainSteeringForSession(ctx.sessionId);
-        appendInboxMessages(next, store, ctx.run.id, stepCounter, items, historyEventIds);
+        if (appendInboxMessages(next, store, ctx.run.id, stepCounter, items, historyEventIds)) {
+          runTainted = true;
+        }
       });
       const {
         messages: compacted,

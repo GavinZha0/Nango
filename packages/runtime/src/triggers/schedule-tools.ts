@@ -67,15 +67,15 @@ export class ScheduleToolProvider implements ToolProvider {
       {
         name: "create_schedule",
         description:
-          "Create a new one-shot or recurring schedule targeting an agent or workflow. Use ISO 8601 UTC startAt and an IANA timezone.",
+          "Create a new one-shot or recurring schedule targeting an agent. Anchor any relative times (e.g. 'tomorrow at 9am', 'in 2 hours') on the current time from turn context or get_current_datetime, and pass ISO 8601 startAt with an IANA timezone.",
         inputSchema: {
           type: "object",
           properties: {
             name: { type: "string", description: "Human-readable schedule name" },
-            targetType: { type: "string", enum: ["agent", "workflow", "test_suite"] },
+            targetType: { type: "string", enum: ["agent"] },
             targetId: {
               type: "string",
-              description: "Agent id (built-in or ext:...) or workflow id",
+              description: "Agent id (built-in or ext:...)",
             },
             goal: { type: "string", description: "Natural language task prompt for the agent" },
             startAt: { type: "string", description: "ISO 8601 first-fire timestamp" },
@@ -170,20 +170,13 @@ export class ScheduleToolProvider implements ToolProvider {
       const check = validateTriggerSpec({ startAt, endAt, intervalValue, intervalUnit, timezone });
       if (!check.ok) throw new NangoError("INVALID_STATE", check.error);
 
-      const targetType =
-        input.targetType === "workflow" || input.targetType === "test_suite"
-          ? input.targetType
-          : "agent";
-      if (
-        (targetType === "workflow" || targetType === "test_suite") &&
-        this.opts.hasExecutor &&
-        !this.opts.hasExecutor(targetType)
-      ) {
+      if (input.targetType !== undefined && input.targetType !== "agent") {
         throw new NangoError(
           "INVALID_STATE",
-          `Unsupported schedule targetType '${targetType}': no executor registered`,
+          `Unsupported schedule targetType '${String(input.targetType)}': only 'agent' is supported`,
         );
       }
+      const targetType = "agent" as const;
 
       const id = slugifyScheduleId(name, all);
       const saved = saveScheduleConfig(this.opts.rootDir, id, {

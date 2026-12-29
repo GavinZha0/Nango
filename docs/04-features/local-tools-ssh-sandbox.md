@@ -1,7 +1,7 @@
 # Local Files & CLI, SSH Hosts & Offline Code Sandbox
 
 > **Scope**: Lean cross-platform local file tools + optional local CLI (`packages/domains/local-fs`), file-first SSH host management & controlled execution (`packages/domains/ssh`), and offline dual-mode code sandbox (`packages/domains/sandbox` — Pyodide WASM default + optional OpenSandbox container).  
-> **Status**: Implemented — `read_file`, `list_dir`, `write_file`, `run_cmd`; SSH tools with host-key pinning & pooling; `run_code_in_sandbox` / `run_skill_script` on Pyodide `wasm` or `opensandbox`. Planned — `find_files`, `grep_files`, `edit_file`, process-tree termination for `run_cmd`, async long-running sandbox jobs, team execution baseline.  
+> **Status**: Implemented — `read_file` (with 1-based line numbers), `list_dir` (recursive), `find_files`, `grep_files`, `write_file`, `edit_file`, `run_cmd` (full output bounded by `ToolInvoker`); SSH tools with host-key pinning & pooling; `run_code_in_sandbox` / `run_skill_script` on Pyodide `wasm` or `opensandbox`. Planned — process-tree termination for `run_cmd`, async long-running sandbox jobs, team execution baseline.  
 > **Related Specs**: [Safety Guardrails & Approval](../01-architecture/security-and-guardrails.md) · [Credentials & Auth](../01-architecture/credentials-and-auth.md) · [Skills & KB](./skills-and-kb.md) · [Long-Running Tasks](../02-kernel/long-running-tasks.md)
 
 ---
@@ -40,13 +40,13 @@ Nango keeps a **lean native file suite** (3 tools today, 5 planned) separate fro
 
 | Tool | Approval | Behavior & Bounds |
 |---|---|---|
-| `read_file` | none | Reads UTF-8 text by line window (`offset` 1-based, `limit` default 200, max 1000). |
-| `list_dir` | none | Lists directory entries (`name`, `type: dir/file`). |
-| `find_files` (Planned) | none | Glob / name search inside authorized roots (capped entry count, ignores `.git`/`node_modules`). |
-| `grep_files` (Planned) | none | Text/regex search across UTF-8 files inside authorized roots (capped matches & byte budget). |
+| `read_file` | none | Reads UTF-8 text by line window (`offset` 1-based, `limit` default 200, max 1000, `lineNumbers` default `true`). |
+| `list_dir` | none | Lists directory entries (`name`, `path`, `type: dir/file`, `size`, `mtime`) with optional `depth` (default 1, max 5) and `limit` (default 200); skips blocked paths, `node_modules`, and `.git`. |
+| `find_files` | none | Glob search (`pattern`, optional `path`, `limit` default 200) inside authorized roots, symlink-safe via Path Jail, sorted by path. |
+| `grep_files` | none | Regex content search (`pattern`, optional `path`, `glob`, `ignoreCase`, `limit` default 100) across UTF-8 files ≤ 2 MB inside authorized roots (skips binary files, `node_modules`, `.git`; caps lines at 300 chars). |
 | `write_file` | write gate (`isWrite`) | Auto-creates missing parent directories (eliminating a separate `create_folder` tool); atomic `tmp + rename` for `overwrite`, direct append for `append`. |
-| `edit_file` (Planned) | write gate | Exact single-match substring replacement (or `replace_all: true`); preserves untouched line endings (CRLF/LF); atomic replace. |
-| `run_cmd` | Dynamic (see below) | Mounted only when `host.shell.enabled` is true (default `false`). Runs via `host.shell.default_shell` (`auto` → `/bin/sh -lc`, or PowerShell on Windows) in `task.workingDir` (or optional `cwd` inside a writable root) with an **allowlisted env** (`PATH`, `HOME`, locale, temp dirs, …; never Vault secrets), the agent `toolTimeoutSec` timeout, and 16,000-char stdout/stderr caps. Planned: full process-tree termination on timeout/abort (`taskkill /T /F` on Windows; process-group `SIGTERM → SIGKILL` on POSIX). |
+| `edit_file` | write gate (`isWrite`) | Exact single-match substring replacement (`oldText`, `newText`, optional `replaceAll: true`); atomic replace returning `{ path, replacements, snippet }`. |
+| `run_cmd` | Dynamic (see below) | Mounted only when `host.shell.enabled` is true (default `false`). Runs via `host.shell.default_shell` (`auto` → `/bin/sh -lc`, or PowerShell on Windows) in `task.workingDir` (or optional `cwd` inside a writable root) with an **allowlisted env** (`PATH`, `HOME`, locale, temp dirs, …; never Vault secrets), the agent `toolTimeoutSec` timeout, and an 8 MB `maxBuffer` safety cap; returns full `{ exitCode, stdout, stderr, durationMs }` for `ToolInvoker` to externalize to `BlobStore` with head+tail preview (`read_tool_output`). Planned: full process-tree termination on timeout/abort (`taskkill /T /F` on Windows; process-group `SIGTERM → SIGKILL` on POSIX). |
 
 **Dynamic Approval Rule for `run_cmd`** (`shell-policy` guard in `packages/runtime/src/guardrails/index.ts`):
 - **Read-only**: Commands recognized by `isBuiltinReadOnlyCommand` (`packages/shared/src/guardrails/shell.ts`, e.g. `git status`, `git diff`, `git log`, `ls`, `pwd`, `find` without `-exec`/`-delete`) pass the policy guard; the standard write gate then still applies because `run_cmd` is `isWrite` (no prompt only when the agent has `allowWrites: true` and the run is attended).
@@ -88,7 +88,7 @@ hosts:
 
 ### 3.3 Tool Surface
 - `list_ssh_hosts` (no approval) — Returns bound hosts and their policy summaries.
-- `run_ssh_command` (dynamic: read-only commands allowed by `commandAllow`/`commandDeny` run directly, others require approval) — Runs a single command (`timeoutSeconds: 1–300`, default 60, per-stream output cap + `BlobStore` > 8 KB).
+- `run_ssh_command` (dynamic: read-only commands allowed by `commandAllow`/`commandDeny` run directly, others require approval) — Runs a single command using the agent's `toolTimeoutSec` timeout (512 KB stream safety cap + `ToolInvoker` `BlobStore` externalization).
 - `ssh_pull_file` (`isWrite`, low risk) / `ssh_push_file` (`requiresApproval: true`) — Auto-mounted only when at least one bound host sets `sftpEnabled: true`; local paths are strictly jailed via `@nango/kernel` Path Jail.
 - `run_skill_script_on_ssh` (`requiresApproval: true`) — See [skills-and-kb.md](./skills-and-kb.md).
 

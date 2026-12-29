@@ -46,6 +46,7 @@ import { SkillToolProvider, formatAvailableSkillsPrompt } from "./skills/provide
 import { ToolInvoker } from "./tools/invoker.js";
 import { ToolRegistry } from "./tools/registry.js";
 import { OutputReaderToolProvider } from "./tools/results.js";
+import { TimeToolProvider, formatCurrentTimeTurnLine } from "./tools/time.js";
 import { AsyncJobPoller } from "./triggers/async-poller.js";
 import { ProactiveRuleEngine } from "./triggers/proactive-rule.js";
 import { ScheduleToolProvider } from "./triggers/schedule-tools.js";
@@ -182,6 +183,11 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
       getKbs: () => workspace.getSnapshot().kbs,
       getAgentKbs: (agentId) => workspace.getSnapshot().agents.get(agentId)?.kbs,
       onChanged: () => workspace.reload(),
+    }),
+  );
+  tools.register(
+    new TimeToolProvider({
+      getSessionTimeZone: (sessionId) => kernel.store.getSession(sessionId)?.timezone,
     }),
   );
   tools.register(
@@ -451,10 +457,17 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
       if (userName) parts.push(`User's preferred name: ${userName}`);
       return parts.length ? parts.join("\n\n") : undefined;
     },
-    resolveTurnContext: (_agentId: string, ctx: { sessionId: string }) => {
+    resolveTurnContext: (_agentId: string, ctx: { sessionId: string; unattended: boolean }) => {
+      const parts: string[] = [];
+      const sessionTz = ctx.unattended
+        ? undefined
+        : kernel.store.getSession(ctx.sessionId)?.timezone;
+      parts.push(formatCurrentTimeTurnLine(sessionTz));
       const wsCtx = gatewayRef.current?.getWorkspaceContext(ctx.sessionId);
-      if (!wsCtx) return undefined;
-      return `## Active Workspace Context (read-only)\n${JSON.stringify(wsCtx)}`;
+      if (wsCtx) {
+        parts.push(`## Active Workspace Context (read-only)\n${JSON.stringify(wsCtx)}`);
+      }
+      return parts.join("\n\n");
     },
     resolveDelegateTarget: (targetId: string) =>
       resolveSubmissionTarget({
