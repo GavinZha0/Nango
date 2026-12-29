@@ -99,6 +99,17 @@ class ToolExecutionBarrier {
   }
 }
 
+// Place dynamic per-turn context right before the trailing user message on normal turns, or at
+// the end on resumed turns (after tool results), so system + all earlier turns stay cache-stable.
+function injectTurnContext(messages: ModelMessage[], turnContext: string): ModelMessage[] {
+  const ctxMsg: ModelMessage = { role: "user", content: turnContext };
+  const last = messages[messages.length - 1];
+  if (last?.role === "user") {
+    return [...messages.slice(0, -1), ctxMsg, last];
+  }
+  return [...messages, ctxMsg];
+}
+
 function isToolOutputError(output: unknown): boolean {
   if (!output || typeof output !== "object") return false;
   const o = output as { isError?: unknown; status?: unknown };
@@ -656,7 +667,7 @@ export async function runAgentLoop(
       }
       const withTurnContext: ModelMessage[] =
         composedPrompt.turnContext && stepCounter === ctx.run.stepCursor
-          ? [{ role: "user", content: composedPrompt.turnContext }, ...compacted]
+          ? injectTurnContext(compacted, composedPrompt.turnContext)
           : compacted;
       lastStepMessages = withTurnContext;
       return { messages: withTurnContext };

@@ -294,13 +294,6 @@ export class NangoKernel extends EventEmitter {
       }
       const resolved = this.store.resolveInteraction(interactionId, decision);
       const task = this.store.getTaskOrThrow(resolved.taskId);
-      this.store.enqueueInbox({
-        sessionId: task.sessionId,
-        source: "interaction",
-        eventType: "interaction.resolved",
-        dedupeKey: `interaction_resolved:${interactionId}`,
-        payload: { interactionId, toolCallId: resolved.toolCallId, kind: resolved.kind, decision },
-      });
       // Only resume the task once ALL pending interactions for this step have been resolved.
       const remaining = this.store.listInteractions({ taskId: task.id, status: "pending" });
       const ready = remaining.length === 0;
@@ -477,7 +470,8 @@ export class NangoKernel extends EventEmitter {
     const isExternalExec = executor.kind !== "builtin";
     let wakeEvent: RunContext["wakeEvent"] = null;
     if (task.wakeReceiptId) {
-      // K-5: Read and bind only the exact wake receipt matched to this task (never scrape session inbox).
+      // Read and consume only the exact wake receipt bound to this task so session inbox draining
+      // never re-injects the same event a second time.
       this.db.tx(() => {
         const receipt = this.store.getInbox(task.wakeReceiptId!);
         if (receipt) {
@@ -486,7 +480,7 @@ export class NangoKernel extends EventEmitter {
             source: receipt.source,
             payload: receipt.payload,
           };
-          if (isExternalExec && receipt.status === "unread") {
+          if (receipt.status === "unread") {
             this.store.markInboxStatus([receipt.id], "consumed");
           }
         }
@@ -693,11 +687,12 @@ export class NangoKernel extends EventEmitter {
           if (nextFollowUp) {
             const text = String((nextFollowUp.payload as { text?: string })?.text ?? "");
             if (text) {
-              this.submitTask({
+              this.emit("followup.ready", {
                 sessionId: session.id,
-                title: text.slice(0, 60),
-                goal: text,
-                strategy: "react",
+                userId: session.userId,
+                agentId: session.activeAgentId,
+                inboxId: nextFollowUp.id,
+                text,
               });
             }
           }

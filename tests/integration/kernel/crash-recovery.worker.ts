@@ -7,7 +7,7 @@ import {
   createPlanExecuteStrategy,
   createReactStrategy,
   createSupervisorStrategy,
-  type StrategyDeps,
+  type DelegatingStrategyDeps,
 } from "../../../packages/runtime/src/index.js";
 import {
   simulateReadableStream,
@@ -95,9 +95,16 @@ const slowTool = tool({
 
 let childBRunCount = 0;
 
-const deps: StrategyDeps = {
+const deps: DelegatingStrategyDeps = {
   store: kernel.store,
   inbox: kernel.inbox,
+  resolveDelegateTarget: (targetId) => ({
+    agentId: targetId,
+    executorKind: "builtin",
+    strategy: "react",
+    approvalMode: null,
+    approvalModeSource: null,
+  }),
   resolveTools: (agentId) => {
     if (agentId === "data-worker") {
       return {
@@ -131,18 +138,18 @@ const deps: StrategyDeps = {
 
         // Plan-Execute Supervisor phases
         if (ctx.task.strategy === "plan_execute") {
-          if (promptText.includes("join_group.completed")) {
+          if (ctx.resumeFromSleep) {
             sendMsg({ event: "supervisor_synthesized" });
             return { stream: textStream("FINAL_REPORT: A, B, C analyzed successfully.") };
           }
           return {
-            stream: textStream(
-              JSON.stringify([
-                { id: "s1", title: "Analyze A", status: "pending", agentId: "data-worker" },
-                { id: "s2", title: "Analyze B", status: "pending", agentId: "data-worker" },
-                { id: "s3", title: "Analyze C", status: "pending", agentId: "data-worker" },
-              ]),
-            ),
+            stream: toolCallStream("tc_submit_plan", "submit_plan", {
+              steps: [
+                { id: "s1", title: "Analyze A", agentId: "data-worker" },
+                { id: "s2", title: "Analyze B", agentId: "data-worker" },
+                { id: "s3", title: "Analyze C", agentId: "data-worker" },
+              ],
+            }),
           };
         }
 

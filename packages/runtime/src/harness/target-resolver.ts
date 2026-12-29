@@ -102,21 +102,5 @@ export function resolveSubmissionTarget(input: ResolveTargetInput): ResolvedSubm
     };
   }
 
-  // Allow bare headless workspaces (e.g. unit tests with no agent YAML files) while still
-  // enforcing strict strategy validation.
-  if (input.workspace.agents.size === 0) {
-    const strategy: TaskStrategy = input.requestedStrategy ?? "react";
-    if (!allowedBuiltin.has(strategy)) {
-      throw new NangoError("INVALID_STATE", `Unknown orchestration strategy: '${strategy}'`);
-    }
-    return {
-      agentId: input.targetId,
-      executorKind: "builtin",
-      strategy,
-      approvalMode: null,
-      approvalModeSource: null,
-    };
-  }
-
   throw new NangoError("NOT_FOUND", `Agent not found: '${input.targetId}'`);
 }

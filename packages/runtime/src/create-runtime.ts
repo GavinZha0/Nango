@@ -39,7 +39,7 @@ import {
   createSupervisorStrategy,
 } from "./harness/strategies.js";
 import { KbToolProvider, formatAvailableKbsPrompt } from "./kb/provider.js";
-import { resolveLanguageModel } from "./llm/provider.js";
+import { resolveContextWindowTokens, resolveLanguageModel } from "./llm/provider.js";
 import { MemoryToolProvider } from "./memory/provider.js";
 import { MemoryStore } from "./memory/store.js";
 import { SkillToolProvider, formatAvailableSkillsPrompt } from "./skills/provider.js";
@@ -296,11 +296,13 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
         vault,
         userId: ctx.userId,
       }),
-    resolveLimits: (agentId: string) => {
+    resolveLimits: (agentId: string, ctx: { userId: string }) => {
       const snap = workspace.getSnapshot();
+      const agent = snap.agents.get(agentId);
       return {
-        maxSteps: snap.agents.get(agentId)?.maxSteps,
+        maxSteps: agent?.maxSteps,
         maxConsecutiveToolErrors: snap.policies.maxConsecutiveToolErrors,
+        contextWindowTokens: resolveContextWindowTokens({ agent, vault, userId: ctx.userId }),
       };
     },
     resolveTools: async (

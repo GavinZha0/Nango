@@ -67,6 +67,24 @@ function createStripReasoningFetch(): typeof globalThis.fetch {
   };
 }
 
+export function resolveContextWindowTokens(opts: {
+  agent?: AgentDefinition;
+  vault: CredentialVault;
+  userId?: string;
+}): number | undefined {
+  if (opts.agent?.contextWindowTokens && opts.agent.contextWindowTokens > 0) {
+    return opts.agent.contextWindowTokens;
+  }
+  const credRef = opts.agent?.credentialId?.trim();
+  if (!credRef) return undefined;
+  const resolved = opts.vault.resolveSecret(credRef, {
+    allowedServiceTypes: ["llm"],
+    userId: opts.userId,
+  });
+  const raw = resolved?.record.metadata.contextWindowTokens;
+  return raw && raw > 0 ? raw : undefined;
+}
+
 export function resolveLanguageModel(opts: {
   agent?: AgentDefinition;
   vault: CredentialVault;

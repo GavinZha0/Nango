@@ -234,14 +234,14 @@ export function nextFireAt(
 export interface ScheduleTriggerOptions {
   kernel: NangoKernel;
   getSchedules: () => ScheduleConfig[];
-  resolveTarget?: (sched: ScheduleConfig) => ResolvedSubmissionTarget;
+  resolveTarget: (sched: ScheduleConfig) => ResolvedSubmissionTarget;
   tickIntervalMs?: number;
 }
 
 export class ScheduleTrigger {
   private readonly kernel: NangoKernel;
   private readonly getSchedules: () => ScheduleConfig[];
-  private readonly resolveTarget?: (sched: ScheduleConfig) => ResolvedSubmissionTarget;
+  private readonly resolveTarget: (sched: ScheduleConfig) => ResolvedSubmissionTarget;
   private readonly tickIntervalMs: number;
   private timer: ReturnType<typeof setInterval> | null = null;
   private ticking = false;
@@ -317,22 +317,7 @@ export class ScheduleTrigger {
   ): TaskRecord | null {
     const effectiveUserId = userId ?? DEFAULT_USER_ID;
     try {
-      const resolved = this.resolveTarget
-        ? this.resolveTarget(sched)
-        : sched.targetType === "agent"
-          ? {
-              agentId: sched.targetId,
-              executorKind: "builtin",
-              strategy: "react" as const,
-              approvalMode: null,
-              approvalModeSource: null,
-            }
-          : (() => {
-              throw new NangoError(
-                "INVALID_STATE",
-                `Unsupported schedule target type '${sched.targetType}'`,
-              );
-            })();
+      const resolved = this.resolveTarget(sched);
       // CONTRACT: Persist session, task, and schedule watermark atomically before scheduling
       // so a mid-dispatch crash can never fire the same time slot twice on boot.
       const task = this.kernel.db.tx(() => {

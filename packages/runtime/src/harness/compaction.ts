@@ -53,6 +53,36 @@ export function estimateChars(messages: ModelMessage[]): number {
   return messages.reduce((sum, m) => sum + estimateContentChars(m.content), 0);
 }
 
+function extractBlobRefFromToolOutput(output: unknown): string | null {
+  if (!output || typeof output !== "object") return null;
+  const record = output as Record<string, unknown>;
+  if (typeof record.blobRef === "string" && record.blobRef.length > 0) {
+    return record.blobRef;
+  }
+  if ("value" in record) {
+    const val = record.value;
+    if (
+      val &&
+      typeof val === "object" &&
+      typeof (val as Record<string, unknown>).blobRef === "string"
+    ) {
+      return String((val as Record<string, unknown>).blobRef);
+    }
+    if (typeof val === "string" && val.includes("blobRef")) {
+      try {
+        const parsed = JSON.parse(val) as Record<string, unknown>;
+        if (typeof parsed.blobRef === "string" && parsed.blobRef.length > 0) {
+          return parsed.blobRef;
+        }
+      } catch {
+        const match = val.match(/"blobRef"\s*:\s*"([^"]+)"/);
+        if (match?.[1]) return match[1];
+      }
+    }
+  }
+  return null;
+}
+
 export function compactMessages(
   messages: ModelMessage[],
   opts: CompactionOptions = {},
@@ -63,11 +93,11 @@ export function compactMessages(
   const contextWindow = opts.contextWindowTokens ?? DEFAULT_CONTEXT_WINDOW_TOKENS;
   const triggerRatio = opts.triggerRatio ?? DEFAULT_TRIGGER_RATIO;
 
+  const hasTokenUsage = opts.lastInputTokens !== undefined && opts.lastInputTokens > 0;
   const overTokenBudget =
-    opts.lastInputTokens !== undefined &&
-    opts.lastInputTokens > 0 &&
-    opts.lastInputTokens >= Math.floor(contextWindow * triggerRatio);
-  const overCharBudget = estimateChars(messages) > maxChars;
+    hasTokenUsage && opts.lastInputTokens! >= Math.floor(contextWindow * triggerRatio);
+  // Only fall back to char-budget estimation when provider token usage is unavailable.
+  const overCharBudget = !hasTokenUsage && estimateChars(messages) > maxChars;
 
   // Never trim fresh/recent tool results when total context fits within budget.
   if ((!overTokenBudget && !overCharBudget) || messages.length <= keepRecent) {
@@ -92,11 +122,15 @@ export function compactMessages(
       const serialized = JSON.stringify(part.output);
       if (serialized.length <= toolMaxChars) return part;
       prunedAny = true;
+      const blobRef = extractBlobRefFromToolOutput(part.output);
+      const refHint = blobRef
+        ? ` [blobRef="${blobRef}"; use read_tool_output(ref="${blobRef}", offset, limit) to read full output]`
+        : "";
       return {
         ...part,
         output: {
           type: "text" as const,
-          value: `${serialized.slice(0, toolMaxChars)}... [compacted, ${serialized.length} chars]`,
+          value: `${serialized.slice(0, toolMaxChars)}... [compacted, ${serialized.length} chars]${refHint}`,
         },
       };
     });

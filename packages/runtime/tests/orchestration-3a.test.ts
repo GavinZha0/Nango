@@ -112,10 +112,14 @@ describe("Phase 3A: Target/Strategy Resolution (O-1a), Nango Delegation (O-2a), 
       createPlanExecuteStrategy({
         store: kernel.store,
         inbox: kernel.inbox,
+        resolveDelegateTarget: (targetId) =>
+          resolveSubmissionTarget({ workspace: workspace.getSnapshot(), targetId }),
         resolveModel: () =>
           new MockLanguageModelV4({
             doStream: async () =>
-              textStream(JSON.stringify([{ id: "s1", title: "Step 1", status: "pending" }])),
+              toolCallStream("tc_o1a_plan", "submit_plan", {
+                steps: [{ id: "s1", title: "Step 1" }],
+              }),
           }),
       }),
     );
@@ -245,11 +249,19 @@ describe("Phase 3A: Target/Strategy Resolution (O-1a), Nango Delegation (O-2a), 
     let childSawGoal = "";
     let secondTurnRan = false;
     let supervisorCalls = 0;
+    const seenSupervisorTools = new Set<string>();
 
     const exec = new BuiltinExecutor();
     const deps = {
       store: kernel.store,
       inbox: kernel.inbox,
+      resolveDelegateTarget: (targetId: string) => ({
+        agentId: targetId,
+        executorKind: "builtin",
+        strategy: "react" as const,
+        approvalMode: null,
+        approvalModeSource: null,
+      }),
       resolveModel: (
         agentId: string,
         ctx: { task: { id: string; goal: string; title: string }; resumeFromSleep?: boolean },
@@ -257,6 +269,9 @@ describe("Phase 3A: Target/Strategy Resolution (O-1a), Nango Delegation (O-2a), 
         new MockLanguageModelV4({
           doStream: async (opts) => {
             if (agentId === "supervisor") {
+              for (const t of opts.tools ?? []) {
+                if ("name" in t && typeof t.name === "string") seenSupervisorTools.add(t.name);
+              }
               supervisorCalls++;
               // Turn 1: try self-delegation (denied), then sync-delegate to specialist.
               if (ctx.task.title === "Delegated Check") {
@@ -278,9 +293,13 @@ describe("Phase 3A: Target/Strategy Resolution (O-1a), Nango Delegation (O-2a), 
                     mode: "sync",
                   });
                 }
-                // Resumed after child finished: verify child outcome injected in prompt.
+                // Resumed after child finished: verify child outcome injected once via turnContext,
+                // without duplicate inbox join_group.completed injection, and placed after prior history.
                 const promptStr = JSON.stringify(opts.prompt);
                 expect(promptStr).toContain("ERROR_RATE_0.1%");
+                expect(promptStr).not.toContain("join_group.completed");
+                const nonSys = opts.prompt.filter((m) => m.role !== "system");
+                expect(JSON.stringify(nonSys[0])).toContain("PARENT_PRIVATE_CONTEXT");
                 return textStream("Supervisor final: ERROR_RATE_0.1%");
               }
 
@@ -347,6 +366,8 @@ describe("Phase 3A: Target/Strategy Resolution (O-1a), Nango Delegation (O-2a), 
         title: "Delegated Check",
         goal: "Check service health",
         strategy: "supervisor",
+        approvalMode: "never",
+        approvalModeSource: "chat_override",
       });
 
       const ses2 = kernel.createSession({ activeAgentId: "chat-2" });
@@ -359,6 +380,18 @@ describe("Phase 3A: Target/Strategy Resolution (O-1a), Nango Delegation (O-2a), 
 
       await kernel.waitForIdle();
 
+      // Verify raw spawn / wait_for_join are NOT exposed to the model.
+      expect(seenSupervisorTools.has("delegate")).toBe(true);
+      expect(seenSupervisorTools.has("delegate_parallel")).toBe(true);
+      expect(seenSupervisorTools.has("spawn")).toBe(false);
+      expect(seenSupervisorTools.has("wait_for_join")).toBe(false);
+
+      // Verify sync child from interactive parent is attended (unattended=false) and inherits approvalMode.
+      const syncChild = kernel.store.listTasks({ parentTaskId: delegatedTask.id })[0]!;
+      expect(syncChild.unattended).toBe(false);
+      expect(syncChild.approvalMode).toBe("never");
+      expect(syncChild.approvalModeSource).toBe("inherited");
+
       const finalDelegated = kernel.store.getTaskOrThrow(delegatedTask.id);
       expect(finalDelegated.status).toBe("completed");
       expect(finalDelegated.outcomeSummary).toContain("ERROR_RATE_0.1%");
@@ -367,7 +400,7 @@ describe("Phase 3A: Target/Strategy Resolution (O-1a), Nango Delegation (O-2a), 
       expect(secondTurnRan).toBe(true);
       expect(kernel.store.getTaskOrThrow(chat2Task.id).status).toBe("completed");
 
-      // 2. background_notify returns immediately and notifies without extra parent model turn
+      // 2. background_notify returns immediately, creates an unattended child, and notifies without extra parent turn
       const bgSes = kernel.createSession({ activeAgentId: "supervisor" });
       const bgParent = kernel.submitTask({
         sessionId: bgSes.id,
@@ -379,6 +412,8 @@ describe("Phase 3A: Target/Strategy Resolution (O-1a), Nango Delegation (O-2a), 
       await kernel.outbox.flush();
       expect(kernel.store.getTaskOrThrow(bgParent.id).status).toBe("completed");
       expect(kernel.store.listRuns({ taskId: bgParent.id })).toHaveLength(1);
+      const bgChild = kernel.store.listTasks({ parentTaskId: bgParent.id })[0]!;
+      expect(bgChild.unattended).toBe(true);
       expect(notifications.length).toBeGreaterThanOrEqual(1);
 
       // 3. O-5a: Direct react vs delegated supervisor both record comparable RunMetrics
@@ -450,6 +485,13 @@ describe("Phase 3A: Target/Strategy Resolution (O-1a), Nango Delegation (O-2a), 
                 },
               }
             : { tools: {} },
+        resolveDelegateTarget: (targetId: string) => ({
+          agentId: targetId,
+          executorKind: "builtin",
+          strategy: "react" as const,
+          approvalMode: null,
+          approvalModeSource: null,
+        }),
         resolveModel: (
           agentId: string,
           ctx: {
@@ -568,6 +610,13 @@ describe("Phase 3A: Target/Strategy Resolution (O-1a), Nango Delegation (O-2a), 
     const deps = {
       store: kernel.store,
       inbox: kernel.inbox,
+      resolveDelegateTarget: (targetId: string) => ({
+        agentId: targetId,
+        executorKind: "builtin",
+        strategy: "react" as const,
+        approvalMode: null,
+        approvalModeSource: null,
+      }),
       resolveSystem: (agentId: string) =>
         agentId === "release-lead" ? "AGENT_CONTEXT_RELEASE_LEAD" : undefined,
       resolveModel: (
@@ -578,29 +627,22 @@ describe("Phase 3A: Target/Strategy Resolution (O-1a), Nango Delegation (O-2a), 
           doStream: async (opts) => {
             if (ctx.task.parentTaskId === null) {
               if (!ctx.resumeFromSleep) {
-                const plan =
+                if (ctx.task.title === "Unstructured Plan") {
+                  return textStream("Just do step 1 then step 2 without calling submit_plan.");
+                }
+                const steps =
                   ctx.task.title === "Wave Happy"
                     ? [
-                        { id: "s1", title: "Check DB", status: "pending" },
-                        { id: "s2", title: "Check Logs", status: "pending" },
-                        {
-                          id: "s3",
-                          title: "Final Diff",
-                          dependsOn: ["s1", "s2"],
-                          status: "pending",
-                        },
+                        { id: "s1", title: "Check DB" },
+                        { id: "s2", title: "Check Logs" },
+                        { id: "s3", title: "Final Diff", dependsOn: ["s1", "s2"] },
                       ]
                     : [
-                        { id: "p1", title: "Pass Check", status: "pending" },
-                        { id: "p2", title: "Fail Check", status: "pending" },
-                        {
-                          id: "p3",
-                          title: "Blocked Deploy",
-                          dependsOn: ["p2"],
-                          status: "pending",
-                        },
+                        { id: "p1", title: "Pass Check" },
+                        { id: "p2", title: "Fail Check" },
+                        { id: "p3", title: "Blocked Deploy", dependsOn: ["p2"] },
                       ];
-                return textStream(JSON.stringify(plan));
+                return toolCallStream(`tc_plan_${ctx.task.title}`, "submit_plan", { steps });
               }
               const sysMsg = opts.prompt.find((m) => m.role === "system");
               synthesisSystemSeen = sysMsg ? JSON.stringify(sysMsg.content) : "";
@@ -676,6 +718,18 @@ describe("Phase 3A: Target/Strategy Resolution (O-1a), Nango Delegation (O-2a), 
       expect(partialFinal.plan?.find((s) => s.id === "p3")?.status).toBe("skipped");
       expect(partialFinal.plan?.find((s) => s.id === "p3")?.notes).toContain("p2");
       expect(executionOrder).not.toContain("Blocked Deploy");
+
+      // 4. Plain-text response without submit_plan fails cleanly (no single-step regex fallback).
+      const unstructured = kernel.submitTask({
+        sessionId: ses.id,
+        title: "Unstructured Plan",
+        goal: "Plan without tool",
+        strategy: "plan_execute",
+      });
+      await kernel.waitForIdle();
+      const unstructuredAfter = kernel.store.getTaskOrThrow(unstructured.id);
+      expect(unstructuredAfter.status).toBe("failed");
+      expect(unstructuredAfter.error).toContain("submit_plan");
     } finally {
       await kernel.shutdown();
     }

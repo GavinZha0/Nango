@@ -44,6 +44,7 @@ export const CredentialMetadataSchema = z.object({
   scopes: z.array(z.string()).optional(),
   tokenField: z.string().optional(),
   ttlSec: z.number().int().positive().optional(),
+  contextWindowTokens: z.number().int().positive().optional(),
   expiresAt: z.string().optional(),
   ownerUserId: z.string().optional(),
   agentIds: z.array(z.string()).optional(),

@@ -53,7 +53,9 @@ export interface StrategyDeps {
   resolveLimits?: (
     agentId: string,
     ctx: RunContext,
-  ) => { maxSteps?: number; maxConsecutiveToolErrors?: number } | undefined;
+  ) =>
+    | { maxSteps?: number; maxConsecutiveToolErrors?: number; contextWindowTokens?: number }
+    | undefined;
   resolveDelegateTarget?: (targetId: string) => ResolvedSubmissionTarget;
   resolveCallToolMeta?: (
     toolName: string,
@@ -61,6 +63,10 @@ export interface StrategyDeps {
   sanitizeToolOutput?: (toolName: string, output: unknown) => unknown;
   redactText?: (text: string) => string;
 }
+
+export type DelegatingStrategyDeps = StrategyDeps & {
+  resolveDelegateTarget: (targetId: string) => ResolvedSubmissionTarget;
+};
 
 function getRootTaskAndDepth(
   store: KernelStore,
@@ -150,6 +156,7 @@ export function createReactStrategy(deps: StrategyDeps): OrchestrationStrategy {
           toolRisks: resolved?.toolRisks,
           maxSteps: limits?.maxSteps,
           maxConsecutiveToolErrors: limits?.maxConsecutiveToolErrors,
+          contextWindowTokens: limits?.contextWindowTokens,
           resolveCallToolMeta: deps.resolveCallToolMeta,
           sanitizeToolOutput: deps.sanitizeToolOutput,
           redactText: deps.redactText,
@@ -167,7 +174,7 @@ export function createReactStrategy(deps: StrategyDeps): OrchestrationStrategy {
   };
 }
 
-export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrategy {
+export function createSupervisorStrategy(deps: DelegatingStrategyDeps): OrchestrationStrategy {
   return {
     id: "supervisor",
     version: "1",
@@ -245,27 +252,17 @@ export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrat
               },
             };
           }
-          if (deps.resolveDelegateTarget) {
-            try {
-              targets.push(deps.resolveDelegateTarget(brief.targetAgentId));
-            } catch (err) {
-              return {
-                ok: false,
-                error: {
-                  isError: true,
-                  status: "denied",
-                  message: err instanceof Error ? err.message : String(err),
-                },
-              };
-            }
-          } else {
-            targets.push({
-              agentId: brief.targetAgentId,
-              executorKind: "builtin",
-              strategy: "react",
-              approvalMode: null,
-              approvalModeSource: null,
-            });
+          try {
+            targets.push(deps.resolveDelegateTarget(brief.targetAgentId));
+          } catch (err) {
+            return {
+              ok: false,
+              error: {
+                isError: true,
+                status: "denied",
+                message: err instanceof Error ? err.message : String(err),
+              },
+            };
           }
         }
         return { ok: true, targets };
@@ -275,9 +272,9 @@ export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrat
         ...(resolved?.tools ?? {}),
         delegate: tool({
           description:
-            "Delegate a bounded brief to a specialist agent in sync, background_notify, or background_synthesis mode.",
+            "Delegate a bounded brief to a specialist agent in sync or background_notify mode.",
           inputSchema: DelegationBriefSchema.extend({
-            mode: z.enum(["sync", "background_notify", "background_synthesis"]).default("sync"),
+            mode: z.enum(["sync", "background_notify"]).default("sync"),
           }),
           execute: async (input) => {
             const check = validateAndResolve([input]);
@@ -303,6 +300,7 @@ export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrat
                 executorKind: target.executorKind,
                 strategy: target.strategy,
                 deliveryMode: "notify",
+                unattended: true,
                 input: briefPayload,
               });
               return {
@@ -313,7 +311,9 @@ export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrat
               };
             }
 
-            // sync & background_synthesis: atomically spawn child + sleep parent (releasing slot).
+            // sync: atomically spawn child + sleep parent (releasing slot).
+            // Interactive sync children stay attended (unattended: false) so they can inherit
+            // chat-level approval overrides; unattended/scheduled parents keep unattended: true.
             const [child] = await ctx.primitives.spawnBatch(
               [
                 {
@@ -322,6 +322,7 @@ export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrat
                   agentId: target.agentId,
                   executorKind: target.executorKind,
                   strategy: target.strategy,
+                  unattended: ctx.unattended,
                   input: briefPayload,
                 },
               ],
@@ -356,6 +357,7 @@ export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrat
                   agentId: target.agentId,
                   executorKind: target.executorKind,
                   strategy: target.strategy,
+                  unattended: ctx.unattended,
                   input: {
                     brief: {
                       goal: t.goal,
@@ -376,17 +378,6 @@ export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrat
               taskIds: children.map((c) => c.id),
             };
           },
-        }),
-        spawn: tool({
-          description: "Spawn a child task (background or joined group).",
-          inputSchema: z.object({
-            title: z.string(),
-            goal: z.string(),
-            agentId: z.string().optional(),
-            joinGroupId: z.string().optional(),
-            deliveryMode: z.enum(["notify", "continue", "join_all"]).optional(),
-          }),
-          execute: async (input) => ctx.primitives.spawn(input),
         }),
         handoff: tool({
           description: "Hand off the current session to another agent.",
@@ -421,17 +412,6 @@ export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrat
           execute: async (input, opts) =>
             ctx.primitives.ask({ ...input, toolCallId: opts.toolCallId }),
         }),
-        wait_for_join: tool({
-          description: "Sleep until all tasks in a join group finish.",
-          inputSchema: z.object({ groupId: z.string() }),
-          execute: async ({ groupId }) => {
-            await ctx.primitives.waitFor({
-              eventTypes: ["join_group.completed"],
-              meta: { groupId },
-            });
-            return { sleeping: true, groupId };
-          },
-        }),
       };
 
       const wakeGroupId =
@@ -459,6 +439,7 @@ export function createSupervisorStrategy(deps: StrategyDeps): OrchestrationStrat
           toolRisks: resolved?.toolRisks,
           maxSteps: limits?.maxSteps,
           maxConsecutiveToolErrors: limits?.maxConsecutiveToolErrors,
+          contextWindowTokens: limits?.contextWindowTokens,
           resolveCallToolMeta: deps.resolveCallToolMeta,
           sanitizeToolOutput: deps.sanitizeToolOutput,
           redactText: deps.redactText,
@@ -520,8 +501,20 @@ export function validatePlanDag(steps: readonly PlanStep[]): void {
   for (const s of steps) visit(s.id);
 }
 
-// Plan-Execute (O-3a): plan -> DAG validation -> confirm -> ready-wave dispatch -> agent-context synthesis.
-export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStrategy {
+const PlanStepInputSchema = z.object({
+  id: z.string().trim().min(1),
+  title: z.string().trim().min(1),
+  goal: z.string().trim().min(1).optional(),
+  agentId: z.string().trim().min(1).optional(),
+  dependsOn: z.array(z.string().trim().min(1)).optional(),
+});
+
+const SubmitPlanInputSchema = z.object({
+  steps: z.array(PlanStepInputSchema).min(1),
+});
+
+// Plan-Execute: structured plan tool -> DAG validation -> confirm -> ready-wave dispatch -> synthesis.
+export function createPlanExecuteStrategy(deps: DelegatingStrategyDeps): OrchestrationStrategy {
   return {
     id: "plan_execute",
     version: "1",
@@ -533,16 +526,17 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
       ): Promise<{ action: "sleep" } | { action: "synthesize"; plan: PlanStep[] }> => {
         const existingChildren = deps.store.listTasks({ parentTaskId: task.id });
         const childById = new Map(existingChildren.map((c) => [c.id, c]));
-        const allChildrenTerminal =
-          existingChildren.length > 0 &&
-          existingChildren.every((c) => isTerminalTaskStatus(c.status));
 
         // 1. Reconcile running/dispatched steps against persisted child task tree.
         const plan: PlanStep[] = initialPlan.map((s) => {
           const child = s.taskId ? childById.get(s.taskId) : undefined;
           if (!child) {
-            if (s.status === "running" && allChildrenTerminal) {
-              return { ...s, status: "done" };
+            if (s.status === "running") {
+              return {
+                ...s,
+                status: "failed",
+                notes: s.notes ?? "Child task record missing during plan reconciliation",
+              };
             }
             return { ...s };
           }
@@ -603,16 +597,14 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
               depNotes.length > 0
                 ? `${baseGoal}\n\nCompleted prerequisite step results:\n${depNotes.join("\n")}`
                 : baseGoal;
-            const resolved =
-              step.agentId && deps.resolveDelegateTarget
-                ? deps.resolveDelegateTarget(step.agentId)
-                : null;
+            const resolved = step.agentId ? deps.resolveDelegateTarget(step.agentId) : null;
             return {
               title: step.title,
               goal,
               agentId: resolved?.agentId ?? step.agentId,
               executorKind: resolved?.executorKind,
               strategy: resolved?.strategy ?? ("react" as const),
+              unattended: ctx.unattended,
               input: {
                 planStepId: step.id,
                 ...(step.dependsOn ? { dependsOn: step.dependsOn } : {}),
@@ -639,12 +631,11 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
       };
 
       const existingChildren = deps.store.listTasks({ parentTaskId: task.id });
-      const unread = deps.store.listInbox({ sessionId: ctx.sessionId, status: "unread" });
-      const joinEvent = unread.find((i) => i.eventType === "join_group.completed");
+      const hasJoinWake = ctx.wakeEvent?.eventType === "join_group.completed";
       if (
         task.plan &&
         task.plan.length > 0 &&
-        (ctx.resumeFromSleep || joinEvent || existingChildren.length > 0)
+        (ctx.resumeFromSleep || hasJoinWake || existingChildren.length > 0)
       ) {
         const next = await reconcileAndAdvance(task.plan);
         if (next.action === "sleep") {
@@ -679,6 +670,7 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
           .filter(Boolean)
           .join("\n\n");
 
+        const limits = deps.resolveLimits?.(ctx.agentId, ctx);
         const out = await runAgentLoop(
           ctx,
           {
@@ -688,6 +680,7 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
             model: deps.resolveModel(ctx.agentId, ctx),
             system: synthesisSystem,
             turnContext,
+            contextWindowTokens: limits?.contextWindowTokens,
             redactText: deps.redactText,
           },
           signal,
@@ -744,13 +737,53 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
         }
       }
 
+      let submittedSteps: PlanStep[] | null = null;
+      const submitPlanTools: ToolSet = {
+        submit_plan: tool({
+          description:
+            "Submit a validated DAG of execution steps for user confirmation. Call this tool once with all steps.",
+          inputSchema: SubmitPlanInputSchema,
+          execute: async ({ steps: rawSteps }) => {
+            const steps: PlanStep[] = rawSteps.map((s) => ({
+              id: s.id,
+              title: s.title,
+              ...(s.goal ? { goal: s.goal } : {}),
+              status: "pending",
+              ...(s.agentId ? { agentId: s.agentId } : {}),
+              ...(s.dependsOn && s.dependsOn.length > 0 ? { dependsOn: s.dependsOn } : {}),
+            }));
+            try {
+              validatePlanDag(steps);
+              for (const s of steps) {
+                if (s.agentId) deps.resolveDelegateTarget(s.agentId);
+              }
+            } catch (err) {
+              return {
+                isError: true,
+                status: "invalid_plan",
+                message: err instanceof Error ? err.message : String(err),
+              };
+            }
+            submittedSteps = steps;
+            await ctx.primitives.updatePlan(steps);
+            await ctx.primitives.ask({
+              kind: "plan_confirm",
+              title: `Confirm plan (${steps.length} steps)`,
+              payload: { steps },
+            });
+            return { ok: true, stepCount: steps.length };
+          },
+        }),
+      };
+
       const baseSystem = deps.resolveSystem?.(ctx.agentId, ctx);
       const planSystem = [
         baseSystem,
-        'Respond with a JSON array of plan steps: [{"id":"s1","title":"...","goal":"...","dependsOn":[],"status":"pending"}]. Use dependsOn only when a step requires earlier steps to finish first.',
+        "Create a structured execution plan by calling the `submit_plan` tool with a non-empty `steps` array (`id`, `title`, optional `goal`, `agentId`, `dependsOn`). Use `dependsOn` only when a step requires earlier steps to finish first.",
       ]
         .filter(Boolean)
         .join("\n\n");
+      const limits = deps.resolveLimits?.(ctx.agentId, ctx);
       const planOut = await runAgentLoop(
         planConfirm ? { ...ctx, resumeInteractions: [] } : ctx,
         {
@@ -760,7 +793,9 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
           model: deps.resolveModel(ctx.agentId, ctx),
           system: planSystem,
           turnContext: deps.resolveTurnContext?.(ctx.agentId, ctx),
-          maxSteps: 2,
+          tools: submitPlanTools,
+          maxSteps: 4,
+          contextWindowTokens: limits?.contextWindowTokens,
           summarizeOnMaxSteps: false,
           redactText: deps.redactText,
         },
@@ -774,49 +809,14 @@ export function createPlanExecuteStrategy(deps: StrategyDeps): OrchestrationStra
           usage: planOut.usage,
         };
       }
-
-      const steps = parsePlanSteps(planOut.text);
-      validatePlanDag(steps);
-      await ctx.primitives.updatePlan(steps);
-      await ctx.primitives.ask({
-        kind: "plan_confirm",
-        title: `Confirm plan (${steps.length} steps)`,
-        payload: { steps },
-      });
-      return { status: "waiting" };
+      if (!submittedSteps) {
+        return {
+          status: "failed",
+          error: "Plan generation failed: model did not call submit_plan with a valid plan",
+          usage: planOut.usage,
+        };
+      }
+      return { status: "waiting", usage: planOut.usage };
     },
   };
-}
-
-function parsePlanSteps(text: string): PlanStep[] {
-  const match = text.match(/\[[\s\S]*\]/);
-  if (match) {
-    try {
-      const parsed = JSON.parse(match[0]) as Array<{
-        id?: string;
-        title?: string;
-        goal?: string;
-        agentId?: string;
-        dependsOn?: unknown;
-      }>;
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed.map((s, idx) => {
-          const dependsOn = Array.isArray(s.dependsOn)
-            ? s.dependsOn.filter((d): d is string => typeof d === "string" && d.trim().length > 0)
-            : undefined;
-          return {
-            id: typeof s.id === "string" && s.id.trim() ? s.id.trim() : `s${idx + 1}`,
-            title: s.title ?? `Step ${idx + 1}`,
-            ...(typeof s.goal === "string" && s.goal.trim() ? { goal: s.goal.trim() } : {}),
-            status: "pending",
-            ...(s.agentId ? { agentId: s.agentId } : {}),
-            ...(dependsOn && dependsOn.length > 0 ? { dependsOn } : {}),
-          };
-        });
-      }
-    } catch {
-      // Fallback to single-step plan below.
-    }
-  }
-  return [{ id: "s1", title: text.slice(0, 120) || "Execute task", status: "pending" }];
 }

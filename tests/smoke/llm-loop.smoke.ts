@@ -29,7 +29,18 @@ const dataDir = mkdtempSync(join(tmpdir(), "nango-smoke-"));
 
 try {
   const kernel = new NangoKernel({ dataDir });
-  const deps = { store: kernel.store, inbox: kernel.inbox, resolveModel: () => model };
+  const deps = {
+    store: kernel.store,
+    inbox: kernel.inbox,
+    resolveModel: () => model,
+    resolveDelegateTarget: (targetId: string) => ({
+      agentId: targetId,
+      executorKind: "builtin",
+      strategy: "react" as const,
+      approvalMode: null,
+      approvalModeSource: null,
+    }),
+  };
   const exec = new BuiltinExecutor();
   exec.registerStrategy(createReactStrategy(deps));
   exec.registerStrategy(createSupervisorStrategy(deps));

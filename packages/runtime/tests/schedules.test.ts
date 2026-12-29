@@ -150,7 +150,17 @@ describe("ScheduleTrigger, DST calendar math, overlap guard, and ScheduleToolPro
       timezone: "UTC",
     };
 
-    const trigger = new ScheduleTrigger({ kernel, getSchedules: () => [sched] });
+    const trigger = new ScheduleTrigger({
+      kernel,
+      getSchedules: () => [sched],
+      resolveTarget: (s) => ({
+        agentId: s.targetId,
+        executorKind: "builtin",
+        strategy: "react",
+        approvalMode: null,
+        approvalModeSource: null,
+      }),
+    });
 
     // First fire at 10:00 -> creates task with scheduleId & unattended=true
     const fired1 = await trigger.tick(new Date("2026-06-01T10:00:05.000Z"));

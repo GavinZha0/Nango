@@ -170,6 +170,15 @@ export class RuntimeGateway {
   private readonly injectWebSocket: ReturnType<typeof createNodeWebSocket>["injectWebSocket"];
   private server: ServerType | null = null;
   private onKernelEvent: ((event: CanonicalEvent) => void) | null = null;
+  private onFollowUpReady:
+    | ((payload: {
+        sessionId: string;
+        userId: string;
+        agentId: string;
+        inboxId: string;
+        text: string;
+      }) => void)
+    | null = null;
   private onWorkspaceUpdated: ((snap: WorkspaceSnapshot) => void) | null = null;
 
   constructor(opts: RuntimeGatewayOptions) {
@@ -305,6 +314,10 @@ export class RuntimeGateway {
     if (this.onKernelEvent) {
       this.kernel.off("event", this.onKernelEvent);
       this.onKernelEvent = null;
+    }
+    if (this.onFollowUpReady) {
+      this.kernel.off("followup.ready", this.onFollowUpReady);
+      this.onFollowUpReady = null;
     }
     if (this.onWorkspaceUpdated) {
       this.workspace.off("updated", this.onWorkspaceUpdated);
@@ -784,6 +797,34 @@ export class RuntimeGateway {
       }
     };
     this.kernel.on("event", this.onKernelEvent);
+
+    this.onFollowUpReady = (payload) => {
+      try {
+        const resolved = resolveSubmissionTarget({
+          workspace: this.workspace.getSnapshot(),
+          externalAgents: (this.externalHub?.getAgents() ?? []) as ExternalAgentRef[],
+          targetId: payload.agentId,
+        });
+        this.kernel.submitTask({
+          sessionId: payload.sessionId,
+          userId: payload.userId,
+          agentId: resolved.agentId,
+          executorKind: resolved.executorKind,
+          title: payload.text.slice(0, 60),
+          goal: payload.text,
+          strategy: resolved.strategy,
+          approvalMode: resolved.approvalMode,
+          approvalModeSource: resolved.approvalModeSource,
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const owner = this.sessionOwners.get(payload.sessionId);
+        if (owner) {
+          this.send(owner, { type: "error", code: "INVALID_STATE", message });
+        }
+      }
+    };
+    this.kernel.on("followup.ready", this.onFollowUpReady);
 
     this.onWorkspaceUpdated = (snap: WorkspaceSnapshot) => {
       this.config?.reload();

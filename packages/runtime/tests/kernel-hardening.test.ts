@@ -85,7 +85,18 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
     const ses = kernel.createSession();
     kernel.store.updateSession(ses.id, { handoffSummary: "Handed off from planner" });
 
-    // Enqueue a durable follow-up before Turn 1 finishes -> auto-dispatched by kernel on session.idle.
+    // Kernel emits followup.ready on session.idle; runtime resolves target/strategy and submits.
+    kernel.on("followup.ready", (f: { sessionId: string; userId: string; text: string }) => {
+      kernel.submitTask({
+        sessionId: f.sessionId,
+        userId: f.userId,
+        title: f.text.slice(0, 60),
+        goal: f.text,
+        strategy: "react",
+      });
+    });
+
+    // Enqueue a durable follow-up before Turn 1 finishes -> dispatched via followup.ready on session.idle.
     kernel.enqueueFollowUp(ses.id, "Follow-up turn: confirm ready");
     kernel.submitTask({ sessionId: ses.id, title: "Turn 1", goal: "My name is Alice" });
     await kernel.waitForIdle();
@@ -291,6 +302,13 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
         store: kernel.store,
         inbox: kernel.inbox,
         resolveModel: () => model,
+        resolveDelegateTarget: (targetId) => ({
+          agentId: targetId,
+          executorKind: "builtin",
+          strategy: "react",
+          approvalMode: null,
+          approvalModeSource: null,
+        }),
         resolveTools: () => ({
           tools: {
             sibling_read: tool({
@@ -347,6 +365,13 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
         store: kernel.store,
         inbox: kernel.inbox,
         resolveModel: () => model,
+        resolveDelegateTarget: (targetId) => ({
+          agentId: targetId,
+          executorKind: "builtin",
+          strategy: "react",
+          approvalMode: null,
+          approvalModeSource: null,
+        }),
       }),
     );
     kernel.registerExecutor(exec);
@@ -361,15 +386,15 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
       status: "failed",
       error: "process_crashed",
     });
-    kernel.store.updateTask(parent.id, {
-      plan: [{ id: "s1", title: "Step 1", status: "running" }],
-    });
-    kernel.store.createTask({
+    const child1 = kernel.store.createTask({
       sessionId: ses.id,
       parentTaskId: parent.id,
       title: "Child 1",
       goal: "Do step 1",
       status: "completed",
+    });
+    kernel.store.updateTask(parent.id, {
+      plan: [{ id: "s1", title: "Step 1", status: "running", taskId: child1.id }],
     });
     // Simulate join_group.completed already drained to 'injected' before crash.
     const { record } = kernel.store.enqueueInbox({
@@ -387,6 +412,33 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
     expect(seenSystems[0]).toContain("Synthesize");
     expect(kernel.store.getTaskOrThrow(parent.id).status).toBe("completed");
     expect(kernel.store.getTaskOrThrow(parent.id).outcomeSummary).toBe("SYNTHESIS_RETRY_OK");
+
+    // Verify a running step whose child task is missing is marked 'failed', NEVER 'done'.
+    const orphanParent = kernel.store.createTask({
+      sessionId: ses.id,
+      title: "Orphan Plan Parent",
+      goal: "Analyze missing child",
+      strategy: "plan_execute",
+      status: "failed",
+      error: "process_crashed",
+    });
+    kernel.store.createTask({
+      sessionId: ses.id,
+      parentTaskId: orphanParent.id,
+      title: "Other Done Child",
+      goal: "Done",
+      status: "completed",
+    });
+    kernel.store.updateTask(orphanParent.id, {
+      plan: [
+        { id: "s_missing", title: "Missing Step", status: "running", taskId: "tsk_nonexistent" },
+      ],
+    });
+    kernel.retryTask(orphanParent.id);
+    await kernel.waitForIdle();
+    const orphanAfter = kernel.store.getTaskOrThrow(orphanParent.id);
+    expect(orphanAfter.status).toBe("failed");
+    expect(orphanAfter.plan?.[0]?.status).toBe("failed");
     await kernel.shutdown();
   });
 
@@ -534,17 +586,24 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
       doStream: async ({ prompt }) => {
         const text = JSON.stringify(prompt);
         seenPrompts.push(text);
-        const plan = text.includes("add security check")
+        const steps = text.includes("add security check")
           ? [
-              { id: "s1", title: "Step 1", status: "pending" },
-              { id: "s2", title: "Security Check", status: "pending" },
+              { id: "s1", title: "Step 1" },
+              { id: "s2", title: "Security Check" },
             ]
-          : [{ id: "s1", title: "Step 1", status: "pending" }];
+          : [{ id: "s1", title: "Step 1" }];
         return streamChunks([
-          { type: "text-start", id: "p1" },
-          { type: "text-delta", id: "p1", delta: JSON.stringify(plan) },
-          { type: "text-end", id: "p1" },
-          FINISH_STOP,
+          {
+            type: "tool-call",
+            toolCallId: `tc_plan_${seenPrompts.length}`,
+            toolName: "submit_plan",
+            input: JSON.stringify({ steps }),
+          },
+          {
+            type: "finish",
+            finishReason: { unified: "tool-calls", raw: "tool_calls" },
+            usage: FINISH_STOP.usage,
+          },
         ]);
       },
     });
@@ -555,6 +614,13 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
         store: kernel.store,
         inbox: kernel.inbox,
         resolveModel: () => model,
+        resolveDelegateTarget: (targetId) => ({
+          agentId: targetId,
+          executorKind: "builtin",
+          strategy: "react",
+          approvalMode: null,
+          approvalModeSource: null,
+        }),
       }),
     );
     kernel.registerExecutor(exec);
@@ -953,16 +1019,29 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
           throw new Error("child exploded");
         }
         planTurn++;
-        const reply =
-          planTurn === 1
-            ? JSON.stringify([
-                { id: "s1", title: "Step ok", status: "pending" },
-                { id: "s2", title: "Step fail", status: "pending" },
-              ])
-            : "Synthesized report.";
+        if (planTurn === 1) {
+          return streamChunks([
+            {
+              type: "tool-call",
+              toolCallId: "tc_plan_fail",
+              toolName: "submit_plan",
+              input: JSON.stringify({
+                steps: [
+                  { id: "s1", title: "Step ok" },
+                  { id: "s2", title: "Step fail" },
+                ],
+              }),
+            },
+            {
+              type: "finish",
+              finishReason: { unified: "tool-calls", raw: "tool_calls" },
+              usage: FINISH_STOP.usage,
+            },
+          ]);
+        }
         return streamChunks([
           { type: "text-start", id: `t${planTurn}` },
-          { type: "text-delta", id: `t${planTurn}`, delta: reply },
+          { type: "text-delta", id: `t${planTurn}`, delta: "Synthesized report." },
           { type: "text-end", id: `t${planTurn}` },
           FINISH_STOP,
         ]);
@@ -974,6 +1053,13 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
       store: kernel.store,
       inbox: kernel.inbox,
       resolveModel: () => model,
+      resolveDelegateTarget: (targetId: string) => ({
+        agentId: targetId,
+        executorKind: "builtin",
+        strategy: "react" as const,
+        approvalMode: null,
+        approvalModeSource: null,
+      }),
     };
     exec.registerStrategy(createReactStrategy(deps));
     exec.registerStrategy(createPlanExecuteStrategy(deps));
@@ -1533,6 +1619,13 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
         store: kAsk.store,
         inbox: kAsk.inbox,
         resolveModel: () => askModel,
+        resolveDelegateTarget: (targetId) => ({
+          agentId: targetId,
+          executorKind: "builtin",
+          strategy: "react",
+          approvalMode: null,
+          approvalModeSource: null,
+        }),
       }),
     );
     kAsk.registerExecutor(eAsk);
@@ -1559,18 +1652,68 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
       });
       expect(askResults).toHaveLength(1);
       expect(JSON.stringify(askResults[0])).toContain("staging");
-      // Must NOT inject as an uncorrelated user message.
+      // Must NOT inject as an uncorrelated user message or duplicate inbox notification.
       const leakedUser = askResumePrompt.some(
         (m) =>
           (m as { role?: string; content?: unknown }).role === "user" &&
-          JSON.stringify((m as { content?: unknown }).content).includes("Interaction "),
+          (JSON.stringify((m as { content?: unknown }).content).includes("Interaction ") ||
+            JSON.stringify((m as { content?: unknown }).content).includes("interaction.resolved")),
       );
       expect(leakedUser).toBe(false);
     } finally {
       await kAsk.shutdown();
     }
 
-    // 4. I-5: Token-budget compaction + PromptComposer cache stability across changing wsCtx.
+    // 4. Token-budget compaction: when lastInputTokens is under window threshold, large char counts
+    // do NOT trigger premature char-budget compaction; when over threshold, blobRef is preserved.
+    const underTokenBudget = compactMessages(
+      [
+        { role: "user", content: "Turn 0" },
+        { role: "assistant", content: "A".repeat(20_000) },
+        { role: "user", content: "Turn 1" },
+        { role: "assistant", content: "B".repeat(20_000) },
+        { role: "user", content: "Turn 2" },
+        { role: "assistant", content: "ok" },
+      ],
+      { lastInputTokens: 12_000, contextWindowTokens: 128_000, keepRecent: 2 },
+    );
+    expect(underTokenBudget.compacted).toBe(false);
+
+    const blobPreserved = compactMessages(
+      [
+        { role: "user", content: "Read big log" },
+        {
+          role: "assistant",
+          content: [{ type: "tool-call", toolCallId: "tc_big", toolName: "read_file", input: {} }],
+        },
+        {
+          role: "tool",
+          content: [
+            {
+              type: "tool-result",
+              toolCallId: "tc_big",
+              toolName: "read_file",
+              output: {
+                type: "text",
+                value: JSON.stringify({
+                  truncated: true,
+                  totalChars: 50_000,
+                  blobRef: "2026-12/abcdef0123456789",
+                  previewHead: "X".repeat(3_500),
+                }),
+              },
+            },
+          ],
+        },
+        { role: "user", content: "Next" },
+        { role: "assistant", content: "Done" },
+      ],
+      { maxChars: 1_000, keepRecent: 2, toolResultMaxChars: 500 },
+    );
+    expect(blobPreserved.compacted).toBe(true);
+    expect(JSON.stringify(blobPreserved.messages)).toContain("2026-12/abcdef0123456789");
+    expect(JSON.stringify(blobPreserved.messages)).toContain("read_tool_output");
+
     const tokenCompacted = compactMessages(
       Array.from({ length: 12 }, (_, i) => ({
         role: i % 2 === 0 ? ("user" as const) : ("assistant" as const),

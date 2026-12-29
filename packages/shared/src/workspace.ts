@@ -33,6 +33,7 @@ export const AgentDefinitionSchema = z.object({
   strategy: z.enum(["react", "plan_execute", "supervisor"]).default("react"),
   temperature: z.number().min(0).max(2).default(0.3),
   maxSteps: z.number().int().positive().max(200).default(DEFAULT_MAX_STEPS),
+  contextWindowTokens: z.number().int().positive().optional(),
   toolTimeoutSec: z.number().int().min(10).max(600).default(60),
   allowedTools: z.array(z.string()).optional(),
   deniedTools: z.array(z.string()).optional(),

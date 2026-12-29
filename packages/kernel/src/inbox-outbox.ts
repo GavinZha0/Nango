@@ -162,7 +162,13 @@ export class InboxManager {
     }
     const unread = this.store
       .listInbox({ sessionId, status: "unread" })
-      .filter((i) => i.source !== "followup" && !reservedReceiptIds.has(i.id));
+      .filter(
+        (i) =>
+          i.source !== "followup" &&
+          i.source !== "interaction" &&
+          i.source !== "task_result" &&
+          !reservedReceiptIds.has(i.id),
+      );
     if (unread.length > 0) {
       this.store.markInboxStatus(
         unread.map((i) => i.id),

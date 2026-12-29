@@ -68,6 +68,19 @@ function collectToolCallIdsFromAssistant(msg: ModelMessage): Array<{ id: string;
   return calls;
 }
 
+// QUIRK: AI SDK v7 emits ephemeral `tool-approval-request` / `tool-approval-response` parts in
+// response.messages; replaying them on a resumed streamText() fails collectToolApprovals when the
+// trailing message is role="tool". Strip them so only durable tool-call / tool-result parts remain.
+function sanitizeStepMessage(msg: ModelMessage): ModelMessage | null {
+  if (!Array.isArray(msg.content)) return msg;
+  const filtered = msg.content.filter((part) => {
+    if (!part || typeof part !== "object" || !("type" in part)) return true;
+    return part.type !== "tool-approval-request" && part.type !== "tool-approval-response";
+  });
+  if (filtered.length === 0) return null;
+  return { ...msg, content: filtered } as ModelMessage;
+}
+
 export function reconstructTranscript(
   store: KernelStore,
   ctx: RunContext,
@@ -114,7 +127,9 @@ export function reconstructTranscript(
 
     if (e.eventType === "step.messages") {
       const stepMsgs = Array.isArray(p.messages) ? (p.messages as ModelMessage[]) : [];
-      for (const m of stepMsgs) {
+      for (const rawMsg of stepMsgs) {
+        const m = sanitizeStepMessage(rawMsg);
+        if (!m) continue;
         messages.push(m);
         eventIds.push(e.id);
         if (m.role === "assistant") {

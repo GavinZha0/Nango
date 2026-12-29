@@ -15,6 +15,7 @@ import {
   RuntimeGateway,
   WorkspaceManager,
   createReactStrategy,
+  saveAgentFile,
 } from "../src/index.js";
 
 const dirs: string[] = [];
@@ -54,6 +55,14 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
     const root = makeTemp();
     const dataDir = join(root, "data");
     const spaceDir = join(root, "NangoSpace");
+    saveAgentFile(spaceDir, "supervisor", {
+      name: "Supervisor",
+      role: "supervisor",
+      strategy: "react",
+      credentialId: "mock",
+      model: "mock-model",
+      systemPrompt: "Assist user.",
+    });
 
     const kernel = new NangoKernel({ dataDir });
     const workspace = new WorkspaceManager(spaceDir);
@@ -528,6 +537,14 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
     const root = makeTemp();
     const dataDir = join(root, "data");
     const spaceDir = join(root, "NangoSpace");
+    saveAgentFile(spaceDir, "supervisor", {
+      name: "Supervisor",
+      role: "supervisor",
+      strategy: "react",
+      credentialId: "mock",
+      model: "mock-model",
+      systemPrompt: "Assist user.",
+    });
 
     const kernel = new NangoKernel({ dataDir });
     const workspace = new WorkspaceManager(spaceDir);
@@ -811,6 +828,14 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
     const root = makeTemp();
     const dataDir = join(root, "data");
     const spaceDir = join(root, "NangoSpace");
+    saveAgentFile(spaceDir, "supervisor", {
+      name: "Supervisor",
+      role: "supervisor",
+      strategy: "react",
+      credentialId: "mock",
+      model: "mock-model",
+      systemPrompt: "Assist user.",
+    });
 
     const kernel = new NangoKernel({ dataDir });
     const workspace = new WorkspaceManager(spaceDir);
