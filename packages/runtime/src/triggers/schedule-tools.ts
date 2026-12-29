@@ -147,7 +147,7 @@ export class ScheduleToolProvider implements ToolProvider {
             nextRunAt: nextFireAt(s, st?.lastFiredAt)?.toISOString() ?? null,
           };
         });
-      return { ok: true, schedules: items };
+      return { schedules: items };
     }
 
     if (toolName === "create_schedule") {
@@ -193,7 +193,7 @@ export class ScheduleToolProvider implements ToolProvider {
         ownerUserId: ctx.userId,
       });
       this.opts.onChanged?.();
-      return { ok: true, schedule: saved, nextRunAt: nextFireAt(saved)?.toISOString() ?? null };
+      return { schedule: saved, nextRunAt: nextFireAt(saved)?.toISOString() ?? null };
     }
 
     if (toolName === "update_schedule") {
@@ -254,7 +254,6 @@ export class ScheduleToolProvider implements ToolProvider {
       this.opts.onChanged?.();
       const st = this.opts.getScheduleState(id);
       return {
-        ok: true,
         schedule: saved,
         nextRunAt: nextFireAt(saved, st?.lastFiredAt)?.toISOString() ?? null,
       };
@@ -266,7 +265,7 @@ export class ScheduleToolProvider implements ToolProvider {
       deleteScheduleConfig(this.opts.rootDir, id);
       this.opts.deleteScheduleState?.(id);
       this.opts.onChanged?.();
-      return { ok: true, id };
+      return { id };
     }
 
     throw new NangoError("NOT_FOUND", `Unknown schedule tool: ${toolName}`);

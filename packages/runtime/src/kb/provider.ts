@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   NangoError,
   alphabeticCompare,
+  toolError,
   type CapabilityGrant,
   type KbDefinition,
   type PromptBlock,
@@ -252,7 +253,6 @@ export class KbToolProvider implements ToolProvider {
         return { path: p, ...(description ? { description } : {}) };
       });
       return {
-        ok: true,
         kbId: kb.id,
         description: kb.description,
         ...(folder ? { folder } : {}),
@@ -271,20 +271,20 @@ export class KbToolProvider implements ToolProvider {
       try {
         file = readKbFile(this.opts.rootDir, kb.id, pagePath);
       } catch {
-        return { ok: false, code: "NO_SUCH_PAGE", message: `Page not found: ${pagePath}` };
+        return toolError("NOT_FOUND", `Page not found: ${pagePath}`, {
+          hint: `Call list_kb_pages(kbId: '${kb.id}') to see available pages.`,
+        });
       }
       if (file.encoding === "base64") {
-        return {
-          ok: false,
-          code: "BINARY_ASSET",
-          message: `'${pagePath}' is a binary asset (${file.mimeType}, ${file.size} bytes)`,
-        };
+        return toolError(
+          "INVALID_ARGUMENT",
+          `'${pagePath}' is a binary asset (${file.mimeType}, ${file.size} bytes)`,
+        );
       }
       const offset = typeof input.offset === "number" ? input.offset : 1;
       const limit = typeof input.limit === "number" ? input.limit : undefined;
       const win = windowByLine(file.content, offset, limit);
       return {
-        ok: true,
         kbId: kb.id,
         path: file.path,
         ...win,
@@ -318,7 +318,7 @@ export class KbToolProvider implements ToolProvider {
           // Skip unreadable files.
         }
       }
-      return { ok: true, kbId: kb.id, query, totalHits: hits.length, hits };
+      return { kbId: kb.id, query, totalHits: hits.length, hits };
     }
 
     if (toolName === "write_kb_page") {
@@ -330,7 +330,7 @@ export class KbToolProvider implements ToolProvider {
       }
       const saved = writeKbTextFile(this.opts.rootDir, kb.id, pagePath, content, { description });
       this.opts.onChanged?.();
-      return { ok: true, kbId: kb.id, path: saved.path, size: saved.size };
+      return { kbId: kb.id, path: saved.path, size: saved.size };
     }
 
     throw new NangoError("NOT_FOUND", `Unknown kb tool: ${toolName}`);

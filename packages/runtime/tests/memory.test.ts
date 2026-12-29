@@ -54,8 +54,9 @@ describe("MemoryStore & MemoryToolProvider", () => {
       "memory",
       { action: "add", target: "user", content: "Prefers concise Chinese replies" },
       ctxA,
-    )) as { ok: boolean };
-    expect(addRes.ok).toBe(true);
+    )) as { target: string; message: string };
+    expect(addRes.target).toBe("user");
+    expect(addRes.message).toMatch(/Added/i);
 
     await provider.invoke(
       "memory",
@@ -106,16 +107,16 @@ describe("MemoryStore & MemoryToolProvider", () => {
         newContent: "brief technical Chinese",
       },
       ctxA,
-    )) as { ok: boolean };
-    expect(rep.ok).toBe(true);
+    )) as { target: string; message: string };
+    expect(rep.message).toMatch(/Replaced/i);
     expect(store.read("user", { userId: "alice" }).content).toContain("brief technical Chinese");
 
     const rem = (await provider.invoke(
       "memory",
       { action: "remove", target: "user", oldText: "brief technical Chinese" },
       ctxA,
-    )) as { ok: boolean };
-    expect(rem.ok).toBe(true);
+    )) as { target: string; message: string };
+    expect(rem.message).toMatch(/Removed/i);
     expect(store.read("user", { userId: "alice" }).content).toBe("");
   });
 

@@ -118,10 +118,8 @@ describe("File-first Knowledge Base (INDEX.md, progressive disclosure, assets, w
 
     const ctx = makeToolCtx("analyst");
     const listed = (await provider.invoke("list_kb_pages", { kbId: "project-arch" }, ctx)) as {
-      ok: boolean;
       pages: Array<{ path: string; description?: string }>;
     };
-    expect(listed.ok).toBe(true);
     expect(listed.pages[0]).toEqual({
       path: "architecture/auth.md",
       description: "Token auth flow",
@@ -131,8 +129,7 @@ describe("File-first Knowledge Base (INDEX.md, progressive disclosure, assets, w
       "read_kb_page",
       { kbId: "project-arch", path: "architecture/auth.md", offset: 6, limit: 2 },
       ctx,
-    )) as { ok: boolean; content: string; startLine: number; endLine: number; truncated: boolean };
-    expect(readWin.ok).toBe(true);
+    )) as { content: string; startLine: number; endLine: number; truncated: boolean };
     expect(readWin.content).toContain("Line 1");
     expect(readWin.truncated).toBe(true);
 
@@ -140,8 +137,7 @@ describe("File-first Knowledge Base (INDEX.md, progressive disclosure, assets, w
       "search_kb",
       { kbId: "project-arch", query: "pnpm build" },
       ctx,
-    )) as { ok: boolean; hits: Array<{ path: string; line: number }> };
-    expect(hits.ok).toBe(true);
+    )) as { hits: Array<{ path: string; line: number }> };
     expect(hits.hits[0]?.path).toBe("runbooks/deploy.md");
 
     // Agent write updates disk and triggers snapshot reload.

@@ -365,12 +365,12 @@ export class SshToolProvider implements ToolProvider {
         const res = await this.opts.pool.pullFile(target, auth, remotePath, localPath, {
           signal: ctx.signal,
         });
-        return { ok: true, hostId: host.id, remotePath, localPath, ...res };
+        return { hostId: host.id, remotePath, localPath, ...res };
       }
       const res = await this.opts.pool.pushFile(target, auth, localPath, remotePath, {
         signal: ctx.signal,
       });
-      return { ok: true, hostId: host.id, localPath, remotePath, ...res };
+      return { hostId: host.id, localPath, remotePath, ...res };
     }
 
     throw new NangoError("NOT_FOUND", `Unknown SSH tool: '${toolName}'`);

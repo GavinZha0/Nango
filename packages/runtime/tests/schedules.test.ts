@@ -236,8 +236,7 @@ describe("ScheduleTrigger, DST calendar math, overlap guard, and ScheduleToolPro
         timezone: "Asia/Shanghai",
       },
       ctx,
-    )) as { ok: boolean; schedule: ScheduleConfig };
-    expect(created.ok).toBe(true);
+    )) as { schedule: ScheduleConfig };
     expect(snap.schedules.has(created.schedule.id)).toBe(true);
 
     // Rescheduling via update_schedule resets stale lastFiredAt/lastError to re-arm the schedule.

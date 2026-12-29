@@ -3,6 +3,7 @@ import type { KernelStore } from "@nango/kernel";
 import {
   DEFAULT_USER_ID,
   NangoError,
+  toolError,
   type CapabilityGrant,
   type ToolDefinition,
   type ToolExecContext,
@@ -270,7 +271,20 @@ export class MemoryToolProvider implements ToolProvider {
           taskId: ctx.taskId,
         });
       }
-      return result;
+      if (!result.ok) {
+        return toolError("INVALID_ARGUMENT", result.message ?? "Memory operation failed.", {
+          hint:
+            result.error === "MEMORY_BUDGET_EXCEEDED"
+              ? "Replace or remove stale entries before adding new ones."
+              : "Call memory(action: 'read') to inspect current entries and pass a unique oldText.",
+        });
+      }
+      return {
+        target: result.target,
+        currentChars: result.currentChars,
+        budgetLimit: result.budgetLimit,
+        message: result.message,
+      };
     }
     throw new NangoError("INVALID_STATE", `Unsupported memory action: '${action}'`);
   }

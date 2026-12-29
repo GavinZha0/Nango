@@ -320,7 +320,7 @@ export class LocalFsToolProvider implements ToolProvider {
         writeFileSync(tmp, content, "utf8");
         renameSync(tmp, target);
       }
-      return { ok: true, path: target, bytes: Buffer.byteLength(content, "utf8") };
+      return { path: target, bytes: Buffer.byteLength(content, "utf8") };
     }
 
     if (toolName === "edit_file") {

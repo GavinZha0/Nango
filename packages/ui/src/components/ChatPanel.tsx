@@ -85,7 +85,7 @@ function groupConsecutiveTools(items: readonly ChatItem[]): RenderBlock[] {
       const entry: ToolCallEntry = {
         id: item.id,
         name: item.toolName,
-        state: item.result === undefined ? "running" : item.isError ? "error" : "completed",
+        state: item.result === undefined ? "running" : item.ok === false ? "error" : "completed",
         input: item.args,
         output: item.result,
         blobRef: item.blobRef,

@@ -50,7 +50,7 @@ export type ChatItem =
       args: unknown;
       result?: unknown;
       blobRef?: BlobRef;
-      isError?: boolean;
+      ok?: boolean;
       durationMs?: number;
     }
   | {
@@ -170,7 +170,7 @@ function eventsToChatItems(
       if (target && target.kind === "tool") {
         target.result = p.result;
         if (p.blobRef && typeof p.blobRef === "object") target.blobRef = p.blobRef as BlobRef;
-        target.isError = Boolean(p.isError);
+        target.ok = p.ok !== false;
         if (typeof p.durationMs === "number") target.durationMs = p.durationMs;
       }
     } else if (ev.eventType === "run.finished") {
@@ -430,7 +430,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
               args: undefined,
               result: ev.payload.result,
               blobRef: ev.payload.blobRef,
-              isError: ev.payload.isError,
+              ok: ev.payload.ok !== false,
               durationMs: ev.payload.durationMs,
             },
           ];
@@ -441,7 +441,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
                 ...it,
                 result: ev.payload.result,
                 blobRef: ev.payload.blobRef ?? it.blobRef,
-                isError: ev.payload.isError,
+                ok: ev.payload.ok !== false,
                 durationMs: ev.payload.durationMs,
               }
             : it,
