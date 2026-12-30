@@ -2,10 +2,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isWithinRoot, writeAtomicFile } from "@nango/kernel";
-import { DEFAULT_USER_ID, NangoError } from "@nango/shared";
+import { DEFAULT_USER_ID, NangoError, type MemoryFileDto, type MemoryTarget } from "@nango/shared";
 import { hasControlTag } from "../guardrails/sanitize.js";
 
-export type MemoryTarget = "user" | "memory";
+export type { MemoryTarget };
 export type MemoryScope = "shared" | "per_agent";
 
 export const USER_MEMORY_BUDGET_CHARS = 2_000;
@@ -21,14 +21,7 @@ export interface MemoryContext {
   scope?: MemoryScope;
 }
 
-export interface MemoryFileState {
-  target: MemoryTarget;
-  relPath: string;
-  content: string;
-  chars: number;
-  budget: number;
-  entries: string[];
-}
+export type MemoryFileState = MemoryFileDto;
 
 export interface MemoryMutationResult {
   ok: boolean;

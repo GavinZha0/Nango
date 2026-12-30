@@ -3,53 +3,21 @@ import {
   type InvalidSkillEntry,
   type Skill as McpSkill,
 } from "@modelcontextprotocol/client/ext/skills";
-import { NangoError } from "@nango/shared";
+import {
+  NangoError,
+  type McpSkillDto,
+  type McpSkillFileEntryDto,
+  type McpSkillFileReadDto,
+  type McpSkillListingDto,
+} from "@nango/shared";
 import type { PooledClient } from "./connection-pool.js";
 
-export interface McpSkillFileEntry {
-  path: string;
-  uri: string;
-  size: number;
-  digest: string;
-}
-
-export interface McpSkillSummary {
-  uri: string;
-  name: string;
-  description: string;
-  version: string;
-  frontmatter: Record<string, unknown>;
-  dynamic: boolean;
-  files: McpSkillFileEntry[];
-}
-
-export interface McpSkillListingResult {
-  supported: boolean;
-  skills: McpSkillSummary[];
+export type McpSkillFileEntry = McpSkillFileEntryDto;
+export type McpSkillSummary = McpSkillDto;
+export type McpSkillListingResult = Omit<McpSkillListingDto, "invalid"> & {
   invalid: InvalidSkillEntry[];
-  ttlMs?: number;
-  cacheScope?: string;
-}
-
-export type McpSkillFileReadResult =
-  | {
-      ok: true;
-      uri: string;
-      path: string;
-      mimeType?: string;
-      verified: boolean;
-      encoding: "utf8" | "base64";
-      content: string;
-      size: number;
-    }
-  | {
-      ok: false;
-      verified: false;
-      reason: string;
-      uri: string;
-      message: string;
-      differences: string[];
-    };
+};
+export type McpSkillFileReadResult = McpSkillFileReadDto;
 
 export interface McpDownloadedSkill {
   name: string;

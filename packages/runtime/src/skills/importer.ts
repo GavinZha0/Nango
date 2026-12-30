@@ -8,6 +8,8 @@ import {
   NangoError,
   SkillDefinitionSchema,
   type SkillDefinition,
+  type SkillImportConflictDto,
+  type SkillImportResultDto,
   type SkillSource,
 } from "@nango/shared";
 import {
@@ -46,19 +48,8 @@ export interface StagedSkill {
   files: StagedSkillFile[];
 }
 
-export interface SkillImportConflict {
-  id: string;
-  name: string;
-  existingVersion?: string;
-  incomingVersion?: string;
-}
-
-export interface SkillImportResult {
-  imported: Array<{ id: string; name: string; fileCount: number }>;
-  skipped: string[];
-  conflicts: SkillImportConflict[];
-  stagingId?: string;
-}
+export type SkillImportConflict = SkillImportConflictDto;
+export type SkillImportResult = SkillImportResultDto;
 
 export const SKILL_SOURCE_FILENAME = ".nango-source.json";
 

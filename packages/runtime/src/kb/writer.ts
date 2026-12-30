@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { isWithinRoot, resolveRealPath, writeAtomicFile } from "@nango/kernel";
-import { NangoError } from "@nango/shared";
+import { NangoError, type KbFileDto } from "@nango/shared";
 import { stringify as stringifyYaml } from "yaml";
 import { parseMarkdownFrontmatter } from "../workspace/loader.js";
 
@@ -98,13 +98,7 @@ export function deleteKbDir(rootDir: string, kbId: string): void {
   rmSync(dirPath, { recursive: true, force: true });
 }
 
-export interface KbFileContent {
-  path: string;
-  encoding: "utf8" | "base64";
-  content: string;
-  mimeType: string;
-  size: number;
-}
+export type KbFileContent = KbFileDto;
 
 export function readKbFile(
   rootDir: string,

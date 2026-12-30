@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, stat, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
-import { NangoError } from "@nango/shared";
+import { NangoError, type SshVerifyResultDto } from "@nango/shared";
 import { Client, type ClientChannel, type ConnectConfig, type SFTPWrapper } from "ssh2";
 
 export type SshAuthMaterial =
@@ -34,14 +34,7 @@ export interface SshExecResult {
   truncated: boolean;
 }
 
-export interface SshVerifyResult {
-  ok: boolean;
-  fingerprint: string | null;
-  fingerprintChanged: boolean;
-  previousFingerprint: string | null;
-  latencyMs: number;
-  error?: string;
-}
+export type SshVerifyResult = SshVerifyResultDto;
 
 export interface SshSftpOptions {
   timeoutMs?: number;

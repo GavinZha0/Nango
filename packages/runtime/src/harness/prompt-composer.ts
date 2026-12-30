@@ -1,5 +1,6 @@
 // Cache-friendly prompt composition with ordered PromptBlocks, tool gating, and size caps.
 import type {
+  AgentPromptPreviewBlock,
   CapabilityGrant,
   DiscoveredExternalAgent,
   PromptBlock,
@@ -23,17 +24,7 @@ export interface ComposedPrompt {
   turnContext?: string;
 }
 
-export interface ComposedBlockRecord {
-  id: string;
-  slot: PromptBlockSlot;
-  placement: "system" | "turn";
-  source: string;
-  title?: string;
-  chars: number;
-  tokenEstimate: number;
-  truncated: boolean;
-  text: string;
-}
+export type ComposedBlockRecord = AgentPromptPreviewBlock;
 
 export interface ComposedPromptBlocks extends ComposedPrompt {
   blocks: ComposedBlockRecord[];

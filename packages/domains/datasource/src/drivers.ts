@@ -1,6 +1,11 @@
 // Thin streaming database drivers (PostgreSQL, MySQL/MariaDB, SQLite) with native pushdown.
 import { DatabaseSync } from "node:sqlite";
-import { NangoError, type DataSourceConfig, type DatabaseProvider } from "@nango/shared";
+import {
+  NangoError,
+  type DataSourceConfig,
+  type DataSourceTestResultDto,
+  type DatabaseProvider,
+} from "@nango/shared";
 import mysql from "mysql2/promise";
 import mysqlStream from "mysql2";
 import pg from "pg";
@@ -34,12 +39,7 @@ export interface StreamQueryOptions {
   signal?: AbortSignal;
 }
 
-export interface DataSourceTestResult {
-  ok: boolean;
-  latencyMs: number;
-  tableCount?: number;
-  error?: string;
-}
+export type DataSourceTestResult = DataSourceTestResultDto;
 
 export interface IDataSourceDriver {
   readonly provider: DatabaseProvider;

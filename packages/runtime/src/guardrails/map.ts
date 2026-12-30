@@ -3,29 +3,17 @@ import type { NangoKernel } from "@nango/kernel";
 import {
   SECURITY_CHECKPOINTS,
   type SecurityCheckpointId,
-  type SecurityNodeSpec,
+  type SecurityMapNodeDto,
+  type SecurityMapTotalsDto,
 } from "@nango/shared";
 import type { ConfigStore } from "../config/store.js";
 import type { WorkspaceManager } from "../workspace/watcher.js";
 
-export interface SecurityMapNodeState extends SecurityNodeSpec {
-  enabled: boolean;
-  status: "implemented" | "planned";
-  summary: string;
-  guards: string[];
-  hits24h: number;
-}
+export type SecurityMapNodeState = SecurityMapNodeDto;
 
 export interface SecurityMapResponse {
   nodes: SecurityMapNodeState[];
-  totals: {
-    total: number;
-    alwaysOn: number;
-    configurable: number;
-    platform: number;
-    planned: number;
-    hits24h: number;
-  };
+  totals: SecurityMapTotalsDto;
 }
 
 export interface DescribeSecurityMapOptions {

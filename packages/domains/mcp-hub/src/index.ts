@@ -13,6 +13,7 @@ import {
   toolOk,
   type CapabilityGrant,
   type McpServerConfig,
+  type McpServerHealthDto,
   type PromptBlock,
   type ToolDefinition,
   type ToolExecContext,
@@ -54,34 +55,7 @@ export type {
 export type { TrackedMcpTask } from "./tasks-ext.js";
 export type { CallToolOutcome, DetailedTask, InputResponses };
 
-export interface ServerHealthRecord {
-  serverId: string;
-  transport: McpServerConfig["transport"];
-  status: "connected" | "error" | "idle";
-  toolCount: number;
-  serverName?: string;
-  serverVersion?: string;
-  protocolVersion?: string;
-  capabilities?: Record<string, unknown>;
-  supportsTasks?: boolean;
-  supportsSkills?: boolean;
-  skillCount?: number;
-  instructions?: string;
-  prompts?: Array<{
-    name: string;
-    description?: string;
-    arguments?: Array<{ name: string; description?: string; required?: boolean }>;
-  }>;
-  resources?: Array<{ uri: string; name?: string; description?: string; mimeType?: string }>;
-  resourceTemplates?: Array<{
-    uriTemplate: string;
-    name?: string;
-    description?: string;
-    mimeType?: string;
-  }>;
-  lastError?: string;
-  updatedAt: string;
-}
+export type ServerHealthRecord = McpServerHealthDto;
 
 export interface DiscoveredServerSnapshot {
   health: ServerHealthRecord;

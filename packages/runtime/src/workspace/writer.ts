@@ -21,6 +21,7 @@ import {
   type McpServerConfig,
   type ScheduleConfig,
   type SkillDefinition,
+  type SkillFileDto,
   type SshHostConfig,
   type ToolGroupConfig,
 } from "@nango/shared";
@@ -153,12 +154,7 @@ function resolveSkillPath(rootDir: string, skillId: string, relPath: string): st
   return target;
 }
 
-export interface SkillFileContent {
-  path: string;
-  encoding: "utf8" | "base64";
-  content: string;
-  size: number;
-}
+export type SkillFileContent = SkillFileDto;
 
 export function readSkillHelperFile(
   rootDir: string,

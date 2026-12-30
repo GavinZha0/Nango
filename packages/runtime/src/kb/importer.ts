@@ -1,7 +1,7 @@
 // Single Knowledge Base importer supporting Local Folder and GitHub URL (root must contain INDEX.md).
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { NangoError, type KbDefinition } from "@nango/shared";
+import { NangoError, type KbDefinition, type KbImportResultDto } from "@nango/shared";
 import {
   createTtlStagingStore,
   downloadGitHubBlobs,
@@ -30,16 +30,7 @@ export interface StagedKb {
   files: Array<{ path: string; content: Buffer }>;
 }
 
-export interface KbImportResult {
-  imported: { id: string; name: string; fileCount: number } | null;
-  conflict?: {
-    id: string;
-    name: string;
-    existingVersion?: string;
-    incomingVersion?: string;
-  };
-  stagingId?: string;
-}
+export type KbImportResult = KbImportResultDto;
 
 const KB_SOURCE_FILENAME = ".nango-source.json";
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
