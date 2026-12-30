@@ -1,5 +1,5 @@
-import { NangoError, isNangoError } from "@nango/shared";
-import type { Hono } from "hono";
+import { NangoError } from "@nango/shared";
+import type { Context, Hono } from "hono";
 import {
   commitByStagingId,
   commitStagedSkills,
@@ -26,6 +26,14 @@ import {
   writeSkillHelperFile,
 } from "../../workspace/writer.js";
 import type { GatewayRouteContext } from "../server.js";
+
+async function requireJsonObject(c: Context): Promise<Record<string, unknown>> {
+  const body = await c.req.json().catch(() => null);
+  if (!body || typeof body !== "object") {
+    throw new NangoError("INVALID_STATE", "JSON object required");
+  }
+  return body as Record<string, unknown>;
+}
 
 export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): void {
   app.get("/api/workspace", (c) => {
@@ -82,76 +90,34 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
   });
 
   app.put("/api/workspace/agents/:id", async (c) => {
-    const body = await c.req.json().catch(() => null);
-    if (!body || typeof body !== "object") {
-      return c.json({ code: "INVALID_STATE", error: "JSON object required" }, 400);
-    }
-    const raw = body as Record<string, unknown>;
+    const raw = await requireJsonObject(c);
     if (!String(raw.credentialId ?? "").trim() || !String(raw.model ?? "").trim()) {
-      return c.json(
-        { code: "INVALID_STATE", error: "LLM credential and model are required for an agent." },
-        400,
-      );
+      throw new NangoError("INVALID_STATE", "LLM credential and model are required for an agent.");
     }
-    try {
-      const saved = saveAgentFile(ctx.workspace.rootDir, c.req.param("id"), raw);
-      ctx.workspace.reload();
-      ctx.workspace.syncSecurity(ctx.kernel.security, ctx.config?.getAuthorizedPaths());
-      return c.json({ item: saved });
-    } catch (err) {
-      return c.json(
-        { code: "INVALID_STATE", error: err instanceof Error ? err.message : String(err) },
-        400,
-      );
-    }
+    const saved = saveAgentFile(ctx.workspace.rootDir, c.req.param("id"), raw);
+    ctx.workspace.reload();
+    ctx.workspace.syncSecurity(ctx.kernel.security, ctx.config?.getAuthorizedPaths());
+    return c.json({ item: saved });
   });
 
   app.delete("/api/workspace/agents/:id", (c) => {
-    try {
-      deleteAgentFile(ctx.workspace.rootDir, c.req.param("id"));
-      ctx.workspace.reload();
-      ctx.workspace.syncSecurity(ctx.kernel.security, ctx.config?.getAuthorizedPaths());
-      return c.json({ ok: true });
-    } catch (err) {
-      return c.json(
-        { code: "INVALID_STATE", error: err instanceof Error ? err.message : String(err) },
-        400,
-      );
-    }
+    deleteAgentFile(ctx.workspace.rootDir, c.req.param("id"));
+    ctx.workspace.reload();
+    ctx.workspace.syncSecurity(ctx.kernel.security, ctx.config?.getAuthorizedPaths());
+    return c.json({ ok: true });
   });
 
   app.put("/api/workspace/external-endpoints/:id", async (c) => {
-    const body = await c.req.json().catch(() => null);
-    if (!body || typeof body !== "object") {
-      return c.json({ code: "INVALID_STATE", error: "JSON object required" }, 400);
-    }
-    try {
-      const saved = saveExternalEndpointConfig(
-        ctx.workspace.rootDir,
-        c.req.param("id"),
-        body as Record<string, unknown>,
-      );
-      ctx.workspace.reload();
-      return c.json({ item: saved });
-    } catch (err) {
-      return c.json(
-        { code: "INVALID_STATE", error: err instanceof Error ? err.message : String(err) },
-        400,
-      );
-    }
+    const body = await requireJsonObject(c);
+    const saved = saveExternalEndpointConfig(ctx.workspace.rootDir, c.req.param("id"), body);
+    ctx.workspace.reload();
+    return c.json({ item: saved });
   });
 
   app.delete("/api/workspace/external-endpoints/:id", (c) => {
-    try {
-      deleteExternalEndpointConfig(ctx.workspace.rootDir, c.req.param("id"));
-      ctx.workspace.reload();
-      return c.json({ ok: true });
-    } catch (err) {
-      return c.json(
-        { code: "INVALID_STATE", error: err instanceof Error ? err.message : String(err) },
-        400,
-      );
-    }
+    deleteExternalEndpointConfig(ctx.workspace.rootDir, c.req.param("id"));
+    ctx.workspace.reload();
+    return c.json({ ok: true });
   });
 
   app.get("/api/external-agents", (c) => {
@@ -179,24 +145,10 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
   });
 
   app.put("/api/workspace/skills/:id", async (c) => {
-    const body = await c.req.json().catch(() => null);
-    if (!body || typeof body !== "object") {
-      return c.json({ code: "INVALID_STATE", error: "JSON object required" }, 400);
-    }
-    try {
-      const saved = saveSkillFile(
-        ctx.workspace.rootDir,
-        c.req.param("id"),
-        body as Record<string, unknown>,
-      );
-      ctx.workspace.reload();
-      return c.json({ item: saved });
-    } catch (err) {
-      return c.json(
-        { code: "INVALID_STATE", error: err instanceof Error ? err.message : String(err) },
-        400,
-      );
-    }
+    const body = await requireJsonObject(c);
+    const saved = saveSkillFile(ctx.workspace.rootDir, c.req.param("id"), body);
+    ctx.workspace.reload();
+    return c.json({ item: saved });
   });
 
   app.delete("/api/workspace/skills/:id", (c) => {
@@ -318,32 +270,18 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
   });
 
   app.put("/api/workspace/mcp/:id", async (c) => {
-    const body = await c.req.json().catch(() => null);
-    if (!body || typeof body !== "object") {
-      return c.json({ code: "INVALID_STATE", error: "JSON object required" }, 400);
-    }
+    const raw = await requireJsonObject(c);
     const id = c.req.param("id");
-    const raw = body as Record<string, unknown>;
     const existing = ctx.workspace.getSnapshot().mcpServers.get(id);
     const prevTrust = Boolean(existing?.trustInstructions);
     const nextTrust = Boolean(raw.trustInstructions);
     // SECURITY: Only admins may enable or change trustInstructions on MCP servers.
     if (nextTrust !== prevTrust && ctx.getRequestIdentity(c)?.role !== "admin") {
-      return c.json(
-        { code: "POLICY_DENIED", error: "Admin role required to change trustInstructions" },
-        403,
-      );
+      throw new NangoError("POLICY_DENIED", "Admin role required to change trustInstructions");
     }
-    try {
-      const saved = saveMcpServerConfig(ctx.workspace.rootDir, id, raw);
-      ctx.workspace.reload();
-      return c.json({ item: saved });
-    } catch (err) {
-      return c.json(
-        { code: "INVALID_STATE", error: err instanceof Error ? err.message : String(err) },
-        400,
-      );
-    }
+    const saved = saveMcpServerConfig(ctx.workspace.rootDir, id, raw);
+    ctx.workspace.reload();
+    return c.json({ item: saved });
   });
 
   app.delete("/api/workspace/mcp/:id", async (c) => {
@@ -396,61 +334,34 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
   });
 
   app.get("/api/sessions/:id/events", (c) => {
-    try {
-      const userId = ctx.getRequestUserId(c);
-      const session = ctx.kernel.store.assertSessionOwner(c.req.param("id"), userId);
-      const afterEventId = c.req.query("afterEventId")?.trim() || null;
-      const events = ctx.kernel.store.history.listSessionEventsForReplay(session.id, afterEventId);
-      const lastEventId =
-        events[events.length - 1]?.id ?? ctx.kernel.store.history.getLastSessionEventId(session.id);
-      const boardItems = ctx.kernel.getTaskBoard({ sessionId: session.id, userId });
-      const activeTask =
-        boardItems.find(
-          (b) =>
-            b.task.status === "running" ||
-            b.task.status === "queued" ||
-            b.task.status === "sleeping",
-        )?.task ?? null;
-      const pendingInteractions = boardItems.flatMap((b) => b.pendingInteractions);
-      return c.json({
-        session,
-        events,
-        lastEventId,
-        activeTaskId: activeTask?.id ?? null,
-        pendingInteractions,
-      });
-    } catch (err) {
-      const status = isNangoError(err)
-        ? err.code === "NOT_FOUND"
-          ? 404
-          : err.code === "POLICY_DENIED"
-            ? 403
-            : 500
-        : 500;
-      return c.json({ error: err instanceof Error ? err.message : String(err) }, status);
-    }
+    const userId = ctx.getRequestUserId(c);
+    const session = ctx.kernel.store.assertSessionOwner(c.req.param("id"), userId);
+    const afterEventId = c.req.query("afterEventId")?.trim() || null;
+    const events = ctx.kernel.store.history.listSessionEventsForReplay(session.id, afterEventId);
+    const lastEventId =
+      events[events.length - 1]?.id ?? ctx.kernel.store.history.getLastSessionEventId(session.id);
+    const boardItems = ctx.kernel.getTaskBoard({ sessionId: session.id, userId });
+    const activeTask =
+      boardItems.find(
+        (b) =>
+          b.task.status === "running" || b.task.status === "queued" || b.task.status === "sleeping",
+      )?.task ?? null;
+    const pendingInteractions = boardItems.flatMap((b) => b.pendingInteractions);
+    return c.json({
+      session,
+      events,
+      lastEventId,
+      activeTaskId: activeTask?.id ?? null,
+      pendingInteractions,
+    });
   });
 
   app.get("/api/sessions/:id/export", (c) => {
-    try {
-      const session = ctx.kernel.store.assertSessionOwner(
-        c.req.param("id"),
-        ctx.getRequestUserId(c),
-      );
-      const md = ctx.kernel.store.history.exportSessionMarkdown(session.id);
-      return c.text(String(ctx.redactExternal(md)), 200, {
-        "content-type": "text/markdown; charset=utf-8",
-      });
-    } catch (err) {
-      const status = isNangoError(err)
-        ? err.code === "NOT_FOUND"
-          ? 404
-          : err.code === "POLICY_DENIED"
-            ? 403
-            : 500
-        : 500;
-      return c.json({ error: err instanceof Error ? err.message : String(err) }, status);
-    }
+    const session = ctx.kernel.store.assertSessionOwner(c.req.param("id"), ctx.getRequestUserId(c));
+    const md = ctx.kernel.store.history.exportSessionMarkdown(session.id);
+    return c.text(String(ctx.redactExternal(md)), 200, {
+      "content-type": "text/markdown; charset=utf-8",
+    });
   });
 
   app.patch("/api/sessions/:id", async (c) => {

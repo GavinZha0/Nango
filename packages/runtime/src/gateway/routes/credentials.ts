@@ -89,16 +89,9 @@ export function registerCredentialRoutes(app: Hono, ctx: GatewayRouteContext): v
     if (!body || typeof body !== "object") {
       return c.json({ code: "INVALID_STATE", error: "JSON object required" }, 400);
     }
-    try {
-      const values = ctx.config.patch(body as Record<string, unknown>);
-      ctx.kernel.security.setAuthorizedPaths(ctx.config.getAuthorizedPaths());
-      return c.json({ ok: true, values, previousValues: ctx.config.getPreviousValues() });
-    } catch (err) {
-      return c.json(
-        { code: "INVALID_STATE", error: err instanceof Error ? err.message : String(err) },
-        400,
-      );
-    }
+    const values = ctx.config.patch(body as Record<string, unknown>);
+    ctx.kernel.security.setAuthorizedPaths(ctx.config.getAuthorizedPaths());
+    return c.json({ ok: true, values, previousValues: ctx.config.getPreviousValues() });
   });
 
   app.get("/api/credentials", (c) => {
@@ -192,19 +185,8 @@ export function registerCredentialRoutes(app: Hono, ctx: GatewayRouteContext): v
         403,
       );
     }
-    try {
-      ctx.vault.delete(c.req.param("id"), userId);
-      return c.json({ ok: true });
-    } catch (err) {
-      const status = isNangoError(err)
-        ? err.code === "NOT_FOUND"
-          ? 404
-          : err.code === "POLICY_DENIED"
-            ? 403
-            : 500
-        : 500;
-      return c.json({ error: err instanceof Error ? err.message : String(err) }, status);
-    }
+    ctx.vault.delete(c.req.param("id"), userId);
+    return c.json({ ok: true });
   });
 
   // SECURITY: Explicit timed unlock requires re-verifying the caller's own login password.

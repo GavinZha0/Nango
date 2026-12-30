@@ -157,20 +157,13 @@ export function registerSshRoutes(
     }
 
     const id = c.req.param("id");
-    try {
-      const saved = saveSshHostConfig(ctx.workspace.rootDir, id, {
-        ...body,
-        knownHostFingerprint: fingerprint,
-      });
-      sshPool?.evict(id);
-      ctx.workspace.reload();
-      return c.json({ item: saved });
-    } catch (err) {
-      return c.json(
-        { code: "INVALID_STATE", error: err instanceof Error ? err.message : String(err) },
-        400,
-      );
-    }
+    const saved = saveSshHostConfig(ctx.workspace.rootDir, id, {
+      ...body,
+      knownHostFingerprint: fingerprint,
+    });
+    sshPool?.evict(id);
+    ctx.workspace.reload();
+    return c.json({ item: saved });
   });
 
   app.delete("/api/workspace/ssh-hosts/:id", (c) => {

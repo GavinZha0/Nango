@@ -37,10 +37,7 @@ export function registerMcpRoutes(app: Hono, ctx: GatewayRouteContext): void {
     const settled = await Promise.all(
       group.members.map(async (member) => {
         try {
-          const snap = (await ctx.mcpHub!.discoverServer(member.serverId, userId)) as {
-            health: { status: string; lastError?: string };
-            tools: Array<Record<string, unknown> & { name: string; rawName: string }>;
-          };
+          const snap = await ctx.mcpHub!.discoverServer(member.serverId, userId);
           const allowed = member.tools?.length ? new Set(member.tools) : null;
           const filtered = snap.tools
             .filter((t) => !allowed || allowed.has(t.rawName) || allowed.has(t.name))
@@ -120,7 +117,7 @@ export function registerMcpRoutes(app: Hono, ctx: GatewayRouteContext): void {
           unattended: false,
           signal: execSignal,
         };
-        if (body.serverId && ctx.mcpHub!.callTool) {
+        if (body.serverId) {
           const callOutcome = await ctx.mcpHub!.callTool(
             body.serverId,
             body.toolName!,
@@ -232,7 +229,7 @@ export function registerMcpRoutes(app: Hono, ctx: GatewayRouteContext): void {
       return c.json({ code: "NOT_FOUND", error: "MCP Hub not mounted" }, 503);
     }
     const body = (await c.req.json().catch(() => ({}))) as {
-      inputResponses?: Record<string, unknown>;
+      inputResponses?: Parameters<typeof ctx.mcpHub.updateTask>[2];
     };
     const task = ctx.redactExternal(
       await ctx.mcpHub.updateTask(

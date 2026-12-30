@@ -174,16 +174,9 @@ export function registerDataSourceRoutes(app: Hono, ctx: GatewayRouteContext): v
     const id = c.req.param("id");
     const sqliteErr = assertSafeSqlitePath(ctx, body.provider, body.database);
     if (sqliteErr) return c.json({ code: "POLICY_DENIED", error: sqliteErr }, 403);
-    try {
-      const saved = saveDataSourceConfig(ctx.workspace.rootDir, id, body);
-      ctx.workspace.reload();
-      return c.json({ item: saved });
-    } catch (err) {
-      return c.json(
-        { code: "INVALID_STATE", error: err instanceof Error ? err.message : String(err) },
-        400,
-      );
-    }
+    const saved = saveDataSourceConfig(ctx.workspace.rootDir, id, body);
+    ctx.workspace.reload();
+    return c.json({ item: saved });
   });
 
   app.delete("/api/workspace/data-sources/:id", (c) => {

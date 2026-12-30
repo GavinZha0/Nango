@@ -2,6 +2,8 @@
 import type { ServerType } from "@hono/node-server";
 import { serve } from "@hono/node-server";
 import { createNodeWebSocket } from "@hono/node-ws";
+import type { ExternalAgentHub } from "@nango/domain-executors";
+import type { McpHubToolProvider } from "@nango/domain-mcp-hub";
 import type { OpenSandboxAdapter, PyodideRuntimeManager } from "@nango/domain-sandbox";
 import type { SshConnectionPool } from "@nango/domain-ssh";
 import { validateWorkingDir, type NangoKernel } from "@nango/kernel";
@@ -17,7 +19,6 @@ import {
   isNangoError,
   type CanonicalEvent,
   type OutboxRecord,
-  type ToolExecContext,
   type WorkspaceContext,
   type WorkspaceSnapshot,
   type WsServerMessage,
@@ -38,6 +39,7 @@ import type { CredentialVault } from "../credentials/vault.js";
 import type { MemoryStore } from "../memory/store.js";
 import { resolveSubmissionTarget, type ExternalAgentRef } from "../harness/target-resolver.js";
 import { ToolInvoker } from "../tools/invoker.js";
+import type { ScheduleTrigger } from "../triggers/schedule-trigger.js";
 import type { WorkspaceManager } from "../workspace/watcher.js";
 import type { AuthIdentity, LocalAuthManager } from "./auth.js";
 import { registerCredentialRoutes } from "./routes/credentials.js";
@@ -53,63 +55,6 @@ import { handleGatewayWsMessage } from "./ws-handler.js";
 const SESSION_COOKIE = "nango_session";
 const MAX_SESSION_CONTEXTS = 200;
 
-export interface McpHubGatewayBridge {
-  getServerHealth(): unknown[];
-  discoverServer(serverId: string, userId?: string): Promise<unknown>;
-  discoverAll?(userId?: string): Promise<unknown[]>;
-  invokeDirect(toolName: string, args: unknown, ctx: ToolExecContext): Promise<unknown>;
-  callTool?(
-    serverId: string,
-    toolName: string,
-    args: unknown,
-    ctx: ToolExecContext,
-  ): Promise<{ kind: "result"; result: unknown } | { kind: "task"; task: unknown }>;
-  readResource?(serverId: string, uri: string, userId?: string): Promise<unknown>;
-  getPrompt?(
-    serverId: string,
-    name: string,
-    args?: Record<string, string>,
-    userId?: string,
-  ): Promise<unknown>;
-  listServerTasks?(serverId: string, userId?: string): Promise<unknown[]>;
-  getTask?(serverId: string, taskId: string, userId?: string): Promise<unknown>;
-  updateTask?(
-    serverId: string,
-    taskId: string,
-    inputResponses: Record<string, unknown>,
-    userId?: string,
-  ): Promise<unknown>;
-  cancelTask?(serverId: string, taskId: string, userId?: string): Promise<unknown>;
-  listSkills?(serverId: string, userId?: string): Promise<unknown>;
-  readSkillFile?(
-    serverId: string,
-    skillUri: string,
-    relPath?: string,
-    userId?: string,
-  ): Promise<unknown>;
-  downloadSkillFiles?(
-    serverId: string,
-    skillUri: string,
-    userId?: string,
-  ): Promise<{ name: string; version: string; files: Array<{ path: string; content: Buffer }> }>;
-  disconnectServer?(serverId: string): Promise<void>;
-  syncServers?(): Promise<void>;
-}
-
-export interface ExternalAgentsGatewayBridge {
-  getAgents(): unknown[];
-  getHealth(): unknown[];
-  discoverAll(opts?: { userId?: string }): Promise<{ agents: unknown[]; health: unknown[] }>;
-  discoverEndpoint(
-    endpointId: string,
-    opts?: { userId?: string },
-  ): Promise<{ agents: unknown[]; health: unknown }>;
-}
-
-export interface ScheduleTriggerGatewayBridge {
-  triggerNow(scheduleId: string, userId?: string): unknown;
-}
-
 export interface GatewayRouteContext {
   kernel: NangoKernel;
   workspace: WorkspaceManager;
@@ -117,9 +62,9 @@ export interface GatewayRouteContext {
   invoker: ToolInvoker;
   config?: ConfigStore;
   vault?: CredentialVault;
-  mcpHub?: McpHubGatewayBridge;
-  externalHub?: ExternalAgentsGatewayBridge;
-  scheduleTrigger?: ScheduleTriggerGatewayBridge;
+  mcpHub?: McpHubToolProvider;
+  externalHub?: ExternalAgentHub;
+  scheduleTrigger?: ScheduleTrigger;
   memory?: MemoryStore;
   marketCatalog: readonly unknown[];
   previewAgentPrompt?: (
@@ -140,9 +85,9 @@ export interface RuntimeGatewayOptions {
   invoker?: ToolInvoker;
   config?: ConfigStore;
   vault?: CredentialVault;
-  mcpHub?: McpHubGatewayBridge;
-  externalHub?: ExternalAgentsGatewayBridge;
-  scheduleTrigger?: ScheduleTriggerGatewayBridge;
+  mcpHub?: McpHubToolProvider;
+  externalHub?: ExternalAgentHub;
+  scheduleTrigger?: ScheduleTrigger;
   memory?: MemoryStore;
   sshPool?: SshConnectionPool;
   sandboxRuntime?: PyodideRuntimeManager;
@@ -170,9 +115,9 @@ export class RuntimeGateway {
   private readonly invoker: ToolInvoker;
   private readonly config?: ConfigStore;
   private readonly vault?: CredentialVault;
-  private readonly mcpHub?: McpHubGatewayBridge;
-  private readonly externalHub?: ExternalAgentsGatewayBridge;
-  private readonly scheduleTrigger?: ScheduleTriggerGatewayBridge;
+  private readonly mcpHub?: McpHubToolProvider;
+  private readonly externalHub?: ExternalAgentHub;
+  private readonly scheduleTrigger?: ScheduleTrigger;
   private readonly memory?: MemoryStore;
   private readonly sshPool?: SshConnectionPool;
   private readonly sandboxRuntime?: PyodideRuntimeManager;
@@ -445,15 +390,9 @@ export class RuntimeGateway {
     });
 
     this.app.post("/api/auth/setup", async (c) => {
-      const body = AuthSetupRequestSchema.safeParse(await c.req.json().catch(() => null));
-      if (!body.success) {
-        return c.json(
-          { code: "INVALID_STATE", error: body.error.issues[0]?.message ?? "Invalid request" },
-          400,
-        );
-      }
+      const data = AuthSetupRequestSchema.parse(await c.req.json().catch(() => null));
       try {
-        const { token, user } = this.auth.setup(body.data);
+        const { token, user } = this.auth.setup(data);
         this.setAuthCookie(c, token);
         return c.json({ ok: true, token, user, displayName: user.displayName });
       } catch (err) {
@@ -463,18 +402,9 @@ export class RuntimeGateway {
     });
 
     this.app.post("/api/auth/login", async (c) => {
-      const body = AuthLoginRequestSchema.safeParse(await c.req.json().catch(() => null));
-      if (!body.success) {
-        return c.json(
-          {
-            code: "INVALID_STATE",
-            error: body.error.issues[0]?.message ?? "Email and password are required",
-          },
-          400,
-        );
-      }
+      const data = AuthLoginRequestSchema.parse(await c.req.json().catch(() => null));
       try {
-        const { token, user } = this.auth.login(body.data.email, body.data.password);
+        const { token, user } = this.auth.login(data.email, data.password);
         this.setAuthCookie(c, token);
         return c.json({
           ok: true,
@@ -501,18 +431,12 @@ export class RuntimeGateway {
       if (!identity) {
         return c.json({ code: "UNAUTHORIZED", error: "Authentication required" }, 401);
       }
-      const body = ChangePasswordRequestSchema.safeParse(await c.req.json().catch(() => null));
-      if (!body.success) {
-        return c.json(
-          { code: "INVALID_STATE", error: body.error.issues[0]?.message ?? "Invalid request" },
-          400,
-        );
-      }
+      const data = ChangePasswordRequestSchema.parse(await c.req.json().catch(() => null));
       try {
         const { token, user } = this.auth.changePassword(
           identity.userId,
-          body.data.currentPassword,
-          body.data.newPassword,
+          data.currentPassword,
+          data.newPassword,
         );
         this.setAuthCookie(c, token);
         return c.json({ ok: true, token, user });
@@ -553,31 +477,24 @@ export class RuntimeGateway {
     });
 
     // Admin-only team user management
-    const requireAdmin = (c: Context): AuthIdentity | null => {
+    const requireAdmin = (c: Context): AuthIdentity => {
       const identity = this.getRequestIdentity(c);
-      return identity?.role === "admin" ? identity : null;
+      if (identity?.role !== "admin") {
+        throw new NangoError("POLICY_DENIED", "Admin access required");
+      }
+      return identity;
     };
 
     this.app.get("/api/auth/users", (c) => {
-      if (!requireAdmin(c)) {
-        return c.json({ code: "POLICY_DENIED", error: "Admin access required" }, 403);
-      }
+      requireAdmin(c);
       return c.json({ items: this.auth.listUsers() });
     });
 
     this.app.post("/api/auth/users", async (c) => {
-      if (!requireAdmin(c)) {
-        return c.json({ code: "POLICY_DENIED", error: "Admin access required" }, 403);
-      }
-      const body = CreateUserRequestSchema.safeParse(await c.req.json().catch(() => null));
-      if (!body.success) {
-        return c.json(
-          { code: "INVALID_STATE", error: body.error.issues[0]?.message ?? "Invalid user" },
-          400,
-        );
-      }
+      requireAdmin(c);
+      const data = CreateUserRequestSchema.parse(await c.req.json().catch(() => null));
       try {
-        return c.json({ item: this.auth.createUser(body.data) }, 201);
+        return c.json({ item: this.auth.createUser(data) }, 201);
       } catch (err) {
         return c.json(
           { code: "INVALID_STATE", error: err instanceof Error ? err.message : String(err) },
@@ -587,55 +504,17 @@ export class RuntimeGateway {
     });
 
     this.app.patch("/api/auth/users/:userId", async (c) => {
-      if (!requireAdmin(c)) {
-        return c.json({ code: "POLICY_DENIED", error: "Admin access required" }, 403);
-      }
-      const body = UpdateUserRequestSchema.safeParse(await c.req.json().catch(() => null));
-      if (!body.success) {
-        return c.json(
-          { code: "INVALID_STATE", error: body.error.issues[0]?.message ?? "Invalid update" },
-          400,
-        );
-      }
-      try {
-        return c.json({ item: this.auth.updateUser(c.req.param("userId"), body.data) });
-      } catch (err) {
-        const status = isNangoError(err) && err.code === "NOT_FOUND" ? 404 : 400;
-        return c.json(
-          {
-            code: isNangoError(err) ? err.code : "INVALID_STATE",
-            error: err instanceof Error ? err.message : String(err),
-          },
-          status,
-        );
-      }
+      requireAdmin(c);
+      const data = UpdateUserRequestSchema.parse(await c.req.json().catch(() => null));
+      return c.json({ item: this.auth.updateUser(c.req.param("userId"), data) });
     });
 
     this.app.post("/api/auth/users/:userId/reset-password", async (c) => {
-      if (!requireAdmin(c)) {
-        return c.json({ code: "POLICY_DENIED", error: "Admin access required" }, 403);
-      }
-      const body = ResetPasswordRequestSchema.safeParse(await c.req.json().catch(() => null));
-      if (!body.success) {
-        return c.json(
-          { code: "INVALID_STATE", error: body.error.issues[0]?.message ?? "Invalid password" },
-          400,
-        );
-      }
-      try {
-        return c.json({
-          item: this.auth.resetPassword(c.req.param("userId"), body.data.tempPassword),
-        });
-      } catch (err) {
-        const status = isNangoError(err) && err.code === "NOT_FOUND" ? 404 : 400;
-        return c.json(
-          {
-            code: isNangoError(err) ? err.code : "INVALID_STATE",
-            error: err instanceof Error ? err.message : String(err),
-          },
-          status,
-        );
-      }
+      requireAdmin(c);
+      const data = ResetPasswordRequestSchema.parse(await c.req.json().catch(() => null));
+      return c.json({
+        item: this.auth.resetPassword(c.req.param("userId"), data.tempPassword),
+      });
     });
 
     this.app.delete("/api/auth/users/:userId", (c) => {

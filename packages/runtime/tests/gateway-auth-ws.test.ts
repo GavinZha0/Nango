@@ -491,8 +491,10 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
         mcpHub: {
           getServerHealth: () => [],
           discoverServer: async () => ({}),
-          invokeDirect: async (_toolName, _args, execCtx) => ({ seenTaskId: execCtx.taskId }),
-        },
+          invokeDirect: async (_toolName: string, _args: unknown, execCtx: { taskId: string }) => ({
+            seenTaskId: execCtx.taskId,
+          }),
+        } as unknown as NonNullable<ConstructorParameters<typeof RuntimeGateway>[0]["mcpHub"]>,
       });
       const mcpSrv = await gwWithMcp.start(0);
       try {
