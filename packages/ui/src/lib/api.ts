@@ -1,6 +1,8 @@
 import type {
   AgentDefinition,
   AgentPromptPreviewDto,
+  AuditLogCategory,
+  AuditLogListDto,
   AuthSessionResponseDto,
   AuthStatusResponse,
   ConfigEntrySpec,
@@ -178,6 +180,20 @@ export const api = {
     request<{ ok: boolean }>(`/api/auth/users/${encodeURIComponent(userId)}`, {
       method: "DELETE",
     }),
+  listAuditLogs: (params?: {
+    category?: AuditLogCategory;
+    action?: string;
+    limit?: number;
+    offset?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.category) qs.set("category", params.category);
+    if (params?.action) qs.set("action", params.action);
+    if (params?.limit !== undefined) qs.set("limit", String(params.limit));
+    if (params?.offset !== undefined) qs.set("offset", String(params.offset));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<AuditLogListDto>(`/api/audit${suffix}`);
+  },
   getWorkspace: () => request<WorkspaceDto>("/api/workspace"),
   reloadWorkspace: () =>
     request<{ ok: boolean; loadedAt: string }>("/api/workspace/reload", { method: "POST" }),

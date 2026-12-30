@@ -226,6 +226,28 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_interaction_client_req
   ON interaction(client_request_id) WHERE client_request_id IS NOT NULL;
 `,
   },
+  {
+    version: 5,
+    sql: `
+CREATE TABLE IF NOT EXISTS audit_log (
+  id TEXT PRIMARY KEY,
+  category TEXT NOT NULL,
+  action TEXT NOT NULL,
+  actor_user_id TEXT,
+  actor_email TEXT,
+  actor_name TEXT,
+  target_type TEXT,
+  target_id TEXT,
+  outcome TEXT NOT NULL DEFAULT 'success',
+  ip_address TEXT,
+  user_agent TEXT,
+  detail TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_log_created ON audit_log(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_log_category ON audit_log(category, created_at DESC);
+`,
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;

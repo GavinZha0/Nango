@@ -328,3 +328,29 @@ export interface AuthSessionResponseDto {
   displayName?: string;
   mustChangePassword?: boolean;
 }
+
+export type AuditLogCategory = "auth" | "resource";
+export type AuditLogOutcome = "success" | "failure";
+
+export interface AuditLogRecordDto {
+  id: string;
+  category: AuditLogCategory;
+  action: string;
+  actorUserId: string | null;
+  actorEmail: string | null;
+  actorName: string | null;
+  targetType: string | null;
+  targetId: string | null;
+  outcome: AuditLogOutcome;
+  ipAddress: string | null;
+  userAgent: string | null;
+  detail: string | null;
+  createdAt: string;
+}
+
+export interface AuditLogListDto {
+  items: AuditLogRecordDto[];
+  total: number;
+  limit: number;
+  offset: number;
+}

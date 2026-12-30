@@ -68,7 +68,7 @@ test.describe("agent prompt preview, guardrails, and blocked input recovery", ()
     await expect(chatInput).toHaveValue(blockedText);
 
     // Switch to Audit tab and verify the blocked ingress event is recorded.
-    await page.getByRole("button", { name: "Audit" }).click();
+    await page.locator("main").getByRole("button", { name: "Audit" }).click();
     await expect(page.getByText(/Blocked input/i)).toBeVisible();
 
     // Edit the preserved input to a clean message and verify the UI remains usable.

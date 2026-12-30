@@ -93,5 +93,16 @@ test.describe("users management", () => {
     await expect(page.getByLabel("Memory Profile")).toHaveValue(
       "- Prefers concise Chinese replies\n",
     );
+
+    // Open admin-only Audit page from bottom left toolbar and verify auth events table
+    await page.getByTitle("Audit").click();
+    await expect(page).toHaveURL(/\/audit$/);
+    await expect(page.getByRole("heading", { name: "Audit" })).toBeVisible();
+    const auditBody = page.locator("tbody");
+    await expect(auditBody.getByText("gavin@example.com").first()).toBeVisible();
+    await expect(auditBody.getByText("Initial Setup").first()).toBeVisible();
+
+    await page.getByLabel("Filter by event").selectOption("setup");
+    await expect(auditBody.getByText("Initial Setup").first()).toBeVisible();
   });
 });

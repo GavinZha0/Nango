@@ -389,11 +389,32 @@ export class RuntimeGateway {
       });
     });
 
+    const getClientMeta = (c: Context): { ipAddress: string | null; userAgent: string | null } => {
+      const forwarded = c.req.header("x-forwarded-for")?.split(",")[0]?.trim();
+      const realIp = c.req.header("x-real-ip")?.trim();
+      const incoming = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)
+        ?.incoming;
+      const ipAddress = forwarded || realIp || incoming?.socket?.remoteAddress || null;
+      const userAgent = c.req.header("user-agent")?.slice(0, 300) ?? null;
+      return { ipAddress, userAgent };
+    };
+
     this.app.post("/api/auth/setup", async (c) => {
       const data = AuthSetupRequestSchema.parse(await c.req.json().catch(() => null));
       try {
         const { token, user } = this.auth.setup(data);
         this.setAuthCookie(c, token);
+        const { ipAddress, userAgent } = getClientMeta(c);
+        this.kernel.store.recordAuditLog({
+          category: "auth",
+          action: "setup",
+          actorUserId: user.userId,
+          actorEmail: user.email,
+          actorName: user.displayName,
+          outcome: "success",
+          ipAddress,
+          userAgent,
+        });
         return c.json({ ok: true, token, user, displayName: user.displayName });
       } catch (err) {
         const code = isNangoError(err) ? err.code : "INTERNAL";
@@ -403,9 +424,20 @@ export class RuntimeGateway {
 
     this.app.post("/api/auth/login", async (c) => {
       const data = AuthLoginRequestSchema.parse(await c.req.json().catch(() => null));
+      const { ipAddress, userAgent } = getClientMeta(c);
       try {
         const { token, user } = this.auth.login(data.email, data.password);
         this.setAuthCookie(c, token);
+        this.kernel.store.recordAuditLog({
+          category: "auth",
+          action: "login",
+          actorUserId: user.userId,
+          actorEmail: user.email,
+          actorName: user.displayName,
+          outcome: "success",
+          ipAddress,
+          userAgent,
+        });
         return c.json({
           ok: true,
           token,
@@ -414,14 +446,38 @@ export class RuntimeGateway {
           mustChangePassword: user.mustChangePassword,
         });
       } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        this.kernel.store.recordAuditLog({
+          category: "auth",
+          action: "login_failed",
+          actorEmail: data.email.trim().toLowerCase(),
+          outcome: "failure",
+          ipAddress,
+          userAgent,
+          detail: message,
+        });
         const code = isNangoError(err) ? err.code : "POLICY_DENIED";
-        return c.json({ code, error: err instanceof Error ? err.message : String(err) }, 401);
+        return c.json({ code, error: message }, 401);
       }
     });
 
     this.app.post("/api/auth/logout", (c) => {
+      const identity = this.getRequestIdentity(c);
       this.auth.logout(this.extractToken(c));
       deleteCookie(c, SESSION_COOKIE, { path: "/" });
+      if (identity) {
+        const { ipAddress, userAgent } = getClientMeta(c);
+        this.kernel.store.recordAuditLog({
+          category: "auth",
+          action: "logout",
+          actorUserId: identity.userId,
+          actorEmail: identity.email,
+          actorName: identity.displayName,
+          outcome: "success",
+          ipAddress,
+          userAgent,
+        });
+      }
       return c.json({ ok: true });
     });
 
@@ -439,6 +495,17 @@ export class RuntimeGateway {
           data.newPassword,
         );
         this.setAuthCookie(c, token);
+        const { ipAddress, userAgent } = getClientMeta(c);
+        this.kernel.store.recordAuditLog({
+          category: "auth",
+          action: "password_change",
+          actorUserId: user.userId,
+          actorEmail: user.email,
+          actorName: user.displayName,
+          outcome: "success",
+          ipAddress,
+          userAgent,
+        });
         return c.json({ ok: true, token, user });
       } catch (err) {
         const status = isNangoError(err) && err.code === "POLICY_DENIED" ? 401 : 400;
@@ -484,6 +551,23 @@ export class RuntimeGateway {
       }
       return identity;
     };
+
+    this.app.get("/api/audit", (c) => {
+      requireAdmin(c);
+      const rawCat = c.req.query("category");
+      const category = rawCat === "auth" || rawCat === "resource" ? rawCat : undefined;
+      const action = c.req.query("action")?.trim() || undefined;
+      const limit = Number(c.req.query("limit") ?? 50);
+      const offset = Number(c.req.query("offset") ?? 0);
+      return c.json(
+        this.kernel.store.listAuditLogs({
+          category,
+          action,
+          limit: Number.isFinite(limit) ? limit : 50,
+          offset: Number.isFinite(offset) ? offset : 0,
+        }),
+      );
+    });
 
     this.app.get("/api/auth/users", (c) => {
       requireAdmin(c);

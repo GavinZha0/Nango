@@ -862,6 +862,43 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
         body: JSON.stringify({ email: "bob@team.local", password: resetBody.tempPassword }),
       });
       expect(bobRelogin.status).toBe(200);
+
+      // 8. Audit log records auth events and enforces admin-only access on GET /api/audit.
+      const badBobLogin = await fetch(`${url}/api/auth/login`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: "bob@team.local", password: "wrong-password" }),
+      });
+      expect(badBobLogin.status).toBe(401);
+
+      const { token: bobResetToken } = (await bobRelogin.json()) as { token: string };
+      expect(
+        (await fetch(`${url}/api/audit`, { headers: { authorization: `Bearer ${bobResetToken}` } }))
+          .status,
+      ).toBe(403);
+
+      const auditRes = await fetch(`${url}/api/audit?category=auth`, {
+        headers: { authorization: `Bearer ${aliceToken}` },
+      });
+      expect(auditRes.status).toBe(200);
+      const auditBody = (await auditRes.json()) as {
+        items: Array<{ action: string; outcome: string; actorEmail: string | null }>;
+        total: number;
+      };
+      const actions = auditBody.items.map((i) => i.action);
+      expect(actions).toContain("setup");
+      expect(actions).toContain("login");
+      expect(actions).toContain("login_failed");
+      expect(actions).toContain("password_change");
+
+      const failedOnlyRes = await fetch(`${url}/api/audit?category=auth&action=login_failed`, {
+        headers: { authorization: `Bearer ${aliceToken}` },
+      });
+      const failedOnly = (await failedOnlyRes.json()) as {
+        items: Array<{ action: string; outcome: string }>;
+      };
+      expect(failedOnly.items.length).toBeGreaterThanOrEqual(1);
+      expect(failedOnly.items.every((i) => i.action === "login_failed")).toBe(true);
     } finally {
       await gw.close();
       await kernel.shutdown();

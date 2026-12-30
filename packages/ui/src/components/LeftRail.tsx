@@ -7,6 +7,7 @@ import {
   Database,
   KeyRound,
   ListTodo,
+  ScrollText,
   Settings,
   ShieldCheck,
   Terminal,
@@ -34,6 +35,7 @@ const TOP_ITEMS: Array<{ id: NavSection; label: string; icon: NavIcon }> = [
 const BOTTOM_ITEMS: Array<{ id: NavSection; label: string; icon: NavIcon; adminOnly?: boolean }> = [
   { id: "credentials", label: "Credentials", icon: KeyRound },
   { id: "users", label: "Users", icon: UserCog, adminOnly: true },
+  { id: "audit", label: "Audit", icon: ScrollText, adminOnly: true },
   { id: "guardrails", label: "Guardrails", icon: ShieldCheck },
   { id: "settings", label: "Settings", icon: Settings },
 ];

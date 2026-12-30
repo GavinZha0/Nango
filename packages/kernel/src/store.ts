@@ -2,6 +2,10 @@
 import type {
   ApprovalMode,
   ApprovalModeSource,
+  AuditLogCategory,
+  AuditLogListDto,
+  AuditLogOutcome,
+  AuditLogRecordDto,
   CanonicalEvent,
   DeliveryMode,
   InboxRecord,
@@ -979,5 +983,108 @@ export class KernelStore {
       unknown
     >;
     return mapOutbox(row);
+  }
+
+  // --- Platform Audit Log (auth & future resource CRUD events) ---
+  recordAuditLog(input: {
+    category: AuditLogCategory;
+    action: string;
+    actorUserId?: string | null;
+    actorEmail?: string | null;
+    actorName?: string | null;
+    targetType?: string | null;
+    targetId?: string | null;
+    outcome?: AuditLogOutcome;
+    ipAddress?: string | null;
+    userAgent?: string | null;
+    detail?: string | null;
+  }): AuditLogRecordDto {
+    const id = createId("aud");
+    const now = nowIso();
+    const outcome: AuditLogOutcome = input.outcome ?? "success";
+    this.db.sqlite
+      .prepare(
+        `INSERT INTO audit_log
+           (id, category, action, actor_user_id, actor_email, actor_name,
+            target_type, target_id, outcome, ip_address, user_agent, detail, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        input.category,
+        input.action,
+        input.actorUserId ?? null,
+        input.actorEmail ?? null,
+        input.actorName ?? null,
+        input.targetType ?? null,
+        input.targetId ?? null,
+        outcome,
+        input.ipAddress ?? null,
+        input.userAgent ?? null,
+        input.detail ?? null,
+        now,
+      );
+    return {
+      id,
+      category: input.category,
+      action: input.action,
+      actorUserId: input.actorUserId ?? null,
+      actorEmail: input.actorEmail ?? null,
+      actorName: input.actorName ?? null,
+      targetType: input.targetType ?? null,
+      targetId: input.targetId ?? null,
+      outcome,
+      ipAddress: input.ipAddress ?? null,
+      userAgent: input.userAgent ?? null,
+      detail: input.detail ?? null,
+      createdAt: now,
+    };
+  }
+
+  listAuditLogs(filter?: {
+    category?: AuditLogCategory;
+    action?: string;
+    limit?: number;
+    offset?: number;
+  }): AuditLogListDto {
+    const limit = Math.min(200, Math.max(1, Math.floor(filter?.limit ?? 50)));
+    const offset = Math.max(0, Math.floor(filter?.offset ?? 0));
+    const conds: string[] = [];
+    const args: Array<string | number> = [];
+    if (filter?.category) {
+      conds.push("category = ?");
+      args.push(filter.category);
+    }
+    if (filter?.action) {
+      conds.push("action = ?");
+      args.push(filter.action);
+    }
+    const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
+    const countRow = this.db.sqlite
+      .prepare(`SELECT COUNT(*) AS c FROM audit_log ${where}`)
+      .get(...args) as { c: number };
+    const rows = this.db.sqlite
+      .prepare(
+        `SELECT * FROM audit_log ${where} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+      )
+      .all(...args, limit, offset) as Array<Record<string, unknown>>;
+
+    const items: AuditLogRecordDto[] = rows.map((r) => ({
+      id: r.id as string,
+      category: r.category as AuditLogCategory,
+      action: r.action as string,
+      actorUserId: (r.actor_user_id as string | null) ?? null,
+      actorEmail: (r.actor_email as string | null) ?? null,
+      actorName: (r.actor_name as string | null) ?? null,
+      targetType: (r.target_type as string | null) ?? null,
+      targetId: (r.target_id as string | null) ?? null,
+      outcome: (r.outcome as AuditLogOutcome) ?? "success",
+      ipAddress: (r.ip_address as string | null) ?? null,
+      userAgent: (r.user_agent as string | null) ?? null,
+      detail: (r.detail as string | null) ?? null,
+      createdAt: r.created_at as string,
+    }));
+
+    return { items, total: Number(countRow?.c ?? 0), limit, offset };
   }
 }

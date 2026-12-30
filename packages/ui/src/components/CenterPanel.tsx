@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { useWorkbenchStore } from "../store/workbench";
+import { AuditView } from "./AuditView";
 import { BuiltinAgentEditor } from "./agents/BuiltinAgentEditor";
 import { ExternalAgentInspector } from "./agents/ExternalAgentInspector";
 import { CredentialsView } from "./CredentialsView";
@@ -45,6 +46,7 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
 
   if (activeSection === "credentials") return <CredentialsView />;
   if (activeSection === "users") return <UsersView />;
+  if (activeSection === "audit") return <AuditView />;
   if (activeSection === "profile") return <ProfileView />;
   if (activeSection === "guardrails") return <GuardrailsView />;
   if (activeSection === "settings") return <SettingsView />;
