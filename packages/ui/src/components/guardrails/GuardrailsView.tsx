@@ -145,11 +145,10 @@ export function GuardrailsView() {
   }, [tab, nodeFilter, actionFilter, rangeFilter]);
 
   const selectedNode: SecurityMapNodeDto | null =
-    mapData?.nodes.find((n) => n.id === selectedNodeId) ?? null;
+    mapData?.nodes.find((n) => n.id === selectedNodeId) ?? mapData?.nodes[0] ?? null;
 
   const openNodeAudit = (nodeId: SecurityCheckpointId) => {
     setNodeFilter(nodeId);
-    setSelectedNodeId(null);
     setTab("audit");
   };
 
@@ -162,14 +161,6 @@ export function GuardrailsView() {
             <ShieldCheck className="h-5 w-5 text-primary" />
             <h1 className="text-base font-semibold text-foreground">Guardrails</h1>
           </div>
-
-          {mapData && (
-            <span className="text-xs text-muted-foreground">
-              {mapData.totals.total} checkpoints · {mapData.totals.alwaysOn} always-on ·{" "}
-              {mapData.totals.configurable} configurable · {mapData.totals.platform} platform
-            </span>
-          )}
-
           <div className="flex items-center rounded-md border border-border bg-muted/40 p-0.5 text-xs">
             <button
               type="button"
@@ -226,15 +217,18 @@ export function GuardrailsView() {
       {/* Body */}
       <div className="flex flex-1 overflow-hidden">
         {tab === "map" ? (
-          <>
-            <div className="flex-1 overflow-y-auto p-6">
+          <div className="flex flex-1 overflow-hidden">
+            <div className="w-[60%] min-w-0 flex-shrink-0 overflow-y-auto border-r border-border p-5">
               {loadingMap && !mapData ? (
                 <p className="text-xs text-muted-foreground">Loading security map...</p>
               ) : mapData ? (
                 <StageMap
                   nodes={mapData.nodes}
-                  selectedNodeId={selectedNodeId}
-                  onSelectNode={(n) => setSelectedNodeId(n.id)}
+                  selectedNodeId={selectedNode?.id ?? null}
+                  onSelectNode={(n) => {
+                    setSelectedNodeId(n.id);
+                    setSaveError(null);
+                  }}
                   onOpenNodeAudit={openNodeAudit}
                 />
               ) : null}
@@ -247,14 +241,9 @@ export function GuardrailsView() {
               savingGuardrails={savingGuardrails}
               saveError={saveError}
               onSaveGuardrails={handleSaveGuardrails}
-              onClose={() => {
-                setSelectedNodeId(null);
-                setSaveError(null);
-              }}
               onOpenSettings={() => setSection("settings")}
-              onViewAllAudit={openNodeAudit}
             />
-          </>
+          </div>
         ) : (
           <div className="flex flex-1 overflow-hidden p-6">
             <AuditTab

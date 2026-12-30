@@ -83,7 +83,11 @@ export interface ToolInvokerOptions {
   resolveCallToolMeta?: (
     toolName: string,
   ) => { isWrite?: boolean; riskLevel?: ToolRiskLevel } | undefined;
-  sanitizeOutput?: (toolName: string, output: unknown, opts: { origin: InvokeOrigin }) => unknown;
+  sanitizeOutput?: (
+    toolName: string,
+    output: unknown,
+    opts: { origin: InvokeOrigin; runId?: string },
+  ) => unknown;
   maxOutputChars?: number;
   defaultTimeoutMs?: number;
 }
@@ -233,12 +237,16 @@ export class ToolInvoker {
     if (this.opts.sanitizeOutput) {
       if (normalized.ok) {
         normalized = toolOk(
-          this.opts.sanitizeOutput(pre.effectiveName, normalized.data, { origin: ctx.origin }),
+          this.opts.sanitizeOutput(pre.effectiveName, normalized.data, {
+            origin: ctx.origin,
+            runId: ctx.runId,
+          }),
           normalized.blobRef,
         );
       } else {
         const sanitizedErr = this.opts.sanitizeOutput(pre.effectiveName, normalized.error, {
           origin: ctx.origin,
+          runId: ctx.runId,
         }) as ToolError;
         normalized = { ok: false, error: sanitizedErr };
       }

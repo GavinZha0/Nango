@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Lock, Pencil, Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, Lock, Pencil, Plus, Trash2 } from "lucide-react";
 import type {
   GuardrailsConfig,
   PrivacyPresetSpec,
@@ -17,6 +17,13 @@ interface SensitiveRulesEditorProps {
   saving: boolean;
   saveError: string | null;
   onSaveConfig: (next: GuardrailsConfig) => Promise<void>;
+}
+
+interface DisplayEntry {
+  rule: PrivacyRuleConfig;
+  description?: string;
+  isBuiltinPreset: boolean;
+  activeInScope: boolean;
 }
 
 export function SensitiveRulesEditor({
@@ -48,11 +55,77 @@ export function SensitiveRulesEditor({
     setDirty(true);
   };
 
-  const visibleRules = showAllScopes
-    ? sensitive.rules
-    : sensitive.rules.filter((r) => r.scopes.includes(scope));
+  // Build unified list: built-in presets first (always visible), then custom rules.
+  const matchedPresetRuleIds = new Set<string>();
+  const presetEntries: DisplayEntry[] = presets.map((preset) => {
+    const existing = sensitive.rules.find((r) => r.preset === preset.id);
+    if (existing) {
+      matchedPresetRuleIds.add(existing.id);
+      return {
+        rule: existing,
+        description: preset.description,
+        isBuiltinPreset: true,
+        activeInScope: existing.enabled && existing.scopes.includes(scope),
+      };
+    }
+    const virtualRule: PrivacyRuleConfig = {
+      id: preset.id.replaceAll("_", "-"),
+      name: preset.name,
+      preset: preset.id,
+      scopes: [scope],
+      action: "mask",
+      replacement: preset.defaultReplacement,
+      maxMatchLength: preset.maxMatchLength,
+      enabled: false,
+    };
+    return {
+      rule: virtualRule,
+      description: preset.description,
+      isBuiltinPreset: true,
+      activeInScope: false,
+    };
+  });
 
+  const customEntries: DisplayEntry[] = sensitive.rules
+    .filter((r) => !matchedPresetRuleIds.has(r.id))
+    .filter((r) => showAllScopes || r.scopes.includes(scope))
+    .map((rule) => ({
+      rule,
+      isBuiltinPreset: false,
+      activeInScope: rule.enabled && rule.scopes.includes(scope),
+    }));
+
+  const entries = [...presetEntries, ...customEntries];
+  const activeCount = entries.filter((e) => e.activeInScope).length;
   const existingIds = new Set(sensitive.rules.map((r) => r.id));
+
+  const toggleRuleForCurrentScope = (entry: DisplayEntry, checked: boolean) => {
+    updateSensitive((prev) => {
+      const idx = prev.rules.findIndex((r) => r.id === entry.rule.id);
+      const rules = [...prev.rules];
+
+      if (checked) {
+        if (idx >= 0) {
+          const cur = rules[idx]!;
+          const nextScopes = cur.scopes.includes(scope) ? cur.scopes : [...cur.scopes, scope];
+          const nextAction = nextScopes.some((s) => s !== "input") ? "mask" : cur.action;
+          rules[idx] = { ...cur, enabled: true, scopes: nextScopes, action: nextAction };
+        } else {
+          rules.push({ ...entry.rule, enabled: true, scopes: [scope], action: "mask" });
+        }
+      } else if (idx >= 0) {
+        const cur = rules[idx]!;
+        const remainingScopes = cur.scopes.filter((s) => s !== scope);
+        if (remainingScopes.length > 0) {
+          rules[idx] = { ...cur, scopes: remainingScopes };
+        } else {
+          rules[idx] = { ...cur, enabled: false };
+        }
+      }
+
+      return { ...prev, rules };
+    });
+  };
 
   const handleRuleSave = (rule: PrivacyRuleConfig) => {
     updateSensitive((prev) => {
@@ -121,6 +194,17 @@ export function SensitiveRulesEditor({
         </span>
       </div>
 
+      {/* Tool-result masking caution */}
+      {scope === "tool_result" && (
+        <div className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-[11px] text-amber-600 dark:text-amber-400">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>
+            Masking tool outputs is opt-in: altering database rows, logs, or file contents before
+            they reach the model may affect task accuracy.
+          </span>
+        </div>
+      )}
+
       {/* Input Secret Detection Controls */}
       {scope === "input" && (
         <div className="rounded-md border border-border bg-muted/20 p-2.5 space-y-2">
@@ -172,98 +256,111 @@ export function SensitiveRulesEditor({
         </div>
       )}
 
-      {/* Scope Filter Toggle */}
+      {/* Summary & Custom-rule Scope Filter */}
       <div className="flex items-center justify-between text-[11px] text-muted-foreground">
         <span>
-          {visibleRules.length} {visibleRules.length === 1 ? "rule" : "rules"}
+          {activeCount}/{entries.length} active on {scope}
         </span>
-        <label className="inline-flex items-center gap-1.5 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={showAllScopes}
-            onChange={(e) => setShowAllScopes(e.target.checked)}
-            className="rounded border-border"
-          />
-          <span>Show all scopes</span>
-        </label>
+        {sensitive.rules.some((r) => !matchedPresetRuleIds.has(r.id)) && (
+          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={showAllScopes}
+              onChange={(e) => setShowAllScopes(e.target.checked)}
+              className="rounded border-border"
+            />
+            <span>Show all custom rules</span>
+          </label>
+        )}
       </div>
 
-      {/* Rules List */}
-      {visibleRules.length === 0 ? (
-        <p className="rounded-md border border-border/60 bg-muted/15 p-3 text-[11px] text-muted-foreground">
-          No privacy rules configured for this scope.
-        </p>
-      ) : (
-        <div className="space-y-1.5">
-          {visibleRules.map((rule) => (
-            <div
-              key={rule.id}
-              className="flex items-center justify-between gap-2 rounded-md border border-border bg-muted/15 px-2.5 py-2"
-            >
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <span className="truncate text-xs font-medium text-foreground">{rule.name}</span>
-                  <span className="rounded bg-muted px-1 py-0.5 text-[10px] font-mono text-muted-foreground">
-                    {rule.preset ? "preset" : rule.keywords?.length ? "keywords" : "regex"}
-                  </span>
-                </div>
-                <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground">
-                  {rule.scopes.map((s) => (
-                    <span
-                      key={s}
-                      className="rounded border border-border/60 bg-background px-1 py-0.5"
-                    >
-                      {s}
-                    </span>
-                  ))}
-                  <span className="capitalize">· {rule.action}</span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                <input
-                  type="checkbox"
-                  aria-label={`Enable ${rule.name}`}
-                  disabled={readOnly}
-                  checked={rule.enabled}
-                  onChange={(e) =>
-                    updateSensitive((prev) => ({
-                      ...prev,
-                      rules: prev.rules.map((r) =>
-                        r.id === rule.id ? { ...r, enabled: e.target.checked } : r,
-                      ),
-                    }))
+      {/* Built-in Presets + Custom Rules Table */}
+      <div className="overflow-x-auto rounded-md border border-border bg-background">
+        <table className="w-full border-collapse text-left text-xs">
+          <thead className="border-b border-border bg-muted/40 text-[10px] uppercase tracking-wider text-muted-foreground">
+            <tr>
+              <th className="px-2.5 py-1.5 font-semibold">Rule</th>
+              <th className="px-2 py-1.5 font-semibold">Type</th>
+              <th className="px-2 py-1.5 font-semibold">Mask</th>
+              <th className="px-2 py-1.5 text-center font-semibold">On</th>
+              {!readOnly && <th className="px-2 py-1.5 text-right font-semibold">Actions</th>}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border/60">
+            {entries.map((entry) => {
+              const { rule, description, isBuiltinPreset, activeInScope } = entry;
+              return (
+                <tr
+                  key={rule.id}
+                  className={
+                    activeInScope ? "bg-emerald-500/5 hover:bg-emerald-500/10" : "hover:bg-muted/20"
                   }
-                  className="h-3.5 w-3.5 rounded border-border"
-                />
-                {!readOnly && (
-                  <>
-                    <button
-                      type="button"
-                      title="Edit"
-                      onClick={() => {
-                        setEditingRule(rule);
-                        setDialogOpen(true);
-                      }}
-                      className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-                    >
-                      <Pencil className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      title="Delete"
-                      onClick={() => setDeletingRule(rule)}
-                      className="rounded p-1 text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
+                >
+                  <td className="px-2.5 py-2 align-middle">
+                    <div className="font-medium text-foreground leading-snug">{rule.name}</div>
+                    {description && (
+                      <div className="mt-0.5 text-[10px] text-muted-foreground line-clamp-1">
+                        {description}
+                      </div>
+                    )}
+                  </td>
+                  <td className="whitespace-nowrap px-2 py-2 align-middle">
+                    <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                      {isBuiltinPreset ? "preset" : rule.keywords?.length ? "keywords" : "regex"}
+                    </span>
+                  </td>
+                  <td className="whitespace-nowrap px-2 py-2 align-middle">
+                    {rule.action === "block" ? (
+                      <span className="font-semibold text-destructive">Block</span>
+                    ) : (
+                      <code className="rounded border border-border/60 bg-muted/30 px-1 py-0.5 font-mono text-[10px] text-foreground">
+                        {rule.replacement ?? "[REDACTED]"}
+                      </code>
+                    )}
+                  </td>
+                  <td className="px-2 py-2 text-center align-middle">
+                    <input
+                      type="checkbox"
+                      aria-label={`Enable ${rule.name} for ${scope}`}
+                      disabled={readOnly}
+                      checked={activeInScope}
+                      onChange={(e) => toggleRuleForCurrentScope(entry, e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-border"
+                    />
+                  </td>
+                  {!readOnly && (
+                    <td className="whitespace-nowrap px-2 py-2 text-right align-middle">
+                      <div className="inline-flex items-center gap-0.5">
+                        <button
+                          type="button"
+                          title="Edit"
+                          onClick={() => {
+                            setEditingRule(rule);
+                            setDialogOpen(true);
+                          }}
+                          className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                        >
+                          <Pencil className="h-3 w-3" />
+                        </button>
+                        {!isBuiltinPreset && (
+                          <button
+                            type="button"
+                            title="Delete"
+                            onClick={() => setDeletingRule(rule)}
+                            className="rounded p-1 text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  )}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
 
       {/* Save / Cancel Bar */}
       {!readOnly && dirty && (

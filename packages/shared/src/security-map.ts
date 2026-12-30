@@ -38,7 +38,7 @@ export const SECURITY_CHECKPOINTS: readonly SecurityNodeSpec[] = [
     id: "ingress.identity",
     stage: "ingress",
     kind: "P",
-    title: "Identity & Per-User Isolation",
+    title: "User Identity",
     description:
       "Authenticates HTTP and WebSocket requests (session cookie, Bearer token, or one-time WS ticket) and scopes sessions, tasks, and personal credentials by verified userId.",
     owner: "gateway",
@@ -48,7 +48,7 @@ export const SECURITY_CHECKPOINTS: readonly SecurityNodeSpec[] = [
     id: "ingress.sensitive",
     stage: "ingress",
     kind: "C",
-    title: "Input Sensitive Data Protection",
+    title: "Sensitive Data Protection",
     description:
       "Detects pasted vault secrets, credential formats, and input-scoped privacy rules on incoming user prompts before persistence and model invocation.",
     owner: "guardrails",
@@ -70,7 +70,7 @@ export const SECURITY_CHECKPOINTS: readonly SecurityNodeSpec[] = [
     id: "pretool.approval",
     stage: "pre_tool",
     kind: "I",
-    title: "Tool Authorization & Approval",
+    title: "Tool Approval",
     description:
       "Enforces per-agent tool grants (including Smart-mode call_tool, approval resume, and Inspector), risk classification, unattended/tainted write protection, and auto/never approval modes.",
     owner: "kernel",
@@ -102,7 +102,7 @@ export const SECURITY_CHECKPOINTS: readonly SecurityNodeSpec[] = [
     id: "pretool.network",
     stage: "pre_tool",
     kind: "I",
-    title: "Outbound Network Guard",
+    title: "Network Guard",
     description:
       "Blocks non-HTTP(S) schemes, cloud metadata hosts/IPs (incl. encoded IPv4 and IPv4-mapped IPv6), metadata DNS resolutions, and unsafe redirects while allowing localhost and private LAN.",
     owner: "kernel",
@@ -112,7 +112,7 @@ export const SECURITY_CHECKPOINTS: readonly SecurityNodeSpec[] = [
     id: "exec.host-shell",
     stage: "execution",
     kind: "I",
-    title: "Host Command Execution",
+    title: "Command Execution",
     description:
       "Controls whether host run_cmd is registered (off by default); child processes run with a stripped environment allowlist.",
     owner: "local-fs",
@@ -123,7 +123,7 @@ export const SECURITY_CHECKPOINTS: readonly SecurityNodeSpec[] = [
     id: "exec.sandbox",
     stage: "execution",
     kind: "P",
-    title: "Code Sandbox Isolation",
+    title: "Sandbox Isolation",
     description:
       "Runs agent code inside Pyodide WASM (--permission subprocess with RSS/timeout caps) or an OpenSandbox container.",
     owner: "sandbox",
@@ -134,7 +134,7 @@ export const SECURITY_CHECKPOINTS: readonly SecurityNodeSpec[] = [
     id: "result.untrusted",
     stage: "tool_result",
     kind: "I",
-    title: "External Content Injection Defense",
+    title: "Injection Defense",
     description:
       "Wraps async inbox/trigger payloads as untrusted tool data via formatInboxAsData() and strips framework control tags from external tool outputs.",
     owner: "guardrails",
@@ -144,7 +144,7 @@ export const SECURITY_CHECKPOINTS: readonly SecurityNodeSpec[] = [
     id: "result.sensitive",
     stage: "tool_result",
     kind: "C*",
-    title: "Tool Output Sensitive Data Protection",
+    title: "Sensitive Data Protection",
     description:
       "Always redacts known vault secrets before tool outputs enter model context or run_event, plus optional tool_result-scoped privacy rules.",
     owner: "guardrails",
@@ -155,7 +155,7 @@ export const SECURITY_CHECKPOINTS: readonly SecurityNodeSpec[] = [
     id: "egress.sensitive",
     stage: "egress",
     kind: "C*",
-    title: "Output Sensitive Data Protection",
+    title: "Output Data Protection",
     description:
       "Always redacts known vault secrets across live streams (hold-back stream redactor), persisted messages, and API reads, plus optional output-scoped privacy rules.",
     owner: "guardrails",

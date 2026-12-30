@@ -62,7 +62,7 @@ export interface StrategyDeps {
     toolName: string,
   ) => { isWrite?: boolean; riskLevel?: ToolRiskLevel } | undefined;
   sanitizeToolOutput?: (toolName: string, output: unknown) => unknown;
-  redactText?: (text: string) => string;
+  redactText?: (text: string, meta?: { runId?: string; stepNo?: number }) => string;
   getRedactHoldBack?: () => number;
 }
 

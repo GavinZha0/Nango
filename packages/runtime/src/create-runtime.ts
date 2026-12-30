@@ -295,17 +295,31 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
     security: kernel.security,
     blobs: kernel.blobs,
     resolveCallToolMeta: (toolName) => mcpHub.getToolMetadata(toolName),
-    sanitizeOutput: (_toolName, out, { origin }) => {
+    sanitizeOutput: (toolName, out, { origin, runId }) => {
       const scrubbed = sanitizeExternalOutput(out, vault.getActiveSecrets(), {
         redactSecrets: true,
         stripControlTags: origin !== "inspector",
       });
       if (origin === "inspector") return scrubbed;
-      return applySensitiveRulesToValue(
+      const res = applySensitiveRulesToValue(
         scrubbed,
         "tool_result",
         workspace.getSnapshot().policies.guardrails.sensitive,
-      ).value;
+      );
+      if (runId && res.hits.length > 0) {
+        for (const hit of res.hits) {
+          kernel.store.appendRunEvent(runId, 0, "guardrail.hit", {
+            nodeId: "result.sensitive",
+            ruleId: hit.ruleId,
+            action: hit.action,
+            scope: "tool_result",
+            toolName,
+            count: hit.count,
+            preview: `Masked ${hit.ruleName} (${hit.count}x)`,
+          });
+        }
+      }
+      return res.value;
     },
   });
 
@@ -629,18 +643,32 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
         workspace.getSnapshot().policies.guardrails.sensitive,
       ).value;
     },
-    redactText: (text: string) => {
+    redactText: (text: string, meta?: { runId?: string; stepNo?: number }) => {
       const scrubbed = String(
         sanitizeExternalOutput(text, vault.getActiveSecrets(), {
           redactSecrets: true,
           stripControlTags: false,
         }),
       );
-      return applySensitiveRules(
+      const res = applySensitiveRules(
         scrubbed,
         "output",
         workspace.getSnapshot().policies.guardrails.sensitive,
-      ).text;
+      );
+      if (meta?.runId && res.hits.length > 0) {
+        const safePreview = res.text.slice(0, 120);
+        for (const hit of res.hits) {
+          kernel.store.appendRunEvent(meta.runId, meta.stepNo ?? 0, "guardrail.hit", {
+            nodeId: "egress.sensitive",
+            ruleId: hit.ruleId,
+            action: hit.action,
+            scope: "output",
+            count: hit.count,
+            preview: safePreview,
+          });
+        }
+      }
+      return res.text;
     },
     getRedactHoldBack: () =>
       computeSensitiveHoldBack(

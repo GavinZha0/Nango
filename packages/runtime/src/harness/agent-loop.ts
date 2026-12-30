@@ -50,7 +50,7 @@ export interface AgentLoopConfig {
     toolName: string,
   ) => { isWrite?: boolean; riskLevel?: ToolRiskLevel } | undefined;
   sanitizeToolOutput?: (toolName: string, output: unknown) => unknown;
-  redactText?: (text: string) => string;
+  redactText?: (text: string, meta?: { runId?: string; stepNo?: number }) => string;
   getRedactHoldBack?: () => number;
   initialMessages?: ModelMessage[];
   summarizeOnMaxSteps?: boolean;
@@ -659,7 +659,7 @@ export async function runAgentLoop(
       stepReasoningStartMs = null;
       stepReasoningEndMs = null;
       if (step.text) {
-        const safeText = redact(step.text);
+        const safeText = redact(step.text, { runId: ctx.run.id, stepNo: stepCounter });
         finalText = safeText;
         events.push({ eventType: "text.message", payload: { role: "assistant", text: safeText } });
       }

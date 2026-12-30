@@ -1,6 +1,6 @@
 # Safety Guardrails & Tool Approval Security
 
-> **Scope**: End-to-end safety pipeline across an agent turn (Ingress → Pre-Tool Gate → Execution Isolation → Tool Output Sanitization → Egress Redaction), consolidated policy model (`policies.yaml`), 2-tier approval (`auto` | `never`), and planned Decision Model moderation. Checkpoints 1 and 5 are only partially implemented; see the status section.  
+> **Scope**: End-to-end safety pipeline across an agent turn (Ingress → Pre-Tool Gate → Execution Isolation → Tool Output Sanitization → Egress Redaction), consolidated policy model (`policies.yaml`), 13-checkpoint Guardrail Map & Audit UI, sensitive-data & privacy rules engine, 2-tier approval (`auto` | `never`), and planned Decision Model moderation.
 > **Related Specs**: [Credentials & Auth](./credentials-and-auth.md) · [MCP Hub & Tool Governance](../03-protocols/mcp-hub.md) · [Always-On Inbox & Outbox](../02-kernel/always-on-inbox-outbox.md)
 
 ---
@@ -133,10 +133,24 @@ rules:
   - toolPattern: "^ssh_.*$"
     action: require_approval
     reason: "Remote SSH actions require confirmation"
-# Planned (not yet parsed): guardrails toggles
-# guardrails:
-#   inputModeration: false          # Checkpoint 1 Decision Model
-#   outputModeration: false         # Checkpoint 5 Decision Model
+guardrails:
+  sensitive:
+    secretDetection:                # user input only; vault secrets are always masked on tool_result/output
+      enabled: true
+      action: redact                # warn | redact | block
+    rules:
+      - id: cn-mobile
+        name: Mainland China Mobile
+        preset: cn_mobile           # built-in preset (cn_mobile, intl_phone, cn_id_card, bank_card, email, ipv4, credential_format)
+        scopes: [output]            # input | tool_result | output
+        action: mask                # mask | block (block allowed for input-only rules)
+        replacement: "[PHONE]"
+        maxMatchLength: 16
+        enabled: true
+  # Planned (G5, not yet implemented):
+  # moderation:
+  #   input: { enabled: false, action: block }
+  #   output: { enabled: false, mode: post_check }
 ```
 
 ---

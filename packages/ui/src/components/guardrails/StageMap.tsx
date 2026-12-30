@@ -1,5 +1,5 @@
 import { Fragment } from "react";
-import { ChevronRight } from "lucide-react";
+import { ArrowDown } from "lucide-react";
 import type { SecurityCheckpointId, SecurityStage } from "@nango/shared";
 import type { SecurityMapNodeDto } from "../../lib/api";
 import { NodeCard } from "./NodeCard";
@@ -21,21 +21,23 @@ interface StageMapProps {
 
 export function StageMap({ nodes, selectedNodeId, onSelectNode, onOpenNodeAudit }: StageMapProps) {
   return (
-    <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1fr)] md:items-start md:gap-2">
+    <div className="flex flex-col gap-2.5">
       {STAGES.map((stage, idx) => {
         const stageNodes = nodes.filter((n) => n.stage === stage.id);
         return (
           <Fragment key={stage.id}>
-            <section className="flex flex-col gap-2.5 min-w-0">
-              <header className="flex items-center justify-between border-b border-border pb-1.5">
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  {stage.label}
+            <section className="flex flex-col gap-2 rounded-lg border border-border/70 bg-muted/15 p-3">
+              <header className="flex items-center">
+                <h2 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  {idx + 1}. {stage.label}
                 </h2>
-                <span className="text-[11px] font-mono text-muted-foreground">
-                  {stageNodes.length}
-                </span>
               </header>
-              <div className="flex flex-col gap-2">
+              <div
+                className="grid gap-2"
+                style={{
+                  gridTemplateColumns: `repeat(${Math.max(1, stageNodes.length)}, minmax(0, 1fr))`,
+                }}
+              >
                 {stageNodes.map((node) => (
                   <NodeCard
                     key={node.id}
@@ -48,8 +50,8 @@ export function StageMap({ nodes, selectedNodeId, onSelectNode, onOpenNodeAudit 
               </div>
             </section>
             {idx < STAGES.length - 1 && (
-              <div className="hidden md:flex items-center justify-center pt-9 text-muted-foreground/50">
-                <ChevronRight className="h-4 w-4" />
+              <div className="flex justify-center text-muted-foreground/50">
+                <ArrowDown className="h-3.5 w-3.5" />
               </div>
             )}
           </Fragment>

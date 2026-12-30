@@ -152,7 +152,7 @@ All tools—built-in, CLI, MCP, and OpenAPI—pass through one unified pipeline:
   └─ `KernelStore.appendRunEvent` externalizes `tool.result` results > 8 KB into content-addressed BlobStore
 ```
 
-> **Kernel Purity**: `packages/kernel/src/security.ts` stays zero-dependency. Heavy domain validators (SQL AST parser, SSH command matcher, shell policy, sandbox) register as pluggable guards via `SecurityGateway.registerGuard()` from `registerDefaultGuards()` (`packages/runtime/src/guardrails/index.ts`) at startup.
+> **Kernel Purity**: `packages/kernel/src/security.ts` stays zero-dependency. Heavy domain validators (SQL AST parser, SSH command matcher, shell policy, sandbox) are owned by each `ToolProvider.guards()` implementation and registered automatically via `registerProviderGuards()` (`packages/runtime/src/guardrails/index.ts`) at startup.
 
 ---
 
@@ -165,7 +165,7 @@ All tools—built-in, CLI, MCP, and OpenAPI—pass through one unified pipeline:
 
 ## 8. Implementation Checklist (P2)
 
-> Status: items 1–5 are implemented, except where marked Planned. Module layout differs from the original plan: `index.ts` (provider, groups, smart mode), `connection-pool.ts`, `openapi-provider.ts`, `tool-index.ts`, `tool-filter.ts`, `tasks-ext.ts`, `skills-ext.ts`, `ssrf.ts`, `market-catalog.ts`.
+> Status: items 1–5 are implemented, except where marked Planned. Module layout differs from the original plan: `index.ts` (provider, groups, smart mode), `connection-pool.ts`, `openapi-provider.ts`, `tool-index.ts`, `tool-filter.ts`, `tasks-ext.ts`, `skills-ext.ts`, `market-catalog.ts` (outbound SSRF checks use `@nango/kernel`'s `assertSafeOutboundUrl` / `createSafeFetch` in `packages/kernel/src/net-guard.ts`).
 
 1. **Shared Contracts** (`packages/shared/src/workspace.ts`, `credentials.ts`, `extensions.ts`):
    - Add `"openapi"` transport and `ToolGroupConfigSchema`; add `toolGroups` and `toolDiscoveryMode` to `AgentDefinitionSchema` / `CapabilityGrant`.
