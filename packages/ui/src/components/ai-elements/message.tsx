@@ -385,7 +385,3 @@ export function MessageActions({
     </div>
   );
 }
-
-export function MessageCopyButton({ text, className }: { text: string; className?: string }) {
-  return <MessageActions text={text} className={className} />;
-}

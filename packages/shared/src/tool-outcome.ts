@@ -32,16 +32,6 @@ export interface ToolMediaContentWrapper {
   >;
 }
 
-// In-process-only failure metadata attached non-enumerably so it never leaks into LLM JSON.
-export const TOOL_FAILURE_CAUSE: unique symbol = Symbol.for("nango.toolFailureCause");
-
-export interface ToolFailureCause {
-  name?: string;
-  stack?: string;
-  code?: string | number;
-  httpStatus?: number;
-}
-
 export function toolOk(
   data: unknown,
   blobRef?: string,
@@ -131,30 +121,13 @@ export function toToolError(err: unknown): ToolError {
 
   if (!message) message = "Tool execution failed.";
 
-  const out: ToolError = {
+  return {
     code,
     message,
     ...(hint ? { hint } : {}),
     ...(retryable !== undefined ? { retryable } : {}),
     ...(details ? { details } : {}),
   };
-
-  if (err instanceof Error) {
-    const cause: ToolFailureCause = { name: err.name, stack: err.stack };
-    const rawCode = (err as { code?: unknown }).code;
-    if (typeof rawCode === "string" || typeof rawCode === "number") cause.code = rawCode;
-    const rawStatus =
-      (err as { status?: unknown }).status ?? (err as { statusCode?: unknown }).statusCode;
-    if (typeof rawStatus === "number") cause.httpStatus = rawStatus;
-    Object.defineProperty(out, TOOL_FAILURE_CAUSE, {
-      value: cause,
-      enumerable: false,
-      writable: false,
-      configurable: false,
-    });
-  }
-
-  return out;
 }
 
 function isMediaContentWrapper(val: unknown): val is ToolMediaContentWrapper {

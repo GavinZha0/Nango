@@ -72,10 +72,6 @@ export class SecurityGateway implements SecurityCheck {
     }
   }
 
-  removeGrant(agentId: string): void {
-    this.grants.delete(agentId);
-  }
-
   setDefaultAllowWrites(allow: boolean): void {
     this.defaultAllowWrites = allow;
   }
@@ -125,10 +121,6 @@ export class SecurityGateway implements SecurityCheck {
 
   registerGuard(guard: ToolPolicyGuard): void {
     this.guards.set(guard.id, guard);
-  }
-
-  unregisterGuard(id: string): void {
-    this.guards.delete(id);
   }
 
   listGuards(): ToolPolicyGuard[] {

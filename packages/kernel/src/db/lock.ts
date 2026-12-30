@@ -91,10 +91,6 @@ export class DataDirLock {
     return lock;
   }
 
-  getOwnerInfo(): DaemonOwnerInfo {
-    return { ...this.info };
-  }
-
   setPort(port: number): void {
     if (this.released) return;
     this.info = { ...this.info, port };

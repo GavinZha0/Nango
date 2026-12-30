@@ -32,26 +32,6 @@ export interface SshToolProviderOptions {
   resolveAuth: (credentialRef: string, userId?: string) => SshAuthMaterial | null;
 }
 
-export function formatAvailableSshHostsPrompt(hosts: readonly SshHostConfig[]): string {
-  const active = hosts.filter((h) => h.enabled);
-  if (active.length === 0) return "";
-  const lines = [
-    "## Available SSH Hosts",
-    "Use `run_ssh_command` with `hostId` to execute commands on bound hosts. Built-in read-only diagnostics run automatically; mutating commands require approval.",
-  ];
-  for (const h of active) {
-    const flags = [
-      h.loginShell ? "login-shell" : "raw-exec",
-      ...(h.sftpEnabled ? ["sftp"] : []),
-      ...(h.commandAllow.length > 0 ? [`allow:${h.commandAllow.length}`] : []),
-      ...(h.commandDeny.length > 0 ? [`deny:${h.commandDeny.length}`] : []),
-    ];
-    const desc = h.description?.trim() ? ` — ${h.description.trim()}` : "";
-    lines.push(`- \`${h.id}\` (${h.name}, ${h.host}:${h.port}, ${flags.join(", ")})${desc}`);
-  }
-  return lines.join("\n");
-}
-
 function decodeScriptBytesStrict(raw: Buffer, filename: string): string {
   if (raw.includes(0)) {
     throw new NangoError("INVALID_STATE", `Script '${filename}' contains NUL bytes.`);

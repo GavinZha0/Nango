@@ -28,26 +28,6 @@ export interface DataSourceToolProviderOptions {
   resolveAuth: (credentialRef: string, userId?: string) => DataSourceAuthMaterial | null;
 }
 
-export function formatAvailableDataSourcesPrompt(sources: readonly DataSourceConfig[]): string {
-  const active = sources.filter((s) => s.enabled);
-  if (active.length === 0) return "";
-  const lines = [
-    "## Available Data Sources",
-    "Use `describe_data_source` to inspect tables/columns before querying, and `extract_dataset_by_sql` to extract data into a local Parquet dataset (`./tmp/data/<dataset>/`) with a bounded row preview.",
-  ];
-  for (const s of active) {
-    const flags = [
-      s.provider,
-      s.readOnly ? "read-only" : "read-write",
-      ...(s.tableAllowlist.length > 0 ? [`allow:${s.tableAllowlist.length} tables`] : []),
-      ...(s.tableDenylist.length > 0 ? [`deny:${s.tableDenylist.length} tables`] : []),
-    ];
-    const desc = s.description?.trim() ? ` — ${s.description.trim()}` : "";
-    lines.push(`- \`${s.id}\` (${s.name}, ${flags.join(", ")})${desc}`);
-  }
-  return lines.join("\n");
-}
-
 export class DataSourceToolProvider implements ToolProvider {
   readonly namespace = "datasource";
   private readonly opts: DataSourceToolProviderOptions;

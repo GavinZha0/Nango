@@ -44,10 +44,6 @@ export class LaneScheduler {
     this.pump();
   }
 
-  getActiveCount(): number {
-    return this.activeCount;
-  }
-
   getQueuedCount(): number {
     let total = 0;
     for (const q of this.queues.values()) total += q.length;

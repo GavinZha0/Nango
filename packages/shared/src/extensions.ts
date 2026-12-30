@@ -250,71 +250,8 @@ export interface NewInboxEvent {
   payload: unknown;
 }
 
-// 4. Trigger
-export interface Trigger {
-  readonly kind: string;
-  start(emit: (event: NewInboxEvent) => Promise<void>, signal: AbortSignal): Promise<void>;
-}
-
-// 5. DeliveryChannel
+// 4. DeliveryChannel
 export interface DeliveryChannel {
   readonly id: string;
   send(item: OutboxRecord): Promise<void>;
-}
-
-// 6. OutcomeRenderer (frontend contract)
-export interface OutcomeRenderer<TProps = unknown> {
-  readonly kind: string;
-  canRender(artifactType: string): boolean;
-  render(props: TProps): unknown;
-}
-
-// 7. UIAutomationDriver
-export interface UIAutomationResult {
-  output: unknown;
-  screenshots: Array<{ mimeType: string; path: string }>;
-  domSnapshot?: string;
-  logs?: string[];
-  metadata?: Record<string, unknown>;
-}
-
-export interface UIAutomationDriver {
-  readonly id: string;
-  readonly kind: "mcp" | "cli" | "native";
-  execute(spec: unknown, ctx: ToolExecContext): Promise<UIAutomationResult>;
-}
-
-// 8. ArtifactStorage & SharePublisher
-export interface ArtifactMeta {
-  key: string;
-  contentType: string;
-  sizeBytes?: number;
-  createdAt: string;
-  metadata?: Record<string, string>;
-}
-
-export interface ArtifactStorage {
-  readonly kind: "local-fs" | "s3";
-  put(
-    key: string,
-    body: Uint8Array | ReadableStream,
-    meta: ArtifactMeta,
-  ): Promise<{ key: string; uri: string }>;
-  get(key: string): Promise<ReadableStream>;
-  delete(key: string): Promise<void>;
-  list(prefix?: string): Promise<ArtifactMeta[]>;
-}
-
-export interface SharePublisher {
-  readonly kind: "s3-link" | "lan-http";
-  publish(
-    artifactId: string,
-    opts?: { expiresInSec?: number; passphrase?: string },
-  ): Promise<{
-    shareId: string;
-    url: string;
-    expiresAt?: string;
-    token: string;
-  }>;
-  revoke(shareId: string): Promise<void>;
 }

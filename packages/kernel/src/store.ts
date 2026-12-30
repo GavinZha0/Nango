@@ -153,29 +153,10 @@ export class KernelStore {
     return s;
   }
 
-  getTaskUserId(taskId: string): string | null {
-    const row = this.db.sqlite
-      .prepare(`SELECT s.user_id FROM task t JOIN session s ON s.id = t.session_id WHERE t.id = ?`)
-      .get(taskId) as { user_id?: string } | undefined;
-    return row?.user_id ?? null;
-  }
-
   assertTaskOwner(taskId: string, userId: string): TaskRecord {
     const t = this.getTaskOrThrow(taskId);
     this.assertSessionOwner(t.sessionId, userId);
     return t;
-  }
-
-  getInteractionUserId(interactionId: string): string | null {
-    const row = this.db.sqlite
-      .prepare(
-        `SELECT s.user_id FROM interaction i
-         JOIN task t ON t.id = i.task_id
-         JOIN session s ON s.id = t.session_id
-         WHERE i.id = ?`,
-      )
-      .get(interactionId) as { user_id?: string } | undefined;
-    return row?.user_id ?? null;
   }
 
   assertInteractionOwner(interactionId: string, userId: string): InteractionRecord {

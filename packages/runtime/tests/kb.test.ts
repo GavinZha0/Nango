@@ -8,7 +8,6 @@ import {
   commitKbByStagingId,
   commitStagedKb,
   ensureWorkspaceScaffold,
-  formatAvailableKbsPrompt,
   loadWorkspaceSnapshot,
   readKbFileRaw,
   saveKbIndex,
@@ -91,11 +90,6 @@ describe("File-first Knowledge Base (INDEX.md, progressive disclosure, assets, w
     expect(rawImg.mimeType).toBe("image/png");
     expect(rawImg.buffer.byteLength).toBeGreaterThan(0);
 
-    const prompt = formatAvailableKbsPrompt([...snap.kbs.values()]);
-    expect(prompt).toContain("project-arch");
-    expect(prompt).toContain("architecture (1 page)");
-    expect(prompt).not.toContain("secret-kb");
-
     const provider = new KbToolProvider({
       rootDir,
       getKbs: () => snap.kbs,
@@ -103,12 +97,18 @@ describe("File-first Knowledge Base (INDEX.md, progressive disclosure, assets, w
         snap = loadWorkspaceSnapshot(rootDir);
       },
     });
-    const tools = await provider.listTools({
+    const caps = {
       agentId: "analyst",
       userId: "local",
       kbs: ["project-arch", "secret-kb"],
       allowWrites: false,
-    });
+    };
+    const promptBlocks = await provider.promptBlocks(caps);
+    expect(promptBlocks[0]?.text).toContain("project-arch");
+    expect(promptBlocks[0]?.text).toContain("architecture (1 page)");
+    expect(promptBlocks[0]?.text).not.toContain("secret-kb");
+
+    const tools = await provider.listTools(caps);
     expect(tools.map((t) => t.name)).toEqual([
       "list_kb_pages",
       "read_kb_page",

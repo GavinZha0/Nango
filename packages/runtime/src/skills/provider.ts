@@ -22,16 +22,6 @@ export interface SkillProviderOptions {
 const INLINE_FILES_THRESHOLD = 20;
 const MAX_LIST_RESULTS = 200;
 
-export function formatAvailableSkillsPrompt(
-  skills: readonly SkillDefinition[],
-): string | undefined {
-  if (skills.length === 0) return undefined;
-  const lines = skills.map((s) =>
-    s.description ? `- \`${s.id}\`: ${s.description.slice(0, 240)}` : `- \`${s.id}\``,
-  );
-  return `## Available Skills\nUse \`read_skill\` when a task matches a skill below:\n${lines.join("\n")}`;
-}
-
 export class SkillToolProvider implements ToolProvider {
   readonly namespace = "skills";
   private readonly opts: SkillProviderOptions;

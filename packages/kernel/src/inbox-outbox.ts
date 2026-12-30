@@ -203,17 +203,6 @@ export class InboxManager {
     );
   }
 
-  shiftFollowUpForSession(sessionId: string): InboxRecord | null {
-    return this.store.db.tx(() => {
-      const next = this.store
-        .listInbox({ sessionId, status: "unread" })
-        .find((i) => i.source === "followup");
-      if (!next) return null;
-      this.store.markInboxStatus([next.id], "consumed");
-      return next;
-    });
-  }
-
   checkTimeouts(nowIso = new Date().toISOString()): TaskRecord[] {
     const sleeping = this.store.listTasks({ status: "sleeping" });
     const woken: TaskRecord[] = [];

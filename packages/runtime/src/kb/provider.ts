@@ -33,32 +33,6 @@ function flatten(text: string): string {
     .trim();
 }
 
-export function formatAvailableKbsPrompt(kbs: readonly KbDefinition[]): string | undefined {
-  const enabled = kbs.filter((k) => k.enabled);
-  if (enabled.length === 0) return undefined;
-  const sorted = [...enabled].sort((a, b) => alphabeticCompare(a.id, b.id));
-  const lines: string[] = [
-    "## Available Knowledge",
-    "When a question matches a knowledge base below, call `list_kb_pages(kbId)` or `search_kb(kbId, query)`, then `read_kb_page(kbId, path)`. Page bodies are never shown here.",
-  ];
-  for (const kb of sorted) {
-    const desc = flatten(kb.description);
-    lines.push(desc ? `- **${kb.id}**: ${desc}` : `- **${kb.id}**`);
-    const topLevelCount = kb.pages.filter((p) => !p.includes("/")).length;
-    if (topLevelCount > 0) {
-      lines.push(`  - (${topLevelCount} top-level ${topLevelCount === 1 ? "page" : "pages"})`);
-    }
-    for (const f of kb.folders) {
-      const depth = f.folder.split("/").length;
-      const indent = "  ".repeat(depth);
-      lines.push(
-        `${indent}- ${flatten(f.folder)} (${f.pageCount} ${f.pageCount === 1 ? "page" : "pages"})`,
-      );
-    }
-  }
-  return lines.join("\n");
-}
-
 function windowByLine(
   raw: string,
   offset = 1,

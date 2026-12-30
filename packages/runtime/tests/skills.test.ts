@@ -12,7 +12,6 @@ import {
   commitStagedSkills,
   deleteSkillDir,
   deleteSkillHelperPath,
-  formatAvailableSkillsPrompt,
   parseGitHubUrl,
   parseNpxSkillsArgs,
   readSkillHelperFile,
@@ -157,22 +156,22 @@ describe("SkillToolProvider progressive disclosure", () => {
     );
 
     const loader = new WorkspaceManager(rootDir);
-    const snap = loader.getSnapshot();
-
-    const prompt = formatAvailableSkillsPrompt([snap.skills.get("small-skill")!]);
-    expect(prompt).toContain("`small-skill`: Small skill");
-    expect(prompt).not.toContain("secret-skill");
 
     const provider = new SkillToolProvider({
       rootDir,
       getSkills: () => loader.getSnapshot().skills,
     });
 
-    const tools = await provider.listTools({
+    const caps = {
       agentId: "agent-1",
       userId: "user-1",
       skills: ["small-skill", "large-skill"],
-    });
+    };
+    const promptBlocks = await provider.promptBlocks(caps);
+    expect(promptBlocks[0]?.text).toContain("`small-skill`: Small skill");
+    expect(promptBlocks[0]?.text).not.toContain("secret-skill");
+
+    const tools = await provider.listTools(caps);
     expect(tools.map((t) => t.name)).toEqual(["read_skill", "read_skill_file"]);
 
     const ctx = makeExecCtx("agent-1", "user-1");
