@@ -82,10 +82,14 @@ export const SkillSourceSchema = z.object({
 });
 export type SkillSource = z.infer<typeof SkillSourceSchema>;
 
+export const SKILL_NAME_MAX_LENGTH = 64;
+export const SKILL_DESCRIPTION_MAX_LENGTH = 1024;
+export const SKILL_RECOMMENDED_MAX_LINES = 500;
+
 export const SkillDefinitionSchema = z.object({
   id: z.string().min(1),
-  name: z.string().min(1),
-  description: z.string().default(""),
+  name: z.string().min(1).max(SKILL_NAME_MAX_LENGTH),
+  description: z.string().max(SKILL_DESCRIPTION_MAX_LENGTH).default(""),
   version: z.string().default("1.0.0"),
   scriptsOnSsh: z.array(z.string()).default([]),
   scriptsOnDb: z.array(z.string()).default([]),
@@ -95,6 +99,67 @@ export const SkillDefinitionSchema = z.object({
   files: z.array(z.string()).default([]),
 });
 export type SkillDefinition = z.infer<typeof SkillDefinitionSchema>;
+
+export interface SkillValidationIssue {
+  level: "error" | "warning";
+  field: "name" | "description" | "body";
+  message: string;
+}
+
+export function validateSkillStandard(input: {
+  id?: string;
+  name: string;
+  description?: string;
+  body: string;
+}): SkillValidationIssue[] {
+  const issues: SkillValidationIssue[] = [];
+  const name = input.name.trim();
+  const description = (input.description ?? "").trim();
+
+  if (!name) {
+    issues.push({ level: "error", field: "name", message: "Missing frontmatter name" });
+  } else {
+    if (name.length > SKILL_NAME_MAX_LENGTH) {
+      issues.push({
+        level: "error",
+        field: "name",
+        message: `Name exceeds ${SKILL_NAME_MAX_LENGTH} chars (${name.length})`,
+      });
+    }
+    if (input.id && name !== input.id) {
+      issues.push({
+        level: "warning",
+        field: "name",
+        message: `Name "${name}" differs from directory "${input.id}"`,
+      });
+    }
+  }
+
+  if (!description) {
+    issues.push({
+      level: "warning",
+      field: "description",
+      message: "Missing description (agents rely on it to know when to activate)",
+    });
+  } else if (description.length > SKILL_DESCRIPTION_MAX_LENGTH) {
+    issues.push({
+      level: "error",
+      field: "description",
+      message: `Description exceeds ${SKILL_DESCRIPTION_MAX_LENGTH} chars (${description.length})`,
+    });
+  }
+
+  const lineCount = input.body ? input.body.split(/\r?\n/).length : 0;
+  if (lineCount > SKILL_RECOMMENDED_MAX_LINES) {
+    issues.push({
+      level: "warning",
+      field: "body",
+      message: `SKILL.md body has ${lineCount} lines (recommended ≤ ${SKILL_RECOMMENDED_MAX_LINES}; move details to references/)`,
+    });
+  }
+
+  return issues;
+}
 
 export const KbFolderSummarySchema = z.object({
   folder: z.string(),

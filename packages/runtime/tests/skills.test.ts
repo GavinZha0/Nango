@@ -4,7 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { McpHubToolProvider } from "@nango/domain-mcp-hub";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { NangoError, type ToolExecContext } from "@nango/shared";
+import {
+  NangoError,
+  SKILL_DESCRIPTION_MAX_LENGTH,
+  SKILL_NAME_MAX_LENGTH,
+  validateSkillStandard,
+  type ToolExecContext,
+} from "@nango/shared";
 import {
   SkillToolProvider,
   WorkspaceManager,
@@ -477,5 +483,60 @@ describe("MCP ext/skills integrity verification", () => {
     } finally {
       await hub.closeAll();
     }
+  });
+});
+
+describe("Built-in kb-maintainer skill & Skill Open Standard validation", () => {
+  let rootDir: string;
+
+  beforeEach(() => {
+    rootDir = mkdtempSync(join(tmpdir(), "nango-skill-std-"));
+  });
+
+  afterEach(() => {
+    rmSync(rootDir, { recursive: true, force: true });
+  });
+
+  it("seeds kb-maintainer on a new workspace without resurrecting it after deletion", () => {
+    const manager = new WorkspaceManager(rootDir);
+    const seeded = manager.getSnapshot().skills.get("kb-maintainer");
+    expect(seeded).toBeDefined();
+    expect(
+      validateSkillStandard({
+        id: seeded!.id,
+        name: seeded!.name,
+        description: seeded!.description,
+        body: seeded!.body,
+      }),
+    ).toEqual([]);
+
+    deleteSkillDir(rootDir, "kb-maintainer");
+    const manager2 = new WorkspaceManager(rootDir);
+    expect(manager2.getSnapshot().skills.get("kb-maintainer")).toBeUndefined();
+  });
+
+  it("validates Agent Skills open standard limits and rejects oversized metadata on save", () => {
+    const longName = "a".repeat(SKILL_NAME_MAX_LENGTH + 1);
+    const longDesc = "d".repeat(SKILL_DESCRIPTION_MAX_LENGTH + 1);
+    const longBody = Array.from({ length: 505 }, (_, i) => `line ${i}`).join("\n");
+
+    const issues = validateSkillStandard({
+      id: "demo",
+      name: longName,
+      description: longDesc,
+      body: longBody,
+    });
+    expect(issues.filter((i) => i.level === "error").map((i) => i.field)).toEqual([
+      "name",
+      "description",
+    ]);
+    expect(issues.filter((i) => i.level === "warning").map((i) => i.field)).toEqual([
+      "name",
+      "body",
+    ]);
+
+    expect(() =>
+      saveRawSkillMd(rootDir, "too-long", `---\nname: too-long\ndescription: ${longDesc}\n---\nHi`),
+    ).toThrow();
   });
 });

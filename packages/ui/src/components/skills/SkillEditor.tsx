@@ -1,6 +1,16 @@
 import { useCallback, useMemo } from "react";
-import type { SkillDefinition } from "@nango/shared";
-import { FileWarning, RotateCcw, Save, Trash2 } from "lucide-react";
+import { validateSkillStandard, type SkillDefinition } from "@nango/shared";
+import {
+  AlertTriangle,
+  Bot,
+  CheckCircle2,
+  Database,
+  FileWarning,
+  RotateCcw,
+  Save,
+  Terminal,
+  Trash2,
+} from "lucide-react";
 import { useFolderAssetEditor } from "../../hooks/useFolderAssetEditor";
 import { api, type SkillFileDto } from "../../lib/api";
 import { useWorkbenchStore } from "../../store/workbench";
@@ -30,8 +40,29 @@ const INITIAL_SKILL_FILE: SkillFileDto = {
   size: DEFAULT_SKILL_TEMPLATE.length,
 };
 
+function parseSkillDraftForValidation(rawMd: string): {
+  name: string;
+  description: string;
+  body: string;
+} {
+  const fmMatch = rawMd.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+  if (!fmMatch) return { name: "", description: "", body: rawMd };
+  const fm = fmMatch[1] ?? "";
+  const readField = (key: string) => {
+    const m = fm.match(new RegExp(`^${key}:\\s*(.+?)\\s*$`, "m"));
+    return m?.[1] ? m[1].replace(/^['"]|['"]$/g, "").trim() : "";
+  };
+  return {
+    name: readField("name"),
+    description: readField("description"),
+    body: (fmMatch[2] ?? "").trim(),
+  };
+}
+
 export function SkillEditor({ skillId, skill }: SkillEditorProps) {
   const workspace = useWorkbenchStore((s) => s.workspace);
+  const setSection = useWorkbenchStore((s) => s.setSection);
+  const selectItem = useWorkbenchStore((s) => s.selectItem);
   const isNew = !skillId || !skill;
   const existingIds = useMemo(
     () => new Set((workspace?.skills ?? []).map((s) => s.id)),
@@ -87,6 +118,32 @@ export function SkillEditor({ skillId, skill }: SkillEditorProps) {
   });
 
   const helperFiles = skill?.files ?? [];
+
+  const validationIssues = useMemo(() => {
+    if (editor.selectedPath === "SKILL.md" && !editor.loading) {
+      const parsed = parseSkillDraftForValidation(editor.draftContent);
+      return validateSkillStandard({
+        id: isNew ? undefined : (skillId ?? undefined),
+        ...parsed,
+      });
+    }
+    if (!skill) return [];
+    return validateSkillStandard({
+      id: skill.id,
+      name: skill.name,
+      description: skill.description,
+      body: skill.body,
+    });
+  }, [editor.selectedPath, editor.loading, editor.draftContent, isNew, skillId, skill]);
+
+  const agents = workspace?.agents;
+  const boundAgents = useMemo(() => {
+    if (!skill || !agents) return [];
+    return agents.filter((a) => a.skills.includes(skill.id) || a.skills.includes(skill.name));
+  }, [skill, agents]);
+
+  const sshCount = skill?.scriptsOnSsh.length ?? 0;
+  const dbCount = skill?.scriptsOnDb.length ?? 0;
 
   return (
     <main className="flex min-w-0 flex-1 overflow-hidden">
@@ -164,6 +221,65 @@ export function SkillEditor({ skillId, skill }: SkillEditorProps) {
             )}
           </div>
         </div>
+
+        {!editor.loading && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/20 px-4 py-1.5 text-[11px]">
+            {validationIssues.length === 0 ? (
+              <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 font-medium text-emerald-500">
+                <CheckCircle2 className="h-3 w-3" /> Spec OK
+              </span>
+            ) : (
+              validationIssues.map((issue) => (
+                <span
+                  key={`${issue.field}:${issue.message}`}
+                  title={issue.message}
+                  className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium ${
+                    issue.level === "error"
+                      ? "bg-destructive/15 text-destructive"
+                      : "bg-amber-500/15 text-amber-500"
+                  }`}
+                >
+                  <AlertTriangle className="h-3 w-3 shrink-0" />
+                  <span className="max-w-xs truncate">{issue.message}</span>
+                </span>
+              ))
+            )}
+
+            {sshCount > 0 && (
+              <span className="inline-flex items-center gap-1 rounded bg-sky-500/15 px-1.5 py-0.5 font-medium text-sky-400">
+                <Terminal className="h-3 w-3" /> SSH · {sshCount}
+              </span>
+            )}
+            {dbCount > 0 && (
+              <span className="inline-flex items-center gap-1 rounded bg-violet-500/15 px-1.5 py-0.5 font-medium text-violet-400">
+                <Database className="h-3 w-3" /> DB · {dbCount}
+              </span>
+            )}
+
+            {!isNew && (
+              <div className="ml-auto flex flex-wrap items-center gap-1 text-muted-foreground">
+                <Bot className="h-3 w-3" />
+                {boundAgents.length === 0 ? (
+                  <span>Unbound</span>
+                ) : (
+                  boundAgents.map((agent) => (
+                    <button
+                      key={agent.id}
+                      type="button"
+                      onClick={() => {
+                        setSection("agents");
+                        selectItem(agent.id);
+                      }}
+                      className="rounded border border-border bg-background px-1.5 py-0.5 text-[10px] text-foreground transition hover:border-primary/60 hover:bg-accent"
+                    >
+                      {agent.name}
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {editor.pathPrompt && (
           <div className="flex items-center gap-2 border-b border-border bg-muted/40 px-4 py-2 text-xs">

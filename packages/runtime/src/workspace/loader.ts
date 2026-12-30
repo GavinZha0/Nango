@@ -36,6 +36,7 @@ import {
 } from "@nango/shared";
 import { parse as parseYaml } from "yaml";
 import { filterValidGuardrailsRules } from "../guardrails/privacy.js";
+import { seedBuiltinSkills } from "./builtin-skills.js";
 
 const WORKSPACE_DIRS = [
   "config",
@@ -63,9 +64,13 @@ export function resolveDefaultDataDir(userHome = homedir()): string {
 }
 
 export function ensureWorkspaceScaffold(rootDir: string): void {
+  const isNewSkillsDir = !existsSync(join(rootDir, "skills"));
   mkdirSync(rootDir, { recursive: true });
   for (const dir of WORKSPACE_DIRS) {
     mkdirSync(join(rootDir, dir), { recursive: true });
+  }
+  if (isNewSkillsDir) {
+    seedBuiltinSkills(rootDir);
   }
 }
 

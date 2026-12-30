@@ -1,5 +1,12 @@
 // File-first Knowledge Base editor aligned with SkillEditor (1:4 tree + editor, INDEX.md creation, image paste/preview).
-import { useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent } from "react";
+import {
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ClipboardEvent,
+  type MouseEvent,
+} from "react";
 import type { KbDefinition } from "@nango/shared";
 import {
   Check,
@@ -45,6 +52,36 @@ const INITIAL_NEW_KB_FILE: KbFileDto = {
   size: DEFAULT_KB_TEMPLATE.length,
 };
 
+function resolveKbRelativeLink(
+  activePath: string,
+  href: string,
+  knownPaths: ReadonlySet<string>,
+): string | null {
+  const clean = href.trim().split("#")[0]?.split("?")[0] ?? "";
+  if (!clean || /^(https?:|mailto:|data:|\/)/i.test(clean)) return null;
+  let decoded = clean;
+  try {
+    decoded = decodeURIComponent(clean);
+  } catch {
+    // Keep raw path if percent-encoding is malformed.
+  }
+  const activeDir = activePath.includes("/")
+    ? activePath.slice(0, activePath.lastIndexOf("/"))
+    : "";
+  const resolved: string[] = [];
+  for (const seg of (activeDir ? `${activeDir}/${decoded}` : decoded).split("/")) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") resolved.pop();
+    else resolved.push(seg);
+  }
+  const candidate = resolved.join("/");
+  if (knownPaths.has(candidate)) return candidate;
+  if (!candidate.toLowerCase().endsWith(".md") && knownPaths.has(`${candidate}.md`)) {
+    return `${candidate}.md`;
+  }
+  return null;
+}
+
 function rewritePreviewMarkdown(kbId: string, activePath: string, raw: string): string {
   const body = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
   const activeDir = activePath.includes("/")
@@ -69,7 +106,8 @@ export function KbEditor({ kbId, kb }: KbEditorProps) {
 
   const isNew = !kbId || !kb;
   const indexFile = kb?.indexFile ?? "INDEX.md";
-  const [mode, setMode] = useState<"edit" | "preview">("edit");
+  // Existing KB pages open in Preview as a reading surface; new KBs start in Edit mode.
+  const [mode, setMode] = useState<"edit" | "preview">(isNew ? "edit" : "preview");
   const [importing, setImporting] = useState(false);
   const [copiedSnippet, setCopiedSnippet] = useState(false);
 
@@ -130,6 +168,17 @@ export function KbEditor({ kbId, kb }: KbEditorProps) {
     () => [...(kb?.pages ?? []), ...(kb?.assets ?? []), ...(kb?.sources ?? [])],
     [kb?.pages, kb?.assets, kb?.sources],
   );
+  const knownPaths = useMemo(() => new Set([indexFile, ...allFiles]), [indexFile, allFiles]);
+
+  function handlePreviewClick(e: MouseEvent<HTMLDivElement>) {
+    const anchor = (e.target as HTMLElement | null)?.closest("a");
+    const href = anchor?.getAttribute("href");
+    if (!href) return;
+    const target = resolveKbRelativeLink(editor.selectedPath, href, knownPaths);
+    if (!target) return;
+    e.preventDefault();
+    editor.handleSelectFile(target);
+  }
 
   async function handleConfirmPathPrompt() {
     const wasAdd = editor.pathPrompt?.mode === "add";
@@ -422,7 +471,10 @@ export function KbEditor({ kbId, kb }: KbEditorProps) {
               </button>
             </div>
           ) : mode === "preview" && kbId ? (
-            <div className="flex-1 overflow-y-auto rounded-lg border border-border bg-card p-5 text-sm">
+            <div
+              onClick={handlePreviewClick}
+              className="flex-1 overflow-y-auto rounded-lg border border-border bg-card p-5 text-sm"
+            >
               <MessageResponse>
                 {rewritePreviewMarkdown(kbId, editor.selectedPath, editor.draftContent)}
               </MessageResponse>
