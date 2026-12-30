@@ -57,6 +57,8 @@ function startMockOpenAiServer() {
 test.describe("workbench chat", () => {
   test("streams response over WebSocket and updates task board", async ({ page }) => {
     const mockLlm = await startMockOpenAiServer();
+    const credName = `e2e-mock-llm-${Date.now()}`;
+    let createdCredId: string | null = null;
     try {
       await page.goto("/");
       await expect(page.getByRole("heading", { name: "Welcome to Nango" })).toBeVisible();
@@ -64,7 +66,7 @@ test.describe("workbench chat", () => {
 
       const credRes = await page.request.post("/api/credentials", {
         data: {
-          name: "e2e-mock-llm",
+          name: credName,
           serviceType: "llm",
           authType: "api_key",
           provider: "openai",
@@ -72,14 +74,16 @@ test.describe("workbench chat", () => {
           metadata: { apiProtocol: "openai-compatible", baseUrl: mockLlm.baseUrl },
         },
       });
-      expect(credRes.ok() || credRes.status() === 409).toBe(true);
+      expect(credRes.ok()).toBe(true);
+      const credBody = (await credRes.json()) as { item?: { id?: string } };
+      createdCredId = credBody.item?.id ?? null;
 
       const agentRes = await page.request.put("/api/workspace/agents/supervisor", {
         data: {
           name: "Supervisor",
           role: "supervisor",
           strategy: "react",
-          credentialId: "e2e-mock-llm",
+          credentialId: credName,
           model: "mock-e2e",
           systemPrompt: "Echo user requests concisely.",
         },
@@ -95,6 +99,9 @@ test.describe("workbench chat", () => {
       await expect(page.getByText(/Received: Hello from modular E2E/)).toBeVisible();
       await expect(page.getByRole("button", { name: /Hello from modular E2E/ })).toBeVisible();
     } finally {
+      if (createdCredId) {
+        await page.request.delete(`/api/credentials/${createdCredId}`).catch(() => {});
+      }
       await mockLlm.close();
     }
   });

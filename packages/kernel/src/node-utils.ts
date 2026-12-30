@@ -1,6 +1,6 @@
 // Shared Node-only filesystem & process helpers for kernel, domains, and runtime.
 import { spawn, type ChildProcess } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -91,7 +91,7 @@ export function writeAtomicFile(
       // New file — let OS umask decide default mode.
     }
   }
-  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  const tmp = `${filePath}.${process.pid}.${Date.now()}.${randomBytes(4).toString("hex")}.tmp`;
   try {
     if (typeof content === "string") {
       writeFileSync(
@@ -163,9 +163,11 @@ export function resolveBoundSkill(
 ): SkillDefinition {
   const skill =
     skills?.get(skillRef) ?? [...(skills?.values() ?? [])].find((s) => s.name === skillRef);
+  // SECURITY: Fail closed when boundSkills is missing (e.g. agent absent from workspace snapshot).
   const allowed =
-    !boundSkills ||
-    (skill != null && (boundSkills.includes(skill.id) || boundSkills.includes(skill.name)));
+    boundSkills != null &&
+    skill != null &&
+    (boundSkills.includes(skill.id) || boundSkills.includes(skill.name));
   if (!skill || !allowed) {
     throw new NangoError("NOT_FOUND", `Skill not found: '${skillRef}'`);
   }

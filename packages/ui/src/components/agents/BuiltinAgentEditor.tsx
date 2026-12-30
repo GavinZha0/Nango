@@ -16,6 +16,7 @@ import { MISSING_FIELD_CLASS, generateUniqueId, useRequiredFields } from "../../
 import { sanitizeDraft, useCoeditingStore } from "../../store/coediting";
 import { useWorkbenchStore } from "../../store/workbench";
 import { DeleteConfirmDialog } from "../DeleteConfirmDialog";
+import { RequiredStar } from "../shared/RequiredStar";
 import { AgentIconPicker } from "./AgentIconPicker";
 import { AgentToolTabs, type BuiltinCapabilityItem } from "./AgentToolTabs";
 import { PromptPreview } from "./PromptPreview";
@@ -420,7 +421,7 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
             <div className="flex items-center gap-2 text-xs">
               <label htmlFor="agent-name" className="w-24 shrink-0 text-muted-foreground">
                 Name
-                <span className="ml-0.5 text-destructive">*</span>
+                <RequiredStar />
               </label>
               <input
                 ref={nameRef}
@@ -486,7 +487,7 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
             <div className="flex items-center gap-2 text-xs">
               <label htmlFor="agent-cred" className="w-24 shrink-0 text-muted-foreground">
                 Provider
-                <span className="ml-0.5 text-destructive">*</span>
+                <RequiredStar />
               </label>
               <select
                 ref={credSelectRef}
@@ -524,7 +525,7 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
               <div className="flex items-center gap-2">
                 <label htmlFor="agent-model" className="w-24 shrink-0 text-muted-foreground">
                   Model ID
-                  <span className="ml-0.5 text-destructive">*</span>
+                  <RequiredStar />
                 </label>
                 <div ref={modelComboRef} className="relative flex flex-1 items-center gap-1.5">
                   <input

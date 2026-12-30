@@ -13,6 +13,7 @@ import { api } from "../lib/api";
 import { MISSING_FIELD_CLASS, useRequiredFields } from "../lib/form";
 import { useWorkbenchStore } from "../store/workbench";
 import { DeleteConfirmDialog } from "./DeleteConfirmDialog";
+import { RequiredStar } from "./shared/RequiredStar";
 import {
   AGENT_PROVIDER_PRESETS,
   ALLOWED_AUTH_TYPES_BY_SERVICE,
@@ -609,7 +610,8 @@ export function CredentialsView() {
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label className="space-y-1">
                   <span className="text-muted-foreground">
-                    Name<span className="ml-0.5 text-destructive">*</span>
+                    Name
+                    <RequiredStar />
                   </span>
                   <input
                     ref={nameInputRef}
@@ -626,7 +628,8 @@ export function CredentialsView() {
                 </label>
                 <label className="space-y-1">
                   <span className="text-muted-foreground">
-                    Provider<span className="ml-0.5 text-destructive">*</span>
+                    Provider
+                    <RequiredStar />
                   </span>
                   <input
                     ref={providerInputRef}
@@ -695,9 +698,7 @@ export function CredentialsView() {
                       <label key={field.key} className="block space-y-1">
                         <span className="text-muted-foreground">
                           {field.label}
-                          {field.required && !keepExisting && (
-                            <span className="ml-0.5 text-destructive">*</span>
-                          )}
+                          {field.required && !keepExisting && <RequiredStar />}
                           {keepExisting ? " (leave blank to keep existing)" : ""}
                         </span>
                         {field.inputType === "textarea" ? (

@@ -2,6 +2,7 @@
 import {
   NangoError,
   alphabeticCompare,
+  slugifyId,
   type CapabilityGrant,
   type ScheduleConfig,
   type ScheduleIntervalUnit,
@@ -24,12 +25,7 @@ export interface ScheduleToolProviderOptions {
 }
 
 function slugifyScheduleId(name: string, existing: ReadonlyMap<string, ScheduleConfig>): string {
-  const base =
-    name
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 50) || `sched-${Date.now().toString(36)}`;
+  const base = slugifyId(name, 50) || `sched-${Date.now().toString(36)}`;
   const validBase = /^[a-z0-9]/.test(base) ? base : `sched-${base}`;
   if (!existing.has(validBase)) return validBase;
   for (let i = 2; i < 1000; i++) {

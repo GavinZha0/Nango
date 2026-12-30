@@ -85,15 +85,22 @@ function parseStagedSkill(
     "skill",
   );
   const version = resolveSkillVersion(meta) ?? "1.0.0";
-  SkillDefinitionSchema.parse({
-    ...meta,
-    id,
-    name,
-    version,
-    body,
-    dirPath: id,
-    files: [],
-  });
+  try {
+    SkillDefinitionSchema.parse({
+      ...meta,
+      id,
+      name,
+      version,
+      body,
+      dirPath: id,
+      files: [],
+    });
+  } catch (err) {
+    throw new NangoError(
+      "INVALID_STATE",
+      `Invalid SKILL.md in '${folderHint}': ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
   return { id, name, version, source, files };
 }
 

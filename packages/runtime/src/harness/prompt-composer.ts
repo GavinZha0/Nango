@@ -357,8 +357,8 @@ export function createPromptAssembler(deps: PromptAssemblerDeps) {
       mounted.add(name);
     }
     if (phaseSpec.includeCoeditTools) {
-      mounted.add("propose_page_edit");
-      mounted.add("discard_page_edit");
+      if (!agent.deniedTools?.includes("propose_page_edit")) mounted.add("propose_page_edit");
+      if (!agent.deniedTools?.includes("discard_page_edit")) mounted.add("discard_page_edit");
     }
     const extraBlocks: PromptBlock[] = phaseSpec.extraSystemInstruction
       ? [

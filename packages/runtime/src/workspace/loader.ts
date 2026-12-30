@@ -12,6 +12,7 @@ import {
   ExternalEndpointConfigSchema,
   KbDefinitionSchema,
   McpServerConfigSchema,
+  NangoError,
   PolicyConfigSchema,
   ScheduleConfigSchema,
   SkillDefinitionSchema,
@@ -182,6 +183,47 @@ export function loadYamlListFile<T extends { id: string }>(
   }
 }
 
+export function loadYamlListFileStrict<T extends { id: string }>(
+  filePath: string,
+  rootKey: string,
+  schema: YamlListSchema<T>,
+): T[] {
+  if (!existsSync(filePath)) return [];
+  let raw: unknown;
+  try {
+    raw = parseYaml(readFileSync(filePath, "utf8"));
+  } catch (err) {
+    throw new NangoError(
+      "INVALID_STATE",
+      `Failed to parse ${basename(filePath)}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  if (raw === null || raw === undefined) return [];
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    throw new NangoError("INVALID_STATE", `Invalid YAML structure in ${basename(filePath)}`);
+  }
+  const list = (raw as Record<string, unknown>)[rootKey];
+  if (list === undefined || list === null) return [];
+  if (!Array.isArray(list)) {
+    throw new NangoError(
+      "INVALID_STATE",
+      `Expected '${rootKey}' to be a list in ${basename(filePath)}`,
+    );
+  }
+  const out: T[] = [];
+  for (let i = 0; i < list.length; i++) {
+    try {
+      out.push(schema.parse(list[i]));
+    } catch (err) {
+      throw new NangoError(
+        "INVALID_STATE",
+        `Invalid entry #${i + 1} in ${basename(filePath)}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+  return out;
+}
+
 export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
   const agents = new Map<string, AgentDefinition>();
   const teams = new Map<string, TeamDefinition>();
@@ -261,7 +303,7 @@ export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
         });
     };
     for (const entry of readdirSync(skillsDir, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
+      if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
       const skillDir = join(skillsDir, entry.name);
       const skillMd = join(skillDir, "SKILL.md");
       if (!existsSync(skillMd)) continue;

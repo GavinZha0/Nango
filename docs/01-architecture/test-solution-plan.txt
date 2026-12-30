@@ -1,0 +1,495 @@
+
+1. Goals and Context
+
+
+1.1 Goals
+
+1. Deterministic by default: every gating test runs offline, with no real LLM, no internet, and no access to the developer's ~/Nango.
+2. Real where it is cheap, fake only at external boundaries: SQLite, the filesystem, HTTP, and WebSocket are real; LLMs, MCP servers, time, and remote hosts are faked.
+3. Black-box first for contracts: security and durability invariants (auth gate, userId isolation, approval, secret isolation, crash recovery) are verified against a real daemon over HTTP/WS, not through internal wiring.
+4. One shared testkit: harness code is written once and reused across unit, integration, and E2E layers.
+5. Low maintenance: a small set of conventions, no bespoke frameworks, no coverage gates.
+
+1.2 Status of Existing Tests
+
+The current suites (31 Vitest files / 127 cases, 1 integration file, 3 E2E specs) predate this design. They are treated as legacy:
+• The new system does not depend on, inherit from, or preserve their patterns (hand-wired runtime assembly, per-file makeTemp copies, multi-hundred-line it blocks, phase-named files such as foundation-p13a.test.ts).
+• They stay runnable via a separate legacy Vitest project and do not gate the new system's rollout (see §11).
+• They are retired file by file as the follow-up task lands replacement cases.
+
+1.3 What Differs from V1
+
+
+Concern	V1 (Next.js + shared PostgreSQL)	Nango (single daemon + files + node:sqlite)	Consequence
+State location	Shared PG database	One root directory (space/ + data/)	Isolation = fresh temp root; cleanup = delete the root
+Test data isolation	e2e-<suffix> name prefix + FK-ordered sweep	Not needed	No sweep, no resource registry
+Persistence in unit tests	vi.mock + hand-built Drizzle chains	Real SQLite in a temp dir (milliseconds)	No DB mocks
+Seeding	API + some direct SQL	API or workspace files only	No direct writes into nango.db
+LLM in E2E	Live provider (disabled in CI)	Local fake OpenAI-compatible server	Chat flows are testable in CI
+MCP in E2E	Public MCP URLs	Local fake MCP server	No internet dependency
+
+Kept from V1: layer separation, Playwright setup project + storageState, read-only baseline data with unique ids for mutating tests, and separate opt-in projects for live providers.
+
+
+1.4 References
+
+• Vercel AI SDK testing guide: MockLanguageModelV4 + simulateReadableStream for deterministic in-process model tests.
+• Playwright best practices: isolated tests, seeding through the request fixture, auth via setup project + storageState, role-based locators, web-first assertions.
+• Local-first agent CLIs (e.g. opencode): temp-directory fixtures with automatic disposal against the real filesystem and SQLite instead of storage mocks.
+• n8n E2E: a reset endpoint exposed in test mode. Nango achieves the same effect by discarding the root directory, so no production test endpoints are added.
+• Testing Trophy: weight toward integration tests; for a single-process daemon the runtime-level black-box test gives the highest return.
+
+2. Design Principles
+
+1. No test hooks in production code. No /e2e/reset routes, no NANGO_TEST_* env switches inside packages/*/src. Fakes are wired through existing public seams (credential metadata.baseUrl, MCP server config, createRuntime options, --home-dir / --data-dir / --space-dir).
+2. Fake only at process or network boundaries. vi.mock of internal modules is not allowed. Allowed fakes are listed in §6.
+3. Every test owns its state. One temp root per test (L1/L2) or per run (L3); nothing is shared implicitly.
+4. Assert observable contracts. HTTP responses, WS events, run_event ledger entries, files on disk, and requests received by fakes — not private fields or call counts.
+5. No sleeps. Wait on conditions (vi.waitFor, expect.poll, Playwright web-first assertions, ws.waitForEvent) or use fake timers.
+6. Tests are code. Tests are type-checked and linted with the same strictness as src/.
+
+3. Test Layers
+
+
+Layer	Location	Purpose	Real	Faked	Budget	Gating
+L1 Unit	packages/*/tests/**/*.test.ts	Logic of a single module: kernel store/state machine, path jail, net guard, policies, prompt composer, redactors, strategies, shared schemas, UI lib/ / store/ pure logic	SQLite, fs (temp root)	LLM (scriptedModel), time (fake timers)	< 50 ms/test, whole layer < 15 s	PR
+L2 Integration	tests/integration/**/*.test.ts	Black-box contracts of the real daemon: auth gate, user isolation, HITL, secret isolation, recovery, domain protocols	createRuntime on an ephemeral port, HTTP, WS, child processes	Fake LLM server, fake MCP server, time where needed	< 2 s/test, whole layer < 2 min	PR
+L3 E2E	tests/e2e/**/*.spec.ts	Critical user journeys through the browser	Runtime daemon, Vite UI, Chromium	Fake LLM server, fake MCP server	Whole layer < 5 min
+L4 Live smoke	tests/smoke/**	Compatibility with real providers / public MCP servers	Everything	Nothing	—	—
+
+Rules for placing a test:
+• If it needs the HTTP/WS surface, multiple users, or process restart → L2.
+• If it needs a browser → L3, and only for a user journey. Permission matrices and edge cases belong in L2.
+• Everything else → L1.
+• A behavior is covered at one layer. L3 may touch behaviors covered in L2 only as part of a journey, never re-asserting their edge cases.
+Domain packages (packages/domains/*) use L1 for adapter logic and L2 for protocol integration (e.g. mcp-hub against the fake MCP server over stdio and streamable HTTP). Heavy or environment-dependent domains (sandbox Pyodide warm-up, ssh against a real host, container backends) are tagged slow / live and excluded from the default PR run (§9.1).
+
+4. Repository Layout
+
+(注：代码块右侧部分注释因屏幕边缘裁剪而不完整)
+text
+tests/
+  testkit/                  # @nango/testkit — private workspace packag[e]
+    package.json
+    tsconfig.json
+    src/
+      core/                 # temp roots, ids, waitFor helpers (no @nan[go/*])
+      llm/                  # scriptedModel() for L1
+      fake-llm-server/      # OpenAI-compatible fake (in-process API +
+      fake-mcp-server/      # MCP fixture server (stdio + streamable HT[TP])
+      runtime/              # startTestRuntime(), ApiClient, WsClient
+      seed/                 # factories + seeding helpers validated by
+  integration/              # L2 suites, grouped by contract (auth/, is[olation/...]
+  e2e/
+    fixtures.ts             # test.extend: api, seed, fakellm control
+    global.setup.ts         # Playwright setup project: admin bootstrap
+    teardown.global.ts
+    journeys/               # one spec per journey
+  smoke/                    # L4 live checks
+packages/<pkg>/tests/       # L1 suites, mirroring src/ structure (src/
+Use code with caution.
+@nango/testkit is added to pnpm-workspace.yaml (tests/testkit) so it has its own dependencies (ai, ws, MCP server SDK), its own typecheck script, and clean imports (@nango/testkit/runtime) instead of relative ../../../ paths or node_modules deep imports.
+Dependency direction inside the testkit mirrors production: core imports nothing from @nango/*; llm imports only ai; runtime and seed may import @nango/runtime and @nango/shared. Kernel L1 tests may import @nango/testkit/core and @nango/testkit/llm only.
+
+
+5. Testkit
+
+The APIs below are the intended shape. Names may be adjusted during implementation; the responsibilities are the contract.
+
+5.1 core
+
+(注：部分行尾注释因代码块水平滚动未完全显示)
+ts
+const root = tempRoot("gateway");   // mkdtemp under os.tmpdir(); remove[d...]
+root.dataDir; root.spaceDir;        // standard layout matching createRu[ntime...]
+uniqueId("agent");                  // "agent-7f3k2" — collision-free ac[ross...]
+Use code with caution.
+• Cleanup uses onTestFinished (Vitest) so no test file declares its own afterEach.
+• Retries with maxRetries on removal to tolerate Windows handle release after SQLite / fs.watch close.
+
+5.2 llm — scriptedModel() for L1
+
+A thin builder over MockLanguageModelV4 + simulateReadableStream:
+ts
+const llm = scriptedModel([
+  turn.toolCall("fs_write", { path: "a.txt", content: "x" }),
+  turn.text("done"),
+]);
+llm.model;      // LanguageModel passed to resolveModel
+llm.calls;      // recorded prompts/tools per call, for assertions
+Use code with caution.
+Steps: text, reasoning, toolCall, error, finish(reason, usage). Running past the script fails the test loudly instead of hanging.
+
+5.3 fake-llm-server — OpenAI-compatible fake for L2/L3
+
+A small HTTP server implementing POST /v1/chat/completions (streaming SSE and non-streaming), GET /v1/models, and GET /health. It plugs into the real provider path because LLM credentials already support metadata.baseUrl, and the outbound net guard allows localhost.
+Response selection, in priority order:
+1. Queued scripts (in-process L2 only): fake.enqueue(turn.toolCall(...), turn.text(...)), consumed FIFO.
+2. Inline directives in the latest user message (usable from the browser in L3):
+	• [[tool:<name> <json-args>]] → emit that tool call; the next request (carrying the tool result) receives done.
+	• [[error:<status>]] → return that HTTP status.
+	• [[slow]] → stream the reply in delayed chunks (for cancel/steering journeys).
+3. Default: Echo: <last user text>.
+Every received request is recorded (fake.requests), which lets L2 assert on what actually left the daemon (e.g. no plaintext secrets, correct tool schemas, compaction output).
+Started in-process for L2 (await startFakeLlm() on port 0) and as a CLI entry for Playwright webServer.
+
+5.4 fake-mcp-server
+
+An MCP fixture server built on the official MCP server SDK (added as a testkit dependency; production only ships the client). It exposes a fixed tool set (echo, add, slow_task, returns_image, fails) and supports both stdio (CLI entry) and streamable HTTP (in-process, port 0). Used by mcp-hub L2 tests and the MCP E2E journey.
+
+5.5 runtime — startTestRuntime()
+
+(注：部分行尾注释因代码块水平滚动未完全显示)
+ts
+const rt = await startTestRuntime({
+  llm: fakeLlm,                    // optional; seeds an LLM credential pointin[g...]
+  agents: [agentDef({ id: "supervisor", role: "supervisor" })],
+  settings: { "host.shell.enabled": false },
+  watchWorkspace: false,           // default false; opt in for watcher tests
+});
+const admin = await rt.admin();    // ApiClient: setup + login done
+const bob = await rt.member("bob");// created by admin, temp passwor[d...]
+const ws = await admin.ws();       // WsClient via /api/auth/ws-tick[et...]
+await ws.waitForEvent("run.completed", { taskId });
+await rt.stop();                   // also registered with onTestFin[ished...]
+
+• Uses the real createRuntime({ homeDir: root, warmUp: false }) and .start(0) (verified: binds an ephemeral port and reports it), so the test exercises the production composition root rather than a hand-assembled subset.
+• ApiClient is a minimal typed fetch wrapper (cookie/bearer handling, JSON, error envelope parsing). WsClient buffers all events from connect time, so waitForEvent never races.
+• rt.restart() stops and re-creates the runtime on the same root (recovery tests). Hard-kill (SIGKILL) scenarios use a child-process variant spawnTestRuntime() that runs dev-server.ts with --home-dir.
+
+5.6 seed — factories
+
+(注：第一行行尾注释被裁剪)
+ts
+agentDef({ role: "specialist", strategy: "react" }); // parsed by the @n[ango/...]
+llmCredential({ baseUrl: fakeLlm.url });
+mcpServerDef({ transport: "stdio", command: fakeMcp.command });
+Use code with caution.
+Factories return schema-validated objects, so a contract change fails in one place. Seeding goes through the public API (ApiClient) in L2/L3 and through workspace writers (saveAgentFile etc.) in L1.
+
+6. Fakes Policy
+
+
+Boundary	Allowed fake	Notes
+LLM	scriptedModel (L1), fake-llm-server (L2/L3)	Never call real providers outside L4
+MCP servers	fake-mcp-server	Public MCP URLs only in L4
+External agents (A2A / AG-UI / REST / CLI)	Small in-process HTTP fakes or fixture scripts in the testkit	Added when the executor suites are rebuilt
+Time	vi.useFakeTimers() (also fakes Date)	For schedulers, pollers, backoff, ticket expiry
+SSH	L1 adapter logic only; real host in L4	No in-repo SSH server
+Sandbox	Pyodide is real but tagged slow	Container / external backends in L4
+OS Keychain	File master key (current headless default)	Keychain bridge tested in the desktop shell when it exists
+
+Not allowed in gating tests: vi.mock of @nango/* modules or relative internal imports; direct SQL into nango.db outside kernel store tests; network access beyond 127.0.0.1; reading or writing the real ~/Nango; setTimeout-based sleeps for synchronization.
+
+7. Data Lifecycle
+
+
+Phase	L1	L2	L3
+Create	tempRoot() per test	tempRoot() + startTestRuntime() per test (or per describe via beforeAll when tests are read-only against the same seed)	One root per run (NANGO_E2E_ROOT, set in playwright.config.ts), shared by runtime and workers
+Seed	Workspace writers / store APIs	Public HTTP API via ApiClient; workspace files only for file-first assets not exposed by API	Setup project: admin bootstrap through the UI, then API seeding of the baseline (LLM credential → fake LLM, supervisor agent, fake MCP server)
+
+
+Phase	L1	L2	L3
+Isolate	Separate roots	Separate roots and daemons per test; separate users for isolation tests	Baseline is read-only; mutating tests create resources with uniqueId(); tests that change global config (guardrails, settings) restore it in afterEach via API
+Clean up	onTestFinished removes the root	rt.stop() + root removal	globalTeardown removes the root after the web servers stop
+
+The E2E baseline is described by one declarative seed module (tests/e2e/global.setup.ts + seed/), so a contract change is fixed in one place.
+
+8. E2E Architecture
+
+Processes (Playwright webServer, all on fixed local ports, reuseExistingServer: false):
+1. fake-llm-server CLI — health-checked at /health.
+2. Runtime daemon — dev-server.ts --port <p> --data-dir <root>/data --space-dir <root>/space.
+3. Vite UI — proxies /api and /ws to the runtime via NANGO_RUNTIME_ORIGIN (existing dev-only config; not runtime code).
+4. fake-mcp-server is spawned by the runtime itself over stdio when the seeded MCP server config is enabled.
+Projects:
+• setup — bootstraps the admin account through the UI (this also covers the first-run flow), seeds the baseline through the API, and writes storageState.
+• journeys — authenticated, depends on setup.
+• auth — unauthenticated storageState, depends on setup.
+Fixtures (tests/e2e/fixtures.ts via test.extend): api (authenticated ApiClient reusing the stored cookie), seed (factories bound to api), and ids (per-test uniqueId).
+Conventions:
+• Locators: getByRole / getByLabel / getByPlaceholder first; data-testid only where no accessible handle exists (and then added in the component in the same change).
+• Assertions: web-first expect(...); never waitForTimeout.
+• Each spec covers one journey end to end; edge cases are pushed down to L2.
+• Workers: 1 until per-worker runtime isolation is needed. The journey count is small, and a single daemon keeps the setup simple. Revisit if the layer exceeds its 5-minute budget.
+• Artifacts: trace on first retry, screenshot on failure, HTML report uploaded in CI.
+
+9. Tooling and Commands
+
+
+9.1 Vitest projects
+
+One root vitest.config.ts with test.projects:
+
+Project	Include	Settings
+unit	packages/*/tests/**/*.test.ts (new layout)	default pool, 10 s timeout
+integration	tests/integration/**/*.test.ts	pool: 'forks', 30 s timeout
+legacy	Existing test files, listed explicitly	Unchanged behavior; removed when empty
+
+Heavy suites are marked with Vitest tags. Tags are declared once in the root config (strictTags stays on, so an undeclared tag fails the run) and can carry options such as a longer timeout.
+
+ts
+tags: [
+  { name: "slow", description: "Pyodide warm-up, large fixtures", timeout: ... },
+  { name: "live", description: "Real providers / public endpoints (L4)" },
+],
+Use code with caution.
+Tests opt in with it("...", { tags: ["slow"] }, fn) (or on a describe). Selection is done in the scripts via --tags-filter, keeping the config itself neutral.
+
+9.2 Scripts
+
+
+Script	Runs
+pnpm test:unit	vitest run --project unit --tags-filter "!slow && !live"
+pnpm test:integration	vitest run --project integration --tags-filter "!slow && !live"
+pnpm test:legacy	vitest run --project legacy
+pnpm test	unit + integration (+ legacy while it exists), excluding slow and live
+pnpm test:e2e	Playwright setup, auth, journeys
+pnpm test:slow	vitest run --tags-filter slow
+pnpm test:live	vitest run --tags-filter live (requires provider credentials supplied by the operator)
+pnpm test:coverage	unit + integration with @vitest/coverage-v8, report only
+
+
+9.3 Type checking and linting of tests
+
+Today, package tsconfig.json files include only src/**, so test files are not type-checked. The new system adds tests to type checking (a tsconfig.test.json per package or a widened include), wired into pnpm typecheck. oxlint and oxfmt already cover test files.
+
+9.4 Coverage
+
+Coverage is a report, not a gate. It is reviewed when planning the case catalog to locate untested modules (currently shared, ui, most of domains/*, and the gateway routes).
+
+10. CI
+
+
+Job	Trigger	Content
+verify (existing ci.yml)	PR + main	format, lint, typecheck (incl. tests), UI build, pnpm test
+e2e (existing e2e.yml)	PR + main	pnpm test:e2e; required once green
+os-matrix	main	pnpm test on macOS and Windows (path jail, SQLite file locking, fs.watch, and line endings differ)
+nightly	schedule	pnpm test:slow + pnpm test:live (provider credentials from CI secrets; failures notify, never block)
+
+Flake policy: no retries locally; CI retries only E2E (retries: 1) to capture a trace. A flaky test is fixed or quarantined with test.fixme plus an issue in the same day; it is never silently retried in Vitest.
+
+
+11. Rollout (System Only)
+
+Each step lands independently and is verified by one or two pilot tests that exercise the new infrastructure. Pilots demonstrate the harness, not the case catalog.
+
+Step	Deliverable	Done when
+1	@nango/testkit package (core, llm), Vitest projects (unit / integration / legacy), test type checking	Legacy suite runs unchanged under legacy; one pilot L1 test uses tempRoot + scriptedModel
+2	fake-llm-server, runtime harness (startTestRuntime, ApiClient, WsClient), seed factories	Pilot L2 test: admin chats via WS against the fake LLM and receives run.completed; fake records the request
+3	fake-mcp-server	Pilot L2 test: runtime discovers and calls a fake MCP tool over stdio
+4	E2E rebuild: three-process webServer, setup project with API seeding, fixtures; the 3 legacy E2E specs are deleted	Pilot journey: login → chat → streamed echo reply visible → task on board
+5	CI updates: e2e required, OS matrix, nightly, coverage report	All jobs green on main
+
+After step 5, the follow-up task implements the case plan in §12 wave by wave and retires legacy files as replacements land (§12.6).
+
+12. Test Case Plan
+
+This section plans what to test across the features implemented today. It is a catalog of areas, scenarios, layers, and priorities, not individual test code. Cases are written after the testkit rollout (§11). Planned features (Workflow DAG, Canvas/Artifacts, Testing Platform, Desktop shell, Heartbeat/Webhook triggers, acp executor, Server Switcher) get their cases when they land.
+
+12.1 Organization
+
+
+Layer	Grouping	File naming	Inside a file
+L1	Mirrors src/ of the package	packages/kernel/src/path-jail.ts → packages/kernel/tests/path-jail.test.ts; nested folders mirror too (tests/harness/agent-loop.test.ts)	describe("<unit>") → describe("<behavior group>") → it("<does X> when <Y>")
+L2	By contract, not by module	tests/integration/<area>/<contract>.test.ts, e.g. security/auth-gate.test.ts, recovery/sigkill-restart.test.ts, domains/mcp-hub-stdio.test.ts	One describe per contract; one runtime per test unless read-only
+L3	By user journey	tests/e2e/journeys/<nn>-<journey>.spec.ts (e.g. 03-hitl-approval.spec.ts)	One test per journey; test.step for phases
+
+Case style rules:
+• One behavior per it. Shared setup goes into testkit helpers or a local arrange() function, never into a giant it.
+• Matrices (path jail, net guard, shell lexer, SQL policy, privacy detectors, approval decision, auth gate) are table-driven (it.each / data arrays). One row is one case, and new rows are cheap to add.
+• Negative and security cases sit next to the positive case for the same behavior, not in a separate "security tests" file. The exception is L2 cross-cutting sweeps (auth gate, isolation).
+• Priority is tracked in this plan, not in code. Tags are only for execution (slow, live).
+
+
+12.2 Test Types
+
+
+Type	What it proves	Primary layer
+Functional	Feature does what its contract says (happy path + main alternatives)	L1, L2
+Security / negative	Hard invariants hold under hostile or malformed input: bypass attempts, cross-user access, injection, SSRF, path traversal	L1 tables + L2 sweeps
+Durability / recovery	State survives restart and crash; no blind replay; HITL resumes from persisted state	L1 (store-level) + L2 (process restart / SIGKILL)
+Concurrency / ordering	Lane FIFO, caps, dedupe of retried submissions, RW tool barrier, overlap skip	L1 with fake timers; L2 for WS dedupe
+Contract / schema	Zod schemas, WS protocol, HTTP error envelope, event union, and file formats stay compatible between producers and consumers	L1 (shared) + L2 (wire)
+Journey	A user can complete a critical task through the UI	L3
+Compatibility	OS differences (paths, locks, watchers) and real provider/protocol quirks	OS matrix (CI) + L4
+
+Not planned: performance/load tests, visual snapshots, accessibility audits. These are revisited after P3.
+
+12.3 Priorities
+
+• P0 — hard boundaries: auth gate, userId isolation, approval and Layer 1 invariants, secret isolation, path jail, SSRF guard, inbox injection fence, crash recovery, HITL persistence. Must exist before any other wave is considered done.
+• P1 — core behavior: agent loop, strategies, kernel primitives, WS RPC, workspace file-first round trips, credentials/auth resolver, triggers, main domain protocols.
+• P2 — secondary: prompt composition details, guardrail map aggregation, market catalog, UI pure logic, import variants.
+
+12.4 Coverage Matrix
+
+Each row lists the key scenarios. "—" means the layer is intentionally not used.
+
+A. Kernel (packages/kernel)
+
+(注：表格底部 lifecycle 行仅露出上半部分，其余内容应在下一页)
+
+Module	L1 scenarios	L2 scenarios	Pri
+db/client, db/schema	Fresh DB reaches latest user_version; WAL and pragmas applied; extension loading allowed	—	P1
+store, store/*	Atomic multi-row writes (session/task/run/event) roll back together; run_event sequence monotonic per run; history paging; outbox and schedule-state CRUD; MCP history pin/patch; per-user filters on every list query	—	P0
+db/blobs	Content-addressed write/read; dedupe; path stays inside data/blobs	Owner-checked blob read via /api/blobs (in isolation sweep)	P1
+db/lock	Second opener on same data dir is refused; lock released after owner exit	Lock released after SIGKILL of owner process	P0
+lifecycle	Table of legal/illegal task & run transitions; terminal transitions idempotent; parent/child terminal propagation	—	P0
+
+
+Module	L1 scenarios	L2 scenarios	Pri
+recovery	Boot reconciliation: in-flight tool.call without result → INTERRUPTED_TOOL_RESULT; sleeping tasks get timeouts; pending interactions preserved; graceful shutdown leaves consistent state	SIGKILL mid-tool and mid-stream → restart → no replay; user/Supervisor retry works	P0
+scheduler	Per-session FIFO; global and per-user caps; lane release on cancel/fail	—	P1
+inbox-outbox	Inbox dedupe key; payload always framed as untrusted data (formatInboxAsData), never as instructions; outbox retry with exponential backoff (fake timers); delivery channel registry	Inbox event wakes session end-to-end	P0
+primitives, kernel facade	submitTask, delegate, scheduleTask, enqueueSteering, enqueueFollowUp, resolveInteraction, cancelTask (cascade to children), retryTask, getTaskBoard, waitForIdle	— (covered through WS RPC in G)	P1
+security	Decision table: Layer 1 invariants (path jail, critical delete, secret isolation, explicit deny) never bypassed by allow or approvalMode: never; auto × {low, high} × {write, unattended, allowWrites} → allow / require_approval; chat override never still honors policies.yaml require_approval; policy guard downgrade for verified read-only commands	Override inherited by synchronous children only, never by schedules/wakes	P0
+path-jail	Table: .. traversal, absolute escapes, symlink escape (file and dir), data/ hard block, authorized extra dirs, case/separator variants on Windows, critical-path delete block	—	P0
+net-guard	Table: non-HTTP(S) schemes, 169.254.169.254 and encoded variants (decimal, hex, IPv6-mapped), localhost and LAN allowed, redirect to metadata blocked, cross-origin redirect drops body	—	P0
+
+
+B. Shared contracts (packages/shared)
+
+
+Module	L1 scenarios	Pri
+guardrails/shell	Lexer table (quotes, pipes, subshells, redirects, env prefixes, && / ;); read-only catalog classification; mutating detection. This drives approval downgrade, so it is a security table	P0
+workspace, credentials, protocol, events	Valid/invalid fixtures per schema; WS client/server message round-trip; event union exhaustiveness	P1
+tool-outcome	Envelope → AI SDK toModelOutput mapping incl. errors and images	P1
+security-map, config, ids	Checkpoint inventory consistent with registered guards; config defaults single-sourced; ids monotonic	P2
+
+
+C. Runtime harness (packages/runtime/src/harness)
+
+
+Module	L1 scenarios (scripted model)	L2 scenarios (fake LLM server)	Pri
+agent-loop	Text/reasoning streaming → canonical events; step checkpoints persisted before tool execution; RW tool barrier (reads parallel, writes serialized); maxSteps summary; consecutive tool-error limit; cancel/abort mid-stream; steering injected at the next step; follow-up queued after finish; provider error → run.failed with metadata	Chat over WS produces the full event sequence; request body received by fake LLM has correct tools/messages	P0/P1
+resume, interaction-tools	Approval approve/deny/edit; ask / suggest_replies deferred results; resume works with zero in-memory state (new loop instance)	Approval pending → daemon restart → resolve via WS → run continues	P0
+transcript, compaction	Transcript rebuilt from step.messages checkpoints; fallback path; compaction keeps tool-call/result pairs; token and char budgets respected	—	P1
+strategies	react basic; supervisor delegation and synthesis keeps agent context; plan_execute DAG validation, ready-wave dispatch, member failure fails parent, phase switching	One supervisor delegation end-to-end	P1
+prompt-composer, target-resolver, builtin-executor	Block order stable (cache-friendly); tool gating; size caps; preview equals runtime composition; chat/schedule/delegate target resolution	/api/agents/:id/prompt-preview matches	P2
+
+
+D. Tools, guardrails, credentials, auth (packages/runtime/src)
+
+
+Module	L1 scenarios	L2 scenarios	Pri
+tools/invoker, registry	Single pipeline order: guards → approval → execute → outcome → audit; provider errors wrapped as structured ToolError; denied tools hidden	Same pipeline used by MCP Inspector /api/mcp/invoke (approval still enforced)	P0
+tools/results	Oversized outputs externalized to blobs; read_tool_output owner-checked	Cross-user read_tool_output denied	P0
+guardrails/privacy	Detector table incl. checksum validators (true/false positives); save-time ReDoS rejection; block vs redact actions	Blocked input recorded in audit (/api/security/audit)	P0
+guardrails/stream-redactor, sanitize	Secret split across deltas never emitted; injection control tags stripped from external output; vault secrets redacted	No vault secret in WS stream, logs, run_event, or fake-LLM request bodies	P0
+guardrails/map	Aggregates checkpoints + live state + 24h hits	—	P2
+credentials/vault	AES-GCM round-trip; tamper detection; only keyPreview exposed; ownerUserId scoping; logical-name references	Unlock: admin → shared + own; member → own only; wrong password rejected	P0
+credentials/auth-resolver	Static; OAuth client credentials; PKCE refresh; Token Server (against in-process fake token endpoint); allowedServiceTypes enforced	—	P1
+gateway/auth (LocalAuthManager)	Single admin setup; login; HMAC token tamper/expiry; temp password forced change; WS ticket single-use + TTL (fake timers)	Cookie flags; Bearer/cookie/ticket accepted on /ws, long-lived ?token= rejected	P0
+llm/provider	Provider → base URL defaults; reasoning_content stripping by provider/host; context window resolution	Real provider path against fake LLM	P1
+
+
+E. Gateway surface (gateway/server, routes/*, ws-handler)
+
+
+Contract	L2 scenarios	Pri
+Auth gate sweep	Enumerate all registered /api/* routes; every one except /api/health and /api/auth/* returns 401 without auth. New routes are covered automatically	P0
+User isolation sweep	Member B vs. admin A for sessions, session events/export, tasks/board, interactions, blobs, MCP history, notifications, personal credentials, memory USER.md, WS events	P0
+Admin-only	User management, shared credentials, and other admin routes reject members	P0
+Asset CRUD round-trip	Table-driven over asset families: agents, skills (+files, rename), KB (+files, rename), MCP servers, MCP groups, data sources, SSH hosts, schedules, external endpoints, memory, config, guardrails. Each: create → list → get → update → delete → file on disk reflects state	P1
+Validation & errors	Malformed bodies → 400 with error envelope; unknown ids → 404; workingDir validated through path jail	P1
+WS RPC	session.create, session.subscribe, run.start (dedupe of retried submission), steering.send, followup.send, interaction.resolve, task.cancel, task.retry, board.get, client_tool.request / result round-trip; reconnect catch-up via cursor; workspace.updated and mcp.health broadcasts	P1
+
+
+F. Workspace, memory, skills, KB, triggers (packages/runtime/src)
+
+
+Module	L1 scenarios	L2 scenarios	Pri
+workspace/loader, writer, watcher; config/store	File-first round-trip per asset type; atomic snapshot; one invalid file does not break the snapshot (reported, others loaded); debounced reload on external edit; settings.yaml defaults and patch	External file edit → workspace.updated on WS	P1
+memory	add / replace / remove / read; hard budgets; frozen snapshot per session; USER.md per-user isolation	—	P1
+skills	Import local / GitHub (fake HTTP) / npx (env allowlist only); read_skill_file path-jailed; progressive disclosure	—	P1 (npx env = P0)
+
+Module	L1 scenarios	L2 scenarios	Pri
+kb	Import requires INDEX.md; list_kb_pages / read_kb_page / search_kb / write_kb_page path-jailed	—	P2
+triggers/schedule-trigger, schedule-tools	DST-safe anchor stepping (spring-forward/fall-back zones), overlap skip, misfire protection, all with fake timers; schedule tool CRUD	Run-now via /api/workspace/schedules/:id/run; unattended run requires approval for writes	P1
+triggers/async-poller, proactive-rule	Wakes sleeping tasks on completion/timeout per source (A2A, REST, MCP task, sandbox); opt-in rule matching	—	P1/P2
+
+
+G. Domains (packages/domains/*)
+
+
+Domain	L1 scenarios	L2 scenarios	Tags	Pri
+local-fs	5 tools inside jail; symlink-safe search/glob/grep; run_cmd disabled by default; shell guard marks mutating commands for approval	—	—	P0
+mcp-hub	Tool filter globs, FTS5 tool index ranking (search_tools); OpenAPI 3.0/3.1 ingestion incl. SSRF guard on server URLs; market catalog validity	Fake MCP over stdio and streamable HTTP: discover, call, images preserved, tasks ext (list/cancel), skills ext, keep-alive reconnect after server restart, auth header from vault	—	P1
+executors	SSE frame parser (chunk boundaries, abort); URL templates; CLI preset argument building	In-process fakes: A2A discovery (two-stage card), streaming, HITL resume, cancel; AG-UI stream; REST job poll; CLI executor with fixture script	—	P1
+
+
+Domain	L1 scenarios	L2 scenarios	Tags	Pri
+datasource	SQL AST policy table (single statement, read-only, table allow/deny); sql-hard binding	SQLite driver end-to-end (/api/data-sources/test, tables); Parquet cache per-user slot + atomic swap	DuckDB cases slow; PostgreSQL/MySQL live	P0 (policy) / P1
+sandbox	Python static scan table; QuickJS memory/deadline limits and boolean result	Pyodide run_code with read-only mounts and timeout	Pyodide slow; OpenSandbox live	P0 (scan) / P1
+ssh	ssh-hard host binding and command allow/deny table, ssh-policy approval	—	Real host live	P0 (guard)
+
+
+H. UI (packages/ui)
+
+
+Scope	Cases	Layer	Pri
+lib/router	parseRoute / formatRoute round-trip for all sections	L1	P2
+lib/provider-catalog	Every preset is valid against shared credential schemas; allowed auth types per service	L1	P2
+store/coediting	sanitizeDraft; pending-change tracking	L1	P2
+hooks/useNangoChat	Event folding (dedupe, catch-up, interaction cards) is covered by L3 J02/J03. It becomes L1 only if the folding logic is extracted into a pure function for other reasons	L3	P1
+Views and dialogs	Covered by journeys; one representative form verifies the shared form standards (required markers, noValidate highlighting, DeleteConfirmDialog)	L3	P2
+
+
+12.5 E2E Journey Catalog
+
+(注：表格底部 J07 行部分内容被屏幕底部裁剪，其余内容应在下一页)
+
+#	Journey	Proves	Pri
+J01	First-run admin setup (setup project); wrong password rejected; login; logout	Bootstrap + auth UI	P0
+J02	Chat: send → streamed echo → task on board → reload → history restored	WS streaming, board, reconnect	P0
+J03	Chat triggers a write tool ([[tool:...]]) → approval card → approve; second run → deny	HITL UI ↔ kernel	P0
+J04	Cancel a slow run ([[slow]]) from the board	Cancel path	P1
+J05	ask / suggest_replies card → choose option → run continues	Interaction UI	P1
+J06	Credentials: create LLM credential → masked preview → unlock with password → reveal	Secret UX + unlock gate	P0
+J07	Agent: create → edit prompt (pending changes) → save → prompt preview → reload persists → delete via confirm [dialog]	File-first co-editing	P1
+
+********	Journey	Proves	Pri
+J08	Guardrails: set sensitive rule to block → chat input blocked and preserved → audit entry → restore rule	Guardrail UX	P1
+J09	MCP: add fake stdio server → discover tools → Inspector invoke → agent uses the tool in chat	MCP end-to-end	P1
+J10	Skills/KB: import from local folder → browse file tree → edit file	Import UX	P2
+J11	Schedule: create → run now → run history entry	Triggers UX	P2
+J12	Users: admin creates member → member forced password change → member sees an empty board (not admin's tasks)	Team mode UX	P1
+J13	Data source: add SQLite file → test connection → list tables	Datasource UX	P2
+
+
+12.6 Execution Waves and Legacy Mapping
+
+
+Wave	Content	Exit criterion
+W1	All P0 rows: kernel/shared security tables, recovery, vault/auth, invoker, redaction; L2 auth-gate, isolation, admin-only, HITL restart, SIGKILL restart	P0 rows green; legacy counterparts deleted
+W2	P1 harness and strategies, WS RPC, workspace, triggers, credentials resolver	P1 runtime rows green
+W3	P1/P2 domains, asset CRUD sweep, remaining P2	All matrix rows have cases or an explicit "deferred" note
+W4	E2E journeys J01–J13	Journey catalog green in CI
+
+Legacy files are retired when the rows they touched are covered:
+
+Legacy file(s)	Superseded by
+kernel/tests/primitives-security, net-guard, recovery, scheduler-inbox, sqlite-extension; tests/integration/kernel/*	A (kernel) + L2 recovery
+runtime/tests/gateway-auth-ws, auth-mcphub, invoker-security, privacy-guardrails, stream-redactor, guardrails-catalog	D + E
+runtime/tests/kernel-hardening, strategy-hardening, orchestration-3a, human-interaction-t5, transcript-compaction, prompt-composer, tool-outcome-envelope, foundation-p13a	C (+ B for tool outcome)
+runtime/tests/workspace, memory, skills, kb, schedules, async-poller	F
+runtime/tests/datasource, sandbox, ssh; domains/*/tests/*	G
+
+
+13. Non-Goals
+
+• Database mocking frameworks or V1-style name prefix sweeping.
+• Production test endpoints or test-only environment switches in packages/*/src.
+• React component unit tests or UI snapshot tests (UI behavior is covered by L3; UI pure logic by L1).
+• Coverage thresholds.
+• Live LLM or public MCP checks in merge-gating jobs.
+• Parallel per-worker E2E daemons (until the E2E budget requires it).
+
+
+14. Review Decisions
+
+Decided:
+1. Legacy E2E specs: the 3 existing specs are deleted in rollout step 4; the pilot journey and the follow-up case catalog replace them. There is no legacy Playwright project.
+2. Slow-suite marking: native Vitest tags (slow, live) declared in the root config with strictTags, selected via --tags-filter (§9.1).
+3. Testkit placement: tests/testkit is a private workspace package (@nango/testkit) rather than a Vitest alias. Every tool (Vitest, Playwright, tsx CLIs, smoke scripts) resolves it through standard Node resolution; it owns its dependencies (ai, ws, MCP server SDK) under pnpm's strict isolation; pnpm -r typecheck covers it; and subpath exports enforce the layering in §4.

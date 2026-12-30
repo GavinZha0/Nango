@@ -17,6 +17,7 @@ import { api } from "../lib/api";
 import { MISSING_FIELD_CLASS, useRequiredFields } from "../lib/form";
 import { useWorkbenchStore } from "../store/workbench";
 import { DeleteConfirmDialog } from "./DeleteConfirmDialog";
+import { RequiredStar } from "./shared/RequiredStar";
 
 type SortColumn = "name" | "role" | "status";
 type SortDirection = "asc" | "desc";
@@ -472,7 +473,8 @@ export function UsersView() {
             <form noValidate onSubmit={handleAddUser} className="space-y-4 p-5 text-xs">
               <div>
                 <label className="mb-1 block font-medium" htmlFor="new_user_email">
-                  Email<span className="ml-0.5 text-destructive">*</span>
+                  Email
+                  <RequiredStar />
                 </label>
                 <input
                   ref={emailRef}
@@ -491,7 +493,8 @@ export function UsersView() {
               </div>
               <div>
                 <label className="mb-1 block font-medium" htmlFor="new_user_name">
-                  Name<span className="ml-0.5 text-destructive">*</span>
+                  Name
+                  <RequiredStar />
                 </label>
                 <input
                   ref={nameRef}
@@ -510,7 +513,8 @@ export function UsersView() {
               </div>
               <div>
                 <label className="mb-1 block font-medium" htmlFor="new_user_pass">
-                  Temporary Password<span className="ml-0.5 text-destructive">*</span>
+                  Temporary Password
+                  <RequiredStar />
                 </label>
                 <input
                   ref={passRef}

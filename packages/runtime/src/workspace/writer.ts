@@ -14,6 +14,7 @@ import {
   SkillDefinitionSchema,
   SshHostConfigSchema,
   ToolGroupConfigSchema,
+  validateSkillStandard,
   type AgentDefinition,
   type DataSourceConfig,
   type ExternalEndpointConfig,
@@ -28,7 +29,7 @@ import {
 import { parseDocument, stringify as stringifyYaml } from "yaml";
 import { validateGuardrailsRules } from "../guardrails/privacy.js";
 import {
-  loadYamlListFile,
+  loadYamlListFileStrict,
   parseMarkdownFrontmatter,
   resolveSkillVersion,
   type YamlListSchema,
@@ -192,7 +193,7 @@ export function saveRawSkillMd(rootDir: string, skillId: string, rawSkillMd: str
   const { meta, body } = parseMarkdownFrontmatter(rawSkillMd);
   const dirPath = join(rootDir, "skills", skillId);
   const version = resolveSkillVersion(meta);
-  SkillDefinitionSchema.parse({
+  const parsed = SkillDefinitionSchema.parse({
     ...meta,
     id: skillId,
     name: meta.name ?? skillId,
@@ -201,6 +202,15 @@ export function saveRawSkillMd(rootDir: string, skillId: string, rawSkillMd: str
     dirPath,
     files: [],
   });
+  const errors = validateSkillStandard({
+    id: parsed.id,
+    name: parsed.name,
+    description: parsed.description,
+    body: parsed.body,
+  }).filter((i) => i.level === "error");
+  if (errors.length > 0) {
+    throw new NangoError("INVALID_STATE", errors.map((e) => e.message).join("; "));
+  }
   writeAtomicFile(
     join(dirPath, "SKILL.md"),
     rawSkillMd.endsWith("\n") ? rawSkillMd : `${rawSkillMd}\n`,
@@ -373,7 +383,7 @@ function upsertYamlListItem<T extends { id: string }>(
   assertSafeId(id);
   const parsed = schema.parse({ ...input, id });
   const filePath = join(rootDir, "config", filename);
-  const existing = loadYamlListFile(filePath, rootKey, schema);
+  const existing = loadYamlListFileStrict(filePath, rootKey, schema);
   const idx = existing.findIndex((item) => item.id === id);
   if (idx >= 0) existing[idx] = parsed;
   else existing.push(parsed);
@@ -391,7 +401,7 @@ function deleteYamlListItem<T extends { id: string }>(
   assertSafeId(id);
   const filePath = join(rootDir, "config", filename);
   if (!existsSync(filePath)) return;
-  const next = loadYamlListFile(filePath, rootKey, schema).filter((item) => item.id !== id);
+  const next = loadYamlListFileStrict(filePath, rootKey, schema).filter((item) => item.id !== id);
   writeAtomicFile(filePath, `${stringifyYaml({ [rootKey]: next }).trim()}\n`);
 }
 

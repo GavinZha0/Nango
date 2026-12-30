@@ -390,64 +390,58 @@ export class RuntimeGateway {
     });
 
     const getClientMeta = (c: Context): { ipAddress: string | null; userAgent: string | null } => {
-      const forwarded = c.req.header("x-forwarded-for")?.split(",")[0]?.trim();
-      const realIp = c.req.header("x-real-ip")?.trim();
+      // SECURITY: Ignore spoofable X-Forwarded-For / X-Real-IP headers unless behind a trusted proxy.
       const incoming = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)
         ?.incoming;
-      const ipAddress = forwarded || realIp || incoming?.socket?.remoteAddress || null;
+      const ipAddress = incoming?.socket?.remoteAddress || null;
       const userAgent = c.req.header("user-agent")?.slice(0, 300) ?? null;
       return { ipAddress, userAgent };
     };
 
+    const safeRecordAuditLog = (
+      entry: Parameters<typeof this.kernel.store.recordAuditLog>[0],
+    ): void => {
+      try {
+        this.kernel.store.recordAuditLog(entry);
+      } catch (err) {
+        console.warn("[gateway] Failed to record audit log:", err);
+      }
+    };
+
     this.app.post("/api/auth/setup", async (c) => {
       const data = AuthSetupRequestSchema.parse(await c.req.json().catch(() => null));
+      let result: ReturnType<LocalAuthManager["setup"]>;
       try {
-        const { token, user } = this.auth.setup(data);
-        this.setAuthCookie(c, token);
-        const { ipAddress, userAgent } = getClientMeta(c);
-        this.kernel.store.recordAuditLog({
-          category: "auth",
-          action: "setup",
-          actorUserId: user.userId,
-          actorEmail: user.email,
-          actorName: user.displayName,
-          outcome: "success",
-          ipAddress,
-          userAgent,
-        });
-        return c.json({ ok: true, token, user, displayName: user.displayName });
+        result = this.auth.setup(data);
       } catch (err) {
         const code = isNangoError(err) ? err.code : "INTERNAL";
         return c.json({ code, error: err instanceof Error ? err.message : String(err) }, 409);
       }
+      const { token, user } = result;
+      this.setAuthCookie(c, token);
+      const { ipAddress, userAgent } = getClientMeta(c);
+      safeRecordAuditLog({
+        category: "auth",
+        action: "setup",
+        actorUserId: user.userId,
+        actorEmail: user.email,
+        actorName: user.displayName,
+        outcome: "success",
+        ipAddress,
+        userAgent,
+      });
+      return c.json({ ok: true, token, user, displayName: user.displayName });
     });
 
     this.app.post("/api/auth/login", async (c) => {
       const data = AuthLoginRequestSchema.parse(await c.req.json().catch(() => null));
       const { ipAddress, userAgent } = getClientMeta(c);
+      let result: ReturnType<LocalAuthManager["login"]>;
       try {
-        const { token, user } = this.auth.login(data.email, data.password);
-        this.setAuthCookie(c, token);
-        this.kernel.store.recordAuditLog({
-          category: "auth",
-          action: "login",
-          actorUserId: user.userId,
-          actorEmail: user.email,
-          actorName: user.displayName,
-          outcome: "success",
-          ipAddress,
-          userAgent,
-        });
-        return c.json({
-          ok: true,
-          token,
-          user,
-          displayName: user.displayName,
-          mustChangePassword: user.mustChangePassword,
-        });
+        result = this.auth.login(data.email, data.password);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        this.kernel.store.recordAuditLog({
+        safeRecordAuditLog({
           category: "auth",
           action: "login_failed",
           actorEmail: data.email.trim().toLowerCase(),
@@ -459,6 +453,25 @@ export class RuntimeGateway {
         const code = isNangoError(err) ? err.code : "POLICY_DENIED";
         return c.json({ code, error: message }, 401);
       }
+      const { token, user } = result;
+      this.setAuthCookie(c, token);
+      safeRecordAuditLog({
+        category: "auth",
+        action: "login",
+        actorUserId: user.userId,
+        actorEmail: user.email,
+        actorName: user.displayName,
+        outcome: "success",
+        ipAddress,
+        userAgent,
+      });
+      return c.json({
+        ok: true,
+        token,
+        user,
+        displayName: user.displayName,
+        mustChangePassword: user.mustChangePassword,
+      });
     });
 
     this.app.post("/api/auth/logout", (c) => {
@@ -467,7 +480,7 @@ export class RuntimeGateway {
       deleteCookie(c, SESSION_COOKIE, { path: "/" });
       if (identity) {
         const { ipAddress, userAgent } = getClientMeta(c);
-        this.kernel.store.recordAuditLog({
+        safeRecordAuditLog({
           category: "auth",
           action: "logout",
           actorUserId: identity.userId,
@@ -488,25 +501,9 @@ export class RuntimeGateway {
         return c.json({ code: "UNAUTHORIZED", error: "Authentication required" }, 401);
       }
       const data = ChangePasswordRequestSchema.parse(await c.req.json().catch(() => null));
+      let result: ReturnType<LocalAuthManager["changePassword"]>;
       try {
-        const { token, user } = this.auth.changePassword(
-          identity.userId,
-          data.currentPassword,
-          data.newPassword,
-        );
-        this.setAuthCookie(c, token);
-        const { ipAddress, userAgent } = getClientMeta(c);
-        this.kernel.store.recordAuditLog({
-          category: "auth",
-          action: "password_change",
-          actorUserId: user.userId,
-          actorEmail: user.email,
-          actorName: user.displayName,
-          outcome: "success",
-          ipAddress,
-          userAgent,
-        });
-        return c.json({ ok: true, token, user });
+        result = this.auth.changePassword(identity.userId, data.currentPassword, data.newPassword);
       } catch (err) {
         const status = isNangoError(err) && err.code === "POLICY_DENIED" ? 401 : 400;
         return c.json(
@@ -517,6 +514,20 @@ export class RuntimeGateway {
           status,
         );
       }
+      const { token, user } = result;
+      this.setAuthCookie(c, token);
+      const { ipAddress, userAgent } = getClientMeta(c);
+      safeRecordAuditLog({
+        category: "auth",
+        action: "password_change",
+        actorUserId: user.userId,
+        actorEmail: user.email,
+        actorName: user.displayName,
+        outcome: "success",
+        ipAddress,
+        userAgent,
+      });
+      return c.json({ ok: true, token, user });
     });
 
     // Auth & mandatory password-change gate for all remaining /api/* routes

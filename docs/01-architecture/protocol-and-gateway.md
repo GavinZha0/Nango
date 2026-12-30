@@ -21,6 +21,7 @@ Typed `NangoError(code, message, details?)` with codes: `INVALID_STATE`, `NOT_FO
   - Memory: `GET/PUT /api/memory`
   - Blobs & attachments: `POST /api/blobs` (multipart image upload, PNG/JPEG/WebP/GIF ≤ 10 MB, stored content-addressed under `~/Nango/data/blobs/`), `GET /api/blobs/raw` (sandboxed binary download with `nosniff` + `CSP: default-src 'none'; sandbox`), `GET /api/blobs` (redacted text read)
   - Configuration & credentials: `GET/PATCH /api/config` (`~/Nango/space/config/settings.yaml`), `GET/POST /api/credentials`, `PATCH/DELETE /api/credentials/:id` (AES-256-GCM at rest, `keyPreview` only over REST), `POST /api/credentials/unlock`, `POST /api/credentials/probe`, `GET /api/credentials/:id/models`
+  - Users & audit (admin-only): `GET/POST /api/auth/users`, `PATCH/DELETE /api/auth/users/:userId`, `POST /api/auth/users/:userId/reset-password` (returns `{ item, tempPassword }`), `GET /api/audit` (queries `audit_log` with optional `category`, `action`, `limit`, `offset`)
   - Domains: MCP Hub (`/api/mcp/*`: health, discovery, market, invoke, resources/prompts/tasks/skills, history), external agents (`GET /api/external-agents`, `POST /api/external-agents/discover`), SSH (`POST /api/ssh-hosts/verify`), data sources (`POST /api/data-sources/test`, table listing), sandbox (`GET /api/sandbox/status`, `POST /api/sandbox/prepare`)
 
 ## WebSocket RPC Protocol (`RuntimeGateway` over Hono + `@hono/node-ws`)

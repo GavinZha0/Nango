@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { isWithinRoot } from "@nango/kernel";
-import { NangoError, createId, slugifyId } from "@nango/shared";
+import { NangoError, SKILL_NAME_MAX_LENGTH, createId, slugifyId } from "@nango/shared";
 
 export const SAFE_IMPORT_ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$/;
 export const IGNORED_IMPORT_SEGMENTS = new Set([
@@ -183,11 +183,19 @@ export function readLineWindow(
   };
 }
 
-export function renameFrontmatterName(rawMd: string, suffix: string): string {
+export function renameFrontmatterName(
+  rawMd: string,
+  suffix: string,
+  maxLength = SKILL_NAME_MAX_LENGTH,
+): string {
   if (/^---\r?\n[\s\S]*?^name:\s*/m.test(rawMd)) {
     return rawMd.replace(
       /^(---\r?\n[\s\S]*?^name:\s*)(['"]?)(.+?)\2(\s*$)/m,
-      (_m, pre, q, val, post) => `${pre}${q}${String(val).trim()}${suffix}${q}${post}`,
+      (_m, pre, q, val, post) => {
+        const base = String(val).trim();
+        const truncated = base.slice(0, Math.max(1, maxLength - suffix.length));
+        return `${pre}${q}${truncated}${suffix}${q}${post}`;
+      },
     );
   }
   return rawMd;

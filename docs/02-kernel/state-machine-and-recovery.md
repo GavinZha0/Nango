@@ -1,7 +1,7 @@
 # State Machine, Checkpoints & Crash Recovery
 
 ## Seven Core SQLite Tables & Schema Version
-The schema is a single clean baseline (`user_version = 1`): the `MIGRATIONS` array in `packages/kernel/src/db/schema.ts` has one entry, applied in `BEGIN IMMEDIATE` on `openKernelDb` with zero ORM dependencies (the connection uses WAL, `synchronous=NORMAL`, `foreign_keys=ON`, `busy_timeout=5000`). Future changes append forward-only entries. A database whose `user_version` is newer than the code fails fast (the handle is closed and the error says to remove `nango.db`); there is no downgrade or legacy-data path.
+The schema evolves via forward-only `MIGRATIONS` in `packages/kernel/src/db/schema.ts` tracked by `PRAGMA user_version` (currently `user_version = 5`, applied in `BEGIN IMMEDIATE` on `openKernelDb` with zero ORM dependencies; the connection uses WAL, `synchronous=NORMAL`, `foreign_keys=ON`, `busy_timeout=5000`). A database whose `user_version` is newer than the code fails fast (the handle is closed and the error says to remove `nango.db`); there is no downgrade or legacy-data path.
 
 ## Single-Instance Data Directory Lock
 `NangoKernel` acquires an exclusive, OS-released lock on `<dataDir>/daemon.lock` (a SQLite file held with `locking_mode=EXCLUSIVE` for the process lifetime) **before** opening the database, running migrations, or recovery. A second daemon on the same data directory fails with `INVALID_STATE` naming the owner pid/port. `daemon.json` records `{ pid, port, startedAt, dataDir }` (port set via `setDaemonPort`) and is removed on `shutdown()`; the lock itself is released by the OS even on `SIGKILL`. In-memory databases skip the lock.
@@ -13,10 +13,12 @@ The schema is a single clean baseline (`user_version = 1`): the `MIGRATIONS` arr
 - `inbox`: unified deduplicated inbound queue (`dedupe_key UNIQUE`, `unread` / `consumed`)
 - `outbox`: transactional outbound notifications with retry backoff (`channel`, `attempts`, `next_retry_at`, `last_error`), a partial-unique `dedupe_key` for idempotent terminal notifications, and `read_at` for the user's notification read state
 
-Auxiliary tables (also in the baseline):
+Auxiliary tables:
 - `mcp_tool_history`: per-user MCP Inspector invocation history (args, result, error flag, duration, pinned).
 - `schedule_state`: last fire time, last task, and last error per schedule.
 - `session_message_fts`: FTS5 trigram index over user/assistant `text.message` text (new rows inserted by `KernelStore.appendRunEvent`).
+- `security_audit_event` (v3): guardrail hit/redaction/block records queried by the Guardrails view.
+- `audit_log` (v5): authentication and admin/resource audit log (`category`, `action`, actor, target, `outcome`, `ip_address`, `user_agent`, `detail`).
 
 ## Task State Transitions
 `queued → running → (waiting_interaction | sleeping) → queued → completed | failed | cancelled`; `retryTask()` re-queues only `failed` or `cancelled` tasks.

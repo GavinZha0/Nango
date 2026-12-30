@@ -10,6 +10,7 @@ import type {
   ExternalEndpointConfig,
   KbDefinition,
   McpServerConfig,
+  PolicyConfig,
   ScheduleConfig,
   SkillDefinition,
   SshHostConfig,
@@ -197,6 +198,7 @@ export interface WorkspaceDto {
   schedules: ScheduleConfig[];
   sshHosts: SshHostConfig[];
   dataSources: DataSourceConfig[];
+  policies?: PolicyConfig;
   errors: WorkspaceLoadError[];
 }
 

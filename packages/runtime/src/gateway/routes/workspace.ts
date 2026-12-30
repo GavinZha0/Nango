@@ -1,4 +1,4 @@
-import { NangoError } from "@nango/shared";
+import { NangoError, type WorkspaceDto } from "@nango/shared";
 import type { Context, Hono } from "hono";
 import {
   commitByStagingId,
@@ -64,8 +64,8 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
       sshHosts: [...snap.sshHosts.values()],
       dataSources: [...snap.dataSources.values()],
       policies: snap.policies,
-      errors: snap.errors,
-    });
+      errors: [...snap.errors],
+    } satisfies WorkspaceDto);
   });
 
   app.post("/api/workspace/reload", (c) => {

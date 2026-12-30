@@ -1,16 +1,20 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SecurityGateway } from "@nango/kernel";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  ToolRegistry,
   WorkspaceManager,
   deleteAgentFile,
+  deleteSshHostConfig,
   resolveDefaultDataDir,
   resolveDefaultHomeDir,
   resolveDefaultWorkspaceDir,
   saveAgentFile,
+  saveSshHostConfig,
 } from "../src/index.js";
+import { ClientToolProvider } from "../src/tools/client-tools.js";
 
 const dirs: string[] = [];
 const makeTemp = () => {
@@ -160,5 +164,61 @@ describe("WorkspaceManager (~/Nango/space & ~/Nango/data)", () => {
     } finally {
       wm.stop();
     }
+  });
+
+  it("refuses YAML list writes when the existing file is malformed or has invalid entries", () => {
+    const root = makeTemp();
+    mkdirSync(join(root, "config"), { recursive: true });
+    const sshYaml = join(root, "config", "ssh.yaml");
+    const broken = "hosts:\n  - id: ok\n    host: [unclosed\n";
+    writeFileSync(sshYaml, broken, "utf8");
+
+    expect(() =>
+      saveSshHostConfig(root, "new-host", {
+        name: "New",
+        host: "10.0.0.1",
+        credentialRef: "ops-ssh",
+      }),
+    ).toThrow(/Failed to parse ssh\.yaml/);
+    expect(() => deleteSshHostConfig(root, "ok")).toThrow(/Failed to parse ssh\.yaml/);
+    expect(readFileSync(sshYaml, "utf8")).toBe(broken);
+
+    const invalidEntry =
+      "hosts:\n  - id: valid\n    name: V\n    host: 10.0.0.2\n    credentialRef: ops-ssh\n  - id: bad\n";
+    writeFileSync(sshYaml, invalidEntry, "utf8");
+    expect(() =>
+      saveSshHostConfig(root, "another", {
+        name: "A",
+        host: "10.0.0.3",
+        credentialRef: "ops-ssh",
+      }),
+    ).toThrow(/Invalid entry #2 in ssh\.yaml/);
+    expect(readFileSync(sshYaml, "utf8")).toBe(invalidEntry);
+  });
+
+  it("bypasses allowedTools for client co-edit tools while still honoring deniedTools", async () => {
+    const registry = new ToolRegistry();
+    registry.register(
+      new ClientToolProvider({
+        requestClientTool: async () => ({ ok: true }),
+      }),
+    );
+
+    const mounted = await registry.resolveMountedToolNames({
+      agentId: "a1",
+      allowWrites: false,
+      allowedTools: ["read_file"],
+    });
+    expect(mounted.has("propose_page_edit")).toBe(true);
+    expect(mounted.has("discard_page_edit")).toBe(true);
+
+    const denied = await registry.resolveMountedToolNames({
+      agentId: "a1",
+      allowWrites: false,
+      allowedTools: ["read_file"],
+      deniedTools: ["propose_page_edit"],
+    });
+    expect(denied.has("propose_page_edit")).toBe(false);
+    expect(denied.has("discard_page_edit")).toBe(true);
   });
 });

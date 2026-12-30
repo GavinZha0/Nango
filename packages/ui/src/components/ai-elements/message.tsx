@@ -6,6 +6,7 @@ import {
   extractTableDataFromElement,
   tableDataToCSV,
   tableDataToMarkdown,
+  type LinkSafetyConfig,
 } from "streamdown";
 import { cn } from "../../lib/cn";
 
@@ -249,10 +250,12 @@ const STREAMDOWN_COMPONENTS = {
 export const MessageResponse = memo(function MessageResponse({
   children,
   isStreaming = false,
+  linkSafety,
   className,
 }: {
   children: string;
   isStreaming?: boolean;
+  linkSafety?: LinkSafetyConfig;
   className?: string;
 }) {
   return (
@@ -264,6 +267,7 @@ export const MessageResponse = memo(function MessageResponse({
     >
       <Streamdown
         isAnimating={isStreaming}
+        linkSafety={linkSafety}
         components={STREAMDOWN_COMPONENTS}
         controls={{
           code: false,

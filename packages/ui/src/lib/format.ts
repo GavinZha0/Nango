@@ -4,8 +4,9 @@ export function formatDurationMs(ms: number): string {
   if (ms < 1000) return `${ms}ms`;
   const sec = ms / 1000;
   if (sec < 60) return `${sec.toFixed(1)}s`;
-  const mins = Math.floor(sec / 60);
-  const remSec = Math.round(sec % 60);
+  const totalSec = Math.round(sec);
+  const mins = Math.floor(totalSec / 60);
+  const remSec = totalSec % 60;
   return remSec > 0 ? `${mins}m ${remSec}s` : `${mins}m`;
 }
 

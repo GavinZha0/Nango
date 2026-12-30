@@ -12,6 +12,13 @@ import {
 } from "@nango/shared";
 import { jsonSchema, tool, type ToolSet } from "ai";
 
+const BYPASS_ALLOWLIST_NAMESPACES: ReadonlySet<string> = new Set([
+  "memory",
+  "output",
+  "time",
+  "client",
+]);
+
 export class ToolRegistry {
   private readonly providers = new Map<string, ToolProvider>();
 
@@ -48,10 +55,7 @@ export class ToolRegistry {
     const scopedCaps: CapabilityGrant = { ...caps, userId: caps.userId ?? ctx.userId };
     for (const provider of this.providers.values()) {
       const defs = await provider.listTools(scopedCaps);
-      const bypassAllowlist =
-        provider.namespace === "memory" ||
-        provider.namespace === "output" ||
-        provider.namespace === "time";
+      const bypassAllowlist = BYPASS_ALLOWLIST_NAMESPACES.has(provider.namespace);
       for (const def of defs) {
         if (caps.deniedTools?.includes(def.name)) continue;
         if (!bypassAllowlist && caps.allowedTools && !caps.allowedTools.includes(def.name))
@@ -85,10 +89,7 @@ export class ToolRegistry {
     const mounted = new Set<string>();
     for (const provider of this.providers.values()) {
       const defs = await provider.listTools(caps);
-      const bypassAllowlist =
-        provider.namespace === "memory" ||
-        provider.namespace === "output" ||
-        provider.namespace === "time";
+      const bypassAllowlist = BYPASS_ALLOWLIST_NAMESPACES.has(provider.namespace);
       for (const def of defs) {
         if (caps.deniedTools?.includes(def.name)) continue;
         if (!bypassAllowlist && caps.allowedTools && !caps.allowedTools.includes(def.name))

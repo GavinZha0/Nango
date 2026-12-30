@@ -9,6 +9,7 @@ import type {
 } from "@nango/shared";
 import { api } from "../../lib/api";
 import { generateUniqueId } from "../../lib/form";
+import { RequiredStar } from "../shared/RequiredStar";
 
 type RuleSource = "preset" | "regex" | "keywords";
 
@@ -191,7 +192,8 @@ export function RuleDialog({
 
           <div className="space-y-1">
             <label className="block font-medium text-foreground">
-              Name<span className="ml-0.5 text-destructive">*</span>
+              Name
+              <RequiredStar />
             </label>
             <input
               ref={nameRef}
@@ -214,7 +216,8 @@ export function RuleDialog({
 
           <div className="space-y-1">
             <label className="block font-medium text-foreground">
-              Source<span className="ml-0.5 text-destructive">*</span>
+              Source
+              <RequiredStar />
             </label>
             <div className="grid grid-cols-3 gap-1 rounded-md border border-border bg-muted/40 p-1">
               {(["preset", "regex", "keywords"] as const).map((src) => (
@@ -237,7 +240,8 @@ export function RuleDialog({
           {source === "preset" && (
             <div className="space-y-1">
               <label className="block font-medium text-foreground">
-                Preset<span className="ml-0.5 text-destructive">*</span>
+                Preset
+                <RequiredStar />
               </label>
               <select
                 value={preset}
@@ -268,7 +272,8 @@ export function RuleDialog({
           {source === "regex" && (
             <div className="space-y-1">
               <label className="block font-medium text-foreground">
-                Pattern<span className="ml-0.5 text-destructive">*</span>
+                Pattern
+                <RequiredStar />
               </label>
               <input
                 ref={patternRef}
@@ -293,7 +298,8 @@ export function RuleDialog({
           {source === "keywords" && (
             <div className="space-y-1">
               <label className="block font-medium text-foreground">
-                Keywords<span className="ml-0.5 text-destructive">*</span>
+                Keywords
+                <RequiredStar />
               </label>
               <textarea
                 ref={keywordsRef}
@@ -317,7 +323,8 @@ export function RuleDialog({
 
           <div className="space-y-1.5">
             <label className="block font-medium text-foreground">
-              Scopes<span className="ml-0.5 text-destructive">*</span>
+              Scopes
+              <RequiredStar />
             </label>
             <div
               className={`flex flex-wrap gap-2 rounded-md border p-2 ${

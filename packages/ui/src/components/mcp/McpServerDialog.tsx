@@ -1,10 +1,11 @@
 // Unified Add / Edit MCP Server modal dialog (supports stdio, streamable-http, and openapi).
-import { useCallback, useRef, useState, type FormEvent } from "react";
+import { useCallback, useMemo, useRef, useState, type FormEvent } from "react";
 import type { McpServerConfig, PublicCredentialRecord } from "@nango/shared";
 import { Plus, Trash2, X } from "lucide-react";
 import { useCredentials } from "../../hooks/useCredentials";
 import { api } from "../../lib/api";
-import { fieldInputClass, useRequiredFields } from "../../lib/form";
+import { fieldInputClass, generateUniqueId, useRequiredFields } from "../../lib/form";
+import { useWorkbenchStore } from "../../store/workbench";
 import { ModalDialog } from "../shared/ModalDialog";
 import { RequiredStar } from "../shared/RequiredStar";
 
@@ -22,6 +23,11 @@ export function McpServerDialog({
   onSaved,
 }: McpServerDialogProps) {
   const isEdit = Boolean(existing);
+  const workspace = useWorkbenchStore((s) => s.workspace);
+  const existingServerIds = useMemo(
+    () => new Set((workspace?.mcpServers ?? []).map((s) => s.id)),
+    [workspace?.mcpServers],
+  );
   const [id, setId] = useState(existing?.id ?? "");
   const [group, setGroup] = useState(existing?.group ?? "");
   const [customGroup, setCustomGroup] = useState(false);
@@ -61,9 +67,9 @@ export function McpServerDialog({
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    const serverId = id.trim();
+    const rawName = id.trim();
     const missing = new Set<string>();
-    if (!serverId) missing.add("id");
+    if (!rawName) missing.add("id");
     if (transport === "streamable-http" && !url.trim()) missing.add("url");
     if (transport === "stdio" && !command.trim()) missing.add("command");
     if (transport === "openapi" && !specSource.trim()) missing.add("spec");
@@ -75,6 +81,7 @@ export function McpServerDialog({
       else if (missing.has("spec")) specRef.current?.focus();
       return;
     }
+    const serverId = isEdit ? existing!.id : generateUniqueId(rawName, "mcp", existingServerIds);
     setSaving(true);
     setError(null);
     try {
@@ -140,8 +147,8 @@ export function McpServerDialog({
               setId(e.target.value);
               clearMissing("id");
             }}
-            placeholder="unique id (e.g. playwright)"
-            className={inputClass("id", "font-mono disabled:opacity-60")}
+            placeholder="e.g. Playwright"
+            className={inputClass("id", "disabled:opacity-60")}
           />
         </label>
         <label className="block space-y-1">

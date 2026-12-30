@@ -163,6 +163,7 @@ export function KbEditor({ kbId, kb }: KbEditorProps) {
   });
 
   const busy = editor.saving || importing;
+  const isMarkdown = editor.selectedPath.toLowerCase().endsWith(".md");
 
   const allFiles = useMemo(
     () => [...(kb?.pages ?? []), ...(kb?.assets ?? []), ...(kb?.sources ?? [])],
@@ -304,7 +305,7 @@ export function KbEditor({ kbId, kb }: KbEditorProps) {
           </div>
 
           <div className="flex flex-shrink-0 items-center gap-1.5">
-            {!isNew && !editor.isBinary && editor.selectedPath.toLowerCase().endsWith(".md") && (
+            {!isNew && !editor.isBinary && isMarkdown && (
               <button
                 type="button"
                 onClick={() => setMode((m) => (m === "edit" ? "preview" : "edit"))}
@@ -470,12 +471,12 @@ export function KbEditor({ kbId, kb }: KbEditorProps) {
                 <span>{copiedSnippet ? "Copied Markdown" : "Copy Markdown Link"}</span>
               </button>
             </div>
-          ) : mode === "preview" && kbId ? (
+          ) : mode === "preview" && isMarkdown && kbId ? (
             <div
               onClick={handlePreviewClick}
               className="flex-1 overflow-y-auto rounded-lg border border-border bg-card p-5 text-sm"
             >
-              <MessageResponse>
+              <MessageResponse linkSafety={{ enabled: false }}>
                 {rewritePreviewMarkdown(kbId, editor.selectedPath, editor.draftContent)}
               </MessageResponse>
             </div>

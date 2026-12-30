@@ -1,5 +1,6 @@
 // Lightweight recursive JSON Schema form for MCP tool parameters (zero external form deps).
 import { useState } from "react";
+import { RequiredStar } from "../shared/RequiredStar";
 
 interface JsonSchemaNode {
   type?: string | string[];
@@ -70,7 +71,7 @@ export function SchemaForm({ schema, value, onChange }: SchemaFormProps) {
           <div key={key} className="space-y-1">
             <label className="flex items-center gap-1 text-xs font-medium">
               <span className="font-mono">{node.title ?? key}</span>
-              {isReq && <span className="text-destructive">*</span>}
+              {isReq && <RequiredStar />}
               <span className="ml-auto font-mono text-[10px] text-muted-foreground">{type}</span>
             </label>
             {node.description && (

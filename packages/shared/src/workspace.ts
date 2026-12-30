@@ -88,8 +88,8 @@ export const SKILL_RECOMMENDED_MAX_LINES = 500;
 
 export const SkillDefinitionSchema = z.object({
   id: z.string().min(1),
-  name: z.string().min(1).max(SKILL_NAME_MAX_LENGTH),
-  description: z.string().max(SKILL_DESCRIPTION_MAX_LENGTH).default(""),
+  name: z.string().min(1),
+  description: z.string().default(""),
   version: z.string().default("1.0.0"),
   scriptsOnSsh: z.array(z.string()).default([]),
   scriptsOnDb: z.array(z.string()).default([]),

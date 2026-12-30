@@ -538,5 +538,23 @@ describe("Built-in kb-maintainer skill & Skill Open Standard validation", () => 
     expect(() =>
       saveRawSkillMd(rootDir, "too-long", `---\nname: too-long\ndescription: ${longDesc}\n---\nHi`),
     ).toThrow();
+
+    // Existing oversized skill on disk still loads (warnings surfaced in editor, not dropped),
+    // while dot-prefixed staging directories are ignored.
+    mkdirSync(join(rootDir, "skills", "legacy-long"), { recursive: true });
+    writeFileSync(
+      join(rootDir, "skills", "legacy-long", "SKILL.md"),
+      `---\nname: ${longName}\ndescription: ${longDesc}\n---\nBody\n`,
+      "utf8",
+    );
+    mkdirSync(join(rootDir, "skills", ".staging-123"), { recursive: true });
+    writeFileSync(
+      join(rootDir, "skills", ".staging-123", "SKILL.md"),
+      "---\nname: staging\n---\nTmp\n",
+      "utf8",
+    );
+    const snap = new WorkspaceManager(rootDir).getSnapshot();
+    expect(snap.skills.has("legacy-long")).toBe(true);
+    expect(snap.skills.has(".staging-123")).toBe(false);
   });
 });

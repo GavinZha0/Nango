@@ -184,7 +184,7 @@ export function GuardrailsView() {
                   : "text-muted-foreground hover:text-foreground"
               }`}
             >
-              Audit
+              Guardrail Hits
             </button>
           </div>
         </div>

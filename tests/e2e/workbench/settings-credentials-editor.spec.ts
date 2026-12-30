@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { E2E_USER_PASSWORD } from "../constants";
 
-test.describe("credentials, settings, and co-editing", () => {
+test.describe("credentials, settings, and agent editor", () => {
   test("creates & reveals credential, updates settings, and saves a file-backed agent", async ({
     page,
   }) => {

@@ -265,6 +265,24 @@ describe("Shared shell guardrails, SSH policy, and SshToolProvider", () => {
       ),
     ).rejects.toThrow(/Skill not found/i);
 
+    // Missing agent in snapshot (getAgentSkills returns undefined) must also fail closed
+    const unknownAgentProvider = new SshToolProvider({
+      pool,
+      defaultRoot: root,
+      getHosts: () => snap.sshHosts,
+      getAgentSshHosts: () => ["app-01"],
+      getSkills: () => new Map([[skill.id, skill]]),
+      getAgentSkills: () => undefined,
+      resolveAuth: () => ({ kind: "password", username: "ops", password: "pw" }),
+    });
+    await expect(
+      unknownAgentProvider.invoke(
+        "run_skill_script_on_ssh",
+        { skill: "ops-diag", path: "scripts/check.sh", hostId: "app-01" },
+        execCtx("ghost-agent"),
+      ),
+    ).rejects.toThrow(/Skill not found/i);
+
     const allTools = await provider.listTools({
       agentId: "a1",
       allowWrites: false,
