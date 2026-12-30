@@ -321,12 +321,20 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
     if (!body || typeof body !== "object") {
       return c.json({ code: "INVALID_STATE", error: "JSON object required" }, 400);
     }
-    try {
-      const saved = saveMcpServerConfig(
-        ctx.workspace.rootDir,
-        c.req.param("id"),
-        body as Record<string, unknown>,
+    const id = c.req.param("id");
+    const raw = body as Record<string, unknown>;
+    const existing = ctx.workspace.getSnapshot().mcpServers.get(id);
+    const prevTrust = Boolean(existing?.trustInstructions);
+    const nextTrust = Boolean(raw.trustInstructions);
+    // SECURITY: Only admins may enable or change trustInstructions on MCP servers.
+    if (nextTrust !== prevTrust && ctx.getRequestIdentity(c)?.role !== "admin") {
+      return c.json(
+        { code: "POLICY_DENIED", error: "Admin role required to change trustInstructions" },
+        403,
       );
+    }
+    try {
+      const saved = saveMcpServerConfig(ctx.workspace.rootDir, id, raw);
       ctx.workspace.reload();
       return c.json({ item: saved });
     } catch (err) {

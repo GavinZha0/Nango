@@ -33,9 +33,8 @@ export type CanonicalEvent =
       {
         toolCallId: string;
         toolName: string;
-        ok?: boolean;
+        ok: boolean;
         result: unknown;
-        isError?: boolean;
         durationMs?: number;
         blobRef?: BlobRef;
       }

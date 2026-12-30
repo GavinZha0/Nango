@@ -1,8 +1,17 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LocalFsToolProvider } from "../src/index.js";
+import { findFilesByGlob, grepFilesContent } from "../src/search.js";
 
 const dirs: string[] = [];
 const makeTemp = () => {
@@ -128,5 +137,60 @@ describe("LocalFsToolProvider (T1a + T2)", () => {
     expect(cmdRes.stdout.length).toBeGreaterThan(25_000);
     expect(cmdRes.stdout.endsWith("TAIL_MARKER")).toBe(true);
     expect(cmdRes.durationMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("enforces regex length and file scan budgets on search tools and preserves file mode on edit/write", async () => {
+    const root = makeTemp();
+    for (let i = 0; i < 6; i++) {
+      writeFileSync(join(root, `file-${i}.txt`), `needle line ${i}\n`, "utf8");
+    }
+
+    const provider = new LocalFsToolProvider({ defaultRoot: root });
+    const ctx = makeCtx(root);
+
+    // Regex > 500 chars is rejected.
+    await expect(provider.invoke("grep_files", { pattern: "a".repeat(501) }, ctx)).rejects.toThrow(
+      /exceeds maximum of 500/i,
+    );
+
+    // File scan cap stops early and returns truncated + hint.
+    const foundCapped = findFilesByGlob({
+      root,
+      pattern: "**/*.txt",
+      limit: 100,
+      maxFiles: 3,
+      isAllowed: () => true,
+    });
+    expect(foundCapped.truncated).toBe(true);
+    expect(foundCapped.hint).toMatch(/Narrow 'path'/i);
+    expect(foundCapped.files.length).toBeLessThanOrEqual(3);
+
+    const grepCapped = grepFilesContent({
+      root,
+      pattern: "needle",
+      limit: 100,
+      maxFiles: 2,
+      isAllowed: () => true,
+      readText: (p) => readFileSync(p, "utf8"),
+    });
+    expect(grepCapped.truncated).toBe(true);
+    expect(grepCapped.hint).toMatch(/Narrow 'path'/i);
+    expect(grepCapped.matches.length).toBeLessThanOrEqual(2);
+
+    // edit_file / write_file preserve existing file permissions (checked on POSIX).
+    const scriptPath = join(root, "run.sh");
+    writeFileSync(scriptPath, "#!/bin/sh\necho old\n", "utf8");
+    if (process.platform !== "win32") {
+      chmodSync(scriptPath, 0o755);
+    }
+    await provider.invoke(
+      "edit_file",
+      { path: "run.sh", oldText: "echo old", newText: "echo new" },
+      ctx,
+    );
+    expect(readFileSync(scriptPath, "utf8")).toContain("echo new");
+    if (process.platform !== "win32") {
+      expect(statSync(scriptPath).mode & 0o777).toBe(0o755);
+    }
   });
 });

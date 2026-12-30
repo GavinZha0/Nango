@@ -619,7 +619,9 @@ export class CliExecutor implements Executor {
           makeEvent(
             "tool.result",
             {
-              ...tr,
+              toolCallId: tr.toolCallId,
+              toolName: tr.toolName,
+              ok: tr.isError !== true,
               result: typeof tr.result === "string" ? redact(tr.result) : tr.result,
             },
             obj,

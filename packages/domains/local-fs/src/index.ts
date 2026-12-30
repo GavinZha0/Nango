@@ -1,6 +1,15 @@
 // Path-jailed host file & local CLI ToolProvider sharing @nango/kernel PathJail.
 import { execFile } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname } from "node:path";
 import { DEFAULT_BLOCKED_PATHS, evaluatePathAccess, resolveRealPath } from "@nango/kernel";
 import {
@@ -59,6 +68,30 @@ const SAFE_ENV_KEYS = new Set(
     "HOMEPATH",
   ].map((k) => k.toUpperCase()),
 );
+
+function atomicWriteFile(target: string, content: string): void {
+  let existingMode: number | undefined;
+  try {
+    existingMode = statSync(target).mode & 0o777;
+  } catch {
+    // New file — let OS umask decide default mode.
+  }
+  const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    writeFileSync(tmp, content, "utf8");
+    if (existingMode !== undefined) {
+      chmodSync(tmp, existingMode);
+    }
+    renameSync(tmp, target);
+  } catch (err) {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // Ignore cleanup errors.
+    }
+    throw err;
+  }
+}
 
 function buildSafeChildEnv(): Record<string, string> {
   const env: Record<string, string> = {};
@@ -287,13 +320,13 @@ export class LocalFsToolProvider implements ToolProvider {
       if (!pattern) throw new NangoError("INVALID_STATE", "pattern is required");
       const root = this.resolveAuthorizedPath(String(a.path ?? "."), ctx.workingDir, "ro");
       const limit = Math.max(1, Math.min(1000, Math.floor(Number(a.limit ?? 200))));
-      const { files, total, truncated } = findFilesByGlob({
+      const { files, total, truncated, hint } = findFilesByGlob({
         root,
         pattern,
         limit,
         isAllowed: (abs) => this.isPathAllowed(abs, ctx.workingDir, "ro"),
       });
-      return { path: root, pattern, files, total, truncated };
+      return { path: root, pattern, files, total, truncated, ...(hint ? { hint } : {}) };
     }
 
     if (toolName === "grep_files") {
@@ -303,7 +336,7 @@ export class LocalFsToolProvider implements ToolProvider {
       const glob = typeof a.glob === "string" ? a.glob : undefined;
       const ignoreCase = a.ignoreCase === true;
       const limit = Math.max(1, Math.min(500, Math.floor(Number(a.limit ?? 100))));
-      const { matches, total, truncated } = grepFilesContent({
+      const { matches, total, truncated, hint } = grepFilesContent({
         root,
         pattern,
         glob,
@@ -312,7 +345,7 @@ export class LocalFsToolProvider implements ToolProvider {
         isAllowed: (abs) => this.isPathAllowed(abs, ctx.workingDir, "ro"),
         readText: (abs) => readFileSync(abs, "utf8"),
       });
-      return { path: root, pattern, matches, total, truncated };
+      return { path: root, pattern, matches, total, truncated, ...(hint ? { hint } : {}) };
     }
 
     if (toolName === "write_file") {
@@ -322,9 +355,7 @@ export class LocalFsToolProvider implements ToolProvider {
       if (a.mode === "append") {
         appendFileSync(target, content, "utf8");
       } else {
-        const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
-        writeFileSync(tmp, content, "utf8");
-        renameSync(tmp, target);
+        atomicWriteFile(target, content);
       }
       return { path: target, bytes: Buffer.byteLength(content, "utf8") };
     }
@@ -354,9 +385,7 @@ export class LocalFsToolProvider implements ToolProvider {
       const updated = replaceAll
         ? parts.join(newText)
         : existing.slice(0, firstIndex) + newText + existing.slice(firstIndex + oldText.length);
-      const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
-      writeFileSync(tmp, updated, "utf8");
-      renameSync(tmp, target);
+      atomicWriteFile(target, updated);
       return {
         path: target,
         replacements: replaceAll ? count : 1,

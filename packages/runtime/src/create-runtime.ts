@@ -42,6 +42,7 @@ import {
   createPlanExecuteStrategy,
   createReactStrategy,
   createSupervisorStrategy,
+  resolveStrategyToolNames,
 } from "./harness/strategies.js";
 import { KbToolProvider } from "./kb/provider.js";
 import { resolveContextWindowTokens, resolveLanguageModel } from "./llm/provider.js";
@@ -325,8 +326,6 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
 
   const gatewayRef: { current: RuntimeGateway | null } = { current: null };
 
-  const mountedToolsByRun = new Map<string, Set<string>>();
-
   const buildAgentGrant = (agentId: string, userId: string): CapabilityGrant => {
     const agent = workspace.getSnapshot().agents.get(agentId);
     return {
@@ -343,23 +342,6 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
       dataSources: agent?.dataSources,
       allowWrites: agent?.allowWrites ?? false,
     };
-  };
-
-  const addStrategyTools = (agentId: string, mounted: Set<string>, unattended = false): void => {
-    const agent = workspace.getSnapshot().agents.get(agentId);
-    const denied = new Set(agent?.deniedTools ?? []);
-    const isSupervisor =
-      agent?.strategy === "supervisor" || agent?.role === "supervisor" || agentId === "supervisor";
-    if (isSupervisor) {
-      mounted.add("delegate");
-      mounted.add("delegate_parallel");
-      mounted.add("handoff");
-      mounted.add("update_plan");
-    }
-    if (!unattended) {
-      if (!denied.has("ask")) mounted.add("ask");
-      if (!denied.has("suggest_replies")) mounted.add("suggest_replies");
-    }
   };
 
   const composeBlocksForAgent = (
@@ -522,10 +504,21 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
     timezone?: string | null,
   ): Promise<(ComposedPromptBlocks & { agentId: string; mountedTools: string[] }) | null> => {
     const snap = workspace.getSnapshot();
-    if (!snap.agents.has(agentId)) return null;
+    const agent = snap.agents.get(agentId);
+    if (!agent) return null;
     const grant = buildAgentGrant(agentId, userId);
     const mounted = await tools.resolveMountedToolNames(grant);
-    addStrategyTools(agentId, mounted);
+    const strategy =
+      agent.strategy ??
+      (agent.role === "supervisor" || agentId === "supervisor" ? "supervisor" : "react");
+    for (const name of resolveStrategyToolNames(strategy, {
+      unattended: false,
+      deniedTools: agent.deniedTools,
+    })) {
+      mounted.add(name);
+    }
+    mounted.add("propose_page_edit");
+    mounted.add("discard_page_edit");
     const composed = composeBlocksForAgent(agentId, {
       userId,
       mountedTools: mounted,
@@ -585,11 +578,6 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
         signal,
       });
 
-      const mounted = new Set<string>(Object.keys(built.tools));
-      addStrategyTools(agentId, mounted, ctx.unattended);
-      if (mountedToolsByRun.size > 200) mountedToolsByRun.clear();
-      mountedToolsByRun.set(ctx.run.id, mounted);
-
       // Non-destructive UI co-editing tools: propose/discard draft only; user clicks Save to persist.
       const coeditTools: ToolSet = {
         propose_page_edit: tool({
@@ -632,6 +620,7 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
         tools: { ...built.tools, ...coeditTools },
         writeTools: built.writeTools,
         toolRisks: built.toolRisks,
+        untrustedTools: built.untrustedTools,
       };
     },
     resolveCallToolMeta: (toolName: string) => mcpHub.getToolMetadata(toolName),
@@ -678,28 +667,24 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
     resolveSystem: (
       agentId: string,
       ctx: { sessionId: string; userId: string; run: { id: string } },
+      mountedTools?: ReadonlySet<string>,
     ) => {
-      let mounted = mountedToolsByRun.get(ctx.run.id);
-      if (!mounted) {
-        mounted = new Set<string>();
-        addStrategyTools(agentId, mounted);
-      }
       return composeBlocksForAgent(agentId, {
         userId: ctx.userId,
         sessionId: ctx.sessionId,
-        mountedTools: mounted,
+        mountedTools: mountedTools ?? new Set<string>(),
       }).system;
     },
     resolveTurnContext: (
       agentId: string,
       ctx: { sessionId: string; userId: string; run: { id: string }; unattended: boolean },
+      mountedTools?: ReadonlySet<string>,
     ) => {
       const wsCtx = gatewayRef.current?.getWorkspaceContext(ctx.sessionId);
-      const mounted = mountedToolsByRun.get(ctx.run.id) ?? new Set<string>();
       return composeBlocksForAgent(agentId, {
         userId: ctx.userId,
         sessionId: ctx.sessionId,
-        mountedTools: mounted,
+        mountedTools: mountedTools ?? new Set<string>(),
         unattended: ctx.unattended,
         workspaceContext: wsCtx,
       }).turnContext;

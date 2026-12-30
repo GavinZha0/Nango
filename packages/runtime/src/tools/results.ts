@@ -11,6 +11,7 @@ import {
 } from "@nango/shared";
 
 export const DEFAULT_TOOL_OUTPUT_MAX_CHARS = 16_000;
+export const MAX_TOOL_IMAGE_BYTES = 5 * 1024 * 1024;
 const PREVIEW_HEAD_CHARS = 4_000;
 const PREVIEW_TAIL_CHARS = 2_000;
 const DEFAULT_READ_LIMIT = 8_000;
@@ -28,14 +29,90 @@ export interface BoundedToolOutput {
   hint: string;
 }
 
+type MediaPart =
+  | { readonly type: "text"; readonly text: string }
+  | { readonly type: "image-data"; readonly data: string; readonly mediaType: string };
+
+function isMediaContentWrapper(
+  val: unknown,
+): val is { readonly nangoMediaContent: readonly MediaPart[] } {
+  return (
+    Boolean(val) &&
+    typeof val === "object" &&
+    Array.isArray((val as { nangoMediaContent?: unknown }).nangoMediaContent)
+  );
+}
+
+function estimateBase64Bytes(b64: string): number {
+  const trimmed = b64.trim();
+  const padding = trimmed.endsWith("==") ? 2 : trimmed.endsWith("=") ? 1 : 0;
+  return Math.max(0, Math.floor((trimmed.length * 3) / 4) - padding);
+}
+
 export function boundToolOutput(
   output: unknown,
   blobs: BlobStore | undefined,
   maxChars = DEFAULT_TOOL_OUTPUT_MAX_CHARS,
+  maxImageBytes = MAX_TOOL_IMAGE_BYTES,
 ): { output: unknown; blobRef?: BlobRef } {
   if (!blobs || output === null || output === undefined) {
     return { output };
   }
+
+  // Preserve image-data parts so screenshots/charts are not destroyed by text serialization.
+  if (isMediaContentWrapper(output)) {
+    let changed = false;
+    let lastBlobRef: BlobRef | undefined;
+    const nextParts: MediaPart[] = [];
+
+    for (const part of output.nangoMediaContent) {
+      if (part.type === "text") {
+        if (part.text.length > maxChars) {
+          const { blobRef } = blobs.maybeExternalize(part.text, "text/plain");
+          if (blobRef) {
+            changed = true;
+            lastBlobRef = blobRef;
+            nextParts.push({
+              type: "text",
+              text: [
+                part.text.slice(0, PREVIEW_HEAD_CHARS),
+                `\n... [truncated ${part.text.length} chars; use read_tool_output(ref="${blobRef.path}", offset, limit) to read more] ...\n`,
+                part.text.slice(-PREVIEW_TAIL_CHARS),
+              ].join(""),
+            });
+            continue;
+          }
+        }
+        nextParts.push(part);
+      } else if (part.type === "image-data") {
+        if (estimateBase64Bytes(part.data) > maxImageBytes) {
+          const bytes = Buffer.from(part.data, "base64");
+          if (bytes.byteLength > maxImageBytes) {
+            const { blobRef } = blobs.maybeExternalize(bytes, part.mediaType);
+            changed = true;
+            if (blobRef) lastBlobRef = blobRef;
+            const sizeMb = (bytes.byteLength / (1024 * 1024)).toFixed(2);
+            const limitMb = (maxImageBytes / (1024 * 1024)).toFixed(2);
+            nextParts.push({
+              type: "text",
+              text: blobRef
+                ? `[Image omitted: ${part.mediaType} (${sizeMb} MB) exceeded the ${limitMb} MB inline limit. Saved to blobRef="${blobRef.path}".]`
+                : `[Image omitted: ${part.mediaType} (${sizeMb} MB) exceeded the ${limitMb} MB inline limit.]`,
+            });
+            continue;
+          }
+        }
+        nextParts.push(part);
+      }
+    }
+
+    if (!changed) return { output };
+    return {
+      output: { nangoMediaContent: nextParts },
+      ...(lastBlobRef ? { blobRef: lastBlobRef } : {}),
+    };
+  }
+
   const serialized = typeof output === "string" ? output : JSON.stringify(output);
   if (!serialized || serialized.length <= maxChars) {
     return { output };

@@ -18,8 +18,10 @@ import {
   BuiltinExecutor,
   ToolInvoker,
   ToolRegistry,
+  boundToolOutput,
   createReactStrategy,
   reconstructTranscript,
+  sanitizeExternalOutput,
 } from "../src/index.js";
 
 const dirs: string[] = [];
@@ -324,10 +326,12 @@ describe("Unified ToolOutcome envelope & model output (T4.5 acceptance)", () => 
     )?.payload as { ok?: boolean; result?: { exitCode: number } };
 
     expect(persistedFail.ok).toBe(false);
+    expect("isError" in persistedFail).toBe(false);
     expect(persistedFail.result?.code).toBe("NOT_FOUND");
     expect(persistedFail.result?.hint).toBe("Available hosts: prod-01");
 
     expect(persistedOk.ok).toBe(true);
+    expect("isError" in persistedOk).toBe(false);
     expect(persistedOk.result?.exitCode).toBe(1);
 
     await kernel.shutdown();
@@ -374,6 +378,104 @@ describe("Unified ToolOutcome envelope & model output (T4.5 acceptance)", () => 
         { type: "image-data", data: "iVBORw0KGgo=", mediaType: "image/png" },
       ],
     });
+
+    // 4. toToolModelOutput strips internal details & retryable before sending errors to the model.
+    const detailedErr = toolError("TIMEOUT", "Request timed out", {
+      hint: "Retry with a smaller range",
+      retryable: true,
+      details: { host: "internal-db-01", rawStack: "secret" },
+    });
+    expect(toToolModelOutput(detailedErr)).toEqual({
+      type: "error-json",
+      value: {
+        code: "TIMEOUT",
+        message: "Request timed out",
+        hint: "Retry with a smaller range",
+      },
+    });
+  });
+
+  it("preserves real-size MCP images through ToolInvoker, truncates only oversized text, and offloads >5MB images to BlobStore", async () => {
+    const dir = makeTemp();
+    const kernel = new NangoKernel({ dataDir: dir });
+    const security = new SecurityGateway();
+    security.setGrant({ agentId: "assistant", allowWrites: false, approvalMode: "never" });
+
+    // ~20 KB PNG payload (base64 > 26,000 chars, exceeding the 16k text bound).
+    const imageBytes = Buffer.alloc(20 * 1024, 0x42);
+    const base64Image = imageBytes.toString("base64");
+    expect(base64Image.length).toBeGreaterThan(20_000);
+
+    const invoker = new ToolInvoker({
+      security,
+      blobs: kernel.blobs,
+      sanitizeOutput: (_name, out) =>
+        sanitizeExternalOutput(out, [base64Image.slice(0, 12)], {
+          redactSecrets: true,
+          stripControlTags: true,
+        }),
+    });
+
+    const outcome = await invoker.invoke(
+      { toolCallId: "tc_img_1", name: "playwright_screenshot", args: {} },
+      {
+        origin: "agent",
+        userId: "local",
+        agentId: "assistant",
+        sessionId: "ses_img",
+        taskId: "tsk_img",
+        runId: "run_img",
+        workingDir: null,
+        unattended: false,
+        signal: new AbortController().signal,
+      },
+      async () =>
+        normalizeMcpToolResult({
+          content: [
+            { type: "text", text: "A".repeat(20_000) },
+            { type: "image", data: base64Image, mimeType: "image/png" },
+          ],
+        }),
+    );
+
+    expect(outcome.kind).toBe("result");
+    if (outcome.kind !== "result") throw new Error("expected result");
+    expect(outcome.output.ok).toBe(true);
+
+    const modelOut = toToolModelOutput(outcome.output);
+    expect(modelOut.type).toBe("content");
+    if (modelOut.type !== "content") throw new Error("expected content");
+    expect(modelOut.value).toHaveLength(2);
+    expect(modelOut.value[0]?.type).toBe("text");
+    if (modelOut.value[0]?.type === "text") {
+      expect(modelOut.value[0].text).toContain("read_tool_output");
+    }
+    // Image base64 is preserved verbatim (neither truncated nor corrupted by secret redaction).
+    expect(modelOut.value[1]).toEqual({
+      type: "image-data",
+      data: base64Image,
+      mediaType: "image/png",
+    });
+
+    // Oversized image (> limit) is offloaded to BlobStore and replaced with a text notice.
+    const offloaded = boundToolOutput(
+      { nangoMediaContent: [{ type: "image-data", data: base64Image, mediaType: "image/png" }] },
+      kernel.blobs,
+      16_000,
+      10 * 1024, // 10 KB cap for fast test
+    );
+    expect(offloaded.blobRef).toBeDefined();
+    const offloadedModel = toToolModelOutput({ ok: true, data: offloaded.output });
+    expect(offloadedModel.type).toBe("content");
+    if (offloadedModel.type === "content") {
+      expect(offloadedModel.value[0]?.type).toBe("text");
+      if (offloadedModel.value[0]?.type === "text") {
+        expect(offloadedModel.value[0].text).toContain("Image omitted");
+        expect(offloadedModel.value[0].text).toContain(offloaded.blobRef!.path);
+      }
+    }
+
+    await kernel.shutdown();
   });
 
   it("backfills interrupted tool calls with INTERRUPTED code + hint and replays them as error-json", async () => {

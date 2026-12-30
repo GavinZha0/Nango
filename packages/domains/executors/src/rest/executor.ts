@@ -273,8 +273,8 @@ export class RestExecutor implements Executor {
             {
               toolCallId: String(t.tool_call_id ?? createId("tc")),
               toolName: String(t.tool_name ?? "tool"),
+              ok: !t.tool_call_error,
               result: typeof t.result === "string" ? redact(t.result) : t.result,
-              isError: Boolean(t.tool_call_error),
             },
             data,
           );

@@ -69,7 +69,8 @@ Even under `approvalMode: "never"`, Layer 1 cannot be skipped:
    - **`ssh-hard` / `ssh-policy`** (`packages/domains/ssh/src/guard.ts`): SSH host binding + host command allow/deny policy (host-key pinning is enforced by the SSH client, not the gateway); non-read-only `run_ssh_command` requires approval.
    - **`shell-policy`** (`packages/domains/local-fs/src/guard.ts`): Non-read-only `run_cmd` commands require approval.
    - **`sandbox-hard`** (`packages/domains/sandbox/src/guard.ts`): Python static scan before running code in the WASM sandbox (skipped for `opensandbox` mode and JavaScript).
-   - **`memory-poisoning`** (`packages/runtime/src/memory/provider.ts`): Shared `MEMORY.md` writes in unattended or tainted runs require approval.
+   - **`memory-poisoning-hard` / `memory-poisoning`** (`packages/runtime/src/memory/provider.ts`): Tainted shared `MEMORY.md` writes are enforced at `stage: "hard"` (never bypassed by `approvalMode: "never"`), while untainted unattended writes remain at `stage: "policy"` so explicit `never`-mode agents still operate.
+   - **MCP `trustInstructions` admin gate** (`packages/runtime/src/gateway/routes/workspace.ts`): Only `admin` users may enable or change `trustInstructions` on MCP server configs; untrusted server instructions are never injected into system prompts.
    - `host.shell.enabled` is enforced by `LocalFsToolProvider` (tool not registered when disabled); SSRF URL checks live in `packages/kernel/src/net-guard.ts` (`assertSafeOutboundUrl` / `safeFetch`) and block non-HTTP(S) schemes and cloud metadata hosts while allowing localhost/LAN.
 
 #### Stage B: Approval Classification (`isWrite` + `requiresApproval` + `riskLevel`)
@@ -88,7 +89,7 @@ The effective mode resolves as: per-session override (chat toolbar → WS `run.s
 - **`never` (Autonomous Long-Running Agents)**:
   - Skips HITL approval prompts so background/scheduled agents can run end-to-end without blocking on a human.
   - Layer 1 hard invariants (capability scope, path jail, sensitive path denylist, explicit `deny` rules, `hard` domain guards) remain 100% active; `require_approval` rules and `policy` guards are skipped.
-- **Deny-and-Continue (OpenCode Pattern)**: When a tool call is denied by policy or user decision, `agent-loop.ts` records `policy.denied` (for Trace) and returns a structured error `{ isError: true, status: "denied", message }` to the LLM rather than aborting the run; the run stops after `maxConsecutiveToolErrors` (default 3, `policies.yaml`).
+- **Deny-and-Continue (OpenCode Pattern)**: When a tool call is denied by policy or user decision, `agent-loop.ts` records `policy.denied` (for Trace) and returns a structured `ToolError` (`code: "POLICY_DENIED" | "APPROVAL_DENIED"`) via `toToolModelOutput()` (`error-json`) rather than aborting the run; the run stops after `maxConsecutiveToolErrors` (default 3, `policies.yaml`).
 
 ### Checkpoint 3 — Execution Isolation
 - **Sandbox**: Pyodide WASM (`sandbox.mode: wasm`, default) runs in a Node `--permission` subprocess (read access only to the runtime/worker dirs) with IPC Parquet mounts, RSS + timeout guards, and a stripped environment; `opensandbox` mode delegates to an OpenSandbox container.

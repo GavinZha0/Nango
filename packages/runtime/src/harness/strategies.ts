@@ -36,6 +36,7 @@ export interface ResolvedToolBundle {
   tools: ToolSet;
   writeTools?: Set<string>;
   toolRisks?: Map<string, ToolRiskLevel>;
+  untrustedTools?: Set<string>;
 }
 
 export interface StrategyDeps {
@@ -48,8 +49,16 @@ export interface StrategyDeps {
     ctx: RunContext,
     signal: AbortSignal,
   ) => ResolvedToolBundle | Promise<ResolvedToolBundle>;
-  resolveSystem?: (agentId: string, ctx: RunContext) => string | undefined;
-  resolveTurnContext?: (agentId: string, ctx: RunContext) => string | undefined;
+  resolveSystem?: (
+    agentId: string,
+    ctx: RunContext,
+    mountedTools?: ReadonlySet<string>,
+  ) => string | undefined;
+  resolveTurnContext?: (
+    agentId: string,
+    ctx: RunContext,
+    mountedTools?: ReadonlySet<string>,
+  ) => string | undefined;
   resolveLimits?: (
     agentId: string,
     ctx: RunContext,
@@ -166,6 +175,27 @@ function formatChildOutcomesTurnContext(
     }),
   );
   return `## Delegated Subtask Outcomes\n${lines.join("\n")}`;
+}
+
+// Single source of truth for strategy-injected tool names (used by both execution and prompt preview).
+export function resolveStrategyToolNames(
+  strategy: string,
+  opts: { unattended: boolean; isAsyncChild?: boolean; deniedTools?: readonly string[] },
+): string[] {
+  const denied = new Set(opts.deniedTools ?? []);
+  const names: string[] = [];
+  if (strategy === "supervisor") {
+    names.push("delegate", "delegate_parallel", "handoff", "update_plan");
+  } else if (strategy === "plan_execute") {
+    names.push("submit_plan");
+  }
+  if ((!opts.unattended || opts.isAsyncChild) && !denied.has("ask")) {
+    names.push("ask");
+  }
+  if (!opts.unattended && !denied.has("suggest_replies")) {
+    names.push("suggest_replies");
+  }
+  return names;
 }
 
 export function buildHumanInteractionTools(
@@ -292,6 +322,7 @@ export function createReactStrategy(deps: StrategyDeps): OrchestrationStrategy {
         deps.resolveDeniedTools?.(ctx.agentId),
       );
       const mergedTools: ToolSet = { ...(resolved?.tools ?? {}), ...interactionTools };
+      const mountedTools = new Set<string>(Object.keys(mergedTools));
       const out = await runAgentLoop(
         ctx,
         {
@@ -299,11 +330,12 @@ export function createReactStrategy(deps: StrategyDeps): OrchestrationStrategy {
           inbox: deps.inbox,
           invoker: deps.invoker,
           model: deps.resolveModel(ctx.agentId, ctx),
-          system: deps.resolveSystem?.(ctx.agentId, ctx),
-          turnContext: deps.resolveTurnContext?.(ctx.agentId, ctx),
+          system: deps.resolveSystem?.(ctx.agentId, ctx, mountedTools),
+          turnContext: deps.resolveTurnContext?.(ctx.agentId, ctx, mountedTools),
           tools: Object.keys(mergedTools).length > 0 ? mergedTools : undefined,
           writeTools: resolved?.writeTools,
           toolRisks: resolved?.toolRisks,
+          untrustedTools: resolved?.untrustedTools,
           maxSteps: limits?.maxSteps,
           maxConsecutiveToolErrors: limits?.maxConsecutiveToolErrors,
           contextWindowTokens: limits?.contextWindowTokens,
@@ -544,7 +576,8 @@ export function createSupervisorStrategy(deps: DelegatingStrategyDeps): Orchestr
       const childOutcomesCtx = ctx.resumeFromSleep
         ? formatChildOutcomesTurnContext(deps.store, ctx.task.id, wakeGroupId)
         : undefined;
-      const baseTurnCtx = deps.resolveTurnContext?.(ctx.agentId, ctx);
+      const mountedTools = new Set<string>(Object.keys(orchTools));
+      const baseTurnCtx = deps.resolveTurnContext?.(ctx.agentId, ctx, mountedTools);
       const turnContext = [baseTurnCtx, childOutcomesCtx].filter(Boolean).join("\n\n") || undefined;
 
       const out = await runAgentLoop(
@@ -554,11 +587,12 @@ export function createSupervisorStrategy(deps: DelegatingStrategyDeps): Orchestr
           inbox: deps.inbox,
           invoker: deps.invoker,
           model: deps.resolveModel(ctx.agentId, ctx),
-          system: deps.resolveSystem?.(ctx.agentId, ctx),
+          system: deps.resolveSystem?.(ctx.agentId, ctx, mountedTools),
           turnContext,
           tools: orchTools,
           writeTools: resolved?.writeTools,
           toolRisks: resolved?.toolRisks,
+          untrustedTools: resolved?.untrustedTools,
           maxSteps: limits?.maxSteps,
           maxConsecutiveToolErrors: limits?.maxConsecutiveToolErrors,
           contextWindowTokens: limits?.contextWindowTokens,
@@ -790,24 +824,25 @@ export function createPlanExecuteStrategy(deps: DelegatingStrategyDeps): Orchest
             ...(s.notes ? { notes: s.notes } : {}),
           });
         });
-        const baseSystem = deps.resolveSystem?.(ctx.agentId, ctx);
-        const synthesisSystem = [
-          baseSystem,
-          "Synthesize the plan step results from the task tree into a concise final report. Explicitly report any failed or skipped steps without claiming they succeeded.",
-        ]
-          .filter(Boolean)
-          .join("\n\n");
-        const baseTurnCtx = deps.resolveTurnContext?.(ctx.agentId, ctx);
-        const turnContext = [baseTurnCtx, `## Plan Step Outcomes\n${stepEvidence.join("\n")}`]
-          .filter(Boolean)
-          .join("\n\n");
-
         const limits = deps.resolveLimits?.(ctx.agentId, ctx);
         const synthesisTools = buildHumanInteractionTools(
           ctx,
           deps.store,
           deps.resolveDeniedTools?.(ctx.agentId),
         );
+        const mountedTools = new Set<string>(Object.keys(synthesisTools));
+        const baseSystem = deps.resolveSystem?.(ctx.agentId, ctx, mountedTools);
+        const synthesisSystem = [
+          baseSystem,
+          "Synthesize the plan step results from the task tree into a concise final report. Explicitly report any failed or skipped steps without claiming they succeeded.",
+        ]
+          .filter(Boolean)
+          .join("\n\n");
+        const baseTurnCtx = deps.resolveTurnContext?.(ctx.agentId, ctx, mountedTools);
+        const turnContext = [baseTurnCtx, `## Plan Step Outcomes\n${stepEvidence.join("\n")}`]
+          .filter(Boolean)
+          .join("\n\n");
+
         const out = await runAgentLoop(
           ctx,
           {
@@ -922,7 +957,8 @@ export function createPlanExecuteStrategy(deps: DelegatingStrategyDeps): Orchest
         ...buildHumanInteractionTools(ctx, deps.store, deps.resolveDeniedTools?.(ctx.agentId)),
       };
 
-      const baseSystem = deps.resolveSystem?.(ctx.agentId, ctx);
+      const mountedPlanTools = new Set<string>(Object.keys(submitPlanTools));
+      const baseSystem = deps.resolveSystem?.(ctx.agentId, ctx, mountedPlanTools);
       const planSystem = [
         baseSystem,
         "Create a structured execution plan by calling the `submit_plan` tool with a non-empty `steps` array (`id`, `title`, optional `goal`, `agentId`, `dependsOn`). Use `dependsOn` only when a step requires earlier steps to finish first.",
@@ -938,7 +974,7 @@ export function createPlanExecuteStrategy(deps: DelegatingStrategyDeps): Orchest
           invoker: deps.invoker,
           model: deps.resolveModel(ctx.agentId, ctx),
           system: planSystem,
-          turnContext: deps.resolveTurnContext?.(ctx.agentId, ctx),
+          turnContext: deps.resolveTurnContext?.(ctx.agentId, ctx, mountedPlanTools),
           tools: submitPlanTools,
           maxSteps: 4,
           contextWindowTokens: limits?.contextWindowTokens,

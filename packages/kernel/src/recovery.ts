@@ -57,7 +57,6 @@ export function backfillUnmatchedToolCalls(store: KernelStore, runId: string): n
           toolName: p.toolName ?? "unknown",
           ok: false,
           result: INTERRUPTED_TOOL_RESULT,
-          isError: true,
         });
         backfilled++;
       }

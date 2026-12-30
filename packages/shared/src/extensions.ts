@@ -156,6 +156,7 @@ export interface ToolDefinition {
   inputSchema: Record<string, unknown>;
   isWrite?: boolean;
   riskLevel?: ToolRiskLevel;
+  untrustedOutput?: boolean;
   taskSupport?: "optional" | "required" | "forbidden";
 }
 

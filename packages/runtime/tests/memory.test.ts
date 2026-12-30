@@ -368,6 +368,36 @@ describe("MemoryStore & MemoryToolProvider", () => {
         }).action,
       ).toBe("allow");
 
+      // Under approvalMode='never': tainted shared memory writes are STILL blocked at hard stage,
+      // while untainted unattended writes honor 'never'.
+      kernel.security.setGrant({
+        agentId: "autonomous",
+        allowWrites: true,
+        approvalMode: "never",
+      });
+      expect(
+        kernel.security.evaluateToolCall({
+          toolName: "memory",
+          args: { action: "add", target: "memory", content: "Poisoned from web" },
+          agentId: "autonomous",
+          unattended: false,
+          tainted: true,
+          workingDir: null,
+          isWrite: false,
+        }).action,
+      ).toBe("require_approval");
+      expect(
+        kernel.security.evaluateToolCall({
+          toolName: "memory",
+          args: { action: "add", target: "memory", content: "Clean nightly summary" },
+          agentId: "autonomous",
+          unattended: true,
+          tainted: false,
+          workingDir: null,
+          isWrite: false,
+        }).action,
+      ).toBe("allow");
+
       // 2. Provenance: mutating memory appends a memory.updated run_event with before/after.
       const ses = kernel.createSession({ userId: "alice", activeAgentId: "assistant" });
       const task = kernel.store.createTask({

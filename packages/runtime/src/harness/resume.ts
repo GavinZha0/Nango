@@ -159,7 +159,6 @@ export async function applyResumeInteractions(params: ResumeInteractionsParams):
         toolName,
         ok: !isError,
         result: unwrappedResult,
-        isError,
         durationMs,
         ...(blobRef ? { blobRef } : {}),
       });
@@ -195,7 +194,6 @@ export async function applyResumeInteractions(params: ResumeInteractionsParams):
           toolName: "ask",
           ok: true,
           result: r.decision ?? null,
-          isError: false,
         });
         return { resolvedEvt: resolved, resEvt: toolRes };
       });

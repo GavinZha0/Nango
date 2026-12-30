@@ -176,7 +176,11 @@ export function toToolModelOutput(output: unknown):
       >;
     } {
   if (isToolErrorOutcome(output)) {
-    return { type: "error-json", value: output.error as never };
+    const { code, message, hint } = output.error;
+    return {
+      type: "error-json",
+      value: { code, message, ...(hint ? { hint } : {}) } as never,
+    };
   }
   if (isToolOutcome(output) && output.ok) {
     if (isMediaContentWrapper(output.data)) {

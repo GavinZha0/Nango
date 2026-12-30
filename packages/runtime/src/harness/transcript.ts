@@ -276,11 +276,26 @@ export function reconstructTranscript(
       }
       emittedToolResults.add(callId);
       const rawRes = p.result ?? null;
-      const isErr = p.ok === false || p.isError === true;
-      const modelOut =
-        isErr && !isToolErrorOutcome(rawRes)
-          ? { type: "error-json" as const, value: rawRes as never }
-          : toToolModelOutput(rawRes);
+      const isErr = p.ok === false;
+      let modelOut: ReturnType<typeof toToolModelOutput>;
+      if (isErr && !isToolErrorOutcome(rawRes)) {
+        const errObj =
+          rawRes && typeof rawRes === "object" ? (rawRes as Record<string, unknown>) : null;
+        if (errObj && typeof errObj.code === "string" && typeof errObj.message === "string") {
+          modelOut = toToolModelOutput({
+            ok: false,
+            error: {
+              code: errObj.code as never,
+              message: errObj.message,
+              ...(typeof errObj.hint === "string" ? { hint: errObj.hint } : {}),
+            },
+          });
+        } else {
+          modelOut = { type: "error-json" as const, value: rawRes as never };
+        }
+      } else {
+        modelOut = toToolModelOutput(rawRes);
+      }
       messages.push({
         role: "tool",
         content: [

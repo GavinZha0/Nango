@@ -39,8 +39,16 @@ export function sanitizeExternalOutput(
     if (typeof v === "string") return scrubString(v);
     if (Array.isArray(v)) return v.map(walk);
     if (v && typeof v === "object") {
+      const rec = v as Record<string, unknown>;
+      if (
+        rec.type === "image-data" &&
+        typeof rec.data === "string" &&
+        typeof rec.mediaType === "string"
+      ) {
+        return v;
+      }
       const out: Record<string, unknown> = {};
-      for (const [k, val] of Object.entries(v)) {
+      for (const [k, val] of Object.entries(rec)) {
         out[k] = walk(val);
       }
       return out;

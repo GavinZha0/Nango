@@ -65,36 +65,45 @@ function resolveSessionTimeWindow(
   return { fromIso, toIso };
 }
 
-// SECURITY: Protect shared MEMORY.md from unattended or tainted-run prompt injection writes.
+function isSharedMemoryWrite(req: ToolPolicyRequest): boolean {
+  if (req.toolName !== "memory") return false;
+  const args = (req.args && typeof req.args === "object" ? req.args : {}) as Record<
+    string,
+    unknown
+  >;
+  const action = String(args.action ?? "");
+  const target = args.target === "user" ? "user" : "memory";
+  return action !== "read" && target === "memory";
+}
+
+// SECURITY: Protect shared MEMORY.md from prompt-injection poisoning.
+// - Tainted writes are enforced at stage='hard' so approvalMode='never' cannot bypass them.
+// - Untainted unattended writes stay at stage='policy' so explicit approvalMode='never' agents still work.
 export function createMemoryGuards(): ToolPolicyGuard[] {
   return [
+    {
+      id: "memory-poisoning-hard",
+      stage: "hard",
+      checkpoint: "pretool.approval",
+      evaluate(req: ToolPolicyRequest) {
+        if (!isSharedMemoryWrite(req) || !req.tainted) return null;
+        return {
+          action: "require_approval",
+          reason:
+            "Shared memory (MEMORY.md) writes after ingesting untrusted external data require human approval.",
+        };
+      },
+    },
     {
       id: "memory-poisoning",
       stage: "policy",
       checkpoint: "pretool.approval",
       evaluate(req: ToolPolicyRequest) {
-        if (req.toolName !== "memory") return null;
-        const args = (req.args && typeof req.args === "object" ? req.args : {}) as Record<
-          string,
-          unknown
-        >;
-        const action = String(args.action ?? "");
-        const target = args.target === "user" ? "user" : "memory";
-        if (action === "read" || target !== "memory") return null;
-        if (req.unattended) {
-          return {
-            action: "require_approval",
-            reason: "Shared memory (MEMORY.md) writes in unattended runs require human approval.",
-          };
-        }
-        if (req.tainted) {
-          return {
-            action: "require_approval",
-            reason:
-              "Shared memory (MEMORY.md) writes after ingesting untrusted external data require human approval.",
-          };
-        }
-        return null;
+        if (!isSharedMemoryWrite(req) || !req.unattended) return null;
+        return {
+          action: "require_approval",
+          reason: "Shared memory (MEMORY.md) writes in unattended runs require human approval.",
+        };
       },
     },
   ];

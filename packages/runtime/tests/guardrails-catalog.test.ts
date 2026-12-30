@@ -48,6 +48,7 @@ describe("guardrails checkpoint catalog (drift test)", () => {
           "sql-hard",
           "sql-policy",
           "sandbox-hard",
+          "memory-poisoning-hard",
           "memory-poisoning",
         ]),
       );

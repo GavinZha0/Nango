@@ -184,6 +184,49 @@ describe("PromptComposer & Prompt Preview API (T4)", () => {
         headers: authHeaders,
       });
       expect(missingRes.status).toBe(404);
+
+      // 4. Non-admin member cannot enable trustInstructions on MCP servers; untrusted server instructions are never injected.
+      const member = rt.auth.createUser({
+        email: "bob@example.com",
+        displayName: "Bob",
+        tempPassword: "member-password-123",
+        role: "member",
+      });
+      rt.auth.changePassword(member.userId, "member-password-123", "member-final-password-123");
+      const memberLogin = rt.auth.login(member.email, "member-final-password-123");
+      const memberHeaders = {
+        Authorization: `Bearer ${memberLogin.token}`,
+        "Content-Type": "application/json",
+      };
+      const denyTrustRes = await rt.gateway.app.request("/api/workspace/mcp/docs-mcp", {
+        method: "PUT",
+        headers: memberHeaders,
+        body: JSON.stringify({
+          transport: "streamable-http",
+          url: "http://127.0.0.1:9999/mcp",
+          enabled: true,
+          trustInstructions: true,
+        }),
+      });
+      expect(denyTrustRes.status).toBe(403);
+      expect(await denyTrustRes.text()).toMatch(/Admin role required/i);
+
+      // Member can save MCP config when trustInstructions stays false, and promptBlocks skips untrusted servers.
+      const okSaveRes = await rt.gateway.app.request("/api/workspace/mcp/docs-mcp", {
+        method: "PUT",
+        headers: memberHeaders,
+        body: JSON.stringify({
+          transport: "streamable-http",
+          url: "http://127.0.0.1:9999/mcp",
+          enabled: true,
+        }),
+      });
+      expect(okSaveRes.status).toBe(200);
+      const untrustedBlocks = rt.mcpHub.promptBlocks(
+        { agentId: "lead", allowWrites: false },
+        new Set(["call_tool"]),
+      );
+      expect(untrustedBlocks).toEqual([]);
     } finally {
       await rt.stop();
     }

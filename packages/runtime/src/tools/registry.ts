@@ -38,10 +38,12 @@ export class ToolRegistry {
     tools: ToolSet;
     writeTools: Set<string>;
     toolRisks: Map<string, ToolRiskLevel>;
+    untrustedTools: Set<string>;
   }> {
     const tools: ToolSet = {};
     const writeTools = new Set<string>();
     const toolRisks = new Map<string, ToolRiskLevel>();
+    const untrustedTools = new Set<string>();
 
     const scopedCaps: CapabilityGrant = { ...caps, userId: caps.userId ?? ctx.userId };
     for (const provider of this.providers.values()) {
@@ -57,6 +59,7 @@ export class ToolRegistry {
 
         if (def.isWrite) writeTools.add(def.name);
         if (def.riskLevel) toolRisks.set(def.name, def.riskLevel);
+        if (def.untrustedOutput) untrustedTools.add(def.name);
 
         tools[def.name] = tool({
           description: def.description,
@@ -75,7 +78,7 @@ export class ToolRegistry {
       }
     }
 
-    return { tools, writeTools, toolRisks };
+    return { tools, writeTools, toolRisks, untrustedTools };
   }
 
   async resolveMountedToolNames(caps: CapabilityGrant): Promise<Set<string>> {

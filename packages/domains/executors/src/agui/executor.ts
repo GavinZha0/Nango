@@ -188,6 +188,7 @@ export class AguiExecutor implements Executor {
           {
             toolCallId: ev.toolCallId,
             toolName: entry?.name ?? ev.toolCallName ?? "tool",
+            ok: true,
             result: typeof content === "string" ? redact(content) : content,
           },
           ev,

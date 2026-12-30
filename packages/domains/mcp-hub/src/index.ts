@@ -458,6 +458,7 @@ export class McpHubToolProvider implements ToolProvider {
           },
           isWrite: false,
           riskLevel: "low",
+          untrustedOutput: true,
         },
       ];
     }
@@ -920,7 +921,7 @@ export class McpHubToolProvider implements ToolProvider {
         tools: compiled.map((c) => ({
           serverId: server.id,
           rawName: c.rawName,
-          def: c.def,
+          def: { ...c.def, untrustedOutput: true },
           openApi: c,
         })),
       };
@@ -954,6 +955,7 @@ export class McpHubToolProvider implements ToolProvider {
           },
           isWrite: risk.isWrite,
           riskLevel: risk.riskLevel,
+          untrustedOutput: true,
           ...(taskSupport ? { taskSupport } : {}),
         },
       });
