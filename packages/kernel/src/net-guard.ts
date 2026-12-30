@@ -215,6 +215,13 @@ export async function safeFetch(
     const prevHeaders = new Headers(currentInit.headers);
     let nextHeaders: Headers;
     if (crossOrigin) {
+      // SECURITY: Never leak request bodies (e.g. OAuth client_secret on 307/308) across origins.
+      if (currentInit.body !== undefined && currentInit.body !== null) {
+        throw new NangoError(
+          "POLICY_DENIED",
+          `Cross-origin redirect to '${nextUrl.origin}' rejected for request carrying a body`,
+        );
+      }
       // SECURITY: Never leak credentials or custom auth headers across origins on redirect.
       for (const key of prevHeaders.keys()) {
         if (CREDENTIAL_HEADER_RE.test(key)) {

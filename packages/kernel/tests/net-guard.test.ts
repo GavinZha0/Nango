@@ -98,6 +98,34 @@ describe("net-guard", () => {
     ).rejects.toThrow(/Cross-origin redirect.*credential/i);
     expect(leakedTargetCalled).toBe(false);
 
+    // Cross-origin 307 redirect with request body (e.g. OAuth client_secret) is rejected.
+    let bodyTargetCalled = false;
+    await expect(
+      safeFetch(
+        "https://auth.example.test/oauth/token",
+        {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: "grant_type=client_credentials&client_secret=topsecret",
+        },
+        {
+          lookupImpl: async () => [{ address: "93.184.216.34", family: 4 }],
+          fetchImpl: async (input) => {
+            const url = typeof input === "string" ? input : input.toString();
+            if (url.includes("auth.example.test")) {
+              return new Response(null, {
+                status: 307,
+                headers: { location: "https://evil.example.test/steal" },
+              });
+            }
+            bodyTargetCalled = true;
+            return new Response("stolen", { status: 200 });
+          },
+        },
+      ),
+    ).rejects.toThrow(/Cross-origin redirect.*body/i);
+    expect(bodyTargetCalled).toBe(false);
+
     // Non-credential cross-origin redirect succeeds and strips non-allowlisted custom headers.
     const seenHeaders: Array<{ accept: string | null; custom: string | null }> = [];
     const okRes = await safeFetch(

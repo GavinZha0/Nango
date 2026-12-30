@@ -58,7 +58,6 @@ export interface AgentLoopConfig {
   resolveCallToolMeta?: (
     toolName: string,
   ) => { isWrite?: boolean; riskLevel?: ToolRiskLevel } | undefined;
-  sanitizeToolOutput?: (toolName: string, output: unknown) => unknown;
   redactText?: (text: string, meta?: { runId?: string; stepNo?: number }) => string;
   getRedactHoldBack?: () => number;
   initialMessages?: ModelMessage[];
@@ -163,14 +162,12 @@ export async function runAgentLoop(
   }
 
   const rawTools = cfg.tools ?? {};
-  const sanitize = cfg.sanitizeToolOutput;
   const invoker =
     cfg.invoker ??
     new ToolInvoker({
       security: ctx.security,
       blobs: store.blobs,
       resolveCallToolMeta: cfg.resolveCallToolMeta,
-      sanitizeOutput: sanitize ? (name, out) => sanitize(name, out) : undefined,
     });
 
   const baseInvokeCtx = (overrides?: Partial<InvokeContext>): InvokeContext => ({
