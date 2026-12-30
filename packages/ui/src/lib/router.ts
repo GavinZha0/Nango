@@ -14,6 +14,7 @@ const VALID_SECTIONS: ReadonlySet<string> = new Set<NavSection>([
   "mcp",
   "credentials",
   "users",
+  "profile",
   "guardrails",
   "settings",
 ]);
@@ -21,6 +22,7 @@ const VALID_SECTIONS: ReadonlySet<string> = new Set<NavSection>([
 export const FULLSCREEN_SECTIONS: ReadonlySet<NavSection> = new Set<NavSection>([
   "credentials",
   "users",
+  "profile",
   "guardrails",
   "settings",
   "memory",

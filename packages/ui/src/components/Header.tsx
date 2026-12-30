@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { BotMessageSquare, LogOut, Moon, Sun, WifiOff } from "lucide-react";
+import { BotMessageSquare, LogOut, Moon, Sun, UserRound, WifiOff } from "lucide-react";
 import { useWorkbenchStore } from "../store/workbench";
 
 interface HeaderProps {
@@ -115,8 +115,20 @@ export function Header({ connected, displayName, pendingApprovals, onLogout }: H
           {userMenuOpen && (
             <div
               role="menu"
-              className="absolute right-0 top-full z-50 mt-1 min-w-[140px] rounded-lg border border-border bg-background p-1 shadow-lg"
+              className="absolute right-0 top-full z-50 mt-1 min-w-[160px] rounded-lg border border-border bg-background p-1 shadow-lg"
             >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setUserMenuOpen(false);
+                  navigate("/profile");
+                }}
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <UserRound className="h-3.5 w-3.5" />
+                <span>User Profile</span>
+              </button>
               <button
                 type="button"
                 role="menuitem"

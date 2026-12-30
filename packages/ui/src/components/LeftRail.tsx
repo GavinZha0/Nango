@@ -3,7 +3,6 @@ import {
   BicepsFlexed,
   BookOpen,
   Bot,
-  Brain,
   CalendarClock,
   Database,
   KeyRound,
@@ -30,7 +29,6 @@ const TOP_ITEMS: Array<{ id: NavSection; label: string; icon: NavIcon }> = [
   { id: "kb", label: "Knowledge", icon: BookOpen },
   { id: "ssh", label: "SSH Hosts", icon: Terminal },
   { id: "datasources", label: "Data Sources", icon: Database },
-  { id: "memory", label: "Memory", icon: Brain },
 ];
 
 const BOTTOM_ITEMS: Array<{ id: NavSection; label: string; icon: NavIcon; adminOnly?: boolean }> = [

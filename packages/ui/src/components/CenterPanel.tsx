@@ -19,6 +19,7 @@ import { GuardrailsView } from "./guardrails/GuardrailsView";
 import { KbEditor } from "./kb/KbEditor";
 import { McpInspector } from "./mcp/McpInspector";
 import { MemoryView } from "./MemoryView";
+import { ProfileView } from "./ProfileView";
 import { ScheduleEditor } from "./schedules/ScheduleEditor";
 import { SettingsView } from "./SettingsView";
 import { SkillEditor } from "./skills/SkillEditor";
@@ -44,6 +45,7 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
 
   if (activeSection === "credentials") return <CredentialsView />;
   if (activeSection === "users") return <UsersView />;
+  if (activeSection === "profile") return <ProfileView />;
   if (activeSection === "guardrails") return <GuardrailsView />;
   if (activeSection === "settings") return <SettingsView />;
   if (activeSection === "memory") return <MemoryView />;

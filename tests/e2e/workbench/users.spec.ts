@@ -66,4 +66,32 @@ test.describe("users management", () => {
     await deleteDialog.getByRole("button", { name: "Delete", exact: true }).click();
     await expect(reloadedRow).toHaveCount(0);
   });
+
+  test("opens User Profile from header menu, displays basic info, and saves Memory Profile", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Welcome to Nango" })).toBeVisible();
+    await expect(page.getByTitle("Memory")).toHaveCount(0);
+
+    // Open User Profile via top-right user menu
+    await page.locator("header button[aria-haspopup='menu']").click();
+    await page.getByRole("menuitem", { name: "User Profile" }).click();
+
+    await expect(page).toHaveURL(/\/profile$/);
+    await expect(page.getByRole("heading", { name: "User Profile" })).toBeVisible();
+    await expect(page.getByText("gavin@example.com")).toBeVisible();
+
+    // Edit personal Memory Profile (USER.md) and verify persistence across reload
+    const textarea = page.getByLabel("Memory Profile");
+    await textarea.fill("- Prefers concise Chinese replies");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+
+    await page.reload();
+    await expect(page).toHaveURL(/\/profile$/);
+    await expect(page.getByLabel("Memory Profile")).toHaveValue(
+      "- Prefers concise Chinese replies\n",
+    );
+  });
 });

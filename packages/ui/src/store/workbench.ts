@@ -24,6 +24,7 @@ export type NavSection =
   | "mcp"
   | "credentials"
   | "users"
+  | "profile"
   | "guardrails"
   | "settings";
 
