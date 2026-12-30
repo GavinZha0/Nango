@@ -110,7 +110,7 @@ const BUILTIN_CATASTROPHIC_RE: readonly RegExp[] = [
   /\brm\s+-[a-zA-Z]*f[a-zA-Z]*r[a-zA-Z]*\s+(\/\s*$|\/\*)/,
 ];
 
-function escapeRegexLiteral(s: string): string {
+export function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
@@ -122,7 +122,7 @@ export function compileCommandRule(rawRule: string): RegExp {
   }
   const body = rule
     .split(/\s+/)
-    .map((part) => part.split("*").map(escapeRegexLiteral).join(".*"))
+    .map((part) => part.split("*").map(escapeRegExp).join(".*"))
     .join("\\s+");
   // Path-like rule (e.g. /etc/shadow) matches anywhere in the command or segment.
   if (rule.startsWith("/")) {
@@ -147,62 +147,6 @@ const SHELL_INTERPRETERS = new Set([
   "node",
 ]);
 
-const SIMPLE_READONLY_CMDS = new Set([
-  "uptime",
-  "uname",
-  "hostname",
-  "whoami",
-  "id",
-  "date",
-  "w",
-  "who",
-  "df",
-  "du",
-  "free",
-  "ps",
-  "vmstat",
-  "iostat",
-  "lscpu",
-  "lsblk",
-  "lsof",
-  "nproc",
-  "ls",
-  "ll",
-  "pwd",
-  "stat",
-  "file",
-  "wc",
-  "cat",
-  "head",
-  "tail",
-  "grep",
-  "egrep",
-  "fgrep",
-  "rg",
-  "sort",
-  "uniq",
-  "cut",
-  "tr",
-  "which",
-  "whereis",
-  "realpath",
-  "readlink",
-  "basename",
-  "dirname",
-  "ifconfig",
-  "ss",
-  "netstat",
-  "dig",
-  "nslookup",
-  "host",
-  "traceroute",
-  "ping",
-  "journalctl",
-  "echo",
-  "true",
-  "false",
-]);
-
 const SUBCOMMAND_READONLY: Record<string, ReadonlySet<string>> = {
   ip: new Set(["addr", "address", "a", "route", "r", "link", "l", "neigh", "n"]),
   systemctl: new Set([
@@ -218,6 +162,17 @@ const SUBCOMMAND_READONLY: Record<string, ReadonlySet<string>> = {
   kubectl: new Set(["get", "describe", "logs", "top", "version", "cluster-info", "api-resources"]),
   git: new Set(["status", "log", "diff", "show", "branch", "tag", "rev-parse", "remote"]),
 };
+
+const SPECIAL_READONLY_CMDS = new Set(["find", "service", ...Object.keys(SUBCOMMAND_READONLY)]);
+
+const SIMPLE_READONLY_CMDS = new Set([
+  ...BUILTIN_READONLY_CATEGORIES.flatMap((c) => c.commands).filter(
+    (cmd) => !SPECIAL_READONLY_CMDS.has(cmd),
+  ),
+  "echo",
+  "true",
+  "false",
+]);
 
 export interface ShellLexAnalysis {
   segments: string[];

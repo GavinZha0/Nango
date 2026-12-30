@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { killProcessTree } from "@nango/kernel";
 import { DEFAULT_USER_ID, NangoError } from "@nango/shared";
 import { scanPythonCode } from "../static-scan.js";
 import {
@@ -17,25 +18,6 @@ import type { PyodideRuntimeManager } from "./runtime-manager.js";
 
 const SAFE_DATASET_NAME = /^[a-z0-9][a-z0-9_-]{0,127}$/;
 const MAX_TOTAL_DATASET_BYTES = 128 * 1024 * 1024;
-
-function killProcessTree(pid: number): void {
-  if (process.platform === "win32") {
-    try {
-      spawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
-        stdio: "ignore",
-        windowsHide: true,
-      });
-    } catch {
-      // ignore
-    }
-    return;
-  }
-  try {
-    process.kill(pid, "SIGKILL");
-  } catch {
-    // ignore
-  }
-}
 
 function collectFilesRecursive(
   dir: string,

@@ -2,6 +2,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, extname, isAbsolute, join, resolve } from "node:path";
+import { buildSafeChildEnv, killProcessTree } from "@nango/kernel";
 import {
   NangoError,
   createId,
@@ -15,35 +16,15 @@ import {
   type TokenUsage,
 } from "@nango/shared";
 
-const SAFE_ENV_KEYS = new Set([
-  "PATH",
-  "PATHEXT",
-  "HOME",
-  "USERPROFILE",
-  "HOMEDRIVE",
-  "HOMEPATH",
-  "APPDATA",
-  "LOCALAPPDATA",
+const CLI_EXTRA_ENV_KEYS = [
   "XDG_CONFIG_HOME",
   "XDG_DATA_HOME",
   "XDG_CACHE_HOME",
-  "TEMP",
-  "TMP",
-  "TMPDIR",
-  "SYSTEMROOT",
-  "COMSPEC",
-  "LANG",
-  "LC_ALL",
-  "TERM",
-  "SHELL",
   "NODE_EXTRA_CA_CERTS",
   "HTTP_PROXY",
   "HTTPS_PROXY",
   "NO_PROXY",
-  "http_proxy",
-  "https_proxy",
-  "no_proxy",
-]);
+];
 
 export interface CliExecutorDeps {
   getEndpoint: (endpointId: string) => ExternalEndpointConfig | undefined;
@@ -55,14 +36,7 @@ export interface CliExecutorDeps {
 
 // SECURITY: Strip daemon secrets and nesting markers; keep only baseline OS/toolchain env vars.
 export function buildSafeCliEnv(sourceEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const out: NodeJS.ProcessEnv = {};
-  for (const [k, v] of Object.entries(sourceEnv)) {
-    if (v === undefined) continue;
-    if (SAFE_ENV_KEYS.has(k) || SAFE_ENV_KEYS.has(k.toUpperCase())) {
-      out[k] = v;
-    }
-  }
-  return out;
+  return buildSafeChildEnv({ sourceEnv, extraKeys: CLI_EXTRA_ENV_KEYS });
 }
 
 // QUIRK: On Windows, Node spawn(shell: false) cannot execute .cmd/.bat shims (throws ENOENT).
@@ -131,35 +105,6 @@ export function resolveWindowsCliCommand(
     // Fall through to raw path.
   }
   return { command: found, args };
-}
-
-function killProcessTree(child: ChildProcess): void {
-  const pid = child.pid;
-  if (!pid) return;
-  try {
-    if (process.platform === "win32") {
-      spawn("taskkill", ["/pid", String(pid), "/T", "/F"], {
-        stdio: "ignore",
-        windowsHide: true,
-      });
-    } else {
-      try {
-        process.kill(-pid, "SIGTERM");
-      } catch {
-        child.kill("SIGTERM");
-      }
-      const timer = setTimeout(() => {
-        try {
-          process.kill(-pid, "SIGKILL");
-        } catch {
-          child.kill("SIGKILL");
-        }
-      }, 2000);
-      timer.unref();
-    }
-  } catch {
-    // Process already exited.
-  }
 }
 
 function buildCliArgs(
@@ -536,11 +481,11 @@ export class CliExecutor implements Executor {
     let timedOut = false;
     const timeoutTimer = setTimeout(() => {
       timedOut = true;
-      killProcessTree(child);
+      killProcessTree(child, { gracefulMs: 2000 });
     }, endpointCfg.syncTimeoutSec * 1000);
     timeoutTimer.unref();
 
-    const onAbort = () => killProcessTree(child);
+    const onAbort = () => killProcessTree(child, { gracefulMs: 2000 });
     signal.addEventListener("abort", onAbort, { once: true });
 
     let stderrBuf = "";
@@ -700,6 +645,6 @@ export class CliExecutor implements Executor {
 
   async cancel(runId: string): Promise<void> {
     const child = this.activeChildren.get(runId);
-    if (child) killProcessTree(child);
+    if (child) killProcessTree(child, { gracefulMs: 2000 });
   }
 }

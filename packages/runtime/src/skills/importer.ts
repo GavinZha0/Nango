@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { buildSafeChildEnv } from "@nango/kernel";
 import {
   NangoError,
   SkillDefinitionSchema,
@@ -65,45 +66,13 @@ const STAGING_TTL_MS = 5 * 60 * 1000;
 const GITHUB_FETCH_TIMEOUT_MS = 15_000;
 const NPX_TIMEOUT_MS = 90_000;
 const IGNORED_SEGMENTS = new Set([".git", "node_modules", "__pycache__", ".DS_Store"]);
-
-const SAFE_NPX_ENV_KEYS = new Set(
-  [
-    "PATH",
-    "SystemRoot",
-    "COMSPEC",
-    "TEMP",
-    "TMP",
-    "TMPDIR",
-    "APPDATA",
-    "LOCALAPPDATA",
-    "PATHEXT",
-    "WINDIR",
-    "PROGRAMFILES",
-    "PROGRAMFILES(X86)",
-    "SYSTEMDRIVE",
-    "HOMEDRIVE",
-    "HOMEPATH",
-    "LANG",
-    "LC_ALL",
-    "LC_CTYPE",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "NO_PROXY",
-    "NODE_EXTRA_CA_CERTS",
-  ].map((k) => k.toUpperCase()),
-);
+const NPX_EXTRA_ENV_KEYS = ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS"];
 
 function buildSafeNpxEnv(tempDir: string): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) {
-    if (v !== undefined && SAFE_NPX_ENV_KEYS.has(k.toUpperCase())) {
-      env[k] = v;
-    }
-  }
-  env.CI = "1";
-  env.HOME = tempDir;
-  env.USERPROFILE = tempDir;
-  return env;
+  return buildSafeChildEnv({
+    extraKeys: NPX_EXTRA_ENV_KEYS,
+    overrides: { CI: "1", HOME: tempDir, USERPROFILE: tempDir },
+  });
 }
 
 interface StagingEntry {

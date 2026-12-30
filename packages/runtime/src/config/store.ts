@@ -1,6 +1,7 @@
 // File-backed configuration store persisted to ~/NangoSpace/config/settings.yaml.
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { writeAtomicFile } from "@nango/kernel";
 import {
   AuthorizedPathSchema,
   CONFIG_DEFAULTS,
@@ -136,13 +137,10 @@ export class ConfigStore {
   }
 
   private save(): void {
-    mkdirSync(dirname(this.filePath), { recursive: true });
-    const tmp = `${this.filePath}.${process.pid}.tmp`;
     const doc: Record<string, unknown> = { ...this.overrides };
     if (Object.keys(this.previousValues).length > 0) {
       doc.previous = this.previousValues;
     }
-    writeFileSync(tmp, stringifyYaml(doc), "utf8");
-    renameSync(tmp, this.filePath);
+    writeAtomicFile(this.filePath, stringifyYaml(doc));
   }
 }

@@ -1,15 +1,7 @@
 // File-first writers & path-jailed readers for ~/Nango/space/kb/<id>/.
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
-import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { isWithinRoot, resolveRealPath, writeAtomicFile } from "@nango/kernel";
 import { NangoError } from "@nango/shared";
 import { stringify as stringifyYaml } from "yaml";
 import { parseMarkdownFrontmatter } from "../workspace/loader.js";
@@ -33,30 +25,6 @@ function assertSafeKbId(id: string): void {
   }
 }
 
-function writeAtomic(filePath: string, content: string | Buffer): void {
-  mkdirSync(dirname(filePath), { recursive: true });
-  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  if (typeof content === "string") writeFileSync(tmp, content, "utf8");
-  else writeFileSync(tmp, content);
-  renameSync(tmp, filePath);
-}
-
-function resolveNearestRealPath(p: string): string {
-  const abs = resolve(p);
-  if (existsSync(abs)) return realpathSync(abs);
-  const tail: string[] = [];
-  let cur = abs;
-  while (true) {
-    const parent = dirname(cur);
-    if (parent === cur) return abs;
-    tail.unshift(cur.slice(parent.length).replace(/^[\\/]+/, ""));
-    cur = parent;
-    if (existsSync(cur)) {
-      return join(realpathSync(cur), ...tail);
-    }
-  }
-}
-
 // SECURITY: Confine every KB file operation strictly inside ~/Nango/space/kb/<kbId>/.
 export function resolveKbPath(rootDir: string, kbId: string, relPath: string): string {
   assertSafeKbId(kbId);
@@ -71,13 +39,13 @@ export function resolveKbPath(rootDir: string, kbId: string, relPath: string): s
   }
   const kbDir = resolve(join(rootDir, "kb", kbId));
   const target = resolve(kbDir, cleanRel);
-  if (target !== kbDir && !target.startsWith(`${kbDir}${sep}`)) {
+  if (!isWithinRoot(kbDir, target)) {
     throw new NangoError("POLICY_DENIED", `KB path escapes directory: '${relPath}'`);
   }
   if (existsSync(kbDir)) {
-    const realRoot = realpathSync(kbDir);
-    const realTarget = resolveNearestRealPath(target);
-    if (realTarget !== realRoot && !realTarget.startsWith(`${realRoot}${sep}`)) {
+    const realRoot = resolveRealPath(kbDir);
+    const realTarget = resolveRealPath(target);
+    if (!isWithinRoot(realRoot, realTarget)) {
       throw new NangoError("POLICY_DENIED", `Symlink escapes KB directory: '${relPath}'`);
     }
   }
@@ -119,7 +87,7 @@ export function saveKbIndex(rootDir: string, kbId: string, input: SaveKbIndexInp
   const frontmatter: Record<string, unknown> = { name, version, enabled };
   if (description) frontmatter.description = description;
   const content = `---\n${stringifyYaml(frontmatter).trim()}\n---\n\n${body.trim()}\n`;
-  writeAtomic(indexPath, content);
+  writeAtomicFile(indexPath, content);
   return indexPath;
 }
 
@@ -215,7 +183,7 @@ export function writeKbTextFile(
     );
   }
   const fullPath = resolveKbPath(rootDir, kbId, cleanRel);
-  writeAtomic(fullPath, finalContent);
+  writeAtomicFile(fullPath, finalContent);
   return { path: cleanRel, size: bytes };
 }
 
@@ -232,7 +200,7 @@ export function writeKbAssetFile(
     throw new NangoError("INVALID_STATE", `Asset '${targetRel}' exceeds ${MAX_ASSET_BYTES} bytes`);
   }
   const fullPath = resolveKbPath(rootDir, kbId, targetRel);
-  writeAtomic(fullPath, buf);
+  writeAtomicFile(fullPath, buf);
   return { path: targetRel, size: buf.byteLength };
 }
 

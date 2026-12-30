@@ -3,7 +3,7 @@ import { SkillsClient, type Skill as McpSkill } from "@modelcontextprotocol/clie
 import { TasksClientExtension } from "@modelcontextprotocol/client/ext/tasks";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { NangoError, type McpServerConfig } from "@nango/shared";
-import { assertSafeOutboundUrl, createSafeFetch } from "@nango/kernel";
+import { assertSafeOutboundUrl, buildSafeChildEnv, createSafeFetch } from "@nango/kernel";
 
 export interface ResolvedMcpAuth {
   headers: Record<string, string>;
@@ -28,46 +28,6 @@ export interface McpConnectionPoolOptions {
   ) => Promise<ResolvedMcpAuth | null> | ResolvedMcpAuth | null;
   getKeepAliveSec?: () => number;
   fetchImpl?: typeof fetch;
-}
-
-const SAFE_ENV_KEYS = new Set(
-  [
-    "PATH",
-    "HOME",
-    "USERPROFILE",
-    "SystemRoot",
-    "COMSPEC",
-    "TEMP",
-    "TMP",
-    "TMPDIR",
-    "LANG",
-    "LC_ALL",
-    "LC_CTYPE",
-    "TERM",
-    "USER",
-    "USERNAME",
-    "SHELL",
-    "APPDATA",
-    "LOCALAPPDATA",
-    "NODE_ENV",
-    "PATHEXT",
-    "WINDIR",
-    "PROGRAMFILES",
-    "PROGRAMFILES(X86)",
-    "SYSTEMDRIVE",
-    "HOMEDRIVE",
-    "HOMEPATH",
-  ].map((k) => k.toUpperCase()),
-);
-
-function buildSafeChildEnv(): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) {
-    if (v !== undefined && SAFE_ENV_KEYS.has(k.toUpperCase())) {
-      env[k] = v;
-    }
-  }
-  return env;
 }
 
 export class McpConnectionPool {

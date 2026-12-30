@@ -1,7 +1,8 @@
 // Local & small-team password auth, HMAC session tokens, and one-time WS tickets (zero external deps).
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { writeAtomicFile } from "@nango/kernel";
 import {
   DEFAULT_USER_ID,
   NangoError,
@@ -483,10 +484,10 @@ export class LocalAuthManager {
   }
 
   private persist(record: StoredAuthRecord): void {
-    mkdirSync(dirname(this.filePath), { recursive: true, mode: 0o700 });
-    const tmp = `${this.filePath}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(record, null, 2), { mode: 0o600 });
-    renameSync(tmp, this.filePath);
+    writeAtomicFile(this.filePath, JSON.stringify(record, null, 2), {
+      mode: 0o600,
+      dirMode: 0o700,
+    });
     this.cached = record;
   }
 

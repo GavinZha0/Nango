@@ -1,16 +1,8 @@
 // File-first writers for ~/Nango/space/ assets (agents/*.md, skills/<id>/, config/mcp.json).
 import { createHash } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { isWithinRoot, resolveRealPath, writeAtomicFile } from "@nango/kernel";
 import {
   AgentDefinitionSchema,
   DataSourceConfigSchema,
@@ -42,13 +34,6 @@ function assertSafeId(id: string): void {
   if (!SAFE_ID.test(id)) {
     throw new NangoError("INVALID_STATE", `Invalid asset id: '${id}'`);
   }
-}
-
-function writeAtomic(filePath: string, content: string): void {
-  mkdirSync(dirname(filePath), { recursive: true });
-  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmp, content, "utf8");
-  renameSync(tmp, filePath);
 }
 
 export function saveAgentFile(
@@ -93,7 +78,7 @@ export function saveAgentFile(
   if (parsed.dataSources.length) frontmatter.dataSources = parsed.dataSources;
 
   const content = `---\n${stringifyYaml(frontmatter).trim()}\n---\n\n${parsed.systemPrompt.trim()}\n`;
-  writeAtomic(filePath, content);
+  writeAtomicFile(filePath, content);
   return parsed;
 }
 
@@ -133,7 +118,7 @@ export function saveSkillFile(
   if (parsed.source) frontmatter.source = parsed.source;
 
   const content = `---\n${stringifyYaml(frontmatter).trim()}\n---\n\n${parsed.body.trim()}\n`;
-  writeAtomic(filePath, content);
+  writeAtomicFile(filePath, content);
   return parsed;
 }
 
@@ -150,13 +135,13 @@ function resolveSkillPath(rootDir: string, skillId: string, relPath: string): st
   }
   const skillDir = resolve(join(rootDir, "skills", skillId));
   const target = resolve(skillDir, cleanRel);
-  if (target !== skillDir && !target.startsWith(`${skillDir}${sep}`)) {
+  if (!isWithinRoot(skillDir, target)) {
     throw new NangoError("POLICY_DENIED", `Skill path escapes directory: '${relPath}'`);
   }
   if (existsSync(skillDir) && existsSync(target)) {
-    const realRoot = realpathSync(skillDir);
-    const realTarget = realpathSync(target);
-    if (realTarget !== realRoot && !realTarget.startsWith(`${realRoot}${sep}`)) {
+    const realRoot = resolveRealPath(skillDir);
+    const realTarget = resolveRealPath(target);
+    if (!isWithinRoot(realRoot, realTarget)) {
       throw new NangoError("POLICY_DENIED", `Symlink escapes skill directory: '${relPath}'`);
     }
   }
@@ -215,7 +200,7 @@ export function saveRawSkillMd(rootDir: string, skillId: string, rawSkillMd: str
     dirPath,
     files: [],
   });
-  writeAtomic(
+  writeAtomicFile(
     join(dirPath, "SKILL.md"),
     rawSkillMd.endsWith("\n") ? rawSkillMd : `${rawSkillMd}\n`,
   );
@@ -233,7 +218,7 @@ export function writeSkillHelperFile(
     return;
   }
   const fullPath = resolveSkillPath(rootDir, skillId, cleanRel);
-  writeAtomic(fullPath, content);
+  writeAtomicFile(fullPath, content);
 }
 
 export function renameSkillHelperPath(
@@ -306,7 +291,7 @@ export function saveMcpServerConfig(
   }
   const { id: _ignored, ...rest } = parsed;
   doc.servers[id] = rest;
-  writeAtomic(mcpPath, JSON.stringify(doc, null, 2) + "\n");
+  writeAtomicFile(mcpPath, JSON.stringify(doc, null, 2) + "\n");
   return parsed;
 }
 
@@ -325,7 +310,7 @@ export function deleteMcpServerConfig(rootDir: string, id: string): void {
     servers: nextServers,
     ...(raw.groups ? { groups: raw.groups } : {}),
   };
-  writeAtomic(mcpPath, JSON.stringify(doc, null, 2) + "\n");
+  writeAtomicFile(mcpPath, JSON.stringify(doc, null, 2) + "\n");
 }
 
 export function saveToolGroupConfig(
@@ -354,7 +339,7 @@ export function saveToolGroupConfig(
   }
   const { id: _ignored, ...rest } = parsed;
   doc.groups[id] = rest;
-  writeAtomic(mcpPath, JSON.stringify(doc, null, 2) + "\n");
+  writeAtomicFile(mcpPath, JSON.stringify(doc, null, 2) + "\n");
   return parsed;
 }
 
@@ -373,20 +358,62 @@ export function deleteToolGroupConfig(rootDir: string, id: string): void {
     servers: raw.servers ?? {},
     ...(Object.keys(nextGroups).length > 0 ? { groups: nextGroups } : {}),
   };
-  writeAtomic(mcpPath, JSON.stringify(doc, null, 2) + "\n");
+  writeAtomicFile(mcpPath, JSON.stringify(doc, null, 2) + "\n");
 }
 
-function readExternalEndpointsList(rootDir: string): ExternalEndpointConfig[] {
-  const filePath = join(rootDir, "config", "external-agents.yaml");
+interface YamlListSchema<T extends { id: string }> {
+  parse(data: unknown): T;
+  safeParse(data: unknown): { success: true; data: T } | { success: false };
+}
+
+function readYamlList<T extends { id: string }>(
+  filePath: string,
+  rootKey: string,
+  schema: YamlListSchema<T>,
+): T[] {
   if (!existsSync(filePath)) return [];
-  const raw = parseYaml(readFileSync(filePath, "utf8")) as { endpoints?: unknown[] } | null;
-  if (!Array.isArray(raw?.endpoints)) return [];
-  const out: ExternalEndpointConfig[] = [];
-  for (const item of raw.endpoints) {
-    const parsed = ExternalEndpointConfigSchema.safeParse(item);
+  const raw = parseYaml(readFileSync(filePath, "utf8")) as Record<string, unknown> | null;
+  const list = raw?.[rootKey];
+  if (!Array.isArray(list)) return [];
+  const out: T[] = [];
+  for (const item of list) {
+    const parsed = schema.safeParse(item);
     if (parsed.success) out.push(parsed.data);
   }
   return out;
+}
+
+function upsertYamlListItem<T extends { id: string }>(
+  rootDir: string,
+  filename: string,
+  rootKey: string,
+  schema: YamlListSchema<T>,
+  id: string,
+  input: Partial<Omit<T, "id">>,
+): T {
+  assertSafeId(id);
+  const parsed = schema.parse({ ...input, id });
+  const filePath = join(rootDir, "config", filename);
+  const existing = readYamlList(filePath, rootKey, schema);
+  const idx = existing.findIndex((item) => item.id === id);
+  if (idx >= 0) existing[idx] = parsed;
+  else existing.push(parsed);
+  writeAtomicFile(filePath, `${stringifyYaml({ [rootKey]: existing }).trim()}\n`);
+  return parsed;
+}
+
+function deleteYamlListItem<T extends { id: string }>(
+  rootDir: string,
+  filename: string,
+  rootKey: string,
+  schema: YamlListSchema<T>,
+  id: string,
+): void {
+  assertSafeId(id);
+  const filePath = join(rootDir, "config", filename);
+  if (!existsSync(filePath)) return;
+  const next = readYamlList(filePath, rootKey, schema).filter((item) => item.id !== id);
+  writeAtomicFile(filePath, `${stringifyYaml({ [rootKey]: next }).trim()}\n`);
 }
 
 export function saveExternalEndpointConfig(
@@ -394,37 +421,24 @@ export function saveExternalEndpointConfig(
   id: string,
   input: Partial<Omit<ExternalEndpointConfig, "id">>,
 ): ExternalEndpointConfig {
-  assertSafeId(id);
-  const parsed = ExternalEndpointConfigSchema.parse({ ...input, id });
-  const existing = readExternalEndpointsList(rootDir);
-  const idx = existing.findIndex((e) => e.id === id);
-  if (idx >= 0) existing[idx] = parsed;
-  else existing.push(parsed);
-  const filePath = join(rootDir, "config", "external-agents.yaml");
-  writeAtomic(filePath, `${stringifyYaml({ endpoints: existing }).trim()}\n`);
-  return parsed;
+  return upsertYamlListItem(
+    rootDir,
+    "external-agents.yaml",
+    "endpoints",
+    ExternalEndpointConfigSchema,
+    id,
+    input,
+  );
 }
 
 export function deleteExternalEndpointConfig(rootDir: string, id: string): void {
-  assertSafeId(id);
-  const existing = readExternalEndpointsList(rootDir);
-  const next = existing.filter((e) => e.id !== id);
-  const filePath = join(rootDir, "config", "external-agents.yaml");
-  if (!existsSync(filePath)) return;
-  writeAtomic(filePath, `${stringifyYaml({ endpoints: next }).trim()}\n`);
-}
-
-function readSchedulesList(rootDir: string): ScheduleConfig[] {
-  const filePath = join(rootDir, "config", "schedules.yaml");
-  if (!existsSync(filePath)) return [];
-  const raw = parseYaml(readFileSync(filePath, "utf8")) as { schedules?: unknown[] } | null;
-  if (!Array.isArray(raw?.schedules)) return [];
-  const out: ScheduleConfig[] = [];
-  for (const item of raw.schedules) {
-    const parsed = ScheduleConfigSchema.safeParse(item);
-    if (parsed.success) out.push(parsed.data);
-  }
-  return out;
+  deleteYamlListItem(
+    rootDir,
+    "external-agents.yaml",
+    "endpoints",
+    ExternalEndpointConfigSchema,
+    id,
+  );
 }
 
 export function saveScheduleConfig(
@@ -432,37 +446,18 @@ export function saveScheduleConfig(
   id: string,
   input: Partial<Omit<ScheduleConfig, "id">>,
 ): ScheduleConfig {
-  assertSafeId(id);
-  const parsed = ScheduleConfigSchema.parse({ ...input, id });
-  const existing = readSchedulesList(rootDir);
-  const idx = existing.findIndex((s) => s.id === id);
-  if (idx >= 0) existing[idx] = parsed;
-  else existing.push(parsed);
-  const filePath = join(rootDir, "config", "schedules.yaml");
-  writeAtomic(filePath, `${stringifyYaml({ schedules: existing }).trim()}\n`);
-  return parsed;
+  return upsertYamlListItem(
+    rootDir,
+    "schedules.yaml",
+    "schedules",
+    ScheduleConfigSchema,
+    id,
+    input,
+  );
 }
 
 export function deleteScheduleConfig(rootDir: string, id: string): void {
-  assertSafeId(id);
-  const existing = readSchedulesList(rootDir);
-  const next = existing.filter((s) => s.id !== id);
-  const filePath = join(rootDir, "config", "schedules.yaml");
-  if (!existsSync(filePath)) return;
-  writeAtomic(filePath, `${stringifyYaml({ schedules: next }).trim()}\n`);
-}
-
-function readSshHostsList(rootDir: string): SshHostConfig[] {
-  const filePath = join(rootDir, "config", "ssh.yaml");
-  if (!existsSync(filePath)) return [];
-  const raw = parseYaml(readFileSync(filePath, "utf8")) as { hosts?: unknown[] } | null;
-  if (!Array.isArray(raw?.hosts)) return [];
-  const out: SshHostConfig[] = [];
-  for (const item of raw.hosts) {
-    const parsed = SshHostConfigSchema.safeParse(item);
-    if (parsed.success) out.push(parsed.data);
-  }
-  return out;
+  deleteYamlListItem(rootDir, "schedules.yaml", "schedules", ScheduleConfigSchema, id);
 }
 
 export function saveSshHostConfig(
@@ -470,37 +465,11 @@ export function saveSshHostConfig(
   id: string,
   input: Partial<Omit<SshHostConfig, "id">>,
 ): SshHostConfig {
-  assertSafeId(id);
-  const parsed = SshHostConfigSchema.parse({ ...input, id });
-  const existing = readSshHostsList(rootDir);
-  const idx = existing.findIndex((h) => h.id === id);
-  if (idx >= 0) existing[idx] = parsed;
-  else existing.push(parsed);
-  const filePath = join(rootDir, "config", "ssh.yaml");
-  writeAtomic(filePath, `${stringifyYaml({ hosts: existing }).trim()}\n`);
-  return parsed;
+  return upsertYamlListItem(rootDir, "ssh.yaml", "hosts", SshHostConfigSchema, id, input);
 }
 
 export function deleteSshHostConfig(rootDir: string, id: string): void {
-  assertSafeId(id);
-  const existing = readSshHostsList(rootDir);
-  const next = existing.filter((h) => h.id !== id);
-  const filePath = join(rootDir, "config", "ssh.yaml");
-  if (!existsSync(filePath)) return;
-  writeAtomic(filePath, `${stringifyYaml({ hosts: next }).trim()}\n`);
-}
-
-function readDataSourcesList(rootDir: string): DataSourceConfig[] {
-  const filePath = join(rootDir, "config", "datasources.yaml");
-  if (!existsSync(filePath)) return [];
-  const raw = parseYaml(readFileSync(filePath, "utf8")) as { sources?: unknown[] } | null;
-  if (!Array.isArray(raw?.sources)) return [];
-  const out: DataSourceConfig[] = [];
-  for (const item of raw.sources) {
-    const parsed = DataSourceConfigSchema.safeParse(item);
-    if (parsed.success) out.push(parsed.data);
-  }
-  return out;
+  deleteYamlListItem(rootDir, "ssh.yaml", "hosts", SshHostConfigSchema, id);
 }
 
 export function saveDataSourceConfig(
@@ -508,24 +477,18 @@ export function saveDataSourceConfig(
   id: string,
   input: Partial<Omit<DataSourceConfig, "id">>,
 ): DataSourceConfig {
-  assertSafeId(id);
-  const parsed = DataSourceConfigSchema.parse({ ...input, id });
-  const existing = readDataSourcesList(rootDir);
-  const idx = existing.findIndex((s) => s.id === id);
-  if (idx >= 0) existing[idx] = parsed;
-  else existing.push(parsed);
-  const filePath = join(rootDir, "config", "datasources.yaml");
-  writeAtomic(filePath, `${stringifyYaml({ sources: existing }).trim()}\n`);
-  return parsed;
+  return upsertYamlListItem(
+    rootDir,
+    "datasources.yaml",
+    "sources",
+    DataSourceConfigSchema,
+    id,
+    input,
+  );
 }
 
 export function deleteDataSourceConfig(rootDir: string, id: string): void {
-  assertSafeId(id);
-  const existing = readDataSourcesList(rootDir);
-  const next = existing.filter((s) => s.id !== id);
-  const filePath = join(rootDir, "config", "datasources.yaml");
-  if (!existsSync(filePath)) return;
-  writeAtomic(filePath, `${stringifyYaml({ sources: next }).trim()}\n`);
+  deleteYamlListItem(rootDir, "datasources.yaml", "sources", DataSourceConfigSchema, id);
 }
 
 export function getPoliciesFileVersion(rootDir: string): string {
@@ -557,7 +520,7 @@ export function saveGuardrailsConfig(
   const doc = parseDocument(raw || "{}\n");
   doc.set("guardrails", parsed);
   const rendered = doc.toString();
-  writeAtomic(filePath, rendered.endsWith("\n") ? rendered : `${rendered}\n`);
+  writeAtomicFile(filePath, rendered.endsWith("\n") ? rendered : `${rendered}\n`);
 
   return {
     guardrails: parsed,

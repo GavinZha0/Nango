@@ -3,6 +3,7 @@ import vm from "node:vm";
 import {
   NangoError,
   PRIVACY_PRESET_SPECS,
+  escapeRegExp,
   type PrivacyPresetId,
   type PrivacyRuleConfig,
   type PrivacyScope,
@@ -97,10 +98,6 @@ const PRESET_DEFS: Record<PrivacyPresetId, PresetRuntimeDef> = {
     maxMatchLength: 256,
   },
 };
-
-function escapeRegExp(literal: string): string {
-  return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
 
 // SECURITY: Validate user regexes at save time with 'u' flag and bounded node:vm ReDoS self-test.
 export function assertSafeRegexPattern(pattern: string): void {

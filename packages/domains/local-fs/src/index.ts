@@ -1,17 +1,14 @@
 // Path-jailed host file & local CLI ToolProvider sharing @nango/kernel PathJail.
 import { execFile } from "node:child_process";
-import {
-  appendFileSync,
-  chmodSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  statSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { DEFAULT_BLOCKED_PATHS, evaluatePathAccess, resolveRealPath } from "@nango/kernel";
+import {
+  DEFAULT_BLOCKED_PATHS,
+  buildSafeChildEnv,
+  evaluatePathAccess,
+  resolveRealPath,
+  writeAtomicFile,
+} from "@nango/kernel";
 import {
   NangoError,
   type AuthorizedPath,
@@ -38,70 +35,6 @@ export interface LocalFsOptions {
 }
 
 const RUN_CMD_MAX_BUFFER = 8 * 1024 * 1024;
-
-const SAFE_ENV_KEYS = new Set(
-  [
-    "PATH",
-    "HOME",
-    "USERPROFILE",
-    "SystemRoot",
-    "COMSPEC",
-    "TEMP",
-    "TMP",
-    "TMPDIR",
-    "LANG",
-    "LC_ALL",
-    "LC_CTYPE",
-    "TERM",
-    "USER",
-    "USERNAME",
-    "SHELL",
-    "APPDATA",
-    "LOCALAPPDATA",
-    "NODE_ENV",
-    "PATHEXT",
-    "WINDIR",
-    "PROGRAMFILES",
-    "PROGRAMFILES(X86)",
-    "SYSTEMDRIVE",
-    "HOMEDRIVE",
-    "HOMEPATH",
-  ].map((k) => k.toUpperCase()),
-);
-
-function atomicWriteFile(target: string, content: string): void {
-  let existingMode: number | undefined;
-  try {
-    existingMode = statSync(target).mode & 0o777;
-  } catch {
-    // New file — let OS umask decide default mode.
-  }
-  const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
-  try {
-    writeFileSync(tmp, content, "utf8");
-    if (existingMode !== undefined) {
-      chmodSync(tmp, existingMode);
-    }
-    renameSync(tmp, target);
-  } catch (err) {
-    try {
-      unlinkSync(tmp);
-    } catch {
-      // Ignore cleanup errors.
-    }
-    throw err;
-  }
-}
-
-function buildSafeChildEnv(): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) {
-    if (v !== undefined && SAFE_ENV_KEYS.has(k.toUpperCase())) {
-      env[k] = v;
-    }
-  }
-  return env;
-}
 
 function resolveShell(pref: string): { bin: string; args: (cmd: string) => string[] } {
   if (pref === "powershell" || (pref === "auto" && process.platform === "win32")) {
@@ -355,7 +288,7 @@ export class LocalFsToolProvider implements ToolProvider {
       if (a.mode === "append") {
         appendFileSync(target, content, "utf8");
       } else {
-        atomicWriteFile(target, content);
+        writeAtomicFile(target, content, { preserveMode: true });
       }
       return { path: target, bytes: Buffer.byteLength(content, "utf8") };
     }
@@ -385,7 +318,7 @@ export class LocalFsToolProvider implements ToolProvider {
       const updated = replaceAll
         ? parts.join(newText)
         : existing.slice(0, firstIndex) + newText + existing.slice(firstIndex + oldText.length);
-      atomicWriteFile(target, updated);
+      writeAtomicFile(target, updated, { preserveMode: true });
       return {
         path: target,
         replacements: replaceAll ? count : 1,
