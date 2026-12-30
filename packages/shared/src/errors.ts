@@ -1,6 +1,7 @@
 export type ErrorCode =
   | "INVALID_STATE"
   | "NOT_FOUND"
+  | "CONFLICT"
   | "POLICY_DENIED"
   | "APPROVAL_REQUIRED"
   | "CONCURRENCY_LIMIT"

@@ -50,9 +50,8 @@ flowchart LR
 
 ### Checkpoint 1 — Ingress & Untrusted Data Framing
 - **Mandatory Inbox Injection Fence (Always On)**: Every non-interactive trigger (subtask completion, Cron, Heartbeat, Webhook, A2A push) enters via `inbox` and is wrapped by `formatInboxAsData()` as an explicit **untrusted external data** tool result—never concatenated into `system` or `user` instructions.
-- **Planned: Optional Input Guard (Off by Default for Interactive Chat)**:
-  - Lightweight regex/keyword rules in `policies.yaml` (e.g., warn/redact if a user accidentally pastes a live API key into chat).
-  - Optional semantic check via a fast/decision model for users who explicitly enable prompt-injection or content moderation on incoming prompts.
+- **Input Sensitive Data Protection (`ingress.sensitive`)**: Scans interactive user prompts (`run.start`, `followup.send`, `steering.send`) before task persistence and model invocation for pasted vault secrets, common credential formats (`sk-...`, `AKIA...`, `ghp_...`, JWT, PEM private keys), and `input`-scoped privacy rules (`policies.yaml:guardrails.sensitive`), supporting `warn`, `redact` (default), or `block` actions and recording `guardrail.hit` audit events with redacted previews only.
+- **Planned: Optional Input Moderation (`ingress.moderation`, Off by Default)**: Semantic check via a dedicated decision model for harmful content moderation.
 
 ### Checkpoint 2 — Pre-Tool Gate (`SecurityGateway` — Single Authority)
 Every tool call—built-in, local CLI, MCP, OpenAPI, or unwrapped `call_tool` (Smart Mode)—passes through `SecurityGateway.evaluateToolCall()` ([packages/kernel/src/security.ts](../../packages/kernel/src/security.ts)) in this order: capability lists → path jail → registered `hard` guards → policy rules + `policy` guards → approval mode.
@@ -102,7 +101,7 @@ Applied to every tool output in the agent loop via `sanitizeExternalOutput()` ([
 3. **Blob Externalization**: Tool results > 8 KB automatically spill to content-addressed `BlobStore` ([packages/kernel/src/db/blobs.ts](../../packages/kernel/src/db/blobs.ts)); only a bounded preview + `blobRef` is stored inline.
 
 ### Checkpoint 5 — Egress Redaction & Optional Output Review
-- **Secret Redaction**: Active vault secret values are scrubbed from streamed LLM `text.delta` / `reasoning.delta` via a hold-back stream redactor (`createStreamRedactor()` in [packages/runtime/src/guardrails/stream-redactor.ts](../../packages/runtime/src/guardrails/stream-redactor.ts), preventing secrets split across deltas from leaking, capped at 256 chars), persisted messages, tool outputs, external agent output, memory writes, MCP REST responses, and `GET /api/blobs` text reads. Planned: logs, pattern-based detection / privacy rules, and share snapshots.
+- **Sensitive Data & Secret Redaction**: Active vault secret values (always on, non-disableable) plus enabled `output`-scoped privacy rules (presets with checksum validators, custom regex with save-time ReDoS self-test, and keyword lists in [packages/runtime/src/guardrails/privacy.ts](../../packages/runtime/src/guardrails/privacy.ts)) are scrubbed across live streamed LLM `text.delta` / `reasoning.delta` via the hold-back stream redactor ([packages/runtime/src/guardrails/stream-redactor.ts](../../packages/runtime/src/guardrails/stream-redactor.ts), capped at 256 chars), persisted messages, session exports (`/api/sessions/:id/export`), external agent output, memory writes, MCP REST responses, and `GET /api/blobs` text reads. Opt-in `tool_result`-scoped rules also run in `sanitizeToolOutput`.
 - **Planned: Optional Decision Model Review (Off by Default)**: A lightweight structured classifier on a fast/decision model for compliance/content moderation of final outputs—zero extra ML sidecar required.
 
 ---
@@ -151,9 +150,8 @@ rules:
 - Child-process environment stripping (safe baseline allowlist only) in `LocalFsToolProvider` (`run_cmd`) and `McpHubToolProvider` (`stdio` transport, injecting only the server's own credential env var).
 - Mandatory `formatInboxAsData()` untrusted framing ([packages/kernel/src/inbox-outbox.ts](../../packages/kernel/src/inbox-outbox.ts)).
 - Parallel multi-tool persisted HITL approvals with fail-closed decision checks, immediate `streamText` halt on `ask`/`waitFor` suspension, and `nodeId`/`guardId`-attributed `policy.denied` and approval `interaction.requested` audit events ([packages/runtime/src/harness/agent-loop.ts](../../packages/runtime/src/harness/agent-loop.ts), [packages/kernel/src/store/history.ts](../../packages/kernel/src/store/history.ts)).
-- Read-only Guardrails Map & Audit API (`GET /api/security/map`, `GET /api/security/audit` with member own-session scoping in [packages/runtime/src/gateway/routes/security.ts](../../packages/runtime/src/gateway/routes/security.ts)) and `/guardrails` UI page (5-stage Map + detail drawer + Audit tab in [packages/ui/src/components/guardrails/GuardrailsView.tsx](../../packages/ui/src/components/guardrails/GuardrailsView.tsx)).
+- Guardrails Map, Audit, and Sensitive Rules UI & API (`GET /api/security/map`, `GET /api/security/audit`, `GET/PUT /api/security/guardrails` with comment-preserving `policies.yaml` round-trip & 409 optimistic concurrency, `POST /api/security/privacy/test` in [packages/runtime/src/gateway/routes/security.ts](../../packages/runtime/src/gateway/routes/security.ts); `/guardrails` 5-stage Map + drawer rule editor + Audit tab in [packages/ui/src/components/guardrails/GuardrailsView.tsx](../../packages/ui/src/components/guardrails/GuardrailsView.tsx)).
 
 ### Follow-Up Work
-1. Wire secret redaction into streamed LLM text, logs, and error envelopes; add pattern-based secret detection.
-2. Add a fast/decision model resolver and optional `inputModeration` / `outputModeration` toggles in `policies.yaml`.
-3. Optional Input Guard rules (Checkpoint 1) and share-snapshot redaction.
+1. Wire secret/privacy redaction into server logs and share snapshots.
+2. Add optional Decision Model moderation (`ingress.moderation` / `egress.moderation`) when needed (G5).

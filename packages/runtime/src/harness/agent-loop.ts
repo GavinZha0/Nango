@@ -284,6 +284,30 @@ export async function runAgentLoop(
     });
     historyEventIds.push(evt.id);
 
+    const ingressHits = (
+      ctx.task.input as {
+        ingressGuardHits?: Array<{
+          ruleId: string;
+          ruleName: string;
+          action: string;
+          count: number;
+        }>;
+      } | null
+    )?.ingressGuardHits;
+    if (Array.isArray(ingressHits)) {
+      const safePreview = ctx.task.goal.slice(0, 120);
+      for (const hit of ingressHits) {
+        store.appendRunEvent(ctx.run.id, 0, "guardrail.hit", {
+          nodeId: "ingress.sensitive",
+          ruleId: hit.ruleId,
+          action: hit.action,
+          scope: "input",
+          count: hit.count,
+          preview: hit.action === "warn" ? `Matched ${hit.ruleName} (${hit.count}x)` : safePreview,
+        });
+      }
+    }
+
     // SECURITY: Inject task-bound proactive inboxEvents as untrusted read_inbox tool data via
     // formatInboxAsData() — never concatenated into the user goal.
     const rawInboxEvents = (ctx.task.input as { inboxEvents?: unknown } | null)?.inboxEvents;

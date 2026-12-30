@@ -5,6 +5,7 @@ import type { SecurityCheckpointId, ToolProvider } from "@nango/shared";
 // Non-ToolPolicyGuard checkpoints enforced by runtime / kernel / domain infrastructure.
 export const RUNTIME_SECURITY_CHECKPOINTS: readonly SecurityCheckpointId[] = [
   "ingress.identity",
+  "ingress.sensitive",
   "pretool.network",
   "exec.host-shell",
   "exec.sandbox",

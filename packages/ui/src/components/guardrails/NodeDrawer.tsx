@@ -1,14 +1,32 @@
 import { useEffect, useState } from "react";
 import { ExternalLink, X } from "lucide-react";
-import type { SecurityCheckpointId } from "@nango/shared";
+import type {
+  GuardrailsConfig,
+  PrivacyPresetSpec,
+  PrivacyScope,
+  SecurityCheckpointId,
+} from "@nango/shared";
 import { api, type SecurityAuditEventDto, type SecurityMapNodeDto } from "../../lib/api";
+import { SensitiveRulesEditor } from "./SensitiveRulesEditor";
 
 interface NodeDrawerProps {
   node: SecurityMapNodeDto | null;
+  guardrailsConfig: GuardrailsConfig | null;
+  presets: readonly PrivacyPresetSpec[];
+  readOnly: boolean;
+  savingGuardrails: boolean;
+  saveError: string | null;
+  onSaveGuardrails: (next: GuardrailsConfig) => Promise<void>;
   onClose: () => void;
   onOpenSettings: () => void;
   onViewAllAudit: (nodeId: SecurityCheckpointId) => void;
 }
+
+const SENSITIVE_SCOPE_BY_NODE: Partial<Record<SecurityCheckpointId, PrivacyScope>> = {
+  "ingress.sensitive": "input",
+  "result.sensitive": "tool_result",
+  "egress.sensitive": "output",
+};
 
 const KIND_LABELS: Record<SecurityMapNodeDto["kind"], string> = {
   P: "Platform property",
@@ -17,7 +35,18 @@ const KIND_LABELS: Record<SecurityMapNodeDto["kind"], string> = {
   "C*": "Locked core + configurable rules",
 };
 
-export function NodeDrawer({ node, onClose, onOpenSettings, onViewAllAudit }: NodeDrawerProps) {
+export function NodeDrawer({
+  node,
+  guardrailsConfig,
+  presets,
+  readOnly,
+  savingGuardrails,
+  saveError,
+  onSaveGuardrails,
+  onClose,
+  onOpenSettings,
+  onViewAllAudit,
+}: NodeDrawerProps) {
   const [recentHits, setRecentHits] = useState<SecurityAuditEventDto[]>([]);
   const [loadedNodeId, setLoadedNodeId] = useState<SecurityCheckpointId | null>(null);
 
@@ -46,6 +75,7 @@ export function NodeDrawer({ node, onClose, onOpenSettings, onViewAllAudit }: No
 
   if (!node) return null;
   const loadingHits = loadedNodeId !== node.id;
+  const sensitiveScope = SENSITIVE_SCOPE_BY_NODE[node.id];
 
   return (
     <aside className="flex w-full max-w-[420px] flex-shrink-0 flex-col border-l border-border bg-background overflow-y-auto">
@@ -145,6 +175,19 @@ export function NodeDrawer({ node, onClose, onOpenSettings, onViewAllAudit }: No
               ))}
             </div>
           </section>
+        )}
+
+        {sensitiveScope && guardrailsConfig && (
+          <SensitiveRulesEditor
+            key={node.id}
+            scope={sensitiveScope}
+            config={guardrailsConfig}
+            presets={presets}
+            readOnly={readOnly}
+            saving={savingGuardrails}
+            saveError={saveError}
+            onSaveConfig={onSaveGuardrails}
+          />
         )}
 
         <section className="space-y-2">

@@ -52,7 +52,7 @@ export const SECURITY_CHECKPOINTS: readonly SecurityNodeSpec[] = [
     description:
       "Detects pasted vault secrets, credential formats, and input-scoped privacy rules on incoming user prompts before persistence and model invocation.",
     owner: "guardrails",
-    planned: true,
+    planned: false,
     configKeys: ["guardrails.sensitive.secretDetection", "guardrails.sensitive.rules"],
   },
   {

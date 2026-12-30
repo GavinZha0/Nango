@@ -9,11 +9,15 @@ import type {
   DiscoveredExternalAgent,
   ExternalEndpointConfig,
   ExternalEndpointHealth,
+  GuardrailsConfig,
   InteractionRecord,
   KbDefinition,
   LlmApiProtocol,
   McpServerConfig,
   MessageAttachment,
+  PrivacyPresetSpec,
+  PrivacyRuleConfig,
+  PrivacyScope,
   PublicCredentialRecord,
   PublicUserRecord,
   RunEventRecord,
@@ -867,6 +871,22 @@ export const api = {
     const qs = params.toString();
     return request<SecurityAuditResponseDto>(`/api/security/audit${qs ? `?${qs}` : ""}`);
   },
+  getSecurityGuardrails: () => request<SecurityGuardrailsDto>("/api/security/guardrails"),
+  saveSecurityGuardrails: (guardrails: GuardrailsConfig, version?: string) =>
+    request<{ guardrails: GuardrailsConfig; version: string }>("/api/security/guardrails", {
+      method: "PUT",
+      body: JSON.stringify({ guardrails, ...(version !== undefined ? { version } : {}) }),
+    }),
+  testPrivacyRules: (body: {
+    sampleText: string;
+    rule?: PrivacyRuleConfig;
+    rules?: PrivacyRuleConfig[];
+    scope?: PrivacyScope;
+  }) =>
+    request<PrivacyTestResultDto>("/api/security/privacy/test", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 };
 
 export interface SecurityMapNodeDto {
@@ -920,4 +940,25 @@ export interface SecurityAuditResponseDto {
   events: SecurityAuditEventDto[];
   role: UserRole;
   readOnly: boolean;
+}
+
+export interface SecurityGuardrailsDto {
+  guardrails: GuardrailsConfig;
+  version: string;
+  presets: readonly PrivacyPresetSpec[];
+  role: UserRole;
+  readOnly: boolean;
+}
+
+export interface PrivacyTestResultDto {
+  maskedText: string;
+  blocked: boolean;
+  blockReason?: string;
+  matches: Array<{
+    ruleId: string;
+    ruleName: string;
+    start: number;
+    end: number;
+    replacement: string;
+  }>;
 }

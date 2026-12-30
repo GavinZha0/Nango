@@ -1,5 +1,6 @@
 // File-first workspace asset contracts for ~/Nango/space/.
 import { z } from "zod";
+import { DEFAULT_GUARDRAILS_CONFIG, GuardrailsConfigSchema } from "./guardrails.js";
 
 export const DEFAULT_NANGO_HOME_DIR_NAME = "Nango";
 export const DEFAULT_SPACE_SUBDIR = "space";
@@ -186,6 +187,7 @@ export const PolicyConfigSchema = z.object({
   maxConsecutiveToolErrors: z.number().int().positive().max(20).default(3),
   blockedPaths: z.array(z.string()).default([]),
   rules: z.array(PolicyRuleConfigSchema).default([]),
+  guardrails: GuardrailsConfigSchema.default(DEFAULT_GUARDRAILS_CONFIG),
 });
 export type PolicyConfig = z.infer<typeof PolicyConfigSchema>;
 

@@ -9,4 +9,5 @@ export * from "./protocol.js";
 export * from "./config.js";
 export * from "./credentials.js";
 export * from "./security-map.js";
+export * from "./guardrails.js";
 export * from "./guardrails/shell.js";

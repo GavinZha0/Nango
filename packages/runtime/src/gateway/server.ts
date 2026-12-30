@@ -28,6 +28,7 @@ import type { WSContext } from "hono/ws";
 import type { AddressInfo } from "node:net";
 import { ZodError } from "zod";
 import type { ConfigStore } from "../config/store.js";
+import { applySensitiveRules, applySensitiveRulesToValue } from "../guardrails/privacy.js";
 import { sanitizeExternalOutput } from "../guardrails/sanitize.js";
 import type { CredentialVault } from "../credentials/vault.js";
 import type { MemoryStore } from "../memory/store.js";
@@ -384,11 +385,17 @@ export class RuntimeGateway {
   }
 
   private redactExternal(value: unknown): unknown {
-    if (!this.vault) return value;
-    return sanitizeExternalOutput(value, this.vault.getActiveSecrets(), {
-      redactSecrets: true,
-      stripControlTags: false,
-    });
+    const scrubbed = this.vault
+      ? sanitizeExternalOutput(value, this.vault.getActiveSecrets(), {
+          redactSecrets: true,
+          stripControlTags: false,
+        })
+      : value;
+    return applySensitiveRulesToValue(
+      scrubbed,
+      "output",
+      this.workspace.getSnapshot().policies.guardrails.sensitive,
+    ).value;
   }
 
   private registerRoutes(
@@ -889,6 +896,13 @@ export class RuntimeGateway {
         bindSessionToSocket: (s, sid, clearPrev) => this.bindSessionToSocket(s, sid, clearPrev),
         setSessionContext: (sid, ctx) => this.setSessionContext(sid, ctx),
         resolveValidatedWorkingDir: (dir) => this.resolveValidatedWorkingDir(dir),
+        sanitizeUserInput: (text) =>
+          applySensitiveRules(
+            text,
+            "input",
+            this.workspace.getSnapshot().policies.guardrails.sensitive,
+            this.vault?.getActiveSecrets() ?? [],
+          ),
         resolvePendingClientTool: (callId, ok, result, error) => {
           const pending = this.pendingClientTools.get(callId);
           if (!pending) return;

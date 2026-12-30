@@ -8,6 +8,7 @@ import {
   type WsServerMessage,
 } from "@nango/shared";
 import type { WSContext } from "hono/ws";
+import type { ApplySensitiveResult } from "../guardrails/privacy.js";
 import { resolveSubmissionTarget, type ExternalAgentRef } from "../harness/target-resolver.js";
 import type { WorkspaceManager } from "../workspace/watcher.js";
 
@@ -19,6 +20,7 @@ export interface WsHandlerHost {
   bindSessionToSocket(ws: WSContext, sessionId: string, clearPrevious?: boolean): void;
   setSessionContext(sessionId: string, ctx: WorkspaceContext): void;
   resolveValidatedWorkingDir(raw: string | null | undefined): string | null | undefined;
+  sanitizeUserInput?(text: string): ApplySensitiveResult;
   resolvePendingClientTool(callId: string, ok: boolean, result?: unknown, error?: string): void;
   send(ws: WSContext, msg: WsServerMessage): void;
 }
@@ -97,6 +99,27 @@ export function handleGatewayWsMessage(host: WsHandlerHost, ws: WSContext, raw: 
       if (!msg.goal.trim() && attachments.length === 0) {
         throw new NangoError("INVALID_STATE", "Message text or attachment is required.");
       }
+      const goalCheck = host.sanitizeUserInput
+        ? host.sanitizeUserInput(msg.goal)
+        : { text: msg.goal, blocked: false, hits: [] };
+      if (goalCheck.blocked) {
+        throw new NangoError(
+          "POLICY_DENIED",
+          goalCheck.blockReason ?? "Input blocked by sensitive-data guardrail.",
+        );
+      }
+      const safeGoal = goalCheck.text;
+      let safeTitle = msg.title;
+      if (safeTitle && host.sanitizeUserInput) {
+        const titleCheck = host.sanitizeUserInput(safeTitle);
+        if (titleCheck.blocked) {
+          throw new NangoError(
+            "POLICY_DENIED",
+            titleCheck.blockReason ?? "Title blocked by sensitive-data guardrail.",
+          );
+        }
+        safeTitle = titleCheck.text;
+      }
       const session = host.kernel.store.assertSessionOwner(msg.sessionId, userId);
       host.bindSessionToSocket(ws, msg.sessionId);
       if (msg.workspaceContext) {
@@ -104,7 +127,7 @@ export function handleGatewayWsMessage(host: WsHandlerHost, ws: WSContext, raw: 
       }
       // Answer-by-chat: if a top-level attended task in this session is waiting on a choice/question,
       // route a plain user message to resolve that interaction instead of spawning a parallel task.
-      if (attachments.length === 0 && msg.goal.trim()) {
+      if (attachments.length === 0 && safeGoal.trim()) {
         const waitingTopLevel = host.kernel.store
           .listTasks({ sessionId: msg.sessionId, status: "waiting_interaction" })
           .find((t) => t.parentTaskId === null && !t.unattended);
@@ -113,7 +136,7 @@ export function handleGatewayWsMessage(host: WsHandlerHost, ws: WSContext, raw: 
             .listInteractions({ taskId: waitingTopLevel.id, status: "pending" })
             .find((i) => i.kind === "choice" || i.kind === "question");
           if (pending) {
-            const text = msg.goal.trim();
+            const text = safeGoal.trim();
             const answeredInteraction = host.kernel.resolveInteraction(
               pending.id,
               { approved: true, answeredBy: "chat", text, answer: text },
@@ -127,7 +150,7 @@ export function handleGatewayWsMessage(host: WsHandlerHost, ws: WSContext, raw: 
       const validatedWorkingDir = host.resolveValidatedWorkingDir(msg.workingDir);
       const fallbackTitle = attachments[0]?.name ?? "Image attachment";
       if (!session.title) {
-        const autoTitle = (msg.title ?? (msg.goal.trim() || fallbackTitle)).trim().slice(0, 80);
+        const autoTitle = (safeTitle ?? (safeGoal.trim() || fallbackTitle)).trim().slice(0, 80);
         if (autoTitle) host.kernel.store.updateSession(msg.sessionId, { title: autoTitle });
       }
       if (validatedWorkingDir !== undefined && validatedWorkingDir !== session.workingDir) {
@@ -146,14 +169,17 @@ export function handleGatewayWsMessage(host: WsHandlerHost, ws: WSContext, raw: 
       const effectiveApprovalSource = msg.approvalMode
         ? ("chat_override" as const)
         : resolvedTarget.approvalModeSource;
+      const taskInput: Record<string, unknown> = {};
+      if (attachments.length > 0) taskInput.attachments = attachments;
+      if (goalCheck.hits.length > 0) taskInput.ingressGuardHits = goalCheck.hits;
       const task = host.kernel.submitTask({
         sessionId: msg.sessionId,
         userId,
         agentId: resolvedTarget.agentId,
         executorKind: resolvedTarget.executorKind,
-        title: msg.title ?? (msg.goal.trim() || fallbackTitle).slice(0, 60),
-        goal: msg.goal,
-        input: attachments.length > 0 ? { attachments } : undefined,
+        title: safeTitle ?? (safeGoal.trim() || fallbackTitle).slice(0, 60),
+        goal: safeGoal,
+        input: Object.keys(taskInput).length > 0 ? taskInput : undefined,
         strategy: resolvedTarget.strategy,
         workingDir: validatedWorkingDir,
         approvalMode: effectiveApprovalMode,
@@ -162,11 +188,29 @@ export function handleGatewayWsMessage(host: WsHandlerHost, ws: WSContext, raw: 
       });
       ackOk({ task });
     } else if (msg.type === "steering.send") {
-      const item = host.kernel.enqueueSteering(msg.sessionId, msg.text, userId);
+      const check = host.sanitizeUserInput
+        ? host.sanitizeUserInput(msg.text)
+        : { text: msg.text, blocked: false, hits: [] };
+      if (check.blocked) {
+        throw new NangoError(
+          "POLICY_DENIED",
+          check.blockReason ?? "Input blocked by sensitive-data guardrail.",
+        );
+      }
+      const item = host.kernel.enqueueSteering(msg.sessionId, check.text, userId);
       host.bindSessionToSocket(ws, msg.sessionId);
       ackOk({ item });
     } else if (msg.type === "followup.send") {
-      const item = host.kernel.enqueueFollowUp(msg.sessionId, msg.text, userId);
+      const check = host.sanitizeUserInput
+        ? host.sanitizeUserInput(msg.text)
+        : { text: msg.text, blocked: false, hits: [] };
+      if (check.blocked) {
+        throw new NangoError(
+          "POLICY_DENIED",
+          check.blockReason ?? "Input blocked by sensitive-data guardrail.",
+        );
+      }
+      const item = host.kernel.enqueueFollowUp(msg.sessionId, check.text, userId);
       host.bindSessionToSocket(ws, msg.sessionId);
       ackOk({ item });
     } else if (msg.type === "interaction.resolve") {

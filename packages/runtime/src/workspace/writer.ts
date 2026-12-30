@@ -1,4 +1,5 @@
 // File-first writers for ~/Nango/space/ assets (agents/*.md, skills/<id>/, config/mcp.json).
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -14,6 +15,7 @@ import {
   AgentDefinitionSchema,
   DataSourceConfigSchema,
   ExternalEndpointConfigSchema,
+  GuardrailsConfigSchema,
   McpServerConfigSchema,
   NangoError,
   ScheduleConfigSchema,
@@ -23,13 +25,15 @@ import {
   type AgentDefinition,
   type DataSourceConfig,
   type ExternalEndpointConfig,
+  type GuardrailsConfig,
   type McpServerConfig,
   type ScheduleConfig,
   type SkillDefinition,
   type SshHostConfig,
   type ToolGroupConfig,
 } from "@nango/shared";
-import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { parse as parseYaml, parseDocument, stringify as stringifyYaml } from "yaml";
+import { validateGuardrailsRules } from "../guardrails/privacy.js";
 import { parseMarkdownFrontmatter, resolveSkillVersion } from "./loader.js";
 
 const SAFE_ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$/;
@@ -522,4 +526,41 @@ export function deleteDataSourceConfig(rootDir: string, id: string): void {
   const filePath = join(rootDir, "config", "datasources.yaml");
   if (!existsSync(filePath)) return;
   writeAtomic(filePath, `${stringifyYaml({ sources: next }).trim()}\n`);
+}
+
+export function getPoliciesFileVersion(rootDir: string): string {
+  const filePath = join(rootDir, "config", "policies.yaml");
+  const raw = existsSync(filePath) ? readFileSync(filePath, "utf8") : "";
+  return createHash("sha256").update(raw).digest("hex").slice(0, 16);
+}
+
+// CONTRACT: Preserves comments and unrelated keys in policies.yaml via yaml Document API,
+// enforces optimistic concurrency via file-hash version, and writes atomically.
+export function saveGuardrailsConfig(
+  rootDir: string,
+  input: GuardrailsConfig,
+  expectedVersion?: string,
+): { guardrails: GuardrailsConfig; version: string } {
+  const parsed = GuardrailsConfigSchema.parse(input);
+  validateGuardrailsRules(parsed.sensitive.rules);
+
+  const currentVersion = getPoliciesFileVersion(rootDir);
+  if (expectedVersion !== undefined && expectedVersion !== currentVersion) {
+    throw new NangoError(
+      "CONFLICT",
+      "policies.yaml was changed by another admin — reload and try again.",
+    );
+  }
+
+  const filePath = join(rootDir, "config", "policies.yaml");
+  const raw = existsSync(filePath) ? readFileSync(filePath, "utf8") : "";
+  const doc = parseDocument(raw || "{}\n");
+  doc.set("guardrails", parsed);
+  const rendered = doc.toString();
+  writeAtomic(filePath, rendered.endsWith("\n") ? rendered : `${rendered}\n`);
+
+  return {
+    guardrails: parsed,
+    version: getPoliciesFileVersion(rootDir),
+  };
 }

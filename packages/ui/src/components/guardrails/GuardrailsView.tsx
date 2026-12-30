@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { RefreshCw, ShieldCheck } from "lucide-react";
-import type { SecurityCheckpointId } from "@nango/shared";
+import type { GuardrailsConfig, SecurityCheckpointId } from "@nango/shared";
 import {
   api,
   type SecurityAuditEventDto,
+  type SecurityGuardrailsDto,
   type SecurityMapDto,
   type SecurityMapNodeDto,
 } from "../../lib/api";
@@ -25,6 +26,9 @@ export function GuardrailsView() {
 
   const [tab, setTab] = useState<TabId>("map");
   const [mapData, setMapData] = useState<SecurityMapDto | null>(null);
+  const [guardrailsData, setGuardrailsData] = useState<SecurityGuardrailsDto | null>(null);
+  const [savingGuardrails, setSavingGuardrails] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [loadingMap, setLoadingMap] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<SecurityCheckpointId | null>(null);
@@ -39,14 +43,40 @@ export function GuardrailsView() {
     setLoadingMap(true);
     setError(null);
     try {
-      const res = await api.getSecurityMap();
-      setMapData(res);
+      const [mapRes, cfgRes] = await Promise.all([
+        api.getSecurityMap(),
+        api.getSecurityGuardrails(),
+      ]);
+      setMapData(mapRes);
+      setGuardrailsData(cfgRes);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoadingMap(false);
     }
   }, []);
+
+  const handleSaveGuardrails = useCallback(
+    async (next: GuardrailsConfig) => {
+      setSavingGuardrails(true);
+      setSaveError(null);
+      try {
+        const saved = await api.saveSecurityGuardrails(next, guardrailsData?.version);
+        setGuardrailsData((prev) =>
+          prev ? { ...prev, guardrails: saved.guardrails, version: saved.version } : prev,
+        );
+        const mapRes = await api.getSecurityMap();
+        setMapData(mapRes);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setSaveError(msg);
+        throw err;
+      } finally {
+        setSavingGuardrails(false);
+      }
+    },
+    [guardrailsData],
+  );
 
   const loadAudit = useCallback(async () => {
     setLoadingAudit(true);
@@ -67,11 +97,11 @@ export function GuardrailsView() {
 
   useEffect(() => {
     let active = true;
-    api
-      .getSecurityMap()
-      .then((res) => {
+    Promise.all([api.getSecurityMap(), api.getSecurityGuardrails()])
+      .then(([mapRes, cfgRes]) => {
         if (active) {
-          setMapData(res);
+          setMapData(mapRes);
+          setGuardrailsData(cfgRes);
           setError(null);
           setLoadingMap(false);
         }
@@ -211,7 +241,16 @@ export function GuardrailsView() {
             </div>
             <NodeDrawer
               node={selectedNode}
-              onClose={() => setSelectedNodeId(null)}
+              guardrailsConfig={guardrailsData?.guardrails ?? null}
+              presets={guardrailsData?.presets ?? []}
+              readOnly={mapData?.readOnly ?? true}
+              savingGuardrails={savingGuardrails}
+              saveError={saveError}
+              onSaveGuardrails={handleSaveGuardrails}
+              onClose={() => {
+                setSelectedNodeId(null);
+                setSaveError(null);
+              }}
               onOpenSettings={() => setSection("settings")}
               onViewAllAudit={openNodeAudit}
             />

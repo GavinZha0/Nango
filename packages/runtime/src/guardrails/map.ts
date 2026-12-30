@@ -48,6 +48,16 @@ export function describeSecurityMap(opts: DescribeSecurityMapOptions): SecurityM
   const snapshot = opts.workspace.getSnapshot();
   const policyRulesCount = snapshot.policies.rules.length;
   const blockedPathsCount = snapshot.policies.blockedPaths.length;
+  const sensitiveCfg = snapshot.policies.guardrails.sensitive;
+  const enabledInputRules = sensitiveCfg.rules.filter(
+    (r) => r.enabled && r.scopes.includes("input"),
+  ).length;
+  const enabledToolRules = sensitiveCfg.rules.filter(
+    (r) => r.enabled && r.scopes.includes("tool_result"),
+  ).length;
+  const enabledOutputRules = sensitiveCfg.rules.filter(
+    (r) => r.enabled && r.scopes.includes("output"),
+  ).length;
   const authorizedPathsCount = opts.config?.getAuthorizedPaths().length ?? 0;
   const hostShellEnabled = opts.config?.get("host.shell.enabled") ?? false;
   const sandboxMode = opts.config?.get("sandbox.mode") ?? "wasm";
@@ -63,6 +73,14 @@ export function describeSecurityMap(opts: DescribeSecurityMapOptions): SecurityM
     switch (spec.id) {
       case "ingress.identity":
         summary = "Platform";
+        break;
+      case "ingress.sensitive":
+        enabled = sensitiveCfg.secretDetection.enabled || enabledInputRules > 0;
+        summary = sensitiveCfg.secretDetection.enabled
+          ? `Secret detection (${sensitiveCfg.secretDetection.action})${enabledInputRules > 0 ? ` · ${enabledInputRules} ${enabledInputRules === 1 ? "rule" : "rules"}` : ""}`
+          : enabledInputRules > 0
+            ? `${enabledInputRules} input ${enabledInputRules === 1 ? "rule" : "rules"} on`
+            : "Off";
         break;
       case "pretool.approval":
         summary =
@@ -93,8 +111,10 @@ export function describeSecurityMap(opts: DescribeSecurityMapOptions): SecurityM
         summary = "Always on · Inbox fence & tag strip";
         break;
       case "result.sensitive":
+        summary = `Credentials always masked${enabledToolRules > 0 ? ` · ${enabledToolRules} ${enabledToolRules === 1 ? "rule" : "rules"} on` : ""}`;
+        break;
       case "egress.sensitive":
-        summary = "Credentials always masked";
+        summary = `Credentials always masked${enabledOutputRules > 0 ? ` · ${enabledOutputRules} ${enabledOutputRules === 1 ? "rule" : "rules"} on` : ""}`;
         break;
       default:
         break;

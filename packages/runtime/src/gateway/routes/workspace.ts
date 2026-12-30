@@ -429,7 +429,9 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
         ctx.getRequestUserId(c),
       );
       const md = ctx.kernel.store.history.exportSessionMarkdown(session.id);
-      return c.text(md, 200, { "content-type": "text/markdown; charset=utf-8" });
+      return c.text(String(ctx.redactExternal(md)), 200, {
+        "content-type": "text/markdown; charset=utf-8",
+      });
     } catch (err) {
       const status = isNangoError(err)
         ? err.code === "NOT_FOUND"

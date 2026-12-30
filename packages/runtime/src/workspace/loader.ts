@@ -5,6 +5,7 @@ import { basename, extname, join, relative } from "node:path";
 import {
   AgentDefinitionSchema,
   DEFAULT_DATA_SUBDIR,
+  DEFAULT_GUARDRAILS_CONFIG,
   DEFAULT_NANGO_HOME_DIR_NAME,
   DEFAULT_SPACE_SUBDIR,
   DataSourceConfigSchema,
@@ -162,6 +163,7 @@ export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
     maxConsecutiveToolErrors: 3,
     blockedPaths: [],
     rules: [],
+    guardrails: DEFAULT_GUARDRAILS_CONFIG,
   };
 
   // 1. agents/*.md
