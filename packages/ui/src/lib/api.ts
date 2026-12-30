@@ -872,10 +872,10 @@ export const api = {
     return request<SecurityAuditResponseDto>(`/api/security/audit${qs ? `?${qs}` : ""}`);
   },
   getSecurityGuardrails: () => request<SecurityGuardrailsDto>("/api/security/guardrails"),
-  saveSecurityGuardrails: (guardrails: GuardrailsConfig, version?: string) =>
+  saveSecurityGuardrails: (guardrails: GuardrailsConfig, version: string) =>
     request<{ guardrails: GuardrailsConfig; version: string }>("/api/security/guardrails", {
       method: "PUT",
-      body: JSON.stringify({ guardrails, ...(version !== undefined ? { version } : {}) }),
+      body: JSON.stringify({ guardrails, version }),
     }),
   testPrivacyRules: (body: {
     sampleText: string;

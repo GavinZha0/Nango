@@ -17,7 +17,7 @@ import type { GatewayRouteContext } from "../server.js";
 
 const PutGuardrailsBodySchema = z.object({
   guardrails: GuardrailsConfigSchema,
-  version: z.string().optional(),
+  version: z.string().min(1),
 });
 
 const TestPrivacyBodySchema = z.object({

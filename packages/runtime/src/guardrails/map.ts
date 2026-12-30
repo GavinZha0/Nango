@@ -58,6 +58,13 @@ export function describeSecurityMap(opts: DescribeSecurityMapOptions): SecurityM
   const enabledOutputRules = sensitiveCfg.rules.filter(
     (r) => r.enabled && r.scopes.includes("output"),
   ).length;
+  const failedGuardrailRules = snapshot.errors.filter((e) =>
+    e.message.startsWith("[guardrail-rule]"),
+  ).length;
+  const failedSuffix =
+    failedGuardrailRules > 0
+      ? ` · ${failedGuardrailRules} ${failedGuardrailRules === 1 ? "rule" : "rules"} failed to load`
+      : "";
   const authorizedPathsCount = opts.config?.getAuthorizedPaths().length ?? 0;
   const hostShellEnabled = opts.config?.get("host.shell.enabled") ?? false;
   const sandboxMode = opts.config?.get("sandbox.mode") ?? "wasm";
@@ -76,11 +83,12 @@ export function describeSecurityMap(opts: DescribeSecurityMapOptions): SecurityM
         break;
       case "ingress.sensitive":
         enabled = sensitiveCfg.secretDetection.enabled || enabledInputRules > 0;
-        summary = sensitiveCfg.secretDetection.enabled
-          ? `Secret detection (${sensitiveCfg.secretDetection.action})${enabledInputRules > 0 ? ` · ${enabledInputRules} ${enabledInputRules === 1 ? "rule" : "rules"}` : ""}`
-          : enabledInputRules > 0
-            ? `${enabledInputRules} input ${enabledInputRules === 1 ? "rule" : "rules"} on`
-            : "Off";
+        summary =
+          (sensitiveCfg.secretDetection.enabled
+            ? `Secret detection (${sensitiveCfg.secretDetection.action})${enabledInputRules > 0 ? ` · ${enabledInputRules} ${enabledInputRules === 1 ? "rule" : "rules"}` : ""}`
+            : enabledInputRules > 0
+              ? `${enabledInputRules} input ${enabledInputRules === 1 ? "rule" : "rules"} on`
+              : "Off") + failedSuffix;
         break;
       case "pretool.approval":
         summary =
@@ -111,10 +119,10 @@ export function describeSecurityMap(opts: DescribeSecurityMapOptions): SecurityM
         summary = "Always on · Inbox fence & tag strip";
         break;
       case "result.sensitive":
-        summary = `Credentials always masked${enabledToolRules > 0 ? ` · ${enabledToolRules} ${enabledToolRules === 1 ? "rule" : "rules"} on` : ""}`;
+        summary = `Credentials always masked${enabledToolRules > 0 ? ` · ${enabledToolRules} ${enabledToolRules === 1 ? "rule" : "rules"} on` : ""}${failedSuffix}`;
         break;
       case "egress.sensitive":
-        summary = `Credentials always masked${enabledOutputRules > 0 ? ` · ${enabledOutputRules} ${enabledOutputRules === 1 ? "rule" : "rules"} on` : ""}`;
+        summary = `Credentials always masked${enabledOutputRules > 0 ? ` · ${enabledOutputRules} ${enabledOutputRules === 1 ? "rule" : "rules"} on` : ""}${failedSuffix}`;
         break;
       default:
         break;

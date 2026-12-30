@@ -35,6 +35,7 @@ import {
   type WorkspaceSnapshot,
 } from "@nango/shared";
 import { parse as parseYaml } from "yaml";
+import { filterValidGuardrailsRules } from "../guardrails/privacy.js";
 
 const WORKSPACE_DIRS = [
   "config",
@@ -472,6 +473,25 @@ export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
     try {
       const raw = parseYaml(readFileSync(policyPath, "utf8"));
       policies = PolicyConfigSchema.parse(raw ?? {});
+      const checked = filterValidGuardrailsRules(policies.guardrails.sensitive.rules);
+      if (checked.errors.length > 0) {
+        policies = {
+          ...policies,
+          guardrails: {
+            ...policies.guardrails,
+            sensitive: {
+              ...policies.guardrails.sensitive,
+              rules: checked.valid,
+            },
+          },
+        };
+        for (const ruleErr of checked.errors) {
+          errors.push({
+            path: policyPath,
+            message: `[guardrail-rule] Rule '${ruleErr.ruleId}': ${ruleErr.message}`,
+          });
+        }
+      }
     } catch (err) {
       errors.push({ path: policyPath, message: err instanceof Error ? err.message : String(err) });
     }

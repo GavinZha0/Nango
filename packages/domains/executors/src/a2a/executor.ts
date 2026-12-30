@@ -246,7 +246,7 @@ export class A2aExecutor implements Executor {
     assertSafeOutboundUrl(activeUrl);
 
     const fetchImpl = createSafeFetch(
-      this.deps.fetchImpl ? { fetchImpl: this.deps.fetchImpl } : undefined,
+      this.deps.fetchImpl ? { fetchImpl: this.deps.fetchImpl, skipDnsCheck: true } : undefined,
     );
     const authHeaders = await this.deps.resolveHeaders(endpointCfg.credentialRef, ctx.userId);
     const redact = this.deps.redact ?? ((s: string) => s);
@@ -603,7 +603,7 @@ export class A2aExecutor implements Executor {
   async pollTask(ref: ExternalRunRef, signal?: AbortSignal): Promise<A2aPollResult> {
     assertSafeOutboundUrl(ref.endpoint);
     const fetchImpl = createSafeFetch(
-      this.deps.fetchImpl ? { fetchImpl: this.deps.fetchImpl } : undefined,
+      this.deps.fetchImpl ? { fetchImpl: this.deps.fetchImpl, skipDnsCheck: true } : undefined,
     );
     const redact = this.deps.redact ?? ((s: string) => s);
     const endpointId = typeof ref.meta?.endpointId === "string" ? ref.meta.endpointId : undefined;
@@ -677,7 +677,7 @@ export class A2aExecutor implements Executor {
   async cancel(_runId: string, ref?: ExternalRunRef | null): Promise<void> {
     if (!ref?.remoteTaskId || !ref.endpoint) return;
     const fetchImpl = createSafeFetch(
-      this.deps.fetchImpl ? { fetchImpl: this.deps.fetchImpl } : undefined,
+      this.deps.fetchImpl ? { fetchImpl: this.deps.fetchImpl, skipDnsCheck: true } : undefined,
     );
     try {
       assertSafeOutboundUrl(ref.endpoint);

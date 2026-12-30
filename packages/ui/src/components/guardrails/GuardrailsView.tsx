@@ -58,10 +58,11 @@ export function GuardrailsView() {
 
   const handleSaveGuardrails = useCallback(
     async (next: GuardrailsConfig) => {
+      if (!guardrailsData) return;
       setSavingGuardrails(true);
       setSaveError(null);
       try {
-        const saved = await api.saveSecurityGuardrails(next, guardrailsData?.version);
+        const saved = await api.saveSecurityGuardrails(next, guardrailsData.version);
         setGuardrailsData((prev) =>
           prev ? { ...prev, guardrails: saved.guardrails, version: saved.version } : prev,
         );

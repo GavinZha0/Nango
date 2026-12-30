@@ -200,6 +200,24 @@ export interface SchemaMigration {
 export const MIGRATIONS: readonly SchemaMigration[] = [
   { version: 1, sql: SCHEMA_SQL },
   { version: 2, sql: `ALTER TABLE session ADD COLUMN timezone TEXT;` },
+  {
+    version: 3,
+    sql: `
+CREATE TABLE IF NOT EXISTS security_audit_event (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL DEFAULT 'local',
+  session_id TEXT,
+  node_id TEXT NOT NULL,
+  event_type TEXT NOT NULL DEFAULT 'guardrail.hit',
+  action TEXT NOT NULL,
+  rule_or_guard TEXT,
+  summary TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_security_audit_created ON security_audit_event(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_security_audit_user ON security_audit_event(user_id, created_at DESC);
+`,
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;

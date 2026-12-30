@@ -238,6 +238,14 @@ describe("G4 sensitive data protection & privacy rules engine", () => {
       expect(yamlContent).toContain("~/.kube");
       expect(yamlContent).toContain("cn-mobile");
 
+      // Missing version -> 400 Bad Request (cannot bypass 409 optimistic concurrency check)
+      const noVersionPut = await rt.gateway.app.request("/api/security/guardrails", {
+        method: "PUT",
+        headers: { authorization: `Bearer ${adminToken}`, "content-type": "application/json" },
+        body: JSON.stringify({ guardrails: nextGuardrails }),
+      });
+      expect(noVersionPut.status).toBe(400);
+
       // Stale version -> 409 Conflict
       const conflictPut = await rt.gateway.app.request("/api/security/guardrails", {
         method: "PUT",
@@ -245,6 +253,66 @@ describe("G4 sensitive data protection & privacy rules engine", () => {
         body: JSON.stringify({ guardrails: nextGuardrails, version: initial.version }),
       });
       expect(conflictPut.status).toBe(409);
+
+      // Hand-edited policies.yaml with unsafe regex drops only the bad rule and reports it on /api/security/map
+      const policyFile = join(spaceDir, "config", "policies.yaml");
+      writeFileSync(
+        policyFile,
+        [
+          "guardrails:",
+          "  sensitive:",
+          "    secretDetection: { enabled: true, action: redact }",
+          "    rules:",
+          "      - id: good-rule",
+          "        name: Good Rule",
+          "        preset: cn_mobile",
+          "        scopes: [output]",
+          "        action: mask",
+          "        enabled: true",
+          "      - id: bad-redos",
+          "        name: Bad ReDoS",
+          '        pattern: "(a+)+$"',
+          "        scopes: [output]",
+          "        action: mask",
+          "        enabled: true",
+        ].join("\n"),
+        "utf8",
+      );
+      const reloaded = rt.workspace.reload();
+      expect(reloaded.policies.guardrails.sensitive.rules.map((r) => r.id)).toEqual(["good-rule"]);
+      expect(reloaded.errors.some((e) => e.message.includes("bad-redos"))).toBe(true);
+
+      // Standalone security_audit_event (blocked input without a run) surfaces in audit & 24h map hits
+      rt.kernel.store.history.appendSecurityAuditEvent({
+        userId: admin.userId,
+        nodeId: "ingress.sensitive",
+        action: "block",
+        ruleOrGuard: "secret-detection",
+        summary: "Blocked input (Input Secret Detection, 1x)",
+      });
+
+      const mapRes = await rt.gateway.app.request("/api/security/map", {
+        headers: { authorization: `Bearer ${adminToken}` },
+      });
+      expect(mapRes.status).toBe(200);
+      const mapBody = (await mapRes.json()) as {
+        nodes: Array<{ id: string; summary: string; hits24h: number }>;
+      };
+      const ingressNode = mapBody.nodes.find((n) => n.id === "ingress.sensitive");
+      expect(ingressNode?.summary).toContain("1 rule failed to load");
+      expect(ingressNode?.hits24h).toBeGreaterThanOrEqual(1);
+
+      const auditRes = await rt.gateway.app.request(
+        "/api/security/audit?nodeId=ingress.sensitive&action=block",
+        { headers: { authorization: `Bearer ${adminToken}` } },
+      );
+      expect(auditRes.status).toBe(200);
+      const auditBody = (await auditRes.json()) as {
+        events: Array<{ action: string; ruleOrGuard: string | null }>;
+      };
+      expect(
+        auditBody.events.some((e) => e.action === "block" && e.ruleOrGuard === "secret-detection"),
+      ).toBe(true);
 
       // Session export masks phone number using saved output rule
       const ses = rt.kernel.store.createSession({

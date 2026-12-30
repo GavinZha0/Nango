@@ -39,7 +39,7 @@ export class AuthResolver {
 
   constructor(vault: CredentialVault, fetchImpl?: typeof fetch) {
     this.vault = vault;
-    this.fetchImpl = createSafeFetch(fetchImpl ? { fetchImpl } : undefined);
+    this.fetchImpl = createSafeFetch(fetchImpl ? { fetchImpl, skipDnsCheck: true } : undefined);
   }
 
   async resolve(idOrName: string, opts?: ResolveAuthOptions): Promise<ResolvedAuth | null> {

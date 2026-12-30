@@ -1,9 +1,10 @@
-import type {
-  BlobRef,
-  RunEventRecord,
-  SecurityCheckpointId,
-  SessionRecord,
-  TaskRecord,
+import {
+  createId,
+  type BlobRef,
+  type RunEventRecord,
+  type SecurityCheckpointId,
+  type SessionRecord,
+  type TaskRecord,
 } from "@nango/shared";
 import type { KernelDb } from "../db/client.js";
 import { mapRunEvent } from "../db/schema.js";
@@ -322,6 +323,36 @@ export class SessionHistoryStore {
     return row.cnt;
   }
 
+  // Persist standalone security audit events (e.g. blocked inputs / steering / interaction replies without a run).
+  appendSecurityAuditEvent(input: {
+    userId: string;
+    sessionId?: string | null;
+    nodeId: SecurityCheckpointId;
+    action: string;
+    ruleOrGuard?: string | null;
+    summary: string;
+    eventType?: SecurityAuditEvent["eventType"];
+  }): void {
+    const now = new Date().toISOString();
+    this.db.sqlite
+      .prepare(
+        `INSERT INTO security_audit_event
+           (id, user_id, session_id, node_id, event_type, action, rule_or_guard, summary, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        createId("aud"),
+        input.userId,
+        input.sessionId ?? null,
+        input.nodeId,
+        input.eventType ?? "guardrail.hit",
+        input.action,
+        input.ruleOrGuard ?? null,
+        input.summary,
+        now,
+      );
+  }
+
   listSecurityEvents(filter?: ListSecurityEventsFilter): SecurityAuditEvent[] {
     const limit = Math.max(1, Math.min(500, filter?.limit ?? 100));
     const conds: string[] = [
@@ -430,9 +461,71 @@ export class SessionHistoryStore {
         taskId: row.task_id,
         agentId: row.agent_id,
       });
-      if (out.length >= limit) break;
     }
-    return out;
+
+    // Merge standalone security_audit_event rows (e.g. blocked inputs / steering / interaction replies).
+    const saConds: string[] = [];
+    const saArgs: Array<string | number> = [];
+    if (filter?.userId) {
+      saConds.push("sa.user_id = ?");
+      saArgs.push(filter.userId);
+    }
+    if (filter?.nodeId) {
+      saConds.push("sa.node_id = ?");
+      saArgs.push(filter.nodeId);
+    }
+    if (filter?.action) {
+      saConds.push("sa.action = ?");
+      saArgs.push(filter.action);
+    }
+    if (filter?.since) {
+      saConds.push("sa.created_at >= ?");
+      saArgs.push(filter.since);
+    }
+    const saWhere = saConds.length > 0 ? `WHERE ${saConds.join(" AND ")}` : "";
+    const saRows = this.db.sqlite
+      .prepare(
+        `SELECT sa.id, sa.user_id, sa.session_id, sa.node_id, sa.event_type, sa.action,
+                sa.rule_or_guard, sa.summary, sa.created_at, s.title AS session_title
+         FROM security_audit_event sa
+         LEFT JOIN session s ON s.id = sa.session_id
+         ${saWhere}
+         ORDER BY sa.created_at DESC, sa.rowid DESC
+         LIMIT ?`,
+      )
+      .all(...saArgs, limit) as Array<{
+      id: string;
+      user_id: string;
+      session_id: string | null;
+      node_id: string;
+      event_type: string;
+      action: string;
+      rule_or_guard: string | null;
+      summary: string;
+      created_at: string;
+      session_title: string | null;
+    }>;
+
+    for (const row of saRows) {
+      out.push({
+        id: row.id,
+        createdAt: row.created_at,
+        eventType: row.event_type as SecurityAuditEvent["eventType"],
+        nodeId: row.node_id as SecurityCheckpointId,
+        action: row.action,
+        ruleOrGuard: row.rule_or_guard,
+        toolName: null,
+        summary: row.summary,
+        userId: row.user_id,
+        sessionId: row.session_id ?? "",
+        sessionTitle: row.session_title,
+        taskId: "",
+        agentId: "",
+      });
+    }
+
+    out.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return out.slice(0, limit);
   }
 
   countSecurityEventsByNodeSince(since: string, userId?: string): Record<string, number> {
@@ -475,6 +568,22 @@ export class SessionHistoryStore {
       const nodeId = String(payload.nodeId ?? nested?.nodeId ?? "pretool.approval");
       counts[nodeId] = (counts[nodeId] ?? 0) + 1;
     }
+
+    const saConds: string[] = ["created_at >= ?"];
+    const saArgs: Array<string | number> = [since];
+    if (userId) {
+      saConds.push("user_id = ?");
+      saArgs.push(userId);
+    }
+    const saCounts = this.db.sqlite
+      .prepare(
+        `SELECT node_id, COUNT(*) AS cnt FROM security_audit_event WHERE ${saConds.join(" AND ")} GROUP BY node_id`,
+      )
+      .all(...saArgs) as Array<{ node_id: string; cnt: number }>;
+    for (const row of saCounts) {
+      counts[row.node_id] = (counts[row.node_id] ?? 0) + Number(row.cnt);
+    }
+
     return counts;
   }
 

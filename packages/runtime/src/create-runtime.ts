@@ -624,14 +624,6 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
       };
     },
     resolveCallToolMeta: (toolName: string) => mcpHub.getToolMetadata(toolName),
-    sanitizeToolOutput: (_toolName: string, out: unknown) => {
-      const scrubbed = sanitizeExternalOutput(out, vault.getActiveSecrets());
-      return applySensitiveRulesToValue(
-        scrubbed,
-        "tool_result",
-        workspace.getSnapshot().policies.guardrails.sensitive,
-      ).value;
-    },
     redactText: (text: string, meta?: { runId?: string; stepNo?: number }) => {
       const scrubbed = String(
         sanitizeExternalOutput(text, vault.getActiveSecrets(), {

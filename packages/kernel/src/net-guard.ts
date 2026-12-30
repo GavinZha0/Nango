@@ -14,6 +14,14 @@ const CLOUD_METADATA_HOSTS = new Set([
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const DEFAULT_MAX_REDIRECTS = 5;
+const SAFE_CROSS_ORIGIN_HEADERS = new Set([
+  "accept",
+  "accept-language",
+  "content-type",
+  "user-agent",
+]);
+const CREDENTIAL_HEADER_RE =
+  /(?:^|-)(?:auth|authorization|cookie|token|key|secret|credential)(?:$|-)/i;
 
 export interface LookupAddress {
   address: string;
@@ -23,6 +31,7 @@ export interface LookupAddress {
 export interface SafeFetchOptions {
   fetchImpl?: typeof fetch;
   lookupImpl?: (hostname: string) => Promise<LookupAddress[]>;
+  skipDnsCheck?: boolean;
   maxRedirects?: number;
 }
 
@@ -166,7 +175,7 @@ export async function safeFetch(
   opts?: SafeFetchOptions,
 ): Promise<Response> {
   const baseFetch = opts?.fetchImpl ?? fetch;
-  const shouldResolveDns = Boolean(opts?.lookupImpl) || !opts?.fetchImpl;
+  const shouldResolveDns = !opts?.skipDnsCheck;
   const lookupImpl =
     opts?.lookupImpl ??
     (async (h: string) => (await dnsLookup(h, { all: true })) as LookupAddress[]);
@@ -203,10 +212,26 @@ export async function safeFetch(
 
     const nextUrl = new URL(location, parsed);
     const crossOrigin = nextUrl.origin !== parsed.origin;
-    const nextHeaders = new Headers(currentInit.headers);
+    const prevHeaders = new Headers(currentInit.headers);
+    let nextHeaders: Headers;
     if (crossOrigin) {
-      nextHeaders.delete("authorization");
-      nextHeaders.delete("cookie");
+      // SECURITY: Never leak credentials or custom auth headers across origins on redirect.
+      for (const key of prevHeaders.keys()) {
+        if (CREDENTIAL_HEADER_RE.test(key)) {
+          throw new NangoError(
+            "POLICY_DENIED",
+            `Cross-origin redirect to '${nextUrl.origin}' rejected for request carrying credential header '${key}'`,
+          );
+        }
+      }
+      nextHeaders = new Headers();
+      for (const [key, val] of prevHeaders.entries()) {
+        if (SAFE_CROSS_ORIGIN_HEADERS.has(key.toLowerCase())) {
+          nextHeaders.set(key, val);
+        }
+      }
+    } else {
+      nextHeaders = prevHeaders;
     }
 
     const method = (currentInit.method ?? "GET").toUpperCase();

@@ -147,7 +147,7 @@ export class McpConnectionPool {
     }
     const targetUrl = assertSafeOutboundUrl(server.url);
     const baseFetch = createSafeFetch(
-      this.opts.fetchImpl ? { fetchImpl: this.opts.fetchImpl } : undefined,
+      this.opts.fetchImpl ? { fetchImpl: this.opts.fetchImpl, skipDnsCheck: true } : undefined,
     );
     const dynamicFetch = async (input: string | URL, init?: RequestInit): Promise<Response> => {
       const latest = server.credentialRef

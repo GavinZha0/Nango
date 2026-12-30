@@ -279,6 +279,32 @@ export interface ApplySensitiveResult {
   hits: SensitiveHit[];
 }
 
+const compiledRulesCache = new WeakMap<
+  SensitiveGuardrailsConfig,
+  Map<PrivacyScope, CompiledRule[]>
+>();
+
+function getCompiledRulesForScope(
+  config: SensitiveGuardrailsConfig,
+  scope: PrivacyScope,
+): CompiledRule[] {
+  let byScope = compiledRulesCache.get(config);
+  if (!byScope) {
+    byScope = new Map();
+    compiledRulesCache.set(config, byScope);
+  }
+  const cached = byScope.get(scope);
+  if (cached) return cached;
+  const compiled: CompiledRule[] = [];
+  for (const ruleCfg of config.rules) {
+    if (!ruleCfg.enabled || !ruleCfg.scopes.includes(scope)) continue;
+    const c = compileRule(ruleCfg);
+    if (c) compiled.push(c);
+  }
+  byScope.set(scope, compiled);
+  return compiled;
+}
+
 export function applySensitiveRules(
   text: string,
   scope: PrivacyScope,
@@ -337,11 +363,8 @@ export function applySensitiveRules(
     }
   }
 
-  // 2. Configured privacy rules matching this scope.
-  for (const ruleCfg of config.rules) {
-    if (!ruleCfg.enabled || !ruleCfg.scopes.includes(scope)) continue;
-    const compiled = compileRule(ruleCfg);
-    if (!compiled) continue;
+  // 2. Configured privacy rules matching this scope (cached per config snapshot).
+  for (const compiled of getCompiledRulesForScope(config, scope)) {
     const res = applyCompiledRuleToString(current, compiled);
     if (res.hitCount > 0) {
       hits.push({
@@ -459,6 +482,35 @@ export function testPrivacyRules(opts: {
     current = res.text;
   }
   return { maskedText: current, blocked: false, matches };
+}
+
+export function filterValidGuardrailsRules(rules: readonly PrivacyRuleConfig[]): {
+  valid: PrivacyRuleConfig[];
+  errors: Array<{ ruleId: string; message: string }>;
+} {
+  const seen = new Set<string>();
+  const valid: PrivacyRuleConfig[] = [];
+  const errors: Array<{ ruleId: string; message: string }> = [];
+  for (const r of rules) {
+    if (seen.has(r.id)) {
+      errors.push({ ruleId: r.id, message: `Duplicate privacy rule id: '${r.id}'` });
+      continue;
+    }
+    seen.add(r.id);
+    if (r.pattern) {
+      try {
+        assertSafeRegexPattern(r.pattern);
+      } catch (err) {
+        errors.push({
+          ruleId: r.id,
+          message: err instanceof Error ? err.message : String(err),
+        });
+        continue;
+      }
+    }
+    valid.push(r);
+  }
+  return { valid, errors };
 }
 
 export function validateGuardrailsRules(rules: readonly PrivacyRuleConfig[]): void {

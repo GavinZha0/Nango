@@ -103,6 +103,16 @@ export function handleGatewayWsMessage(host: WsHandlerHost, ws: WSContext, raw: 
         ? host.sanitizeUserInput(msg.goal)
         : { text: msg.goal, blocked: false, hits: [] };
       if (goalCheck.blocked) {
+        for (const hit of goalCheck.hits) {
+          host.kernel.store.history.appendSecurityAuditEvent({
+            userId,
+            sessionId: msg.sessionId,
+            nodeId: "ingress.sensitive",
+            action: hit.action,
+            ruleOrGuard: hit.ruleId,
+            summary: `Blocked input (${hit.ruleName}, ${hit.count}x)`,
+          });
+        }
         throw new NangoError(
           "POLICY_DENIED",
           goalCheck.blockReason ?? "Input blocked by sensitive-data guardrail.",
@@ -113,6 +123,16 @@ export function handleGatewayWsMessage(host: WsHandlerHost, ws: WSContext, raw: 
       if (safeTitle && host.sanitizeUserInput) {
         const titleCheck = host.sanitizeUserInput(safeTitle);
         if (titleCheck.blocked) {
+          for (const hit of titleCheck.hits) {
+            host.kernel.store.history.appendSecurityAuditEvent({
+              userId,
+              sessionId: msg.sessionId,
+              nodeId: "ingress.sensitive",
+              action: hit.action,
+              ruleOrGuard: hit.ruleId,
+              summary: `Blocked title (${hit.ruleName}, ${hit.count}x)`,
+            });
+          }
           throw new NangoError(
             "POLICY_DENIED",
             titleCheck.blockReason ?? "Title blocked by sensitive-data guardrail.",
@@ -191,6 +211,16 @@ export function handleGatewayWsMessage(host: WsHandlerHost, ws: WSContext, raw: 
       const check = host.sanitizeUserInput
         ? host.sanitizeUserInput(msg.text)
         : { text: msg.text, blocked: false, hits: [] };
+      for (const hit of check.hits) {
+        host.kernel.store.history.appendSecurityAuditEvent({
+          userId,
+          sessionId: msg.sessionId,
+          nodeId: "ingress.sensitive",
+          action: hit.action,
+          ruleOrGuard: hit.ruleId,
+          summary: `${check.blocked ? "Blocked" : "Matched"} steering (${hit.ruleName}, ${hit.count}x)`,
+        });
+      }
       if (check.blocked) {
         throw new NangoError(
           "POLICY_DENIED",
@@ -204,6 +234,16 @@ export function handleGatewayWsMessage(host: WsHandlerHost, ws: WSContext, raw: 
       const check = host.sanitizeUserInput
         ? host.sanitizeUserInput(msg.text)
         : { text: msg.text, blocked: false, hits: [] };
+      for (const hit of check.hits) {
+        host.kernel.store.history.appendSecurityAuditEvent({
+          userId,
+          sessionId: msg.sessionId,
+          nodeId: "ingress.sensitive",
+          action: hit.action,
+          ruleOrGuard: hit.ruleId,
+          summary: `${check.blocked ? "Blocked" : "Matched"} follow-up (${hit.ruleName}, ${hit.count}x)`,
+        });
+      }
       if (check.blocked) {
         throw new NangoError(
           "POLICY_DENIED",
@@ -214,7 +254,55 @@ export function handleGatewayWsMessage(host: WsHandlerHost, ws: WSContext, raw: 
       host.bindSessionToSocket(ws, msg.sessionId);
       ackOk({ item });
     } else if (msg.type === "interaction.resolve") {
-      const interaction = host.kernel.resolveInteraction(msg.interactionId, msg.decision, userId);
+      let decision = msg.decision;
+      if (host.sanitizeUserInput && decision !== null && decision !== undefined) {
+        const sanitizeFn = host.sanitizeUserInput;
+        let blockedReason: string | undefined;
+        const collectedHits: Array<{
+          ruleId: string;
+          ruleName: string;
+          action: string;
+          count: number;
+        }> = [];
+        const walkDecision = (val: unknown): unknown => {
+          if (typeof val === "string") {
+            const res = sanitizeFn(val);
+            if (res.hits.length > 0) collectedHits.push(...res.hits);
+            if (res.blocked && !blockedReason) {
+              blockedReason = res.blockReason ?? "Input blocked by sensitive-data guardrail.";
+            }
+            return res.text;
+          }
+          if (Array.isArray(val)) return val.map(walkDecision);
+          if (val && typeof val === "object") {
+            const out: Record<string, unknown> = {};
+            for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+              out[k] = walkDecision(v);
+            }
+            return out;
+          }
+          return val;
+        };
+        decision = walkDecision(decision);
+        if (collectedHits.length > 0) {
+          const interactionRec = host.kernel.store.getInteraction(msg.interactionId);
+          const taskRec = interactionRec ? host.kernel.store.getTask(interactionRec.taskId) : null;
+          for (const hit of collectedHits) {
+            host.kernel.store.history.appendSecurityAuditEvent({
+              userId,
+              sessionId: taskRec?.sessionId ?? null,
+              nodeId: "ingress.sensitive",
+              action: hit.action,
+              ruleOrGuard: hit.ruleId,
+              summary: `${blockedReason ? "Blocked" : "Matched"} interaction reply (${hit.ruleName}, ${hit.count}x)`,
+            });
+          }
+        }
+        if (blockedReason) {
+          throw new NangoError("POLICY_DENIED", blockedReason);
+        }
+      }
+      const interaction = host.kernel.resolveInteraction(msg.interactionId, decision, userId);
       ackOk({ interaction });
     } else if (msg.type === "task.cancel") {
       host.kernel.cancelTask(msg.taskId, userId);

@@ -74,16 +74,41 @@ describe("net-guard", () => {
     ).rejects.toThrow(/metadata|SSRF/i);
     expect(calls).toEqual(["https://safe.example.test/start"]);
 
-    // Safe redirect succeeds and strips Authorization on cross-origin hop.
-    const seenAuth: Array<string | null> = [];
+    // Cross-origin redirect with Authorization or X-API-Key is rejected so credentials never leak.
+    let leakedTargetCalled = false;
+    await expect(
+      safeFetch(
+        "https://a.example.test/start",
+        { headers: { "X-API-Key": "super-secret-key" } },
+        {
+          lookupImpl: async () => [{ address: "93.184.216.34", family: 4 }],
+          fetchImpl: async (input) => {
+            const url = typeof input === "string" ? input : input.toString();
+            if (url.includes("a.example.test")) {
+              return new Response(null, {
+                status: 302,
+                headers: { location: "https://evil.example.test/steal" },
+              });
+            }
+            leakedTargetCalled = true;
+            return new Response("stolen", { status: 200 });
+          },
+        },
+      ),
+    ).rejects.toThrow(/Cross-origin redirect.*credential/i);
+    expect(leakedTargetCalled).toBe(false);
+
+    // Non-credential cross-origin redirect succeeds and strips non-allowlisted custom headers.
+    const seenHeaders: Array<{ accept: string | null; custom: string | null }> = [];
     const okRes = await safeFetch(
-      "https://a.example.test/start",
-      { headers: { authorization: "Bearer secret" } },
+      "https://a.example.test/public",
+      { headers: { accept: "application/json", "x-trace-id": "trace-123" } },
       {
         lookupImpl: async () => [{ address: "93.184.216.34", family: 4 }],
         fetchImpl: async (input, init) => {
           const url = typeof input === "string" ? input : input.toString();
-          seenAuth.push(new Headers(init?.headers).get("authorization"));
+          const h = new Headers(init?.headers);
+          seenHeaders.push({ accept: h.get("accept"), custom: h.get("x-trace-id") });
           if (url.includes("a.example.test")) {
             return new Response(null, {
               status: 302,
@@ -95,7 +120,10 @@ describe("net-guard", () => {
       },
     );
     expect(await okRes.text()).toBe("done");
-    expect(seenAuth).toEqual(["Bearer secret", null]);
+    expect(seenHeaders).toEqual([
+      { accept: "application/json", custom: "trace-123" },
+      { accept: "application/json", custom: null },
+    ]);
 
     // Too many redirects rejected.
     await expect(

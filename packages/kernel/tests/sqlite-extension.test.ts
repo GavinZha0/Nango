@@ -45,6 +45,7 @@ describe("node:sqlite kernel db & BlobStore", () => {
       "run",
       "run_event",
       "schedule_state",
+      "security_audit_event",
       "session",
       "session_message_fts",
       "task",
@@ -66,7 +67,7 @@ describe("node:sqlite kernel db & BlobStore", () => {
     const dbPath = join(dir, "baseline.db");
     const db = openKernelDb(dbPath);
     const store = new KernelStore(db, new BlobStore(join(dir, "blobs")));
-    expect(CURRENT_SCHEMA_VERSION).toBe(2);
+    expect(CURRENT_SCHEMA_VERSION).toBe(3);
     const localSes = store.createSession({ activeAgentId: "supervisor" });
     expect(localSes.userId).toBe("local");
     store.updateSession(localSes.id, { timezone: "Asia/Shanghai" });
