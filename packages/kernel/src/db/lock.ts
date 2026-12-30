@@ -1,8 +1,9 @@
 // OS-released single-instance ownership lock for a Nango data directory.
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { NangoError } from "@nango/shared";
+import { writeAtomicFile } from "../node-utils.js";
 
 export interface DaemonOwnerInfo {
   pid: number;
@@ -118,9 +119,7 @@ export class DataDirLock {
   }
 
   private writeInfo(): void {
-    const tmp = `${this.infoPath}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(this.info, null, 2), { mode: 0o600 });
-    renameSync(tmp, this.infoPath);
+    writeAtomicFile(this.infoPath, JSON.stringify(this.info, null, 2), { mode: 0o600 });
   }
 }
 

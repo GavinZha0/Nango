@@ -130,7 +130,7 @@ export function toToolError(err: unknown): ToolError {
   };
 }
 
-function isMediaContentWrapper(val: unknown): val is ToolMediaContentWrapper {
+export function isMediaContentWrapper(val: unknown): val is ToolMediaContentWrapper {
   return (
     Boolean(val) &&
     typeof val === "object" &&

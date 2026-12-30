@@ -1,9 +1,12 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { getDataSourceDriver, type DataSourceAuthMaterial } from "@nango/domain-datasource";
+import { dirname, join } from "node:path";
+import { getDataSourceDriver } from "@nango/domain-datasource";
 import { alphabeticCompare, DataSourceConfigSchema, type DataSourceConfig } from "@nango/shared";
 import type { Hono } from "hono";
-import type { CredentialVault } from "../../credentials/vault.js";
+import {
+  checkSqliteDataSourcePath,
+  resolveDataSourceAuth,
+} from "../../credentials/service-auth.js";
 import { deleteDataSourceConfig, saveDataSourceConfig } from "../../workspace/writer.js";
 import type { GatewayRouteContext } from "../server.js";
 
@@ -41,41 +44,13 @@ function writeSchemaSnapshot(ctx: GatewayRouteContext, id: string, tables: strin
   return fetchedAt;
 }
 
-export function resolveDataSourceAuthFromVault(
-  vault: CredentialVault | undefined,
-  credentialRef: string | undefined,
-  userId?: string,
-): DataSourceAuthMaterial | null {
-  if (!vault || !credentialRef?.trim()) return null;
-  const resolved = vault.resolveSecret(credentialRef.trim(), {
-    allowedServiceTypes: ["datasource"],
-    userId,
-  });
-  if (!resolved) return null;
-  const { record, payload } = resolved;
-  if (record.authType !== "basic_auth") return null;
-  const username = (payload.username ?? record.metadata.username ?? "").trim();
-  const password = payload.password ?? "";
-  if (!username) return null;
-  return { username, password };
-}
-
 function assertSafeSqlitePath(
   ctx: GatewayRouteContext,
   provider: string | undefined,
   database: string | undefined,
 ): string | null {
-  if (provider !== "sqlite" || !database?.trim()) return null;
-  const abs = resolve(database.trim());
-  const decision = ctx.kernel.security.evaluateToolCall({
-    toolName: "datasource_sqlite",
-    args: { path: abs },
-    agentId: "system",
-    unattended: false,
-    workingDir: dirname(abs),
-    isWrite: false,
-  });
-  return decision.action === "deny" ? decision.reason : null;
+  if (provider !== "sqlite") return null;
+  return checkSqliteDataSourcePath(ctx.kernel.security, database);
 }
 
 export function registerDataSourceRoutes(app: Hono, ctx: GatewayRouteContext): void {
@@ -105,7 +80,7 @@ export function registerDataSourceRoutes(app: Hono, ctx: GatewayRouteContext): v
     const auth =
       source.provider === "sqlite"
         ? null
-        : resolveDataSourceAuthFromVault(ctx.vault, source.credentialRef, ctx.getRequestUserId(c));
+        : resolveDataSourceAuth(ctx.vault, source.credentialRef, ctx.getRequestUserId(c));
     if (source.provider !== "sqlite" && !auth) {
       return c.json({
         ok: false,
@@ -143,7 +118,7 @@ export function registerDataSourceRoutes(app: Hono, ctx: GatewayRouteContext): v
     const auth =
       source.provider === "sqlite"
         ? null
-        : resolveDataSourceAuthFromVault(ctx.vault, source.credentialRef, ctx.getRequestUserId(c));
+        : resolveDataSourceAuth(ctx.vault, source.credentialRef, ctx.getRequestUserId(c));
     if (source.provider !== "sqlite" && !auth) {
       return c.json({ code: "INVALID_STATE", error: "Valid Basic Auth credential required." }, 400);
     }

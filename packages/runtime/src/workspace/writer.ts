@@ -24,9 +24,14 @@ import {
   type SshHostConfig,
   type ToolGroupConfig,
 } from "@nango/shared";
-import { parse as parseYaml, parseDocument, stringify as stringifyYaml } from "yaml";
+import { parseDocument, stringify as stringifyYaml } from "yaml";
 import { validateGuardrailsRules } from "../guardrails/privacy.js";
-import { parseMarkdownFrontmatter, resolveSkillVersion } from "./loader.js";
+import {
+  loadYamlListFile,
+  parseMarkdownFrontmatter,
+  resolveSkillVersion,
+  type YamlListSchema,
+} from "./loader.js";
 
 const SAFE_ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$/;
 
@@ -138,7 +143,7 @@ function resolveSkillPath(rootDir: string, skillId: string, relPath: string): st
   if (!isWithinRoot(skillDir, target)) {
     throw new NangoError("POLICY_DENIED", `Skill path escapes directory: '${relPath}'`);
   }
-  if (existsSync(skillDir) && existsSync(target)) {
+  if (existsSync(skillDir)) {
     const realRoot = resolveRealPath(skillDir);
     const realTarget = resolveRealPath(target);
     if (!isWithinRoot(realRoot, realTarget)) {
@@ -361,28 +366,6 @@ export function deleteToolGroupConfig(rootDir: string, id: string): void {
   writeAtomicFile(mcpPath, JSON.stringify(doc, null, 2) + "\n");
 }
 
-interface YamlListSchema<T extends { id: string }> {
-  parse(data: unknown): T;
-  safeParse(data: unknown): { success: true; data: T } | { success: false };
-}
-
-function readYamlList<T extends { id: string }>(
-  filePath: string,
-  rootKey: string,
-  schema: YamlListSchema<T>,
-): T[] {
-  if (!existsSync(filePath)) return [];
-  const raw = parseYaml(readFileSync(filePath, "utf8")) as Record<string, unknown> | null;
-  const list = raw?.[rootKey];
-  if (!Array.isArray(list)) return [];
-  const out: T[] = [];
-  for (const item of list) {
-    const parsed = schema.safeParse(item);
-    if (parsed.success) out.push(parsed.data);
-  }
-  return out;
-}
-
 function upsertYamlListItem<T extends { id: string }>(
   rootDir: string,
   filename: string,
@@ -394,7 +377,7 @@ function upsertYamlListItem<T extends { id: string }>(
   assertSafeId(id);
   const parsed = schema.parse({ ...input, id });
   const filePath = join(rootDir, "config", filename);
-  const existing = readYamlList(filePath, rootKey, schema);
+  const existing = loadYamlListFile(filePath, rootKey, schema);
   const idx = existing.findIndex((item) => item.id === id);
   if (idx >= 0) existing[idx] = parsed;
   else existing.push(parsed);
@@ -412,7 +395,7 @@ function deleteYamlListItem<T extends { id: string }>(
   assertSafeId(id);
   const filePath = join(rootDir, "config", filename);
   if (!existsSync(filePath)) return;
-  const next = readYamlList(filePath, rootKey, schema).filter((item) => item.id !== id);
+  const next = loadYamlListFile(filePath, rootKey, schema).filter((item) => item.id !== id);
   writeAtomicFile(filePath, `${stringifyYaml({ [rootKey]: next }).trim()}\n`);
 }
 

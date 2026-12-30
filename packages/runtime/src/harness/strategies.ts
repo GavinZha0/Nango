@@ -191,6 +191,42 @@ function formatChildOutcomesTurnContext(
   return `## Delegated Subtask Outcomes\n${lines.join("\n")}`;
 }
 
+function buildLoopOptions(
+  deps: StrategyDeps,
+  ctx: RunContext,
+  opts: {
+    system?: string;
+    turnContext?: string;
+    tools?: ToolSet;
+    resolved?: Awaited<ReturnType<NonNullable<StrategyDeps["resolveTools"]>>>;
+    limits?: { maxSteps?: number; maxConsecutiveToolErrors?: number; contextWindowTokens?: number };
+    maxSteps?: number;
+    summarizeOnMaxSteps?: boolean;
+    includeToolMeta?: boolean;
+  },
+): Parameters<typeof runAgentLoop>[1] {
+  const { resolved, limits } = opts;
+  return {
+    store: deps.store,
+    inbox: deps.inbox,
+    invoker: deps.invoker,
+    model: deps.resolveModel(ctx.agentId, ctx),
+    system: opts.system,
+    turnContext: opts.turnContext,
+    tools: opts.tools && Object.keys(opts.tools).length > 0 ? opts.tools : undefined,
+    writeTools: resolved?.writeTools,
+    toolRisks: resolved?.toolRisks,
+    untrustedTools: resolved?.untrustedTools,
+    maxSteps: opts.maxSteps ?? limits?.maxSteps,
+    maxConsecutiveToolErrors: limits?.maxConsecutiveToolErrors,
+    contextWindowTokens: limits?.contextWindowTokens,
+    summarizeOnMaxSteps: opts.summarizeOnMaxSteps,
+    resolveCallToolMeta: opts.includeToolMeta ? deps.resolveCallToolMeta : undefined,
+    redactText: deps.redactText,
+    getRedactHoldBack: deps.getRedactHoldBack,
+  };
+}
+
 export function createReactStrategy(deps: StrategyDeps): OrchestrationStrategy {
   return {
     id: "react",
@@ -207,24 +243,14 @@ export function createReactStrategy(deps: StrategyDeps): OrchestrationStrategy {
       const mountedTools = new Set<string>(Object.keys(mergedTools));
       const out = await runAgentLoop(
         ctx,
-        {
-          store: deps.store,
-          inbox: deps.inbox,
-          invoker: deps.invoker,
-          model: deps.resolveModel(ctx.agentId, ctx),
+        buildLoopOptions(deps, ctx, {
           system: deps.resolveSystem?.(ctx.agentId, ctx, mountedTools),
           turnContext: deps.resolveTurnContext?.(ctx.agentId, ctx, mountedTools),
-          tools: Object.keys(mergedTools).length > 0 ? mergedTools : undefined,
-          writeTools: resolved?.writeTools,
-          toolRisks: resolved?.toolRisks,
-          untrustedTools: resolved?.untrustedTools,
-          maxSteps: limits?.maxSteps,
-          maxConsecutiveToolErrors: limits?.maxConsecutiveToolErrors,
-          contextWindowTokens: limits?.contextWindowTokens,
-          resolveCallToolMeta: deps.resolveCallToolMeta,
-          redactText: deps.redactText,
-          getRedactHoldBack: deps.getRedactHoldBack,
-        },
+          tools: mergedTools,
+          resolved,
+          limits,
+          includeToolMeta: true,
+        }),
         signal,
       );
       return {
@@ -463,24 +489,14 @@ export function createSupervisorStrategy(deps: DelegatingStrategyDeps): Orchestr
 
       const out = await runAgentLoop(
         ctx,
-        {
-          store: deps.store,
-          inbox: deps.inbox,
-          invoker: deps.invoker,
-          model: deps.resolveModel(ctx.agentId, ctx),
+        buildLoopOptions(deps, ctx, {
           system: deps.resolveSystem?.(ctx.agentId, ctx, mountedTools),
           turnContext,
           tools: orchTools,
-          writeTools: resolved?.writeTools,
-          toolRisks: resolved?.toolRisks,
-          untrustedTools: resolved?.untrustedTools,
-          maxSteps: limits?.maxSteps,
-          maxConsecutiveToolErrors: limits?.maxConsecutiveToolErrors,
-          contextWindowTokens: limits?.contextWindowTokens,
-          resolveCallToolMeta: deps.resolveCallToolMeta,
-          redactText: deps.redactText,
-          getRedactHoldBack: deps.getRedactHoldBack,
-        },
+          resolved,
+          limits,
+          includeToolMeta: true,
+        }),
         signal,
       );
       return {
@@ -722,18 +738,12 @@ export function createPlanExecuteStrategy(deps: DelegatingStrategyDeps): Orchest
 
         const out = await runAgentLoop(
           ctx,
-          {
-            store: deps.store,
-            inbox: deps.inbox,
-            invoker: deps.invoker,
-            model: deps.resolveModel(ctx.agentId, ctx),
+          buildLoopOptions(deps, ctx, {
             system: synthesisSystem,
             turnContext,
-            tools: Object.keys(synthesisTools).length > 0 ? synthesisTools : undefined,
-            contextWindowTokens: limits?.contextWindowTokens,
-            redactText: deps.redactText,
-            getRedactHoldBack: deps.getRedactHoldBack,
-          },
+            tools: synthesisTools,
+            limits: { contextWindowTokens: limits?.contextWindowTokens },
+          }),
           signal,
         );
 
@@ -842,20 +852,14 @@ export function createPlanExecuteStrategy(deps: DelegatingStrategyDeps): Orchest
       const limits = deps.resolveLimits?.(ctx.agentId, ctx);
       const planOut = await runAgentLoop(
         planConfirm ? { ...ctx, resumeInteractions: [] } : ctx,
-        {
-          store: deps.store,
-          inbox: deps.inbox,
-          invoker: deps.invoker,
-          model: deps.resolveModel(ctx.agentId, ctx),
+        buildLoopOptions(deps, ctx, {
           system: planSystem,
           turnContext: deps.resolveTurnContext?.(ctx.agentId, ctx, mountedPlanTools),
           tools: submitPlanTools,
           maxSteps: 4,
-          contextWindowTokens: limits?.contextWindowTokens,
+          limits: { contextWindowTokens: limits?.contextWindowTokens },
           summarizeOnMaxSteps: false,
-          redactText: deps.redactText,
-          getRedactHoldBack: deps.getRedactHoldBack,
-        },
+        }),
         signal,
       );
       if (planOut.status !== "completed") {

@@ -1,7 +1,7 @@
 // File-first cross-session MemoryStore: USER.md (per-user) & MEMORY.md (shared/per-agent) with frozen snapshots.
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { isWithinRoot } from "@nango/kernel";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { isWithinRoot, writeAtomicFile } from "@nango/kernel";
 import { DEFAULT_USER_ID, NangoError } from "@nango/shared";
 import { hasControlTag } from "../guardrails/sanitize.js";
 
@@ -40,7 +40,7 @@ export interface MemoryMutationResult {
   message?: string;
 }
 
-function sanitizeSegment(raw: string | undefined, fallback: string): string {
+function sanitizeMemoryPathSegment(raw: string | undefined, fallback: string): string {
   const clean = (raw ?? "").trim().replace(/[^a-zA-Z0-9._-]/g, "_");
   if (!clean || clean === "." || clean === "..") return fallback;
   return clean.slice(0, 80);
@@ -68,7 +68,7 @@ export class MemoryStore {
     ctx: MemoryContext,
   ): { absPath: string; relPath: string; budget: number } {
     if (target === "user") {
-      const safeUser = sanitizeSegment(ctx.userId, DEFAULT_USER_ID);
+      const safeUser = sanitizeMemoryPathSegment(ctx.userId, DEFAULT_USER_ID);
       const relPath = `users/${safeUser}/USER.md`;
       const absPath = join(this.spaceDir, "users", safeUser, "USER.md");
       if (!isWithinRoot(this.spaceDir, absPath)) {
@@ -77,7 +77,7 @@ export class MemoryStore {
       return { absPath, relPath, budget: USER_MEMORY_BUDGET_CHARS };
     }
     if (ctx.scope === "per_agent" && ctx.agentId) {
-      const safeAgent = sanitizeSegment(ctx.agentId, "default");
+      const safeAgent = sanitizeMemoryPathSegment(ctx.agentId, "default");
       const relPath = `memory/agents/${safeAgent}.md`;
       const absPath = join(this.spaceDir, "memory", "agents", `${safeAgent}.md`);
       if (!isWithinRoot(this.spaceDir, absPath)) {
@@ -116,10 +116,7 @@ export class MemoryStore {
   }
 
   private writeAtomic(absPath: string, content: string): void {
-    mkdirSync(dirname(absPath), { recursive: true });
-    const tmp = `${absPath}.${process.pid}.${Date.now()}.tmp`;
-    writeFileSync(tmp, content, "utf8");
-    renameSync(tmp, absPath);
+    writeAtomicFile(absPath, content);
   }
 
   read(target: MemoryTarget, ctx: MemoryContext = {}): MemoryFileState {
@@ -307,7 +304,7 @@ export class MemoryStore {
 
   // CONTRACT: Load disk memory once per session and freeze it so mid-session writes never bust LLM Prompt Cache.
   getFrozenSnapshot(sessionId: string, ctx: MemoryContext): string | undefined {
-    const safeUser = sanitizeSegment(ctx.userId, DEFAULT_USER_ID);
+    const safeUser = sanitizeMemoryPathSegment(ctx.userId, DEFAULT_USER_ID);
     const scopeKey = ctx.scope === "per_agent" ? `agent:${ctx.agentId ?? "default"}` : "shared";
     const cacheKey = `${sessionId}:${safeUser}:${scopeKey}`;
     const cached = this.frozenSnapshots.get(cacheKey);

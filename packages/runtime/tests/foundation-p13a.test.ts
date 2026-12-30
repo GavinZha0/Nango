@@ -16,9 +16,10 @@ import {
   WorkspaceManager,
   createReactStrategy,
   createRuntime,
-  resolveDataSourceAuthFromVault,
+  resolveDataSourceAuth,
   resolveLanguageModel,
-  resolveSshAuthFromVault,
+  resolveSandboxApiKey,
+  resolveSshAuth,
 } from "../src/index.js";
 
 const dirs: string[] = [];
@@ -365,8 +366,9 @@ describe("P1.3A foundation: config, credentials, session history, ToolRegistry, 
       provider: "custom",
       payload: { username: "u", password: "p" },
     });
-    expect(() => resolveSshAuthFromVault(vault, "llm-only-cred")).toThrow(/not allowed/i);
-    expect(() => resolveDataSourceAuthFromVault(vault, "llm-only-cred")).toThrow(/not allowed/i);
+    expect(() => resolveSshAuth(vault, "llm-only-cred")).toThrow(/not allowed/i);
+    expect(() => resolveDataSourceAuth(vault, "llm-only-cred")).toThrow(/not allowed/i);
+    expect(() => resolveSandboxApiKey(vault, "llm-only-cred")).toThrow(/not allowed/i);
   });
 
   it("enforces Phase 0 defaults (shell off, DEFAULT_MAX_STEPS=30) and createRuntime lifecycle (P0-2, P0-6, P0-8)", async () => {

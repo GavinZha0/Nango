@@ -3,10 +3,12 @@ import type { BlobStore, KernelStore } from "@nango/kernel";
 import {
   DEFAULT_USER_ID,
   NangoError,
+  isMediaContentWrapper,
   type BlobRef,
   type CapabilityGrant,
   type ToolDefinition,
   type ToolExecContext,
+  type ToolMediaContentWrapper,
   type ToolProvider,
 } from "@nango/shared";
 
@@ -29,19 +31,7 @@ export interface BoundedToolOutput {
   hint: string;
 }
 
-type MediaPart =
-  | { readonly type: "text"; readonly text: string }
-  | { readonly type: "image-data"; readonly data: string; readonly mediaType: string };
-
-function isMediaContentWrapper(
-  val: unknown,
-): val is { readonly nangoMediaContent: readonly MediaPart[] } {
-  return (
-    Boolean(val) &&
-    typeof val === "object" &&
-    Array.isArray((val as { nangoMediaContent?: unknown }).nangoMediaContent)
-  );
-}
+type MediaPart = ToolMediaContentWrapper["nangoMediaContent"][number];
 
 function estimateBase64Bytes(b64: string): number {
   const trimmed = b64.trim();

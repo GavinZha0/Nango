@@ -12,43 +12,39 @@ import {
 } from "@nango/domain-sandbox";
 import { SshConnectionPool, SshToolProvider } from "@nango/domain-ssh";
 import { NangoKernel } from "@nango/kernel";
-import {
-  DEFAULT_DATA_SUBDIR,
-  DEFAULT_SPACE_SUBDIR,
-  toolError,
-  type CapabilityGrant,
-  type PromptBlock,
-} from "@nango/shared";
-import { tool, type ToolSet } from "ai";
-import { z } from "zod";
+import { DEFAULT_DATA_SUBDIR, DEFAULT_SPACE_SUBDIR, type CapabilityGrant } from "@nango/shared";
 import { ConfigStore } from "./config/store.js";
 import { AuthResolver } from "./credentials/auth-resolver.js";
-import { computeSensitiveHoldBack } from "./guardrails/privacy.js";
-import { createOutputRedactor, sanitizeExternalOutput } from "./guardrails/sanitize.js";
+import {
+  checkSqliteDataSourcePath,
+  resolveDataSourceAuth,
+  resolveSandboxApiKey,
+  resolveSshAuth,
+} from "./credentials/service-auth.js";
 import { CredentialVault } from "./credentials/vault.js";
 import { LocalAuthManager } from "./gateway/auth.js";
-import { resolveDataSourceAuthFromVault } from "./gateway/routes/datasources.js";
-import { resolveSshAuthFromVault } from "./gateway/routes/ssh.js";
 import { RuntimeGateway } from "./gateway/server.js";
 import { registerProviderGuards } from "./guardrails/index.js";
+import { computeSensitiveHoldBack } from "./guardrails/privacy.js";
+import { createOutputRedactor, sanitizeExternalOutput } from "./guardrails/sanitize.js";
 import { BuiltinExecutor } from "./harness/builtin-executor.js";
-import { composePromptBlocks, type ComposedPromptBlocks } from "./harness/prompt-composer.js";
-import { resolveSubmissionTarget, type ExternalAgentRef } from "./harness/target-resolver.js";
+import { createPromptAssembler } from "./harness/prompt-composer.js";
 import {
   createPlanExecuteStrategy,
   createReactStrategy,
   createSupervisorStrategy,
-  describeStrategyPhase,
 } from "./harness/strategies.js";
+import { resolveSubmissionTarget, type ExternalAgentRef } from "./harness/target-resolver.js";
 import { KbToolProvider } from "./kb/provider.js";
 import { resolveContextWindowTokens, resolveLanguageModel } from "./llm/provider.js";
 import { MemoryToolProvider } from "./memory/provider.js";
 import { MemoryStore } from "./memory/store.js";
 import { SkillToolProvider } from "./skills/provider.js";
+import { ClientToolProvider } from "./tools/client-tools.js";
 import { ToolInvoker } from "./tools/invoker.js";
 import { ToolRegistry } from "./tools/registry.js";
 import { OutputReaderToolProvider } from "./tools/results.js";
-import { TimeToolProvider, formatCurrentTimeTurnLine } from "./tools/time.js";
+import { TimeToolProvider } from "./tools/time.js";
 import { AsyncJobPoller } from "./triggers/async-poller.js";
 import { ProactiveRuleEngine } from "./triggers/proactive-rule.js";
 import { ScheduleToolProvider } from "./triggers/schedule-tools.js";
@@ -210,7 +206,7 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
       getAgentSshHosts: (agentId) => workspace.getSnapshot().agents.get(agentId)?.sshHosts,
       getSkills: () => workspace.getSnapshot().skills,
       getAgentSkills: (agentId) => workspace.getSnapshot().agents.get(agentId)?.skills,
-      resolveAuth: (ref, userId) => resolveSshAuthFromVault(vault, ref, userId),
+      resolveAuth: (ref, userId) => resolveSshAuth(vault, ref, userId),
     }),
   );
   const parquetCache = new ParquetSlotCache(dataDir);
@@ -221,16 +217,8 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
       getAgentDataSources: (agentId) => workspace.getSnapshot().agents.get(agentId)?.dataSources,
       getSkills: () => workspace.getSnapshot().skills,
       getAgentSkills: (agentId) => workspace.getSnapshot().agents.get(agentId)?.skills,
-      isPathBlocked: (filePath) =>
-        kernel.security.evaluateToolCall({
-          toolName: "datasource_sqlite",
-          args: { path: filePath },
-          agentId: "system",
-          unattended: false,
-          workingDir: filePath,
-          isWrite: false,
-        }).action === "deny",
-      resolveAuth: (ref, userId) => resolveDataSourceAuthFromVault(vault, ref, userId),
+      isPathBlocked: (filePath) => checkSqliteDataSourcePath(kernel.security, filePath) !== null,
+      resolveAuth: (ref, userId) => resolveDataSourceAuth(vault, ref, userId),
     }),
   );
   const sandboxRuntime = new PyodideRuntimeManager(dataDir, () =>
@@ -247,12 +235,7 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
     spaceDir,
     getServerUrl: () => config.get("sandbox.opensandbox.url"),
     getImage: () => config.get("sandbox.opensandbox.image"),
-    getApiKey: () => {
-      const ref = config.get("sandbox.opensandbox.api_key_ref").trim();
-      if (!ref) return undefined;
-      const secret = vault.resolveSecret(ref);
-      return secret?.payload.apiKey ?? secret?.payload.token ?? undefined;
-    },
+    getApiKey: () => resolveSandboxApiKey(vault, config.get("sandbox.opensandbox.api_key_ref")),
     getTtlSec: () => config.get("sandbox.opensandbox.ttl_sec"),
   });
   tools.register(
@@ -278,6 +261,8 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
       blobs: kernel.blobs,
     }),
   );
+  const clientTools = new ClientToolProvider();
+  tools.register(clientTools);
   registerProviderGuards(kernel.security, tools.listProviders());
 
   const outputRedactor = createOutputRedactor({
@@ -338,228 +323,15 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
     };
   };
 
-  const composeBlocksForAgent = (
-    agentId: string,
-    composeOpts: {
-      userId: string;
-      sessionId?: string;
-      mountedTools: ReadonlySet<string>;
-      unattended?: boolean;
-      timezone?: string | null;
-      workspaceContext?: unknown;
-    },
-  ): ComposedPromptBlocks => {
-    const snap = workspace.getSnapshot();
-    const agent = snap.agents.get(agentId);
-    const grant = buildAgentGrant(agentId, composeOpts.userId);
-    const blocks: PromptBlock[] = [];
-
-    if (agent?.systemPrompt) {
-      blocks.push({
-        id: "agent.instructions",
-        slot: "instructions",
-        placement: "system",
-        source: "agent",
-        text: agent.systemPrompt,
-      });
-    }
-
-    if (composeOpts.sessionId) {
-      const memSnapshot = memoryStore.getFrozenSnapshot(composeOpts.sessionId, {
-        userId: composeOpts.userId,
-        agentId,
-        scope: agent?.memoryScope,
-      });
-      if (memSnapshot) {
-        blocks.push({
-          id: "memory.snapshot",
-          slot: "memory",
-          placement: "system",
-          source: "memory",
-          text: memSnapshot,
-        });
-      }
-    } else {
-      const userMem = memoryStore.read("user", { userId: composeOpts.userId }).content.trim();
-      const sharedMem = memoryStore
-        .read("memory", { userId: composeOpts.userId, agentId, scope: agent?.memoryScope })
-        .content.trim();
-      const memParts: string[] = [];
-      if (userMem) memParts.push(`### User Profile (USER.md)\n${userMem}`);
-      if (sharedMem) memParts.push(`### Shared Memory (MEMORY.md)\n${sharedMem}`);
-      if (memParts.length > 0) {
-        blocks.push({
-          id: "memory.snapshot",
-          slot: "memory",
-          placement: "system",
-          source: "memory",
-          title: "Cross-Session Memory (Frozen Snapshot)",
-          text: memParts.join("\n\n"),
-        });
-      }
-    }
-
-    blocks.push(...tools.collectPromptBlocks(grant, composeOpts.mountedTools));
-
-    if (composeOpts.mountedTools.size > 0) {
-      blocks.push({
-        id: "tool.error_policy",
-        slot: "capabilities",
-        placement: "system",
-        source: "runtime",
-        title: "Tool Error Handling",
-        text: [
-          "- When a tool returns an error, inspect `code`, `message`, and `hint` before acting; do not retry the exact same call with identical arguments.",
-          "- `INTERRUPTED` means the tool's side-effect outcome is unknown — verify external state before deciding whether to retry.",
-          "- `POLICY_DENIED` or `APPROVAL_DENIED` means the action is forbidden or rejected — do not try to work around the restriction; explain it to the user.",
-        ].join("\n"),
-      });
-    }
-
-    // Delegation catalog (built-in + external agents) and concise delegation guide.
-    const catalogLines: string[] = [];
-    for (const a of snap.agents.values()) {
-      if (a.id === agentId) continue;
-      const desc = a.description?.trim() ? ` — ${a.description.trim().slice(0, 160)}` : "";
-      catalogLines.push(`- \`${a.id}\` (${a.name})${desc}`);
-    }
-    for (const ext of externalHub.getAgents()) {
-      const desc = ext.description?.trim() ? ` — ${ext.description.trim().slice(0, 160)}` : "";
-      catalogLines.push(`- \`${ext.id}\` (${ext.name}, external)${desc}`);
-    }
-    if (catalogLines.length > 0) {
-      blocks.push({
-        id: "agents.catalog",
-        slot: "delegation",
-        placement: "system",
-        source: "orchestration",
-        title: "Available Agents",
-        text: catalogLines.join("\n"),
-        requiresTools: ["delegate"],
-      });
-    }
-    blocks.push({
-      id: "delegation.guide",
-      slot: "delegation",
-      placement: "system",
-      source: "orchestration",
-      title: "Delegation Guide",
-      text: [
-        "- Answer directly when delegation adds no specialist value.",
-        "- Use `delegate(mode='sync')` when you need the specialist's result to continue and synthesize.",
-        "- Use `delegate(mode='async')` for long-running background work where the user only needs a notification on completion.",
-        "- Use `delegate_parallel` only for independent subtasks that do not depend on each other.",
-      ].join("\n"),
-      requiresTools: ["delegate"],
-    });
-
-    const userName = auth.getDisplayName(composeOpts.userId);
-    if (userName) {
-      blocks.push({
-        id: "user.profile",
-        slot: "user",
-        placement: "system",
-        source: "auth",
-        text: `User's preferred name: ${userName}`,
-      });
-    }
-
-    const sessionTz = composeOpts.unattended
-      ? undefined
-      : (composeOpts.timezone ??
-        (composeOpts.sessionId
-          ? kernel.store.getSession(composeOpts.sessionId)?.timezone
-          : undefined));
-    blocks.push({
-      id: "time.current",
-      slot: "time",
-      placement: "turn",
-      source: "time",
-      text: formatCurrentTimeTurnLine(sessionTz),
-    });
-
-    if (composeOpts.workspaceContext) {
-      blocks.push({
-        id: "workspace.context",
-        slot: "workspace",
-        placement: "turn",
-        source: "workspace",
-        title: "Active Workspace Context (read-only)",
-        text: JSON.stringify(composeOpts.workspaceContext),
-      });
-    }
-
-    return composePromptBlocks(blocks, composeOpts.mountedTools);
-  };
-
-  const previewAgentPrompt = async (
-    agentId: string,
-    userId: string,
-    timezone?: string | null,
-    phase?: string,
-  ): Promise<
-    | (ComposedPromptBlocks & {
-        agentId: string;
-        strategy: string;
-        phase: string;
-        availablePhases: string[];
-        mountedTools: string[];
-      })
-    | null
-  > => {
-    const snap = workspace.getSnapshot();
-    const agent = snap.agents.get(agentId);
-    if (!agent) return null;
-    const grant = buildAgentGrant(agentId, userId);
-    const strategy =
-      agent.strategy ??
-      (agent.role === "supervisor" || agentId === "supervisor" ? "supervisor" : "react");
-    const phaseSpec = describeStrategyPhase(strategy, phase, {
-      unattended: false,
-      deniedTools: agent.deniedTools,
-    });
-    const mounted = phaseSpec.includeProviderTools
-      ? await tools.resolveMountedToolNames(grant)
-      : new Set<string>();
-    for (const name of phaseSpec.strategyTools) {
-      mounted.add(name);
-    }
-    if (phaseSpec.includeCoeditTools) {
-      mounted.add("propose_page_edit");
-      mounted.add("discard_page_edit");
-    }
-    const composed = composeBlocksForAgent(agentId, {
-      userId,
-      mountedTools: mounted,
-      unattended: false,
-      timezone,
-    });
-    if (phaseSpec.extraSystemInstruction) {
-      const extraText = phaseSpec.extraSystemInstruction;
-      const extraBlock = {
-        id: `strategy.${phaseSpec.phase}`,
-        slot: "instructions" as const,
-        placement: "system" as const,
-        source: "orchestration",
-        text: extraText,
-        chars: extraText.length,
-        tokenEstimate: Math.ceil(extraText.length / 4),
-        truncated: false,
-      };
-      composed.blocks.push(extraBlock);
-      composed.system = composed.system ? `${composed.system}\n\n${extraText}` : extraText;
-      composed.totalChars += extraBlock.chars;
-      composed.totalTokenEstimate += extraBlock.tokenEstimate;
-    }
-    return {
-      agentId,
-      strategy,
-      phase: phaseSpec.phase,
-      availablePhases: [...phaseSpec.availablePhases],
-      mountedTools: [...mounted].sort(),
-      ...composed,
-    };
-  };
+  const { composeBlocksForAgent, previewAgentPrompt } = createPromptAssembler({
+    getWorkspace: () => workspace.getSnapshot(),
+    getExternalAgents: () => externalHub.getAgents(),
+    getDisplayName: (userId) => auth.getDisplayName(userId),
+    getSessionTimezone: (sessionId) => kernel.store.getSession(sessionId)?.timezone,
+    buildAgentGrant,
+    memoryStore,
+    tools,
+  });
 
   const deps = {
     store: kernel.store,
@@ -595,7 +367,7 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
       signal: AbortSignal,
     ) => {
       const agent = workspace.getSnapshot().agents.get(agentId);
-      const built = await tools.buildToolSet(buildAgentGrant(agentId, ctx.userId), {
+      return await tools.buildToolSet(buildAgentGrant(agentId, ctx.userId), {
         sessionId: ctx.sessionId,
         userId: ctx.userId,
         taskId: ctx.task.id,
@@ -606,51 +378,6 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
         timeoutMs: (agent?.toolTimeoutSec ?? 60) * 1000,
         signal,
       });
-
-      // Non-destructive UI co-editing tools: propose/discard draft only; user clicks Save to persist.
-      const coeditTools: ToolSet = {
-        propose_page_edit: tool({
-          description:
-            "Propose a draft edit to the currently open editor on the left panel. Never persists automatically; the user reviews the diff and clicks Save.",
-          inputSchema: z.object({
-            resourceType: z.enum(["agent", "skill", "mcp", "kb"]),
-            draftData: z.record(z.string(), z.unknown()),
-          }),
-          execute: async ({ resourceType, draftData }) => {
-            const gw = gatewayRef.current;
-            if (!gw) return toolError("UNAVAILABLE", "Gateway unavailable");
-            return await gw.invokeClientTool({
-              sessionId: ctx.sessionId,
-              taskId: ctx.task.id,
-              name: "propose_page_edit",
-              args: { resourceType, draftData },
-            });
-          },
-        }),
-        discard_page_edit: tool({
-          description: "Discard uncommitted AI draft edits on the active editor.",
-          inputSchema: z.object({
-            resourceType: z.enum(["agent", "skill", "mcp", "kb"]),
-          }),
-          execute: async ({ resourceType }) => {
-            const gw = gatewayRef.current;
-            if (!gw) return toolError("UNAVAILABLE", "Gateway unavailable");
-            return await gw.invokeClientTool({
-              sessionId: ctx.sessionId,
-              taskId: ctx.task.id,
-              name: "discard_page_edit",
-              args: { resourceType },
-            });
-          },
-        }),
-      };
-
-      return {
-        tools: { ...built.tools, ...coeditTools },
-        writeTools: built.writeTools,
-        toolRisks: built.toolRisks,
-        untrustedTools: built.untrustedTools,
-      };
     },
     resolveCallToolMeta: (toolName: string) => mcpHub.getToolMetadata(toolName),
     redactText: (text: string, meta?: { runId?: string; stepNo?: number }) =>
@@ -783,6 +510,7 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
     previewAgentPrompt,
   });
   gatewayRef.current = gateway;
+  clientTools.setInvoker((req) => gateway.invokeClientTool(req));
 
   let stopped = false;
 

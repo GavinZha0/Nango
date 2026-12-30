@@ -147,6 +147,36 @@ function deriveKbFolders(pages: readonly string[]): KbFolderSummary[] {
     .map(([folder, pageCount]) => ({ folder, pageCount }));
 }
 
+export interface YamlListSchema<T extends { id: string }> {
+  parse(data: unknown): T;
+}
+
+export function loadYamlListFile<T extends { id: string }>(
+  filePath: string,
+  rootKey: string,
+  schema: YamlListSchema<T>,
+  onError?: (message: string) => void,
+): T[] {
+  if (!existsSync(filePath)) return [];
+  try {
+    const raw = parseYaml(readFileSync(filePath, "utf8")) as Record<string, unknown> | null;
+    const list = raw?.[rootKey];
+    if (!Array.isArray(list)) return [];
+    const out: T[] = [];
+    for (const item of list) {
+      try {
+        out.push(schema.parse(item));
+      } catch (err) {
+        onError?.(err instanceof Error ? err.message : String(err));
+      }
+    }
+    return out;
+  } catch (err) {
+    onError?.(err instanceof Error ? err.message : String(err));
+    return [];
+  }
+}
+
 export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
   const agents = new Map<string, AgentDefinition>();
   const teams = new Map<string, TeamDefinition>();
@@ -371,101 +401,29 @@ export function loadWorkspaceSnapshot(rootDir: string): WorkspaceSnapshot {
     }
   }
 
-  // 5. config/external-agents.yaml
-  const externalPath = join(rootDir, "config", "external-agents.yaml");
-  if (existsSync(externalPath)) {
-    try {
-      const raw = parseYaml(readFileSync(externalPath, "utf8")) as { endpoints?: unknown[] } | null;
-      const list = Array.isArray(raw?.endpoints) ? raw.endpoints : [];
-      for (const item of list) {
-        try {
-          const parsed = ExternalEndpointConfigSchema.parse(item);
-          externalEndpoints.set(parsed.id, parsed);
-        } catch (err) {
-          errors.push({
-            path: externalPath,
-            message: err instanceof Error ? err.message : String(err),
-          });
-        }
-      }
-    } catch (err) {
-      errors.push({
-        path: externalPath,
-        message: err instanceof Error ? err.message : String(err),
-      });
+  // 5. config/{external-agents,schedules,ssh,datasources}.yaml
+  const loadConfigList = <T extends { id: string }>(
+    filename: string,
+    rootKey: string,
+    schema: YamlListSchema<T>,
+    target: Map<string, T>,
+  ) => {
+    const filePath = join(rootDir, "config", filename);
+    for (const item of loadYamlListFile(filePath, rootKey, schema, (message) =>
+      errors.push({ path: filePath, message }),
+    )) {
+      target.set(item.id, item);
     }
-  }
-
-  // 5b. config/schedules.yaml
-  const schedulesPath = join(rootDir, "config", "schedules.yaml");
-  if (existsSync(schedulesPath)) {
-    try {
-      const raw = parseYaml(readFileSync(schedulesPath, "utf8")) as {
-        schedules?: unknown[];
-      } | null;
-      const list = Array.isArray(raw?.schedules) ? raw.schedules : [];
-      for (const item of list) {
-        try {
-          const parsed = ScheduleConfigSchema.parse(item);
-          schedules.set(parsed.id, parsed);
-        } catch (err) {
-          errors.push({
-            path: schedulesPath,
-            message: err instanceof Error ? err.message : String(err),
-          });
-        }
-      }
-    } catch (err) {
-      errors.push({
-        path: schedulesPath,
-        message: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }
-
-  // 5c. config/ssh.yaml
-  const sshPath = join(rootDir, "config", "ssh.yaml");
-  if (existsSync(sshPath)) {
-    try {
-      const raw = parseYaml(readFileSync(sshPath, "utf8")) as { hosts?: unknown[] } | null;
-      const list = Array.isArray(raw?.hosts) ? raw.hosts : [];
-      for (const item of list) {
-        try {
-          const parsed = SshHostConfigSchema.parse(item);
-          sshHosts.set(parsed.id, parsed);
-        } catch (err) {
-          errors.push({
-            path: sshPath,
-            message: err instanceof Error ? err.message : String(err),
-          });
-        }
-      }
-    } catch (err) {
-      errors.push({ path: sshPath, message: err instanceof Error ? err.message : String(err) });
-    }
-  }
-
-  // 5d. config/datasources.yaml
-  const dsPath = join(rootDir, "config", "datasources.yaml");
-  if (existsSync(dsPath)) {
-    try {
-      const raw = parseYaml(readFileSync(dsPath, "utf8")) as { sources?: unknown[] } | null;
-      const list = Array.isArray(raw?.sources) ? raw.sources : [];
-      for (const item of list) {
-        try {
-          const parsed = DataSourceConfigSchema.parse(item);
-          dataSources.set(parsed.id, parsed);
-        } catch (err) {
-          errors.push({
-            path: dsPath,
-            message: err instanceof Error ? err.message : String(err),
-          });
-        }
-      }
-    } catch (err) {
-      errors.push({ path: dsPath, message: err instanceof Error ? err.message : String(err) });
-    }
-  }
+  };
+  loadConfigList(
+    "external-agents.yaml",
+    "endpoints",
+    ExternalEndpointConfigSchema,
+    externalEndpoints,
+  );
+  loadConfigList("schedules.yaml", "schedules", ScheduleConfigSchema, schedules);
+  loadConfigList("ssh.yaml", "hosts", SshHostConfigSchema, sshHosts);
+  loadConfigList("datasources.yaml", "sources", DataSourceConfigSchema, dataSources);
 
   // 6. config/policies.yaml
   const policyPath = join(rootDir, "config", "policies.yaml");

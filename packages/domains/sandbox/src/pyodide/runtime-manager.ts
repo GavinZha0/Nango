@@ -1,14 +1,8 @@
 // On-demand Pyodide core & SHA-256 verified scientific wheel cache manager.
 import { createHash } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { writeAtomicFile } from "@nango/kernel";
 import { NangoError } from "@nango/shared";
 import { extractPythonImports } from "../static-scan.js";
 import type { SandboxStatus } from "../types.js";
@@ -79,9 +73,7 @@ async function downloadAtomic(
       );
     }
   }
-  const tmp = `${destPath}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmp, buf);
-  renameSync(tmp, destPath);
+  writeAtomicFile(destPath, buf);
 }
 
 export class PyodideRuntimeManager {

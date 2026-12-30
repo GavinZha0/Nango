@@ -117,7 +117,7 @@ function shortHash(input: string): string {
     .slice(0, HASH_LEN);
 }
 
-function sanitizeSegment(value: string): string {
+function sanitizeMcpToolSegment(value: string): string {
   return value
     .replace(/[^a-zA-Z0-9_-]/g, "_")
     .replace(/_+/g, "_")
@@ -126,12 +126,12 @@ function sanitizeSegment(value: string): string {
 
 // CONTRACT: Deterministic, collision-resistant tool name matching ^[a-zA-Z0-9_-]+$ and <= 64 chars.
 export function namespaceMcpTool(serverId: string, rawToolName: string): string {
-  let prefix = sanitizeSegment(serverId) || `mcp-${shortHash(serverId)}`;
+  let prefix = sanitizeMcpToolSegment(serverId) || `mcp-${shortHash(serverId)}`;
   if (prefix.length > MAX_PREFIX_LEN) {
     const head = prefix.slice(0, MAX_PREFIX_LEN - 1 - HASH_LEN).replace(/[_-]+$/g, "") || "mcp";
     prefix = `${head}-${shortHash(serverId)}`;
   }
-  const safeRaw = sanitizeSegment(rawToolName) || "tool";
+  const safeRaw = sanitizeMcpToolSegment(rawToolName) || "tool";
   const candidate = `${prefix}_${safeRaw}`;
   if (candidate.length <= MAX_TOOL_NAME_LEN) return candidate;
   const maxRawLen = Math.max(1, MAX_TOOL_NAME_LEN - prefix.length - 2 - HASH_LEN);
@@ -516,21 +516,7 @@ export class McpHubToolProvider implements ToolProvider {
     const timeouts = this.opts.getTimeouts?.() ?? { discoverySec: 10, executionSec: 60 };
 
     if (mapping.openApi) {
-      const auth = server.credentialRef
-        ? await this.opts.resolveAuth?.(server.credentialRef, {
-            serviceType: "openapi",
-            userId: ctx.userId,
-          })
-        : null;
-      return invokeOpenApiTool(
-        mapping.openApi,
-        server,
-        args,
-        auth ?? null,
-        ctx.signal,
-        ctx.timeoutMs ?? timeouts.executionSec * 1000,
-        this.opts.fetchImpl,
-      );
+      return this.invokeOpenApiMapping(mapping.openApi, server, args, ctx, timeouts.executionSec);
     }
 
     const pooled = await this.pool.getOrConnect(server, ctx.userId);
@@ -542,6 +528,44 @@ export class McpHubToolProvider implements ToolProvider {
       { timeout: ctx.timeoutMs ?? timeouts.executionSec * 1000, signal: ctx.signal },
     );
     return normalizeMcpToolResult(raw);
+  }
+
+  private async invokeOpenApiMapping(
+    openApi: Parameters<typeof invokeOpenApiTool>[0],
+    server: McpServerConfig,
+    args: unknown,
+    ctx: ToolExecContext,
+    executionSec: number,
+  ): Promise<unknown> {
+    const auth = server.credentialRef
+      ? await this.opts.resolveAuth?.(server.credentialRef, {
+          serviceType: "openapi",
+          userId: ctx.userId,
+        })
+      : null;
+    return invokeOpenApiTool(
+      openApi,
+      server,
+      args,
+      auth ?? null,
+      ctx.signal,
+      ctx.timeoutMs ?? executionSec * 1000,
+      this.opts.fetchImpl,
+    );
+  }
+
+  private async withMcpClient<T>(
+    serverId: string,
+    userId: string | undefined,
+    fn: (
+      pooled: PooledClient,
+      timeouts: { discoverySec: number; executionSec: number },
+    ) => Promise<T>,
+  ): Promise<T> {
+    const server = this.getEnabledMcpServerOrThrow(serverId);
+    const timeouts = this.opts.getTimeouts?.() ?? { discoverySec: 10, executionSec: 60 };
+    const pooled = await this.pool.getOrConnect(server, userId);
+    return fn(pooled, timeouts);
   }
 
   // Task-aware tool invocation used by Inspector & Verification.
@@ -562,20 +586,12 @@ export class McpHubToolProvider implements ToolProvider {
       if (!mapping?.openApi) {
         throw new NangoError("NOT_FOUND", `Unknown OpenAPI tool: ${toolName}`);
       }
-      const auth = server.credentialRef
-        ? await this.opts.resolveAuth?.(server.credentialRef, {
-            serviceType: "openapi",
-            userId: ctx.userId,
-          })
-        : null;
-      const result = await invokeOpenApiTool(
+      const result = await this.invokeOpenApiMapping(
         mapping.openApi,
         server,
         args,
-        auth ?? null,
-        ctx.signal,
-        ctx.timeoutMs ?? timeouts.executionSec * 1000,
-        this.opts.fetchImpl,
+        ctx,
+        timeouts.executionSec,
       );
       return { kind: "result", result };
     }
@@ -610,10 +626,9 @@ export class McpHubToolProvider implements ToolProvider {
   }
 
   async readResource(serverId: string, uri: string, userId?: string): Promise<unknown> {
-    const server = this.getEnabledMcpServerOrThrow(serverId);
-    const timeouts = this.opts.getTimeouts?.() ?? { discoverySec: 10, executionSec: 60 };
-    const pooled = await this.pool.getOrConnect(server, userId);
-    return pooled.client.readResource({ uri }, { timeout: timeouts.executionSec * 1000 });
+    return this.withMcpClient(serverId, userId, (pooled, timeouts) =>
+      pooled.client.readResource({ uri }, { timeout: timeouts.executionSec * 1000 }),
+    );
   }
 
   async getPrompt(
@@ -622,12 +637,11 @@ export class McpHubToolProvider implements ToolProvider {
     args?: Record<string, string>,
     userId?: string,
   ): Promise<unknown> {
-    const server = this.getEnabledMcpServerOrThrow(serverId);
-    const timeouts = this.opts.getTimeouts?.() ?? { discoverySec: 10, executionSec: 60 };
-    const pooled = await this.pool.getOrConnect(server, userId);
-    return pooled.client.getPrompt(
-      { name, ...(args && Object.keys(args).length > 0 ? { arguments: args } : {}) },
-      { timeout: timeouts.executionSec * 1000 },
+    return this.withMcpClient(serverId, userId, (pooled, timeouts) =>
+      pooled.client.getPrompt(
+        { name, ...(args && Object.keys(args).length > 0 ? { arguments: args } : {}) },
+        { timeout: timeouts.executionSec * 1000 },
+      ),
     );
   }
 
@@ -653,11 +667,10 @@ export class McpHubToolProvider implements ToolProvider {
   }
 
   async getTask(serverId: string, taskId: string, userId?: string): Promise<TrackedMcpTask> {
-    const server = this.getEnabledMcpServerOrThrow(serverId);
-    const timeouts = this.opts.getTimeouts?.() ?? { discoverySec: 10, executionSec: 60 };
-    const pooled = await this.pool.getOrConnect(server, userId);
-    const latest = await pooled.tasksExt.get(taskId, { timeout: timeouts.discoverySec * 1000 });
-    return this.tasks.remember(serverId, userId, latest);
+    return this.withMcpClient(serverId, userId, async (pooled, timeouts) => {
+      const latest = await pooled.tasksExt.get(taskId, { timeout: timeouts.discoverySec * 1000 });
+      return this.tasks.remember(serverId, userId, latest);
+    });
   }
 
   async updateTask(
@@ -666,36 +679,33 @@ export class McpHubToolProvider implements ToolProvider {
     inputResponses: InputResponses,
     userId?: string,
   ): Promise<TrackedMcpTask> {
-    const server = this.getEnabledMcpServerOrThrow(serverId);
-    const timeouts = this.opts.getTimeouts?.() ?? { discoverySec: 10, executionSec: 60 };
-    const pooled = await this.pool.getOrConnect(server, userId);
-    await pooled.tasksExt.update(taskId, inputResponses, {
-      timeout: timeouts.executionSec * 1000,
+    return this.withMcpClient(serverId, userId, async (pooled, timeouts) => {
+      await pooled.tasksExt.update(taskId, inputResponses, {
+        timeout: timeouts.executionSec * 1000,
+      });
+      const latest = await pooled.tasksExt.get(taskId, { timeout: timeouts.discoverySec * 1000 });
+      return this.tasks.remember(serverId, userId, latest);
     });
-    const latest = await pooled.tasksExt.get(taskId, { timeout: timeouts.discoverySec * 1000 });
-    return this.tasks.remember(serverId, userId, latest);
   }
 
   async cancelTask(serverId: string, taskId: string, userId?: string): Promise<TrackedMcpTask> {
-    const server = this.getEnabledMcpServerOrThrow(serverId);
-    const timeouts = this.opts.getTimeouts?.() ?? { discoverySec: 10, executionSec: 60 };
-    const pooled = await this.pool.getOrConnect(server, userId);
-    await pooled.tasksExt.cancel(taskId, { timeout: timeouts.discoverySec * 1000 });
-    try {
-      const latest = await pooled.tasksExt.get(taskId, { timeout: timeouts.discoverySec * 1000 });
-      return this.tasks.remember(serverId, userId, latest);
-    } catch {
-      const prev = this.tasks.getMap(serverId, userId)?.get(taskId)?.latest;
-      const cancelled = { ...(prev ?? { taskId }), status: "cancelled" } as DetailedTask;
-      return this.tasks.remember(serverId, userId, cancelled);
-    }
+    return this.withMcpClient(serverId, userId, async (pooled, timeouts) => {
+      await pooled.tasksExt.cancel(taskId, { timeout: timeouts.discoverySec * 1000 });
+      try {
+        const latest = await pooled.tasksExt.get(taskId, { timeout: timeouts.discoverySec * 1000 });
+        return this.tasks.remember(serverId, userId, latest);
+      } catch {
+        const prev = this.tasks.getMap(serverId, userId)?.get(taskId)?.latest;
+        const cancelled = { ...(prev ?? { taskId }), status: "cancelled" } as DetailedTask;
+        return this.tasks.remember(serverId, userId, cancelled);
+      }
+    });
   }
 
   async listSkills(serverId: string, userId?: string): Promise<McpSkillListingResult> {
-    const server = this.getEnabledMcpServerOrThrow(serverId);
-    const pooled = await this.pool.getOrConnect(server, userId);
-    const timeoutMs = (this.opts.getTimeouts?.().discoverySec ?? 10) * 1000;
-    return listMcpSkills(pooled, timeoutMs);
+    return this.withMcpClient(serverId, userId, (pooled, timeouts) =>
+      listMcpSkills(pooled, timeouts.discoverySec * 1000),
+    );
   }
 
   async readSkillFile(
@@ -704,10 +714,9 @@ export class McpHubToolProvider implements ToolProvider {
     relPath?: string,
     userId?: string,
   ): Promise<McpSkillFileReadResult> {
-    const server = this.getEnabledMcpServerOrThrow(serverId);
-    const pooled = await this.pool.getOrConnect(server, userId);
-    const timeoutMs = (this.opts.getTimeouts?.().executionSec ?? 60) * 1000;
-    return readMcpSkillFile(pooled, skillUri, relPath, timeoutMs);
+    return this.withMcpClient(serverId, userId, (pooled, timeouts) =>
+      readMcpSkillFile(pooled, skillUri, relPath, timeouts.executionSec * 1000),
+    );
   }
 
   async downloadSkillFiles(
@@ -715,10 +724,9 @@ export class McpHubToolProvider implements ToolProvider {
     skillUri: string,
     userId?: string,
   ): Promise<McpDownloadedSkill> {
-    const server = this.getEnabledMcpServerOrThrow(serverId);
-    const pooled = await this.pool.getOrConnect(server, userId);
-    const timeoutMs = (this.opts.getTimeouts?.().executionSec ?? 60) * 1000;
-    return downloadMcpSkillFiles(pooled, skillUri, timeoutMs);
+    return this.withMcpClient(serverId, userId, (pooled, timeouts) =>
+      downloadMcpSkillFiles(pooled, skillUri, timeouts.executionSec * 1000),
+    );
   }
 
   async disconnectServer(serverId: string): Promise<void> {

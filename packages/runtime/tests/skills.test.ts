@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { McpHubToolProvider } from "@nango/domain-mcp-hub";
@@ -115,12 +115,33 @@ Follow the checklist.
     expect(loader.reload().skills.has("deploy-helper")).toBe(false);
   });
 
-  it("blocks path traversal and protects SKILL.md from rename/delete", () => {
+  it("blocks path traversal, symlinked-parent escapes, and protects SKILL.md from rename/delete", () => {
     saveRawSkillMd(rootDir, "safe-skill", "---\nname: Safe\n---\nBody\n");
     expect(() => readSkillHelperFile(rootDir, "safe-skill", "../outside.txt")).toThrow();
     expect(() => writeSkillHelperFile(rootDir, "safe-skill", "../../evil.txt", "nope")).toThrow();
     expect(() => renameSkillHelperPath(rootDir, "safe-skill", "SKILL.md", "OTHER.md")).toThrow();
     expect(() => deleteSkillHelperPath(rootDir, "safe-skill", "SKILL.md")).toThrow();
+
+    // SECURITY: Creating a new file under a symlinked parent directory must also be blocked.
+    const outsideDir = mkdtempSync(join(tmpdir(), "nango-outside-"));
+    try {
+      const linkDir = join(rootDir, "skills", "safe-skill", "linked");
+      mkdirSync(join(rootDir, "skills", "safe-skill"), { recursive: true });
+      let linked = false;
+      try {
+        symlinkSync(outsideDir, linkDir, process.platform === "win32" ? "junction" : "dir");
+        linked = true;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "EPERM") throw err;
+      }
+      if (linked) {
+        expect(() =>
+          writeSkillHelperFile(rootDir, "safe-skill", "linked/new-escape.txt", "nope"),
+        ).toThrow(/Symlink escapes skill directory/);
+      }
+    } finally {
+      rmSync(outsideDir, { recursive: true, force: true });
+    }
   });
 });
 

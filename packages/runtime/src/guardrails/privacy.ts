@@ -385,6 +385,28 @@ export function applySensitiveRules(
   return { text: current, blocked: false, hits };
 }
 
+// Recursively map strings inside values while preserving image-data media payloads untouched.
+export function mapStringsDeep(value: unknown, fn: (str: string) => string): unknown {
+  if (typeof value === "string") return fn(value);
+  if (Array.isArray(value)) return value.map((item) => mapStringsDeep(item, fn));
+  if (value && typeof value === "object") {
+    const rec = value as Record<string, unknown>;
+    if (
+      rec.type === "image-data" &&
+      typeof rec.data === "string" &&
+      typeof rec.mediaType === "string"
+    ) {
+      return value;
+    }
+    const out: Record<string, unknown> = {};
+    for (const [k, val] of Object.entries(rec)) {
+      out[k] = mapStringsDeep(val, fn);
+    }
+    return out;
+  }
+  return value;
+}
+
 export function applySensitiveRulesToValue(
   value: unknown,
   scope: PrivacyScope,
@@ -396,35 +418,16 @@ export function applySensitiveRulesToValue(
     return { value, hits: [] };
   }
   const hitMap = new Map<string, SensitiveHit>();
-  const walk = (v: unknown): unknown => {
-    if (typeof v === "string") {
-      const res = applySensitiveRules(v, scope, config, secrets);
-      for (const h of res.hits) {
-        const prev = hitMap.get(h.ruleId);
-        if (prev) prev.count += h.count;
-        else hitMap.set(h.ruleId, { ...h });
-      }
-      return res.text;
+  const mapped = mapStringsDeep(value, (str) => {
+    const res = applySensitiveRules(str, scope, config, secrets);
+    for (const h of res.hits) {
+      const prev = hitMap.get(h.ruleId);
+      if (prev) prev.count += h.count;
+      else hitMap.set(h.ruleId, { ...h });
     }
-    if (Array.isArray(v)) return v.map(walk);
-    if (v && typeof v === "object") {
-      const rec = v as Record<string, unknown>;
-      if (
-        rec.type === "image-data" &&
-        typeof rec.data === "string" &&
-        typeof rec.mediaType === "string"
-      ) {
-        return v;
-      }
-      const out: Record<string, unknown> = {};
-      for (const [k, val] of Object.entries(rec)) {
-        out[k] = walk(val);
-      }
-      return out;
-    }
-    return v;
-  };
-  return { value: walk(value), hits: [...hitMap.values()] };
+    return res.text;
+  });
+  return { value: mapped, hits: [...hitMap.values()] };
 }
 
 export function computeSensitiveHoldBack(

@@ -1,47 +1,11 @@
-import {
-  normalizeFingerprint,
-  type SshAuthMaterial,
-  type SshConnectionPool,
-} from "@nango/domain-ssh";
+import { normalizeFingerprint, type SshConnectionPool } from "@nango/domain-ssh";
 import { alphabeticCompare, compileCommandRule, type SshHostConfig } from "@nango/shared";
 import type { Hono } from "hono";
-import type { CredentialVault } from "../../credentials/vault.js";
+import { resolveSshAuth } from "../../credentials/service-auth.js";
 import { deleteSshHostConfig, saveSshHostConfig } from "../../workspace/writer.js";
 import type { GatewayRouteContext } from "../server.js";
 
 const FINGERPRINT_RE = /^SHA256:[A-Za-z0-9+/=]+$/;
-
-export function resolveSshAuthFromVault(
-  vault: CredentialVault | undefined,
-  credentialRef: string,
-  userId?: string,
-): SshAuthMaterial | null {
-  if (!vault || !credentialRef.trim()) return null;
-  const resolved = vault.resolveSecret(credentialRef.trim(), {
-    allowedServiceTypes: ["ssh"],
-    userId,
-  });
-  if (!resolved) return null;
-  const { record, payload } = resolved;
-  const username = (payload.username ?? record.metadata.username ?? "").trim();
-  if (!username) return null;
-  if (record.authType === "basic_auth") {
-    const password = payload.password ?? "";
-    if (!password) return null;
-    return { kind: "password", username, password };
-  }
-  if (record.authType === "private_key") {
-    const privateKey = payload.privateKey ?? "";
-    if (!privateKey) return null;
-    return {
-      kind: "privateKey",
-      username,
-      privateKey,
-      ...(payload.passphrase ? { passphrase: payload.passphrase } : {}),
-    };
-  }
-  return null;
-}
 
 function validateRegexList(list: readonly string[] | undefined, label: string): string | null {
   if (!list) return null;
@@ -82,7 +46,7 @@ export function registerSshRoutes(
       return c.json({ code: "INVALID_STATE", error: "host and credentialRef are required" }, 400);
     }
     const userId = ctx.getRequestUserId(c);
-    const auth = resolveSshAuthFromVault(ctx.vault, body.credentialRef, userId);
+    const auth = resolveSshAuth(ctx.vault, body.credentialRef, userId);
     if (!auth) {
       return c.json(
         {
@@ -130,7 +94,7 @@ export function registerSshRoutes(
       fingerprint = normalizeFingerprint(fingerprint);
     } else if (sshPool && body.host?.trim() && body.credentialRef?.trim()) {
       // Auto-verify and pin host fingerprint when omitted on save.
-      const auth = resolveSshAuthFromVault(ctx.vault, body.credentialRef, ctx.getRequestUserId(c));
+      const auth = resolveSshAuth(ctx.vault, body.credentialRef, ctx.getRequestUserId(c));
       if (!auth) {
         return c.json(
           {
