@@ -1,7 +1,16 @@
 // Single Knowledge Base importer supporting Local Folder and GitHub URL (root must contain INDEX.md).
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
-import { NangoError, createId, type KbDefinition } from "@nango/shared";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { NangoError, type KbDefinition } from "@nango/shared";
+import {
+  createTtlStagingStore,
+  downloadGitHubBlobs,
+  fetchGitHubTreeBlobs,
+  nextUniqueAssetId,
+  normalizeImportRelPath,
+  slugifyAssetId,
+  writeStagedDirAtomic,
+} from "../workspace/import-helpers.js";
 import { parseMarkdownFrontmatter, resolveSkillVersion } from "../workspace/loader.js";
 
 export type KbConflictResolution = "ask" | "overwrite" | "rename";
@@ -32,50 +41,9 @@ export interface KbImportResult {
 }
 
 const KB_SOURCE_FILENAME = ".nango-source.json";
-const SAFE_ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$/;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_FILES_PER_KB = 500;
-const STAGING_TTL_MS = 5 * 60 * 1000;
-const GITHUB_FETCH_TIMEOUT_MS = 15_000;
-const IGNORED_SEGMENTS = new Set([".git", "node_modules", "__pycache__", ".DS_Store"]);
-
-const stagingStore = new Map<string, { kb: StagedKb; createdAt: number }>();
-
-function pruneStaging(): void {
-  const cutoff = Date.now() - STAGING_TTL_MS;
-  for (const [k, v] of stagingStore) {
-    if (v.createdAt < cutoff) stagingStore.delete(k);
-  }
-}
-
-function normalizeRelPath(raw: string): string | null {
-  const clean = raw.replace(/\\/g, "/").replace(/^\/+/, "").replace(/\/+$/, "");
-  if (!clean) return null;
-  const segs = clean.split("/");
-  if (segs.some((s) => !s || s === "." || s === ".." || IGNORED_SEGMENTS.has(s))) return null;
-  return clean;
-}
-
-function slugifyKbId(raw: string): string {
-  const slug = raw
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 63);
-  return SAFE_ID.test(slug) ? slug : `kb-${createId().slice(0, 8)}`;
-}
-
-function renameFrontmatterName(rawMd: string, suffix: string): string {
-  if (/^---\r?\n[\s\S]*?^name:\s*/m.test(rawMd)) {
-    return rawMd.replace(
-      /^(---\r?\n[\s\S]*?^name:\s*)(['"]?)(.+?)\2(\s*$)/m,
-      (_m, pre, q, val, post) => {
-        return `${pre}${q}${String(val).trim()}${suffix}${q}${post}`;
-      },
-    );
-  }
-  return rawMd;
-}
+const stagingStore = createTtlStagingStore<StagedKb>();
 
 function buildStagedKb(
   files: Array<{ path: string; content: Buffer }>,
@@ -117,19 +85,9 @@ function buildStagedKb(
 
   const { meta } = parseMarkdownFrontmatter(indexEntry.content.toString("utf8"));
   const name = typeof meta.name === "string" && meta.name.trim() ? meta.name.trim() : hintName;
-  const id = slugifyKbId(name || hintName);
+  const id = slugifyAssetId(name || hintName, "kb");
   const version = resolveSkillVersion(meta) ?? "1.0.0";
   return { id, name, version, source, files: normalized };
-}
-
-function nextUniqueKbId(rootDir: string, baseId: string): { id: string; suffix: string } {
-  for (let i = 2; i < 100; i++) {
-    const suffix = `-${i}`;
-    const candidate = `${baseId.slice(0, 58)}${suffix}`;
-    if (!existsSync(join(rootDir, "kb", candidate))) return { id: candidate, suffix };
-  }
-  const suffix = `-${createId().slice(0, 6)}`;
-  return { id: `${baseId.slice(0, 54)}${suffix}`, suffix };
 }
 
 function writeStagedKb(
@@ -138,42 +96,16 @@ function writeStagedKb(
   targetId: string,
   renameSuffix?: string,
 ): void {
-  if (!SAFE_ID.test(targetId)) {
-    throw new NangoError("INVALID_STATE", `Invalid knowledge base id: '${targetId}'`);
-  }
-  const kbRoot = resolve(rootDir, "kb");
-  const kbDir = resolve(kbRoot, targetId);
-  const tmpDir = resolve(kbRoot, `.staging-${targetId}-${process.pid}-${Date.now()}`);
-  mkdirSync(tmpDir, { recursive: true });
-
-  try {
-    for (const file of kb.files) {
-      const clean = normalizeRelPath(file.path);
-      if (!clean || clean === KB_SOURCE_FILENAME) continue;
-      const dest = resolve(tmpDir, clean);
-      // SECURITY: Ensure every extracted file stays strictly inside staging dir.
-      if (dest !== tmpDir && !dest.startsWith(tmpDir + sep)) {
-        throw new NangoError("POLICY_DENIED", `Path escapes KB directory: '${file.path}'`);
-      }
-      mkdirSync(dirname(dest), { recursive: true });
-      if (renameSuffix && clean === "INDEX.md") {
-        const updated = renameFrontmatterName(file.content.toString("utf8"), renameSuffix);
-        writeFileSync(dest, updated, "utf8");
-      } else {
-        writeFileSync(dest, file.content);
-      }
-    }
-    writeFileSync(
-      join(tmpDir, KB_SOURCE_FILENAME),
-      JSON.stringify(kb.source, null, 2) + "\n",
-      "utf8",
-    );
-    if (existsSync(kbDir)) rmSync(kbDir, { recursive: true, force: true });
-    renameSync(tmpDir, kbDir);
-  } catch (err) {
-    rmSync(tmpDir, { recursive: true, force: true });
-    throw err;
-  }
+  writeStagedDirAtomic({
+    rootDir,
+    subdir: "kb",
+    targetId,
+    files: kb.files,
+    sourceFilename: KB_SOURCE_FILENAME,
+    source: kb.source,
+    primaryFilename: "INDEX.md",
+    renameSuffix,
+  });
 }
 
 export function commitStagedKb(
@@ -186,9 +118,6 @@ export function commitStagedKb(
   const exists = Boolean(existing) || existsSync(join(rootDir, "kb", staged.id));
 
   if (exists && resolution === "ask") {
-    pruneStaging();
-    const stagingId = createId();
-    stagingStore.set(stagingId, { kb: staged, createdAt: Date.now() });
     return {
       imported: null,
       conflict: {
@@ -197,12 +126,12 @@ export function commitStagedKb(
         existingVersion: existing?.version,
         incomingVersion: staged.version,
       },
-      stagingId,
+      stagingId: stagingStore.put(staged),
     };
   }
 
   if (exists && resolution === "rename") {
-    const next = nextUniqueKbId(rootDir, staged.id);
+    const next = nextUniqueAssetId(rootDir, "kb", staged.id);
     writeStagedKb(rootDir, staged, next.id, next.suffix);
     return {
       imported: {
@@ -223,13 +152,7 @@ export function commitKbByStagingId(
   existingKbs: ReadonlyMap<string, KbDefinition>,
   resolution: Exclude<KbConflictResolution, "ask">,
 ): KbImportResult {
-  pruneStaging();
-  const entry = stagingStore.get(stagingId);
-  if (!entry) {
-    throw new NangoError("NOT_FOUND", "Import session expired. Please retry the import.");
-  }
-  stagingStore.delete(stagingId);
-  return commitStagedKb(rootDir, entry.kb, existingKbs, resolution);
+  return commitStagedKb(rootDir, stagingStore.take(stagingId), existingKbs, resolution);
 }
 
 export function stageLocalKbFiles(files: KbUploadFile[]): StagedKb {
@@ -239,7 +162,7 @@ export function stageLocalKbFiles(files: KbUploadFile[]): StagedKb {
   const normalized: Array<{ path: string; content: Buffer }> = [];
   let hint = "imported-kb";
   for (const f of files) {
-    const rel = normalizeRelPath(f.path);
+    const rel = normalizeImportRelPath(f.path);
     if (!rel) continue;
     const buf = Buffer.from(f.content, f.encoding === "base64" ? "base64" : "utf8");
     if (buf.byteLength > MAX_FILE_BYTES) {
@@ -255,7 +178,7 @@ export function stageLocalKbFiles(files: KbUploadFile[]): StagedKb {
   });
 }
 
-function parseGitHubUrl(rawUrl: string): {
+function parseKbGitHubUrl(rawUrl: string): {
   owner: string;
   repo: string;
   branch?: string;
@@ -289,38 +212,12 @@ export async function stageGitHubKbUrl(
   rawUrl: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<StagedKb> {
-  const target = parseGitHubUrl(rawUrl);
-  const headers = { Accept: "application/vnd.github+json", "User-Agent": "Nango-KB-Importer" };
-
-  let branch = target.branch;
-  if (!branch) {
-    const repoRes = await fetchImpl(`https://api.github.com/repos/${target.owner}/${target.repo}`, {
-      headers,
-      signal: AbortSignal.timeout(GITHUB_FETCH_TIMEOUT_MS),
-    });
-    if (!repoRes.ok) {
-      throw new NangoError("INVALID_STATE", `GitHub repository lookup failed (${repoRes.status})`);
-    }
-    const repoJson = (await repoRes.json()) as { default_branch?: string };
-    branch = repoJson.default_branch ?? "main";
-  }
-
-  const treeRes = await fetchImpl(
-    `https://api.github.com/repos/${target.owner}/${target.repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
-    { headers, signal: AbortSignal.timeout(GITHUB_FETCH_TIMEOUT_MS) },
-  );
-  if (!treeRes.ok) {
-    throw new NangoError("INVALID_STATE", `GitHub tree fetch failed (${treeRes.status})`);
-  }
-  const treeJson = (await treeRes.json()) as {
-    tree?: Array<{ path: string; type: string; size?: number }>;
-  };
-  const prefix = target.subpath ? `${target.subpath.replace(/^\/+|\/+$/g, "")}/` : "";
-  const blobs = (treeJson.tree ?? []).filter((item) => {
-    if (item.type !== "blob") return false;
-    if (prefix && !item.path.startsWith(prefix)) return false;
-    const rel = prefix ? item.path.slice(prefix.length) : item.path;
-    return Boolean(normalizeRelPath(rel)) && (item.size ?? 0) <= MAX_FILE_BYTES;
+  const target = parseKbGitHubUrl(rawUrl);
+  const userAgent = "Nango-KB-Importer";
+  const { branch, prefix, blobs } = await fetchGitHubTreeBlobs(target, {
+    userAgent,
+    maxFileBytes: MAX_FILE_BYTES,
+    fetchImpl,
   });
 
   if (!blobs.some((b) => (prefix ? b.path.slice(prefix.length) : b.path) === "INDEX.md")) {
@@ -330,28 +227,10 @@ export async function stageGitHubKbUrl(
     throw new NangoError("INVALID_STATE", `Target GitHub folder exceeds ${MAX_FILES_PER_KB} files`);
   }
 
-  const downloaded: Array<{ path: string; content: Buffer }> = [];
-  for (let i = 0; i < blobs.length; i += 8) {
-    const batch = blobs.slice(i, i + 8);
-    const results = await Promise.all(
-      batch.map(async (b) => {
-        const rawEndpoint = `https://raw.githubusercontent.com/${target.owner}/${target.repo}/${encodeURIComponent(branch!)}/${b.path
-          .split("/")
-          .map(encodeURIComponent)
-          .join("/")}`;
-        const res = await fetchImpl(rawEndpoint, {
-          headers: { "User-Agent": headers["User-Agent"] },
-          signal: AbortSignal.timeout(GITHUB_FETCH_TIMEOUT_MS),
-        });
-        if (!res.ok) {
-          throw new NangoError("INVALID_STATE", `Failed to download ${b.path} (${res.status})`);
-        }
-        const rel = prefix ? b.path.slice(prefix.length) : b.path;
-        return { path: rel, content: Buffer.from(await res.arrayBuffer()) };
-      }),
-    );
-    downloaded.push(...results);
-  }
+  const downloaded = await downloadGitHubBlobs(target, branch, prefix, blobs, {
+    userAgent,
+    fetchImpl,
+  });
 
   const hint = target.subpath.split("/").filter(Boolean).pop() ?? target.repo;
   return buildStagedKb(downloaded, hint, {

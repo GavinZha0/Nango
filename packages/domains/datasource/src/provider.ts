@@ -1,8 +1,6 @@
 // Built-in DataSource ToolProvider: describe_data_source, extract_dataset_by_sql, run_skill_sql_on_db.
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { isWithinRoot } from "@nango/kernel";
+import { readSkillScriptFile, resolveBoundSkill } from "@nango/kernel";
 import {
   NangoError,
   type CapabilityGrant,
@@ -319,28 +317,18 @@ export class DataSourceToolProvider implements ToolProvider {
       const filename = String(input.path ?? "")
         .replace(/\\/g, "/")
         .replace(/^\/+/, "");
-      const skills = this.opts.getSkills?.();
-      const skill =
-        skills?.get(skillRef) ?? [...(skills?.values() ?? [])].find((s) => s.name === skillRef);
-      const boundSkills = this.opts.getAgentSkills?.(ctx.agentId);
-      const skillAllowed =
-        !boundSkills ||
-        (skill != null && (boundSkills.includes(skill.id) || boundSkills.includes(skill.name)));
-      if (!skill || !skillAllowed) {
-        throw new NangoError("NOT_FOUND", `Skill not found: '${skillRef}'`);
-      }
+      const skill = resolveBoundSkill(
+        this.opts.getSkills?.(),
+        this.opts.getAgentSkills?.(ctx.agentId),
+        skillRef,
+      );
       if (!skill.scriptsOnDb.includes(filename)) {
         throw new NangoError(
           "POLICY_DENIED",
           `Script '${filename}' is not declared in scripts-on-db of skill '${skill.id}'.`,
         );
       }
-      const absPath = join(skill.dirPath, filename);
-      if (!isWithinRoot(skill.dirPath, absPath) || !existsSync(absPath)) {
-        throw new NangoError("NOT_FOUND", `SQL script not found: '${filename}'`);
-      }
-      const rawBytes = readFileSync(absPath);
-      const scriptSha256 = createHash("sha256").update(rawBytes).digest("hex");
+      const { rawBytes, sha256: scriptSha256 } = readSkillScriptFile(skill, filename, "SQL script");
       const sql = rawBytes.toString("utf8");
       const datasetName =
         typeof input.datasetName === "string" && input.datasetName.trim()

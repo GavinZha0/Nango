@@ -28,8 +28,12 @@ import type { WSContext } from "hono/ws";
 import type { AddressInfo } from "node:net";
 import { ZodError } from "zod";
 import type { ConfigStore } from "../config/store.js";
-import { applySensitiveRules, applySensitiveRulesToValue } from "../guardrails/privacy.js";
-import { sanitizeExternalOutput } from "../guardrails/sanitize.js";
+import { applySensitiveRules } from "../guardrails/privacy.js";
+import {
+  createOutputRedactor,
+  sanitizeExternalOutput,
+  type OutputRedactor,
+} from "../guardrails/sanitize.js";
 import type { CredentialVault } from "../credentials/vault.js";
 import type { MemoryStore } from "../memory/store.js";
 import { resolveSubmissionTarget, type ExternalAgentRef } from "../harness/target-resolver.js";
@@ -195,6 +199,7 @@ export class RuntimeGateway {
         consume: () => void;
       }) => void)
     | null = null;
+  private readonly outputRedactor: OutputRedactor;
   private onWorkspaceUpdated: ((snap: WorkspaceSnapshot) => void) | null = null;
 
   constructor(opts: RuntimeGatewayOptions) {
@@ -203,6 +208,10 @@ export class RuntimeGateway {
     this.auth = opts.auth;
     this.config = opts.config;
     this.vault = opts.vault;
+    this.outputRedactor = createOutputRedactor({
+      getActiveSecrets: this.vault ? () => this.vault!.getActiveSecrets() : undefined,
+      getSensitiveConfig: () => this.workspace.getSnapshot().policies.guardrails.sensitive,
+    });
     this.mcpHub = opts.mcpHub;
     this.invoker =
       opts.invoker ??
@@ -387,17 +396,7 @@ export class RuntimeGateway {
   }
 
   private redactExternal(value: unknown): unknown {
-    const scrubbed = this.vault
-      ? sanitizeExternalOutput(value, this.vault.getActiveSecrets(), {
-          redactSecrets: true,
-          stripControlTags: false,
-        })
-      : value;
-    return applySensitiveRulesToValue(
-      scrubbed,
-      "output",
-      this.workspace.getSnapshot().policies.guardrails.sensitive,
-    ).value;
+    return this.outputRedactor.redactValue(value, { scope: "output" });
   }
 
   private registerRoutes(

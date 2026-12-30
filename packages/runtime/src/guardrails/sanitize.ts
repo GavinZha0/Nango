@@ -1,4 +1,6 @@
 // Shared external-output sanitizer: strips prompt-injection control tags and redacts known vault secrets.
+import type { SensitiveGuardrailsConfig } from "@nango/shared";
+import { applySensitiveRules, applySensitiveRulesToValue, type SensitiveHit } from "./privacy.js";
 
 export const CONTROL_TAG_RE =
   /<\/?(?:system-reminder|system|assistant|user|\|im_start\||\|im_end\|)[^>]*>/gi;
@@ -56,4 +58,50 @@ export function sanitizeExternalOutput(
     return v;
   };
   return walk(value);
+}
+
+export interface OutputRedactorOptions {
+  getActiveSecrets?: () => readonly string[];
+  getSensitiveConfig: () => SensitiveGuardrailsConfig;
+}
+
+export interface RedactMeta {
+  stripControlTags?: boolean;
+  scope?: "output" | "tool_result";
+  onHits?: (hits: readonly SensitiveHit[], redactedText?: string) => void;
+}
+
+export interface OutputRedactor {
+  redactText(text: string, meta?: RedactMeta): string;
+  redactValue(value: unknown, meta?: RedactMeta): unknown;
+}
+
+// Unified secret + sensitive-rule redaction pipeline shared across runtime, tool invoker, and gateway.
+export function createOutputRedactor(opts: OutputRedactorOptions): OutputRedactor {
+  const scrub = (value: unknown, stripControlTags: boolean) => {
+    const secrets = opts.getActiveSecrets?.();
+    if (!secrets && !stripControlTags) return value;
+    return sanitizeExternalOutput(value, secrets ?? [], {
+      redactSecrets: Boolean(secrets),
+      stripControlTags,
+    });
+  };
+  return {
+    redactText(text: string, meta?: RedactMeta): string {
+      const scrubbed = String(scrub(text, meta?.stripControlTags ?? false));
+      const res = applySensitiveRules(scrubbed, meta?.scope ?? "output", opts.getSensitiveConfig());
+      if (res.hits.length > 0) meta?.onHits?.(res.hits, res.text);
+      return res.text;
+    },
+    redactValue(value: unknown, meta?: RedactMeta): unknown {
+      const scrubbed = scrub(value, meta?.stripControlTags ?? false);
+      const res = applySensitiveRulesToValue(
+        scrubbed,
+        meta?.scope ?? "tool_result",
+        opts.getSensitiveConfig(),
+      );
+      if (res.hits.length > 0) meta?.onHits?.(res.hits);
+      return res.value;
+    },
+  };
 }

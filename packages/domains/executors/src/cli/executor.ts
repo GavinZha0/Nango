@@ -6,7 +6,6 @@ import { buildSafeChildEnv, killProcessTree } from "@nango/kernel";
 import {
   NangoError,
   createId,
-  parseExternalAgentKey,
   type CanonicalEvent,
   type CliPreset,
   type Executor,
@@ -15,6 +14,7 @@ import {
   type RunContext,
   type TokenUsage,
 } from "@nango/shared";
+import { createEventFactory, resolveEnabledEndpoint } from "../shared/executor-helpers.js";
 
 const CLI_EXTRA_ENV_KEYS = [
   "XDG_CONFIG_HOME",
@@ -389,12 +389,12 @@ export class CliExecutor implements Executor {
   }
 
   async *start(ctx: RunContext, signal: AbortSignal): AsyncIterable<CanonicalEvent> {
-    const parsedKey = parseExternalAgentKey(ctx.agentId);
-    if (!parsedKey) {
-      throw new NangoError("INVALID_STATE", `Invalid CLI agent key: '${ctx.agentId}'`);
-    }
-    const endpointCfg = this.deps.getEndpoint(parsedKey.endpointId);
-    if (!endpointCfg || !endpointCfg.enabled || !endpointCfg.command?.trim()) {
+    const { parsedKey, endpointCfg } = resolveEnabledEndpoint(
+      this.deps.getEndpoint,
+      ctx.agentId,
+      "CLI",
+    );
+    if (!endpointCfg.command?.trim()) {
       throw new NangoError("NOT_FOUND", `CLI endpoint '${parsedKey.endpointId}' unavailable`);
     }
 
@@ -444,24 +444,7 @@ export class CliExecutor implements Executor {
         ? resolveWindowsCliCommand(endpointCfg.command.trim(), rawArgs, safeEnv)
         : { command: endpointCfg.command.trim(), args: rawArgs };
 
-    let seq = 1;
-    const makeEvent = <T extends CanonicalEvent["type"]>(
-      type: T,
-      payload: Extract<CanonicalEvent, { type: T }>["payload"],
-      raw?: unknown,
-    ): CanonicalEvent =>
-      ({
-        type,
-        runId: ctx.run.id,
-        taskId: ctx.task.id,
-        sessionId: ctx.sessionId,
-        userId: ctx.userId,
-        stepNo: 1,
-        seq: seq++,
-        timestamp: new Date().toISOString(),
-        payload,
-        ...(raw !== undefined ? { raw } : {}),
-      }) as CanonicalEvent;
+    const makeEvent = createEventFactory(ctx);
 
     yield makeEvent("run.started", {
       executorKind: this.kind,

@@ -23,12 +23,8 @@ import { tool, type ToolSet } from "ai";
 import { z } from "zod";
 import { ConfigStore } from "./config/store.js";
 import { AuthResolver } from "./credentials/auth-resolver.js";
-import {
-  applySensitiveRules,
-  applySensitiveRulesToValue,
-  computeSensitiveHoldBack,
-} from "./guardrails/privacy.js";
-import { sanitizeExternalOutput } from "./guardrails/sanitize.js";
+import { computeSensitiveHoldBack } from "./guardrails/privacy.js";
+import { createOutputRedactor, sanitizeExternalOutput } from "./guardrails/sanitize.js";
 import { CredentialVault } from "./credentials/vault.js";
 import { LocalAuthManager } from "./gateway/auth.js";
 import { resolveDataSourceAuthFromVault } from "./gateway/routes/datasources.js";
@@ -136,14 +132,7 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
       kernel.store.getLastSessionExternalRef(sessionId, agentId) ?? null,
     isHostCliEnabled: () => config.get("host.shell.enabled"),
     defaultWorkingDir: spaceDir,
-    redact: (text) => {
-      const scrubbed = String(sanitizeExternalOutput(text, vault.getActiveSecrets()));
-      return applySensitiveRules(
-        scrubbed,
-        "output",
-        workspace.getSnapshot().policies.guardrails.sensitive,
-      ).text;
-    },
+    redact: (text) => outputRedactor.redactText(text, { stripControlTags: true }),
   });
   externalHubRef.current = externalHub;
 
@@ -291,36 +280,41 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
   );
   registerProviderGuards(kernel.security, tools.listProviders());
 
+  const outputRedactor = createOutputRedactor({
+    getActiveSecrets: () => vault.getActiveSecrets(),
+    getSensitiveConfig: () => workspace.getSnapshot().policies.guardrails.sensitive,
+  });
+
   // Single shared ToolInvoker across agent loop, HITL resume, and MCP Inspector.
   const invoker = new ToolInvoker({
     security: kernel.security,
     blobs: kernel.blobs,
     resolveCallToolMeta: (toolName) => mcpHub.getToolMetadata(toolName),
     sanitizeOutput: (toolName, out, { origin, runId }) => {
-      const scrubbed = sanitizeExternalOutput(out, vault.getActiveSecrets(), {
-        redactSecrets: true,
-        stripControlTags: origin !== "inspector",
-      });
-      if (origin === "inspector") return scrubbed;
-      const res = applySensitiveRulesToValue(
-        scrubbed,
-        "tool_result",
-        workspace.getSnapshot().policies.guardrails.sensitive,
-      );
-      if (runId && res.hits.length > 0) {
-        for (const hit of res.hits) {
-          kernel.store.appendRunEvent(runId, 0, "guardrail.hit", {
-            nodeId: "result.sensitive",
-            ruleId: hit.ruleId,
-            action: hit.action,
-            scope: "tool_result",
-            toolName,
-            count: hit.count,
-            preview: `Masked ${hit.ruleName} (${hit.count}x)`,
-          });
-        }
+      if (origin === "inspector") {
+        return sanitizeExternalOutput(out, vault.getActiveSecrets(), {
+          redactSecrets: true,
+          stripControlTags: false,
+        });
       }
-      return res.value;
+      return outputRedactor.redactValue(out, {
+        stripControlTags: true,
+        scope: "tool_result",
+        onHits: (hits) => {
+          if (!runId) return;
+          for (const hit of hits) {
+            kernel.store.appendRunEvent(runId, 0, "guardrail.hit", {
+              nodeId: "result.sensitive",
+              ruleId: hit.ruleId,
+              action: hit.action,
+              scope: "tool_result",
+              toolName,
+              count: hit.count,
+              preview: `Masked ${hit.ruleName} (${hit.count}x)`,
+            });
+          }
+        },
+      });
     },
   });
 
@@ -659,33 +653,24 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
       };
     },
     resolveCallToolMeta: (toolName: string) => mcpHub.getToolMetadata(toolName),
-    redactText: (text: string, meta?: { runId?: string; stepNo?: number }) => {
-      const scrubbed = String(
-        sanitizeExternalOutput(text, vault.getActiveSecrets(), {
-          redactSecrets: true,
-          stripControlTags: false,
-        }),
-      );
-      const res = applySensitiveRules(
-        scrubbed,
-        "output",
-        workspace.getSnapshot().policies.guardrails.sensitive,
-      );
-      if (meta?.runId && res.hits.length > 0) {
-        const safePreview = res.text.slice(0, 120);
-        for (const hit of res.hits) {
-          kernel.store.appendRunEvent(meta.runId, meta.stepNo ?? 0, "guardrail.hit", {
-            nodeId: "egress.sensitive",
-            ruleId: hit.ruleId,
-            action: hit.action,
-            scope: "output",
-            count: hit.count,
-            preview: safePreview,
-          });
-        }
-      }
-      return res.text;
-    },
+    redactText: (text: string, meta?: { runId?: string; stepNo?: number }) =>
+      outputRedactor.redactText(text, {
+        scope: "output",
+        onHits: (hits, redactedText) => {
+          if (!meta?.runId) return;
+          const safePreview = (redactedText ?? "").slice(0, 120);
+          for (const hit of hits) {
+            kernel.store.appendRunEvent(meta.runId, meta.stepNo ?? 0, "guardrail.hit", {
+              nodeId: "egress.sensitive",
+              ruleId: hit.ruleId,
+              action: hit.action,
+              scope: "output",
+              count: hit.count,
+              preview: safePreview,
+            });
+          }
+        },
+      }),
     getRedactHoldBack: () =>
       computeSensitiveHoldBack(
         vault.getActiveSecrets(),

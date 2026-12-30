@@ -1,9 +1,7 @@
 // REST Executor & Discovery for Agno / Mastra / Dify / Generic HTTP+SSE agent platforms.
 import {
-  NangoError,
   createId,
   makeExternalAgentKey,
-  parseExternalAgentKey,
   type CanonicalEvent,
   type DiscoveredExternalAgent,
   type Executor,
@@ -11,6 +9,7 @@ import {
   type ExternalRunRef,
   type RunContext,
 } from "@nango/shared";
+import { createEventFactory, resolveEnabledEndpoint } from "../shared/executor-helpers.js";
 import { parseSseStream } from "../shared/sse.js";
 import { assertSafeOutboundUrl, createSafeFetch } from "@nango/kernel";
 import { resolveTemplateUrl, stripTrailingSlash } from "../shared/url.js";
@@ -123,14 +122,11 @@ export class RestExecutor implements Executor {
   }
 
   async *start(ctx: RunContext, signal: AbortSignal): AsyncIterable<CanonicalEvent> {
-    const parsedKey = parseExternalAgentKey(ctx.agentId);
-    if (!parsedKey) {
-      throw new NangoError("INVALID_STATE", `Invalid REST agent key: '${ctx.agentId}'`);
-    }
-    const endpointCfg = this.deps.getEndpoint(parsedKey.endpointId);
-    if (!endpointCfg || !endpointCfg.enabled) {
-      throw new NangoError("NOT_FOUND", `External endpoint '${parsedKey.endpointId}' unavailable`);
-    }
+    const { parsedKey, endpointCfg } = resolveEnabledEndpoint(
+      this.deps.getEndpoint,
+      ctx.agentId,
+      "REST",
+    );
 
     const baseUrl = stripTrailingSlash(endpointCfg.urlTemplate ?? "");
     assertSafeOutboundUrl(baseUrl);
@@ -141,24 +137,7 @@ export class RestExecutor implements Executor {
     const authHeaders = await this.deps.resolveHeaders(endpointCfg.credentialRef, ctx.userId);
     const redact = this.deps.redact ?? ((s: string) => s);
 
-    let seq = 1;
-    const makeEvent = <T extends CanonicalEvent["type"]>(
-      type: T,
-      payload: Extract<CanonicalEvent, { type: T }>["payload"],
-      raw?: unknown,
-    ): CanonicalEvent =>
-      ({
-        type,
-        runId: ctx.run.id,
-        taskId: ctx.task.id,
-        sessionId: ctx.sessionId,
-        userId: ctx.userId,
-        stepNo: 1,
-        seq: seq++,
-        timestamp: new Date().toISOString(),
-        payload,
-        ...(raw !== undefined ? { raw } : {}),
-      }) as CanonicalEvent;
+    const makeEvent = createEventFactory(ctx);
 
     yield makeEvent("run.started", {
       executorKind: this.kind,

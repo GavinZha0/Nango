@@ -1,8 +1,6 @@
 // A2A v1.0+ JSON-RPC 2.0 Executor (streaming SSE + non-streaming + HITL resume + CancelTask).
 import {
-  NangoError,
   createId,
-  parseExternalAgentKey,
   type CanonicalEvent,
   type ChoiceOption,
   type DiscoveredExternalAgent,
@@ -11,6 +9,7 @@ import {
   type ExternalRunRef,
   type RunContext,
 } from "@nango/shared";
+import { createEventFactory, resolveEnabledEndpoint } from "../shared/executor-helpers.js";
 import { parseSseStream } from "../shared/sse.js";
 import { assertSafeOutboundUrl, assertSafeResponseUrl, createSafeFetch } from "@nango/kernel";
 import { resolveTemplateUrl } from "../shared/url.js";
@@ -232,14 +231,11 @@ export class A2aExecutor implements Executor {
   }
 
   async *start(ctx: RunContext, signal: AbortSignal): AsyncIterable<CanonicalEvent> {
-    const parsedKey = parseExternalAgentKey(ctx.agentId);
-    if (!parsedKey) {
-      throw new NangoError("INVALID_STATE", `Invalid A2A agent key: '${ctx.agentId}'`);
-    }
-    const endpointCfg = this.deps.getEndpoint(parsedKey.endpointId);
-    if (!endpointCfg || !endpointCfg.enabled) {
-      throw new NangoError("NOT_FOUND", `External endpoint '${parsedKey.endpointId}' unavailable`);
-    }
+    const { parsedKey, endpointCfg } = resolveEnabledEndpoint(
+      this.deps.getEndpoint,
+      ctx.agentId,
+      "A2A",
+    );
     const discovered = this.deps.getDiscoveredAgent(ctx.agentId);
     const activeUrl =
       discovered?.endpoint ?? resolveTemplateUrl(endpointCfg.urlTemplate ?? "", parsedKey.agentId);
@@ -283,24 +279,7 @@ export class A2aExecutor implements Executor {
       params: { message: messagePayload },
     };
 
-    let seq = 1;
-    const makeEvent = <T extends CanonicalEvent["type"]>(
-      type: T,
-      payload: Extract<CanonicalEvent, { type: T }>["payload"],
-      raw?: unknown,
-    ): CanonicalEvent =>
-      ({
-        type,
-        runId: ctx.run.id,
-        taskId: ctx.task.id,
-        sessionId: ctx.sessionId,
-        userId: ctx.userId,
-        stepNo: 1,
-        seq: seq++,
-        timestamp: new Date().toISOString(),
-        payload,
-        ...(raw !== undefined ? { raw } : {}),
-      }) as CanonicalEvent;
+    const makeEvent = createEventFactory(ctx);
 
     yield makeEvent("run.started", {
       executorKind: this.kind,

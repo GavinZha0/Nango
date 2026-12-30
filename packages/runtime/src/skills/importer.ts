@@ -1,25 +1,25 @@
 // Skill importer supporting Local Folder, GitHub URL (no local git), and isolated `npx skills add`.
 import { spawn } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { buildSafeChildEnv } from "@nango/kernel";
 import {
   NangoError,
   SkillDefinitionSchema,
-  createId,
   type SkillDefinition,
   type SkillSource,
 } from "@nango/shared";
+import {
+  IGNORED_IMPORT_SEGMENTS,
+  createTtlStagingStore,
+  downloadGitHubBlobs,
+  fetchGitHubTreeBlobs,
+  nextUniqueAssetId,
+  normalizeImportRelPath,
+  slugifyAssetId,
+  writeStagedDirAtomic,
+} from "../workspace/import-helpers.js";
 import { parseMarkdownFrontmatter, resolveSkillVersion } from "../workspace/loader.js";
 
 export type ConflictResolution = "ask" | "overwrite" | "skip" | "rename";
@@ -59,13 +59,9 @@ export interface SkillImportResult {
 
 export const SKILL_SOURCE_FILENAME = ".nango-source.json";
 
-const SAFE_ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$/;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_FILES_PER_SKILL = 300;
-const STAGING_TTL_MS = 5 * 60 * 1000;
-const GITHUB_FETCH_TIMEOUT_MS = 15_000;
 const NPX_TIMEOUT_MS = 90_000;
-const IGNORED_SEGMENTS = new Set([".git", "node_modules", "__pycache__", ".DS_Store"]);
 const NPX_EXTRA_ENV_KEYS = ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS"];
 
 function buildSafeNpxEnv(tempDir: string): Record<string, string> {
@@ -75,37 +71,7 @@ function buildSafeNpxEnv(tempDir: string): Record<string, string> {
   });
 }
 
-interface StagingEntry {
-  skills: StagedSkill[];
-  createdAt: number;
-}
-
-const stagingStore = new Map<string, StagingEntry>();
-
-function pruneStaging(): void {
-  const cutoff = Date.now() - STAGING_TTL_MS;
-  for (const [key, entry] of stagingStore) {
-    if (entry.createdAt < cutoff) stagingStore.delete(key);
-  }
-}
-
-function slugifyId(raw: string): string {
-  const slug = raw
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 63);
-  return SAFE_ID.test(slug) ? slug : `skill-${createId().slice(0, 8)}`;
-}
-
-function normalizeRelPath(raw: string): string | null {
-  const clean = raw.replace(/\\/g, "/").replace(/^\/+/, "");
-  if (!clean || isAbsolute(raw)) return null;
-  const parts = clean.split("/").filter(Boolean);
-  if (parts.length === 0) return null;
-  if (parts.some((p) => p === "." || p === ".." || IGNORED_SEGMENTS.has(p))) return null;
-  return parts.join("/");
-}
+const stagingStore = createTtlStagingStore<StagedSkill[]>();
 
 function parseStagedSkill(
   folderHint: string,
@@ -120,7 +86,10 @@ function parseStagedSkill(
   const { meta, body } = parseMarkdownFrontmatter(rawMd);
   const name =
     typeof meta.name === "string" && meta.name.trim() ? meta.name.trim() : folderHint || "skill";
-  const id = slugifyId(typeof meta.id === "string" && meta.id.trim() ? meta.id : name);
+  const id = slugifyAssetId(
+    typeof meta.id === "string" && meta.id.trim() ? meta.id : name,
+    "skill",
+  );
   const version = resolveSkillVersion(meta) ?? "1.0.0";
   SkillDefinitionSchema.parse({
     ...meta,
@@ -182,62 +151,22 @@ function groupFilesIntoSkills(
   return out;
 }
 
-function renameFrontmatterName(rawMd: string, suffix: string): string {
-  return rawMd.replace(
-    /^(---\r?\n[\s\S]*?^name:\s*)(['"]?)(.+?)\2(\s*$)/m,
-    (_m, pre, q, val, post) => {
-      const base = String(val).trim();
-      return `${pre}${q}${base}${suffix}${q}${post}`;
-    },
-  );
-}
-
 function writeStagedSkill(
   rootDir: string,
   skill: StagedSkill,
   targetId: string,
   renameSuffix?: string,
 ): void {
-  if (!SAFE_ID.test(targetId)) {
-    throw new NangoError("INVALID_STATE", `Invalid skill id: '${targetId}'`);
-  }
-  const skillDir = resolve(rootDir, "skills", targetId);
-  if (existsSync(skillDir)) {
-    rmSync(skillDir, { recursive: true, force: true });
-  }
-  mkdirSync(skillDir, { recursive: true });
-
-  for (const file of skill.files) {
-    const clean = normalizeRelPath(file.path);
-    if (!clean || clean === SKILL_SOURCE_FILENAME) continue;
-    const dest = resolve(skillDir, clean);
-    // SECURITY: Ensure every extracted file stays strictly inside skills/<targetId>/.
-    if (dest !== skillDir && !dest.startsWith(skillDir + sep)) {
-      throw new NangoError("POLICY_DENIED", `Path escapes skill directory: '${file.path}'`);
-    }
-    mkdirSync(dirname(dest), { recursive: true });
-    if (renameSuffix && clean === "SKILL.md") {
-      const updated = renameFrontmatterName(file.content.toString("utf8"), renameSuffix);
-      writeFileSync(dest, updated, "utf8");
-    } else {
-      writeFileSync(dest, file.content);
-    }
-  }
-  writeFileSync(
-    join(skillDir, SKILL_SOURCE_FILENAME),
-    JSON.stringify(skill.source, null, 2) + "\n",
-    "utf8",
-  );
-}
-
-function nextUniqueId(rootDir: string, baseId: string): { id: string; suffix: string } {
-  for (let i = 2; i < 100; i++) {
-    const suffix = `-${i}`;
-    const candidate = `${baseId.slice(0, 58)}${suffix}`;
-    if (!existsSync(join(rootDir, "skills", candidate))) return { id: candidate, suffix };
-  }
-  const suffix = `-${createId().slice(0, 6)}`;
-  return { id: `${baseId.slice(0, 54)}${suffix}`, suffix };
+  writeStagedDirAtomic({
+    rootDir,
+    subdir: "skills",
+    targetId,
+    files: skill.files,
+    sourceFilename: SKILL_SOURCE_FILENAME,
+    source: skill.source,
+    primaryFilename: "SKILL.md",
+    renameSuffix,
+  });
 }
 
 export function commitStagedSkills(
@@ -260,10 +189,7 @@ export function commitStagedSkills(
   }
 
   if (conflicts.length > 0 && resolution === "ask") {
-    pruneStaging();
-    const stagingId = createId();
-    stagingStore.set(stagingId, { skills: staged, createdAt: Date.now() });
-    return { imported: [], skipped: [], conflicts, stagingId };
+    return { imported: [], skipped: [], conflicts, stagingId: stagingStore.put(staged) };
   }
 
   const imported: SkillImportResult["imported"] = [];
@@ -277,7 +203,7 @@ export function commitStagedSkills(
         continue;
       }
       if (resolution === "rename") {
-        const next = nextUniqueId(rootDir, s.id);
+        const next = nextUniqueAssetId(rootDir, "skills", s.id);
         writeStagedSkill(rootDir, s, next.id, next.suffix);
         imported.push({ id: next.id, name: `${s.name}${next.suffix}`, fileCount: s.files.length });
       } else {
@@ -299,13 +225,7 @@ export function commitByStagingId(
   existingSkills: ReadonlyMap<string, SkillDefinition>,
   resolution: Exclude<ConflictResolution, "ask">,
 ): SkillImportResult {
-  pruneStaging();
-  const entry = stagingStore.get(stagingId);
-  if (!entry) {
-    throw new NangoError("NOT_FOUND", "Import session expired. Please retry the import.");
-  }
-  stagingStore.delete(stagingId);
-  return commitStagedSkills(rootDir, entry.skills, existingSkills, resolution);
+  return commitStagedSkills(rootDir, stagingStore.take(stagingId), existingSkills, resolution);
 }
 
 // 1. Local Folder Import
@@ -317,7 +237,7 @@ export function stageLocalFiles(files: LocalUploadFile[]): StagedSkill[] {
   let rootOrigin = "local-folder";
 
   for (const f of files) {
-    const rel = normalizeRelPath(f.path);
+    const rel = normalizeImportRelPath(f.path);
     if (!rel) continue;
     const buf = Buffer.from(f.content, f.encoding === "base64" ? "base64" : "utf8");
     if (buf.byteLength > MAX_FILE_BYTES) {
@@ -405,46 +325,11 @@ export async function stageGitHubUrl(
   fetchImpl: typeof fetch = fetch,
 ): Promise<StagedSkill[]> {
   const target = parseGitHubUrl(rawUrl);
-  const headers = {
-    Accept: "application/vnd.github+json",
-    "User-Agent": "Nango-Skill-Importer",
-  };
-
-  let branch = target.branch;
-  if (!branch) {
-    const repoRes = await fetchImpl(`https://api.github.com/repos/${target.owner}/${target.repo}`, {
-      headers,
-      signal: AbortSignal.timeout(GITHUB_FETCH_TIMEOUT_MS),
-    });
-    if (!repoRes.ok) {
-      throw new NangoError(
-        "INVALID_STATE",
-        `Failed to fetch GitHub repository (${repoRes.status})`,
-      );
-    }
-    const repoJson = (await repoRes.json()) as { default_branch?: string };
-    branch = repoJson.default_branch || "main";
-  }
-
-  const treeRes = await fetchImpl(
-    `https://api.github.com/repos/${target.owner}/${target.repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
-    { headers, signal: AbortSignal.timeout(GITHUB_FETCH_TIMEOUT_MS) },
-  );
-  if (!treeRes.ok) {
-    throw new NangoError(
-      "INVALID_STATE",
-      `Failed to list GitHub repository tree (${treeRes.status})`,
-    );
-  }
-  const treeJson = (await treeRes.json()) as {
-    tree?: Array<{ path: string; type: string; size?: number }>;
-  };
-  const prefix = target.subpath ? `${target.subpath.replace(/^\/+|\/+$/g, "")}/` : "";
-  const blobs = (treeJson.tree ?? []).filter((item) => {
-    if (item.type !== "blob") return false;
-    if (prefix && !item.path.startsWith(prefix)) return false;
-    if ((item.size ?? 0) > MAX_FILE_BYTES) return false;
-    return normalizeRelPath(item.path) !== null;
+  const userAgent = "Nango-Skill-Importer";
+  const { branch, prefix, blobs } = await fetchGitHubTreeBlobs(target, {
+    userAgent,
+    maxFileBytes: MAX_FILE_BYTES,
+    fetchImpl,
   });
 
   // Narrow to only files belonging to folders that contain a SKILL.md
@@ -467,30 +352,10 @@ export async function stageGitHubUrl(
     throw new NangoError("INVALID_STATE", "Too many files in target GitHub path");
   }
 
-  const downloaded: Array<{ path: string; content: Buffer }> = [];
-  // Fetch in bounded batches of 8 to stay polite to raw.githubusercontent.com
-  for (let i = 0; i < relevantBlobs.length; i += 8) {
-    const batch = relevantBlobs.slice(i, i + 8);
-    const results = await Promise.all(
-      batch.map(async (b) => {
-        const rawEndpoint = `https://raw.githubusercontent.com/${target.owner}/${target.repo}/${encodeURIComponent(branch!)}/${b.path
-          .split("/")
-          .map(encodeURIComponent)
-          .join("/")}`;
-        const res = await fetchImpl(rawEndpoint, {
-          headers: { "User-Agent": headers["User-Agent"] },
-          signal: AbortSignal.timeout(GITHUB_FETCH_TIMEOUT_MS),
-        });
-        if (!res.ok) {
-          throw new NangoError("INVALID_STATE", `Failed to download ${b.path} (${res.status})`);
-        }
-        const buf = Buffer.from(await res.arrayBuffer());
-        const rel = prefix ? b.path.slice(prefix.length) : b.path;
-        return { path: rel, content: buf };
-      }),
-    );
-    downloaded.push(...results);
-  }
+  const downloaded = await downloadGitHubBlobs(target, branch, prefix, relevantBlobs, {
+    userAgent,
+    fetchImpl,
+  });
 
   const source: SkillSource = {
     type: "github",
@@ -538,7 +403,7 @@ function walkSkillFiles(
   out: Array<{ path: string; content: Buffer }>,
 ): void {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (IGNORED_SEGMENTS.has(entry.name)) continue;
+    if (IGNORED_IMPORT_SEGMENTS.has(entry.name)) continue;
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
       walkSkillFiles(full, base, out);
@@ -546,7 +411,7 @@ function walkSkillFiles(
       const size = statSync(full).size;
       if (size > MAX_FILE_BYTES) continue;
       const rel = relative(base, full).replace(/\\/g, "/");
-      const clean = normalizeRelPath(rel);
+      const clean = normalizeImportRelPath(rel);
       if (clean) out.push({ path: clean, content: readFileSync(full) });
     }
   }

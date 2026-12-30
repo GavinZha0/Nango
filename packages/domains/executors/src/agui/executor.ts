@@ -1,14 +1,13 @@
 // Native AG-UI HTTP+SSE Executor (zero CopilotKit/RxJS dependencies).
 import {
-  NangoError,
   createId,
-  parseExternalAgentKey,
   type CanonicalEvent,
   type Executor,
   type ExternalEndpointConfig,
   type ExternalRunRef,
   type RunContext,
 } from "@nango/shared";
+import { createEventFactory, resolveEnabledEndpoint } from "../shared/executor-helpers.js";
 import { parseSseStream } from "../shared/sse.js";
 import { assertSafeOutboundUrl, createSafeFetch } from "@nango/kernel";
 import { resolveTemplateUrl } from "../shared/url.js";
@@ -44,14 +43,11 @@ export class AguiExecutor implements Executor {
   }
 
   async *start(ctx: RunContext, signal: AbortSignal): AsyncIterable<CanonicalEvent> {
-    const parsedKey = parseExternalAgentKey(ctx.agentId);
-    if (!parsedKey) {
-      throw new NangoError("INVALID_STATE", `Invalid AG-UI agent key: '${ctx.agentId}'`);
-    }
-    const endpointCfg = this.deps.getEndpoint(parsedKey.endpointId);
-    if (!endpointCfg || !endpointCfg.enabled) {
-      throw new NangoError("NOT_FOUND", `External endpoint '${parsedKey.endpointId}' unavailable`);
-    }
+    const { parsedKey, endpointCfg } = resolveEnabledEndpoint(
+      this.deps.getEndpoint,
+      ctx.agentId,
+      "AG-UI",
+    );
 
     const activeUrl = resolveTemplateUrl(endpointCfg.urlTemplate ?? "", parsedKey.agentId);
     assertSafeOutboundUrl(activeUrl);
@@ -77,24 +73,7 @@ export class AguiExecutor implements Executor {
       messages.push({ id: createId("msg"), role: "user", content: ctx.task.goal });
     }
 
-    let seq = 1;
-    const makeEvent = <T extends CanonicalEvent["type"]>(
-      type: T,
-      payload: Extract<CanonicalEvent, { type: T }>["payload"],
-      raw?: unknown,
-    ): CanonicalEvent =>
-      ({
-        type,
-        runId: ctx.run.id,
-        taskId: ctx.task.id,
-        sessionId: ctx.sessionId,
-        userId: ctx.userId,
-        stepNo: 1,
-        seq: seq++,
-        timestamp: new Date().toISOString(),
-        payload,
-        ...(raw !== undefined ? { raw } : {}),
-      }) as CanonicalEvent;
+    const makeEvent = createEventFactory(ctx);
 
     yield makeEvent("run.started", {
       executorKind: this.kind,

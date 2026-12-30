@@ -1,7 +1,19 @@
 // Shared Node-only filesystem & process helpers for kernel, domains, and runtime.
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, mkdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import { NangoError, type SkillDefinition } from "@nango/shared";
+import { isWithinRoot } from "./path-jail.js";
 
 export const SAFE_CHILD_ENV_KEYS: readonly string[] = [
   "PATH",
@@ -142,4 +154,34 @@ export function killProcessTree(
   } catch {
     // Process already exited.
   }
+}
+
+export function resolveBoundSkill(
+  skills: ReadonlyMap<string, SkillDefinition> | undefined,
+  boundSkills: readonly string[] | undefined,
+  skillRef: string,
+): SkillDefinition {
+  const skill =
+    skills?.get(skillRef) ?? [...(skills?.values() ?? [])].find((s) => s.name === skillRef);
+  const allowed =
+    !boundSkills ||
+    (skill != null && (boundSkills.includes(skill.id) || boundSkills.includes(skill.name)));
+  if (!skill || !allowed) {
+    throw new NangoError("NOT_FOUND", `Skill not found: '${skillRef}'`);
+  }
+  return skill;
+}
+
+export function readSkillScriptFile(
+  skill: SkillDefinition,
+  filename: string,
+  notFoundLabel = "Skill script",
+): { absPath: string; rawBytes: Buffer; sha256: string } {
+  const absPath = join(skill.dirPath, filename);
+  if (!isWithinRoot(skill.dirPath, absPath) || !existsSync(absPath)) {
+    throw new NangoError("NOT_FOUND", `${notFoundLabel} not found: '${filename}'`);
+  }
+  const rawBytes = readFileSync(absPath);
+  const sha256 = createHash("sha256").update(rawBytes).digest("hex");
+  return { absPath, rawBytes, sha256 };
 }
