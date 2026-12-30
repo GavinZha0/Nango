@@ -5,11 +5,10 @@ import { FULLSCREEN_SECTIONS } from "../lib/router";
 import { useWorkbenchStore } from "../store/workbench";
 import { AgentPanel } from "./agents/AgentPanel";
 import { DataSourceList } from "./datasource/DataSourceList";
-import { KbImportDialog } from "./kb/KbImportDialog";
 import { KbList } from "./kb/KbList";
 import { McpServerList } from "./mcp/McpServerList";
 import { ScheduleList } from "./schedules/ScheduleList";
-import { SkillImportDialog } from "./skills/SkillImportDialog";
+import { AssetImportDialog } from "./shared/AssetImportDialog";
 import { SkillList } from "./skills/SkillList";
 import { SshHostList } from "./ssh/SshHostList";
 
@@ -46,8 +45,7 @@ export function LeftPanel({
     discoverExternalAgents,
   } = useWorkbenchStore();
   const [showMcpAddDialog, setShowMcpAddDialog] = useState(false);
-  const [showSkillImportDialog, setShowSkillImportDialog] = useState(false);
-  const [showKbImportDialog, setShowKbImportDialog] = useState(false);
+  const [importDialogKind, setImportDialogKind] = useState<"skill" | "kb" | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
   if (FULLSCREEN_SECTIONS.has(activeSection)) {
@@ -124,8 +122,7 @@ export function LeftPanel({
             <button
               type="button"
               onClick={() => {
-                if (activeSection === "skills") setShowSkillImportDialog(true);
-                else setShowKbImportDialog(true);
+                setImportDialogKind(activeSection === "skills" ? "skill" : "kb");
               }}
               title={activeSection === "skills" ? "Import Skill" : "Import Knowledge Base"}
               className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -286,21 +283,13 @@ export function LeftPanel({
           />
         )}
       </div>
-      {showSkillImportDialog && (
-        <SkillImportDialog
-          onClose={() => setShowSkillImportDialog(false)}
+      {importDialogKind && (
+        <AssetImportDialog
+          kind={importDialogKind}
+          onClose={() => setImportDialogKind(null)}
           onImported={async (firstId) => {
             await refreshWorkspace();
             if (firstId) selectItem(firstId);
-          }}
-        />
-      )}
-      {showKbImportDialog && (
-        <KbImportDialog
-          onClose={() => setShowKbImportDialog(false)}
-          onImported={async (kbId) => {
-            await refreshWorkspace();
-            if (kbId) selectItem(kbId);
           }}
         />
       )}

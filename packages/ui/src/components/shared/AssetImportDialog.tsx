@@ -1,108 +1,111 @@
+// Shared Local Folder / GitHub URL (/ optional npx) import modal for Skills and Knowledge Bases.
 import { useRef, useState } from "react";
 import { AlertTriangle, FolderOpen, GitBranch, Loader2, Terminal, X } from "lucide-react";
-import { api, type SkillImportResultDto } from "../../lib/api";
+import { api } from "../../lib/api";
+import { prepareFolderFiles, type PreparedUploadFile } from "../../lib/file-utils";
 
-interface SkillImportDialogProps {
+export interface AssetImportDialogProps {
+  kind: "skill" | "kb";
   onClose: () => void;
-  onImported: (firstSkillId?: string) => Promise<void>;
+  onImported: (firstId?: string) => Promise<void>;
 }
 
 type ImportTab = "local" | "github" | "npx";
 
-interface PreparedFile {
-  path: string;
-  content: string;
-  encoding: "utf8" | "base64";
+interface ImportConflictItem {
+  id: string;
+  name: string;
+  existingVersion?: string;
+  incomingVersion?: string;
 }
 
-function arrayBufferToBase64(buf: ArrayBuffer): string {
-  const bytes = new Uint8Array(buf);
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]!);
-  }
-  return btoa(binary);
+interface PendingConflictState {
+  stagingId: string;
+  conflicts: ImportConflictItem[];
 }
 
-function isBinaryBuffer(buf: ArrayBuffer): boolean {
-  const bytes = new Uint8Array(buf, 0, Math.min(buf.byteLength, 8192));
-  for (let i = 0; i < bytes.length; i++) {
-    if (bytes[i] === 0) return true;
-  }
-  return false;
-}
-
-export function SkillImportDialog({ onClose, onImported }: SkillImportDialogProps) {
+export function AssetImportDialog({ kind, onClose, onImported }: AssetImportDialogProps) {
+  const isSkill = kind === "skill";
   const [tab, setTab] = useState<ImportTab>("local");
-  const [localFiles, setLocalFiles] = useState<PreparedFile[]>([]);
+  const [localFiles, setLocalFiles] = useState<PreparedUploadFile[]>([]);
   const [githubUrl, setGithubUrl] = useState("");
   const [npxCommand, setNpxCommand] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [pendingConflict, setPendingConflict] = useState<SkillImportResultDto | null>(null);
+  const [pendingConflict, setPendingConflict] = useState<PendingConflictState | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
 
-  const detectedSkillCount = localFiles.filter(
-    (f) => f.path === "SKILL.md" || f.path.endsWith("/SKILL.md"),
-  ).length;
+  const detectedSkillCount = isSkill
+    ? localFiles.filter((f) => f.path === "SKILL.md" || f.path.endsWith("/SKILL.md")).length
+    : 0;
+  const hasRootIndex = !isSkill
+    ? localFiles.some((f) => {
+        const segs = f.path.split("/");
+        return f.path === "INDEX.md" || (segs.length === 2 && segs[1] === "INDEX.md");
+      })
+    : false;
 
   async function handleFolderPicked(fileList: FileList | null) {
     if (!fileList || fileList.length === 0) return;
     setError(null);
-    const prepared: PreparedFile[] = [];
-    for (const file of Array.from(fileList)) {
-      const rel = (
-        (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name
-      ).replace(/\\/g, "/");
-      if (
-        rel.includes("/.git/") ||
-        rel.includes("/node_modules/") ||
-        rel.endsWith("/.DS_Store") ||
-        file.size > 2 * 1024 * 1024
-      ) {
-        continue;
-      }
-      const buf = await file.arrayBuffer();
-      if (isBinaryBuffer(buf)) {
-        prepared.push({ path: rel, content: arrayBufferToBase64(buf), encoding: "base64" });
-      } else {
-        prepared.push({ path: rel, content: new TextDecoder().decode(buf), encoding: "utf8" });
-      }
-    }
+    const prepared = await prepareFolderFiles(fileList, {
+      maxFileBytes: isSkill ? 2 * 1024 * 1024 : 10 * 1024 * 1024,
+    });
     setLocalFiles(prepared);
-  }
-
-  async function handleResult(result: SkillImportResultDto) {
-    if (result.conflicts.length > 0 && result.stagingId) {
-      setPendingConflict(result);
-      return;
-    }
-    await onImported(result.imported[0]?.id);
-    onClose();
   }
 
   async function handleImport() {
     setBusy(true);
     setError(null);
     try {
-      if (tab === "local") {
-        if (localFiles.length === 0) {
-          setError("Select a local skill folder first.");
+      if (isSkill) {
+        let result;
+        if (tab === "local") {
+          if (localFiles.length === 0) {
+            setError("Select a local skill folder first.");
+            return;
+          }
+          result = await api.importSkillsLocal(localFiles, "ask");
+        } else if (tab === "github") {
+          if (!githubUrl.trim()) {
+            setError("Enter a GitHub URL.");
+            return;
+          }
+          result = await api.importSkillsGitHub(githubUrl.trim(), "ask");
+        } else {
+          if (!npxCommand.trim()) {
+            setError("Enter an `npx skills add ...` command.");
+            return;
+          }
+          result = await api.importSkillsNpx(npxCommand.trim(), "ask");
+        }
+        if (result.conflicts.length > 0 && result.stagingId) {
+          setPendingConflict({ stagingId: result.stagingId, conflicts: result.conflicts });
           return;
         }
-        await handleResult(await api.importSkillsLocal(localFiles, "ask"));
-      } else if (tab === "github") {
-        if (!githubUrl.trim()) {
-          setError("Enter a GitHub URL.");
-          return;
-        }
-        await handleResult(await api.importSkillsGitHub(githubUrl.trim(), "ask"));
+        await onImported(result.imported[0]?.id);
+        onClose();
       } else {
-        if (!npxCommand.trim()) {
-          setError("Enter an `npx skills add ...` command.");
+        let result;
+        if (tab === "local") {
+          if (localFiles.length === 0) {
+            setError("Select a local knowledge base folder first.");
+            return;
+          }
+          result = await api.importKbLocal(localFiles, "ask");
+        } else {
+          if (!githubUrl.trim()) {
+            setError("Enter a GitHub URL.");
+            return;
+          }
+          result = await api.importKbGitHub(githubUrl.trim(), "ask");
+        }
+        if (result.conflict && result.stagingId) {
+          setPendingConflict({ stagingId: result.stagingId, conflicts: [result.conflict] });
           return;
         }
-        await handleResult(await api.importSkillsNpx(npxCommand.trim(), "ask"));
+        await onImported(result.imported?.id);
+        onClose();
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Import failed");
@@ -111,13 +114,18 @@ export function SkillImportDialog({ onClose, onImported }: SkillImportDialogProp
     }
   }
 
-  async function handleResolveConflict(resolution: "overwrite" | "rename" | "skip") {
+  async function handleResolveConflict(resolution: "overwrite" | "rename") {
     if (!pendingConflict?.stagingId) return;
     setBusy(true);
     setError(null);
     try {
-      const result = await api.commitSkillImport(pendingConflict.stagingId, resolution);
-      await onImported(result.imported[0]?.id);
+      if (isSkill) {
+        const result = await api.commitSkillImport(pendingConflict.stagingId, resolution);
+        await onImported(result.imported[0]?.id);
+      } else {
+        const result = await api.commitKbImport(pendingConflict.stagingId, resolution);
+        await onImported(result.imported?.id);
+      }
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to complete import");
@@ -126,12 +134,39 @@ export function SkillImportDialog({ onClose, onImported }: SkillImportDialogProp
     }
   }
 
+  const tabs = isSkill
+    ? ([
+        { id: "local", label: "Local Folder", icon: FolderOpen },
+        { id: "github", label: "GitHub URL", icon: GitBranch },
+        { id: "npx", label: "npx skills add", icon: Terminal },
+      ] as const)
+    : ([
+        { id: "local", label: "Local Folder", icon: FolderOpen },
+        { id: "github", label: "GitHub URL", icon: GitBranch },
+      ] as const);
+
+  const primaryFile = isSkill ? "SKILL.md" : "INDEX.md";
+  const folderSummary =
+    localFiles.length > 0
+      ? isSkill
+        ? `${localFiles.length} files selected (${detectedSkillCount} skill${detectedSkillCount === 1 ? "" : "s"} found)`
+        : `${localFiles.length} files selected (${hasRootIndex ? "INDEX.md found" : "missing root INDEX.md"})`
+      : isSkill
+        ? "Choose a skill folder"
+        : "Choose a knowledge base folder";
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
       <div className="w-full max-w-lg rounded-xl border border-border bg-background shadow-xl">
         <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
           <h2 className="text-sm font-semibold">
-            {pendingConflict ? "Skill Name Conflict" : "Import Skills"}
+            {pendingConflict
+              ? isSkill
+                ? "Skill Name Conflict"
+                : "Knowledge Base Name Conflict"
+              : isSkill
+                ? "Import Skills"
+                : "Import Knowledge Base"}
           </h2>
           <button
             type="button"
@@ -157,7 +192,9 @@ export function SkillImportDialog({ onClose, onImported }: SkillImportDialogProp
                 <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
                 <div>
                   <div className="font-medium">
-                    {pendingConflict.conflicts.length} skill(s) already exist locally
+                    {isSkill
+                      ? `${pendingConflict.conflicts.length} skill(s) already exist locally`
+                      : "Knowledge base already exists locally"}
                   </div>
                 </div>
               </div>
@@ -202,14 +239,10 @@ export function SkillImportDialog({ onClose, onImported }: SkillImportDialogProp
             </div>
           ) : (
             <>
-              <div className="grid grid-cols-3 rounded-lg border border-border p-0.5">
-                {(
-                  [
-                    { id: "local", label: "Local Folder", icon: FolderOpen },
-                    { id: "github", label: "GitHub URL", icon: GitBranch },
-                    { id: "npx", label: "npx skills add", icon: Terminal },
-                  ] as const
-                ).map(({ id, label, icon: Icon }) => (
+              <div
+                className={`grid rounded-lg border border-border p-0.5 ${isSkill ? "grid-cols-3" : "grid-cols-2"}`}
+              >
+                {tabs.map(({ id, label, icon: Icon }) => (
                   <button
                     key={id}
                     type="button"
@@ -247,13 +280,9 @@ export function SkillImportDialog({ onClose, onImported }: SkillImportDialogProp
                     className="flex w-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-card/50 px-4 py-7 text-center hover:border-primary/60 hover:bg-accent/30"
                   >
                     <FolderOpen className="h-6 w-6 text-muted-foreground" />
-                    <span className="font-medium text-foreground">
-                      {localFiles.length > 0
-                        ? `${localFiles.length} files selected (${detectedSkillCount} skill${detectedSkillCount === 1 ? "" : "s"} found)`
-                        : "Choose a skill folder"}
-                    </span>
+                    <span className="font-medium text-foreground">{folderSummary}</span>
                     <span className="text-[11px] text-muted-foreground">
-                      Must contain SKILL.md; .git and node_modules are skipped automatically.
+                      Must contain {primaryFile}; .git and node_modules are skipped automatically.
                     </span>
                   </button>
                 </div>
@@ -269,16 +298,20 @@ export function SkillImportDialog({ onClose, onImported }: SkillImportDialogProp
                     onKeyDown={(e) => {
                       if (e.key === "Enter" && !busy) void handleImport();
                     }}
-                    placeholder="https://github.com/vercel-labs/agent-skills/tree/main/skills/..."
+                    placeholder={
+                      isSkill
+                        ? "https://github.com/vercel-labs/agent-skills/tree/main/skills/..."
+                        : "https://github.com/owner/repo/tree/main/kb/architecture"
+                    }
                     className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs outline-none focus:border-primary/60"
                   />
                   <p className="text-[11px] text-muted-foreground">
-                    Target root must contain <span className="font-mono">SKILL.md</span>.
+                    Target root must contain <span className="font-mono">{primaryFile}</span>.
                   </p>
                 </label>
               )}
 
-              {tab === "npx" && (
+              {isSkill && tab === "npx" && (
                 <label className="block space-y-1.5">
                   <span className="text-muted-foreground">Install command</span>
                   <input
