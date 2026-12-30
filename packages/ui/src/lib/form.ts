@@ -1,15 +1,9 @@
 // Shared form slug/ID generation and required-field highlight helpers.
 import { useCallback, useState } from "react";
+import { slugifyId } from "@nango/shared";
 
+export { slugifyId };
 export const MISSING_FIELD_CLASS = "border-destructive ring-1 ring-destructive/40";
-
-export function slugifyId(name: string, maxLen = 48): string {
-  return name
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, maxLen);
-}
 
 export function generateUniqueId(
   name: string,

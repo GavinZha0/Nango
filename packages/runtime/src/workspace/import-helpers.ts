@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { isWithinRoot } from "@nango/kernel";
-import { NangoError, createId } from "@nango/shared";
+import { NangoError, createId, slugifyId } from "@nango/shared";
 
 export const SAFE_IMPORT_ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$/;
 export const IGNORED_IMPORT_SEGMENTS = new Set([
@@ -63,12 +63,124 @@ export function normalizeImportRelPath(raw: string): string | null {
 }
 
 export function slugifyAssetId(raw: string, fallbackPrefix: string): string {
-  const slug = raw
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 63);
+  const slug = slugifyId(raw, 63);
   return SAFE_IMPORT_ID.test(slug) ? slug : `${fallbackPrefix}-${createId().slice(0, 8)}`;
+}
+
+export interface ParsedGitHubTarget {
+  owner: string;
+  repo: string;
+  branch?: string;
+  subpath: string;
+}
+
+export function parseGitHubUrl(
+  raw: string,
+  opts?: { allowShorthand?: boolean; stripFilename?: string },
+): ParsedGitHubTarget {
+  const trimmed = raw.trim().replace(/\.git$/, "");
+  const allowShorthand = opts?.allowShorthand ?? true;
+  if (allowShorthand && !/^https?:\/\//i.test(trimmed)) {
+    const parts = trimmed.split("/").filter(Boolean);
+    if (parts.length < 2) {
+      throw new NangoError("INVALID_STATE", "Invalid GitHub URL or repo");
+    }
+    return {
+      owner: parts[0]!,
+      repo: parts[1]!,
+      subpath: parts.slice(2).join("/"),
+    };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new NangoError("INVALID_STATE", "Invalid GitHub URL");
+  }
+  if (
+    parsed.protocol !== "https:" ||
+    (parsed.hostname !== "github.com" && parsed.hostname !== "www.github.com")
+  ) {
+    throw new NangoError("INVALID_STATE", "Only https://github.com URLs are supported");
+  }
+  const segs = parsed.pathname.split("/").filter(Boolean);
+  if (segs.length < 2) {
+    throw new NangoError("INVALID_STATE", "GitHub URL must include owner and repository");
+  }
+  const owner = segs[0]!;
+  const repo = segs[1]!;
+  if (segs[2] === "tree" && segs.length >= 4) {
+    return { owner, repo, branch: segs[3], subpath: segs.slice(4).join("/") };
+  }
+  if (segs[2] === "blob" && segs.length >= 4) {
+    const fileParts = segs.slice(4);
+    if (opts?.stripFilename && fileParts[fileParts.length - 1] === opts.stripFilename) {
+      fileParts.pop();
+    }
+    return { owner, repo, branch: segs[3], subpath: fileParts.join("/") };
+  }
+  return { owner, repo, subpath: segs.slice(2).join("/") };
+}
+
+export interface LineWindowResult {
+  content: string;
+  startLine: number;
+  endLine: number;
+  totalLines: number;
+  truncated: boolean;
+  nextOffset?: number;
+}
+
+export function readLineWindow(
+  raw: string,
+  offset = 1,
+  limit?: number,
+  maxBytes = 64 * 1024,
+): LineWindowResult {
+  const lines = raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+  const totalLines = lines.length;
+  const start = Math.max(1, Math.floor(offset));
+  if (start > totalLines) {
+    return { content: "", startLine: start, endLine: start - 1, totalLines, truncated: false };
+  }
+  const maxLines =
+    limit !== undefined && Number.isFinite(limit) && limit > 0
+      ? Math.min(5000, Math.floor(limit))
+      : totalLines;
+
+  const out: string[] = [];
+  let usedBytes = 0;
+  let endLine = start - 1;
+  let truncated = false;
+
+  for (let i = start - 1; i < totalLines && out.length < maxLines; i++) {
+    const line = lines[i]!;
+    const sepBytes = out.length > 0 ? 1 : 0;
+    const lineBytes = Buffer.byteLength(line, "utf8");
+    if (usedBytes + sepBytes + lineBytes > maxBytes) {
+      if (out.length === 0) {
+        const buf = Buffer.from(line, "utf8").subarray(0, maxBytes);
+        out.push(buf.toString("utf8").replace(/\uFFFD$/, ""));
+        endLine = i + 1;
+      }
+      truncated = true;
+      break;
+    }
+    out.push(line);
+    usedBytes += sepBytes + lineBytes;
+    endLine = i + 1;
+  }
+
+  if (!truncated && endLine < totalLines) truncated = true;
+  return {
+    content: out.join("\n"),
+    startLine: start,
+    endLine,
+    totalLines,
+    truncated,
+    ...(truncated && endLine < totalLines ? { nextOffset: endLine + 1 } : {}),
+  };
 }
 
 export function renameFrontmatterName(rawMd: string, suffix: string): string {

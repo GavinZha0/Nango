@@ -76,7 +76,12 @@ export class WorkspaceManager extends EventEmitter {
     security.setDefaultAllowWrites(this.snapshot.policies.defaultAllowWrites);
     security.setDefaultRoot(this.rootDir);
     security.setBlockedPaths(this.snapshot.policies.blockedPaths ?? []);
-    security.setWriteProtectedPaths([join(this.rootDir, "config"), join(this.rootDir, "agents")]);
+    // SECURITY: Protect config/, agents/, and skills/ from unattended/agent filesystem edits.
+    security.setWriteProtectedPaths([
+      join(this.rootDir, "config"),
+      join(this.rootDir, "agents"),
+      join(this.rootDir, "skills"),
+    ]);
     security.setRules(
       this.snapshot.policies.rules.map((rule) => ({
         toolPattern: new RegExp(rule.toolPattern),

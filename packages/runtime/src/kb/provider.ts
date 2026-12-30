@@ -12,12 +12,14 @@ import {
   type ToolExecContext,
   type ToolProvider,
 } from "@nango/shared";
+import { readLineWindow } from "../workspace/import-helpers.js";
 import { extractFirstProseParagraph, parseMarkdownFrontmatter } from "../workspace/loader.js";
 import { readKbFile, writeKbTextFile } from "./writer.js";
 
 const READ_MAX_BYTES = 64 * 1024;
 const MAX_SEARCH_HITS = 20;
 const MAX_HITS_PER_PAGE = 3;
+const MAX_PROMPT_DESC_CHARS = 240;
 
 export interface KbProviderOptions {
   rootDir: string;
@@ -33,58 +35,15 @@ function flatten(text: string): string {
     .trim();
 }
 
-function windowByLine(
-  raw: string,
-  offset = 1,
-  limit?: number,
-): {
-  content: string;
-  startLine: number;
-  endLine: number;
-  totalLines: number;
-  truncated: boolean;
-  nextOffset?: number;
-} {
-  const normalized = raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  const lines = normalized.split("\n");
-  const totalLines = lines.length;
-  const start = Math.max(1, Math.floor(offset));
-  if (start > totalLines) {
-    return { content: "", startLine: start, endLine: start - 1, totalLines, truncated: false };
+function hasNonLocalProvenance(kbDir: string): boolean {
+  const provenancePath = join(kbDir, ".nango-source.json");
+  if (!existsSync(provenancePath)) return false;
+  try {
+    const parsed = JSON.parse(readFileSync(provenancePath, "utf8")) as { type?: unknown };
+    return typeof parsed.type === "string" && parsed.type !== "local";
+  } catch {
+    return false;
   }
-  const maxLines = limit ? Math.max(1, Math.min(5000, Math.floor(limit))) : totalLines;
-  const out: string[] = [];
-  let usedBytes = 0;
-  let endLine = start - 1;
-  let truncated = false;
-
-  for (let i = start - 1; i < totalLines && out.length < maxLines; i++) {
-    const line = lines[i]!;
-    const sepBytes = out.length > 0 ? 1 : 0;
-    const lineBytes = Buffer.byteLength(line, "utf8");
-    if (usedBytes + sepBytes + lineBytes > READ_MAX_BYTES) {
-      if (out.length === 0) {
-        const buf = Buffer.from(line, "utf8").subarray(0, READ_MAX_BYTES);
-        out.push(buf.toString("utf8").replace(/\uFFFD$/, ""));
-        endLine = i + 1;
-      }
-      truncated = true;
-      break;
-    }
-    out.push(line);
-    usedBytes += sepBytes + lineBytes;
-    endLine = i + 1;
-  }
-
-  if (!truncated && endLine < totalLines) truncated = true;
-  return {
-    content: out.join("\n"),
-    startLine: start,
-    endLine,
-    totalLines,
-    truncated,
-    ...(truncated && endLine < totalLines ? { nextOffset: endLine + 1 } : {}),
-  };
 }
 
 export class KbToolProvider implements ToolProvider {
@@ -99,9 +58,16 @@ export class KbToolProvider implements ToolProvider {
   async listTools(caps: CapabilityGrant): Promise<ToolDefinition[]> {
     const all = this.opts.getKbs();
     const bound = new Set<string>();
+    let hasUntrustedKb = false;
     for (const ref of caps.kbs ?? []) {
       const kb = all.get(ref) ?? [...all.values()].find((k) => k.name === ref);
-      if (kb && kb.enabled) bound.add(kb.id);
+      if (kb && kb.enabled) {
+        bound.add(kb.id);
+        // SECURITY: Taint runs that can read raw _sources/ or externally imported KBs.
+        if (kb.sources.length > 0 || hasNonLocalProvenance(kb.dirPath)) {
+          hasUntrustedKb = true;
+        }
+      }
     }
     this.agentBoundKbs.set(this.scopeKey(caps.agentId, caps.userId), bound);
     if (bound.size === 0) return [];
@@ -146,6 +112,7 @@ export class KbToolProvider implements ToolProvider {
         },
         isWrite: false,
         riskLevel: "low",
+        ...(hasUntrustedKb ? { untrustedOutput: true } : {}),
       },
       {
         name: "search_kb",
@@ -161,6 +128,7 @@ export class KbToolProvider implements ToolProvider {
         },
         isWrite: false,
         riskLevel: "low",
+        ...(hasUntrustedKb ? { untrustedOutput: true } : {}),
       },
       {
         name: "write_kb_page",
@@ -257,7 +225,7 @@ export class KbToolProvider implements ToolProvider {
       }
       const offset = typeof input.offset === "number" ? input.offset : 1;
       const limit = typeof input.limit === "number" ? input.limit : undefined;
-      const win = windowByLine(file.content, offset, limit);
+      const win = readLineWindow(file.content, offset, limit, READ_MAX_BYTES);
       return {
         kbId: kb.id,
         path: file.path,
@@ -324,10 +292,10 @@ export class KbToolProvider implements ToolProvider {
     if (bound.length === 0) return [];
     const sorted = [...bound].sort((a, b) => alphabeticCompare(a.id, b.id));
     const lines: string[] = [
-      "When a question matches a knowledge base below, call `list_kb_pages(kbId)` or `search_kb(kbId, query)`, then `read_kb_page(kbId, path)`. Page bodies are never shown here.",
+      "When a question matches a knowledge base below, call `list_kb_pages(kbId)` or `search_kb(kbId, query)`, then `read_kb_page(kbId, path)`. Page bodies are never shown here. Cite sources as `kbId/path:line` when answering from a knowledge base.",
     ];
     for (const kb of sorted) {
-      const desc = flatten(kb.description);
+      const desc = flatten(kb.description).slice(0, MAX_PROMPT_DESC_CHARS);
       lines.push(desc ? `- \`${kb.id}\`: ${desc}` : `- \`${kb.id}\``);
       const topLevelCount = kb.pages.filter((p) => !p.includes("/")).length;
       if (topLevelCount > 0) {

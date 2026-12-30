@@ -297,5 +297,27 @@ describe("File-first Knowledge Base (INDEX.md, progressive disclosure, assets, w
     expect(ghRes.imported?.id).toBe("ops-kb");
     snap = loadWorkspaceSnapshot(rootDir);
     expect(snap.kbs.get("ops-kb")?.pages).toEqual(["runbooks/oncall.md"]);
+
+    // GitHub-imported KB marks read_kb_page & search_kb as untrustedOutput; local curated KB does not.
+    const provider = new KbToolProvider({ rootDir, getKbs: () => snap.kbs });
+    const localTools = await provider.listTools({
+      agentId: "analyst",
+      userId: "local",
+      kbs: ["team-wiki"],
+    });
+    expect(localTools.find((t) => t.name === "read_kb_page")?.untrustedOutput).toBeUndefined();
+    const ghTools = await provider.listTools({
+      agentId: "analyst",
+      userId: "local",
+      kbs: ["ops-kb"],
+    });
+    expect(ghTools.find((t) => t.name === "read_kb_page")?.untrustedOutput).toBe(true);
+    expect(ghTools.find((t) => t.name === "search_kb")?.untrustedOutput).toBe(true);
+    const blocks = provider.promptBlocks({
+      agentId: "analyst",
+      userId: "local",
+      kbs: ["ops-kb"],
+    });
+    expect(blocks[0]?.text).toContain("kbId/path:line");
   });
 });

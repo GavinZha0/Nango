@@ -7,3 +7,11 @@ export function createId(prefix?: string): string {
   for (const b of bytes) rand += b.toString(16).padStart(2, "0");
   return prefix ? `${prefix}_${ts}${rand}` : `${ts}${rand}`;
 }
+
+export function slugifyId(raw: string, maxLen = 63): string {
+  return raw
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, maxLen);
+}

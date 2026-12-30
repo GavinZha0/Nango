@@ -11,6 +11,7 @@ import {
   type ToolExecContext,
   type ToolProvider,
 } from "@nango/shared";
+import { readLineWindow } from "../workspace/import-helpers.js";
 import { readSkillHelperFile } from "../workspace/writer.js";
 
 export interface SkillProviderOptions {
@@ -153,20 +154,13 @@ export class SkillToolProvider implements ToolProvider {
         );
       }
       if (typeof input.offset === "number" || typeof input.limit === "number") {
-        const lines = file.content.split(/\r?\n/);
-        const offset = Math.max(1, Math.floor(Number(input.offset ?? 1)));
-        const limit =
-          typeof input.limit === "number"
-            ? Math.max(1, Math.min(5000, Math.floor(input.limit)))
-            : lines.length;
-        const slice = lines.slice(offset - 1, offset - 1 + limit);
+        const offset = typeof input.offset === "number" ? input.offset : 1;
+        const limit = typeof input.limit === "number" ? input.limit : undefined;
+        const win = readLineWindow(file.content, offset, limit);
         return {
           path: file.path,
           size: file.size,
-          totalLines: lines.length,
-          startLine: offset,
-          endLine: offset + slice.length - 1,
-          content: slice.join("\n"),
+          ...win,
         };
       }
       return { path: file.path, size: file.size, content: file.content };
@@ -187,9 +181,16 @@ export class SkillToolProvider implements ToolProvider {
       }
     }
     if (bound.length === 0) return [];
-    const lines = bound.map((s) =>
-      s.description ? `- \`${s.id}\`: ${s.description.slice(0, 240)}` : `- \`${s.id}\``,
-    );
+    const lines = bound.map((s) => {
+      const desc = s.description
+        ? s.description
+            .replace(/[\r\n\t]+/g, " ")
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 240)
+        : "";
+      return desc ? `- \`${s.id}\`: ${desc}` : `- \`${s.id}\``;
+    });
     return [
       {
         id: "skills.catalog",

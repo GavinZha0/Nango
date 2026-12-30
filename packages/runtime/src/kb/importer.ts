@@ -8,6 +8,7 @@ import {
   fetchGitHubTreeBlobs,
   nextUniqueAssetId,
   normalizeImportRelPath,
+  parseGitHubUrl,
   slugifyAssetId,
   writeStagedDirAtomic,
 } from "../workspace/import-helpers.js";
@@ -178,41 +179,11 @@ export function stageLocalKbFiles(files: KbUploadFile[]): StagedKb {
   });
 }
 
-function parseKbGitHubUrl(rawUrl: string): {
-  owner: string;
-  repo: string;
-  branch?: string;
-  subpath: string;
-} {
-  let url: URL;
-  try {
-    url = new URL(rawUrl.trim());
-  } catch {
-    throw new NangoError("INVALID_STATE", "Invalid GitHub URL");
-  }
-  if (url.hostname !== "github.com" && url.hostname !== "www.github.com") {
-    throw new NangoError("INVALID_STATE", "Only github.com URLs are supported");
-  }
-  const parts = url.pathname
-    .replace(/\.git$/, "")
-    .split("/")
-    .filter(Boolean);
-  if (parts.length < 2) {
-    throw new NangoError("INVALID_STATE", "GitHub URL must include owner and repository");
-  }
-  const owner = parts[0]!;
-  const repo = parts[1]!;
-  if (parts[2] === "tree" && parts.length >= 4) {
-    return { owner, repo, branch: parts[3], subpath: parts.slice(4).join("/") };
-  }
-  return { owner, repo, subpath: "" };
-}
-
 export async function stageGitHubKbUrl(
   rawUrl: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<StagedKb> {
-  const target = parseKbGitHubUrl(rawUrl);
+  const target = parseGitHubUrl(rawUrl, { allowShorthand: false, stripFilename: "INDEX.md" });
   const userAgent = "Nango-KB-Importer";
   const { branch, prefix, blobs } = await fetchGitHubTreeBlobs(target, {
     userAgent,

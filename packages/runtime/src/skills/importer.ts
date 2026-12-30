@@ -17,9 +17,12 @@ import {
   fetchGitHubTreeBlobs,
   nextUniqueAssetId,
   normalizeImportRelPath,
+  parseGitHubUrl as parseGitHubRepoUrl,
   slugifyAssetId,
   writeStagedDirAtomic,
+  type ParsedGitHubTarget,
 } from "../workspace/import-helpers.js";
+export type { ParsedGitHubTarget };
 import { parseMarkdownFrontmatter, resolveSkillVersion } from "../workspace/loader.js";
 
 export type ConflictResolution = "ask" | "overwrite" | "skip" | "rename";
@@ -272,52 +275,8 @@ export function stageMcpSkillFiles(
 }
 
 // 2. GitHub URL Import (REST Git Trees + Raw download — no local git required)
-export interface ParsedGitHubTarget {
-  owner: string;
-  repo: string;
-  branch?: string;
-  subpath: string;
-}
-
 export function parseGitHubUrl(raw: string): ParsedGitHubTarget {
-  const trimmed = raw.trim().replace(/\.git$/, "");
-  // Shorthand: owner/repo or owner/repo/path/to/skill
-  if (!/^https?:\/\//i.test(trimmed)) {
-    const parts = trimmed.split("/").filter(Boolean);
-    if (parts.length < 2) {
-      throw new NangoError("INVALID_STATE", "Invalid GitHub URL or repo");
-    }
-    return {
-      owner: parts[0]!,
-      repo: parts[1]!,
-      subpath: parts.slice(2).join("/"),
-    };
-  }
-
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    throw new NangoError("INVALID_STATE", "Invalid GitHub URL");
-  }
-  if (parsed.protocol !== "https:" || parsed.hostname !== "github.com") {
-    throw new NangoError("INVALID_STATE", "Only https://github.com URLs are supported");
-  }
-  const segs = parsed.pathname.split("/").filter(Boolean);
-  if (segs.length < 2) {
-    throw new NangoError("INVALID_STATE", "GitHub URL must include owner and repository");
-  }
-  const owner = segs[0]!;
-  const repo = segs[1]!;
-  if (segs[2] === "tree" && segs.length >= 4) {
-    return { owner, repo, branch: segs[3], subpath: segs.slice(4).join("/") };
-  }
-  if (segs[2] === "blob" && segs.length >= 4) {
-    const fileParts = segs.slice(4);
-    if (fileParts[fileParts.length - 1] === "SKILL.md") fileParts.pop();
-    return { owner, repo, branch: segs[3], subpath: fileParts.join("/") };
-  }
-  return { owner, repo, subpath: segs.slice(2).join("/") };
+  return parseGitHubRepoUrl(raw, { allowShorthand: true, stripFilename: "SKILL.md" });
 }
 
 export async function stageGitHubUrl(
