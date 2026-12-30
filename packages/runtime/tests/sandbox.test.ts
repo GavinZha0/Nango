@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   OpenSandboxAdapter,
   SandboxToolProvider,
+  createSandboxGuards,
   evaluateJsAssertion,
   extractPythonImports,
   maskSandboxOutput,
@@ -15,7 +16,6 @@ import {
 import { SecurityGateway } from "@nango/kernel";
 import type { SkillDefinition } from "@nango/shared";
 import { describe, expect, it } from "vitest";
-import { registerDefaultGuards } from "../src/index.js";
 
 describe("QuickJsSandbox, Python static scan, SecurityGateway sandbox-hard, and SandboxToolProvider", () => {
   it("runs deterministic JS assertions in QuickJS WASM with zero host access and timeout/memory guards", async () => {
@@ -89,7 +89,9 @@ nango.emit(total=float(df["amount"].sum()))
       allowWrites: true,
       approvalMode: "never",
     });
-    registerDefaultGuards(security, { getSshHosts: () => new Map() });
+    for (const guard of createSandboxGuards()) {
+      security.registerGuard(guard);
+    }
 
     // Safe offline Python auto-allows under 'auto'
     expect(

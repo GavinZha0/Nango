@@ -14,6 +14,7 @@ import type {
   WaitForCondition,
 } from "./contracts.js";
 import type { CanonicalEvent, PlanStep, RunMetrics, TokenUsage } from "./events.js";
+import type { SecurityCheckpointId } from "./security-map.js";
 
 export interface ResumedInteraction {
   id: string;
@@ -201,6 +202,7 @@ export interface ToolProvider {
   listTools(caps: CapabilityGrant): Promise<ToolDefinition[]>;
   invoke(toolName: string, args: unknown, ctx: ToolExecContext): Promise<unknown>;
   promptBlocks?(caps: CapabilityGrant, mountedTools: ReadonlySet<string>): PromptBlock[];
+  guards?(): ToolPolicyGuard[];
 }
 
 export type SecurityDecision =
@@ -226,6 +228,7 @@ export interface ToolPolicyRequest {
 export interface ToolPolicyGuard {
   readonly id: string;
   readonly stage: "hard" | "policy";
+  readonly checkpoint: SecurityCheckpointId;
   evaluate(req: ToolPolicyRequest): SecurityDecision | null;
 }
 

@@ -11,6 +11,8 @@ import {
   type ToolExecContext,
   type ToolProvider,
 } from "@nango/shared";
+export { createLocalFsGuards } from "./guard.js";
+import { createLocalFsGuards } from "./guard.js";
 import {
   buildEditSnippet,
   findFilesByGlob,
@@ -85,6 +87,10 @@ export class LocalFsToolProvider implements ToolProvider {
 
   constructor(opts: LocalFsOptions) {
     this.opts = opts;
+  }
+
+  guards() {
+    return createLocalFsGuards();
   }
 
   async listTools(_caps: CapabilityGrant): Promise<ToolDefinition[]> {

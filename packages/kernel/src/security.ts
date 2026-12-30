@@ -5,6 +5,7 @@ import type {
   AuthorizedPath,
   CapabilityGrant,
   SecurityCheck,
+  SecurityCheckpointId,
   SecurityDecision,
   ToolPolicyGuard,
   ToolPolicyRequest,
@@ -29,6 +30,13 @@ export interface PolicyRule {
 const HOST_PATH_OPS: PathOps = process.platform === "win32" ? win32 : posix;
 const DELETE_TOOL_RE = /^(delete|remove|rm|unlink)_/i;
 const DELETE_CMD_VERBS = new Set(["rm", "rmdir", "del", "erase", "remove-item"]);
+
+// Built-in checkpoints enforced directly by SecurityGateway (capabilities/approval, PathJail, run_cmd sensitive-path).
+export const KERNEL_SECURITY_CHECKPOINTS: readonly SecurityCheckpointId[] = [
+  "pretool.approval",
+  "pretool.path",
+  "pretool.resource",
+];
 
 export class SecurityGateway implements SecurityCheck {
   private readonly grants = new Map<string, CapabilityGrant>();
@@ -121,6 +129,10 @@ export class SecurityGateway implements SecurityCheck {
 
   unregisterGuard(id: string): void {
     this.guards.delete(id);
+  }
+
+  listGuards(): ToolPolicyGuard[] {
+    return [...this.guards.values()];
   }
 
   evaluateToolCall(req: ToolPolicyRequest): SecurityDecision {

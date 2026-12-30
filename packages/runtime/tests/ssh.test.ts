@@ -6,6 +6,7 @@ import {
   SshToolProvider,
   composeWireCommand,
   computeHostKeyFingerprint,
+  createSshGuards,
   wrapBashScriptForStdin,
 } from "@nango/domain-ssh";
 import { SecurityGateway } from "@nango/kernel";
@@ -18,12 +19,7 @@ import {
   type SshHostConfig,
 } from "@nango/shared";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  deleteSshHostConfig,
-  loadWorkspaceSnapshot,
-  registerDefaultGuards,
-  saveSshHostConfig,
-} from "../src/index.js";
+import { deleteSshHostConfig, loadWorkspaceSnapshot, saveSshHostConfig } from "../src/index.js";
 
 const tempDirs: string[] = [];
 afterEach(() => {
@@ -123,10 +119,12 @@ describe("Shared shell guardrails, SSH policy, and SshToolProvider", () => {
       approvalMode: "never",
       sshHosts: ["prod-01"],
     });
-    registerDefaultGuards(security, {
-      getSshHosts: () => hosts,
+    for (const guard of createSshGuards({
+      getHosts: () => hosts,
       getAgentSshHosts: (id) => (id === "ops" || id === "auto-ops" ? ["prod-01"] : []),
-    });
+    })) {
+      security.registerGuard(guard);
+    }
 
     // Safe read-only runs automatically without approval
     expect(

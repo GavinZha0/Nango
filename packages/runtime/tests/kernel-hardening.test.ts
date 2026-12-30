@@ -347,6 +347,7 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
     kernel.security.registerGuard({
       id: "sql-readonly",
       stage: "hard",
+      checkpoint: "pretool.resource",
       evaluate: (req) =>
         req.toolName === "run_sql" && String((req.args as { sql?: string })?.sql).includes("DROP")
           ? { action: "deny", reason: "DDL blocked by sql-readonly guard" }
@@ -479,6 +480,7 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
     kernel.security.registerGuard({
       id: "deny-blocked-tool",
       stage: "hard",
+      checkpoint: "pretool.resource",
       evaluate(req) {
         if (req.toolName === "blocked_tool") {
           return { action: "deny", reason: "Importing 'subprocess' is forbidden" };

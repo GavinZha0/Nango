@@ -14,6 +14,7 @@ import {
   type ToolProvider,
 } from "@nango/shared";
 import { getDataSourceDriver, type DataSourceAuthMaterial } from "./drivers.js";
+import { createDataSourceGuards } from "./guard.js";
 import type { ParquetSlotCache } from "./parquet-cache.js";
 import { validateSqlAgainstPolicy } from "./policy.js";
 
@@ -53,6 +54,13 @@ export class DataSourceToolProvider implements ToolProvider {
 
   constructor(opts: DataSourceToolProviderOptions) {
     this.opts = opts;
+  }
+
+  guards() {
+    return createDataSourceGuards({
+      getSources: this.opts.getSources,
+      getAgentDataSources: this.opts.getAgentDataSources,
+    });
   }
 
   private resolveBoundSources(caps: CapabilityGrant): DataSourceConfig[] {

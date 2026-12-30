@@ -9,8 +9,8 @@ import {
   TimeToolProvider,
   ToolRegistry,
   USER_MEMORY_BUDGET_CHARS,
+  createMemoryGuards,
   formatCurrentTimeTurnLine,
-  registerDefaultGuards,
 } from "../src/index.js";
 
 const dirs: string[] = [];
@@ -298,7 +298,9 @@ describe("MemoryStore & MemoryToolProvider", () => {
     const dir = makeTemp();
     const kernel = new NangoKernel({ dataDir: dir });
     try {
-      registerDefaultGuards(kernel.security, { getSshHosts: () => new Map() });
+      for (const guard of createMemoryGuards()) {
+        kernel.security.registerGuard(guard);
+      }
       kernel.security.setGrant({
         agentId: "assistant",
         allowWrites: false,

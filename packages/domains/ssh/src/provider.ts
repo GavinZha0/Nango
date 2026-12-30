@@ -20,6 +20,7 @@ import {
   wrapBashScriptForStdin,
   type SshAuthMaterial,
 } from "./client.js";
+import { createSshGuards } from "./guard.js";
 
 export interface SshToolProviderOptions {
   pool: SshConnectionPool;
@@ -69,6 +70,13 @@ export class SshToolProvider implements ToolProvider {
 
   constructor(opts: SshToolProviderOptions) {
     this.opts = opts;
+  }
+
+  guards() {
+    return createSshGuards({
+      getHosts: this.opts.getHosts,
+      getAgentSshHosts: this.opts.getAgentSshHosts,
+    });
   }
 
   private resolveBoundHosts(caps: CapabilityGrant): SshHostConfig[] {

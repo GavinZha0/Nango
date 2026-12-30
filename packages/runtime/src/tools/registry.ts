@@ -27,6 +27,10 @@ export class ToolRegistry {
     return [...this.providers.keys()];
   }
 
+  listProviders(): ToolProvider[] {
+    return [...this.providers.values()];
+  }
+
   async buildToolSet(
     caps: CapabilityGrant,
     ctx: ToolExecContext,

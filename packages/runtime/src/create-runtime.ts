@@ -30,7 +30,7 @@ import { LocalAuthManager } from "./gateway/auth.js";
 import { resolveDataSourceAuthFromVault } from "./gateway/routes/datasources.js";
 import { resolveSshAuthFromVault } from "./gateway/routes/ssh.js";
 import { RuntimeGateway } from "./gateway/server.js";
-import { registerDefaultGuards } from "./guardrails/index.js";
+import { registerProviderGuards } from "./guardrails/index.js";
 import { BuiltinExecutor } from "./harness/builtin-executor.js";
 import { composePromptBlocks, type ComposedPromptBlocks } from "./harness/prompt-composer.js";
 import { resolveSubmissionTarget, type ExternalAgentRef } from "./harness/target-resolver.js";
@@ -136,13 +136,6 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
   externalHubRef.current = externalHub;
 
   workspace.syncSecurity(kernel.security, config.getAuthorizedPaths());
-  registerDefaultGuards(kernel.security, {
-    getSshHosts: () => workspace.getSnapshot().sshHosts,
-    getAgentSshHosts: (agentId) => workspace.getSnapshot().agents.get(agentId)?.sshHosts,
-    getDataSources: () => workspace.getSnapshot().dataSources,
-    getAgentDataSources: (agentId) => workspace.getSnapshot().agents.get(agentId)?.dataSources,
-    getSandboxMode: () => config.get("sandbox.mode"),
-  });
 
   const tools = new ToolRegistry();
   tools.register(
@@ -284,6 +277,7 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
       blobs: kernel.blobs,
     }),
   );
+  registerProviderGuards(kernel.security, tools.listProviders());
 
   // Single shared ToolInvoker across agent loop, HITL resume, and MCP Inspector.
   const invoker = new ToolInvoker({

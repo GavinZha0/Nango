@@ -11,6 +11,7 @@ import {
   type ToolExecContext,
   type ToolProvider,
 } from "@nango/shared";
+import { createSandboxGuards } from "./guard.js";
 import type { ISandboxAdapter, SandboxLanguage } from "./types.js";
 
 export interface SandboxToolProviderOptions {
@@ -26,6 +27,12 @@ export class SandboxToolProvider implements ToolProvider {
 
   constructor(opts: SandboxToolProviderOptions) {
     this.opts = opts;
+  }
+
+  guards() {
+    return createSandboxGuards({
+      getSandboxMode: () => this.resolveAdapter().mode,
+    });
   }
 
   private resolveAdapter(): ISandboxAdapter {

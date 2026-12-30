@@ -7,6 +7,8 @@ import {
   type CapabilityGrant,
   type ToolDefinition,
   type ToolExecContext,
+  type ToolPolicyGuard,
+  type ToolPolicyRequest,
   type ToolProvider,
 } from "@nango/shared";
 import type { MemoryScope, MemoryStore, MemoryTarget } from "./store.js";
@@ -63,12 +65,51 @@ function resolveSessionTimeWindow(
   return { fromIso, toIso };
 }
 
+// SECURITY: Protect shared MEMORY.md from unattended or tainted-run prompt injection writes.
+export function createMemoryGuards(): ToolPolicyGuard[] {
+  return [
+    {
+      id: "memory-poisoning",
+      stage: "policy",
+      checkpoint: "pretool.approval",
+      evaluate(req: ToolPolicyRequest) {
+        if (req.toolName !== "memory") return null;
+        const args = (req.args && typeof req.args === "object" ? req.args : {}) as Record<
+          string,
+          unknown
+        >;
+        const action = String(args.action ?? "");
+        const target = args.target === "user" ? "user" : "memory";
+        if (action === "read" || target !== "memory") return null;
+        if (req.unattended) {
+          return {
+            action: "require_approval",
+            reason: "Shared memory (MEMORY.md) writes in unattended runs require human approval.",
+          };
+        }
+        if (req.tainted) {
+          return {
+            action: "require_approval",
+            reason:
+              "Shared memory (MEMORY.md) writes after ingesting untrusted external data require human approval.",
+          };
+        }
+        return null;
+      },
+    },
+  ];
+}
+
 export class MemoryToolProvider implements ToolProvider {
   readonly namespace = "memory";
   private readonly opts: MemoryToolProviderOptions;
 
   constructor(opts: MemoryToolProviderOptions) {
     this.opts = opts;
+  }
+
+  guards(): ToolPolicyGuard[] {
+    return createMemoryGuards();
   }
 
   async listTools(caps: CapabilityGrant): Promise<ToolDefinition[]> {

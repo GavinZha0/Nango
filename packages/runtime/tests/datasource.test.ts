@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import {
   DataSourceToolProvider,
   ParquetSlotCache,
+  createDataSourceGuards,
   validateSqlAgainstPolicy,
 } from "@nango/domain-datasource";
 import { SecurityGateway } from "@nango/kernel";
@@ -13,7 +14,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   deleteDataSourceConfig,
   loadWorkspaceSnapshot,
-  registerDefaultGuards,
   saveDataSourceConfig,
 } from "../src/index.js";
 
@@ -93,12 +93,13 @@ describe("SQL AST guardrails, SecurityGateway SQL guards, and SQLite -> DuckDB P
       approvalMode: "never",
       dataSources: ["ro-db", "rw-db"],
     });
-    registerDefaultGuards(security, {
-      getSshHosts: () => new Map(),
-      getDataSources: () => sources,
+    for (const guard of createDataSourceGuards({
+      getSources: () => sources,
       getAgentDataSources: (id) =>
         id === "analyst" || id === "auto-analyst" ? ["ro-db", "rw-db"] : [],
-    });
+    })) {
+      security.registerGuard(guard);
+    }
 
     // SELECT auto-allows without approval
     expect(
