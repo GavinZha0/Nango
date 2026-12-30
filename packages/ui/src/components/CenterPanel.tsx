@@ -23,6 +23,7 @@ import { ScheduleEditor } from "./schedules/ScheduleEditor";
 import { SettingsView } from "./SettingsView";
 import { SkillEditor } from "./skills/SkillEditor";
 import { SshHostEditor } from "./ssh/SshHostEditor";
+import { UsersView } from "./UsersView";
 
 interface CenterPanelProps {
   onApprove: (interactionId: string, approved: boolean) => void;
@@ -42,6 +43,7 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
   } = useWorkbenchStore();
 
   if (activeSection === "credentials") return <CredentialsView />;
+  if (activeSection === "users") return <UsersView />;
   if (activeSection === "guardrails") return <GuardrailsView />;
   if (activeSection === "settings") return <SettingsView />;
   if (activeSection === "memory") return <MemoryView />;

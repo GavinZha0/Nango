@@ -168,7 +168,7 @@ export const UpdateUserRequestSchema = z.object({
 export type UpdateUserRequest = z.infer<typeof UpdateUserRequestSchema>;
 
 export const ResetPasswordRequestSchema = z.object({
-  tempPassword: z.string().min(6, "Temporary password must be at least 6 characters"),
+  tempPassword: z.string().min(6, "Temporary password must be at least 6 characters").optional(),
 });
 export type ResetPasswordRequest = z.infer<typeof ResetPasswordRequestSchema>;
 

@@ -52,6 +52,16 @@ interface WsTicketEntry {
 
 const DEFAULT_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const WS_TICKET_TTL_MS = 30 * 1000;
+const TEMP_PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%";
+
+function generateTempPassword(length = 12): string {
+  const bytes = randomBytes(length);
+  let out = "";
+  for (let i = 0; i < length; i++) {
+    out += TEMP_PASSWORD_ALPHABET[bytes[i]! % TEMP_PASSWORD_ALPHABET.length];
+  }
+  return out;
+}
 
 function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
@@ -280,12 +290,22 @@ export class LocalAuthManager {
   updateUser(
     userId: string,
     patch: { displayName?: string; role?: UserRole; disabled?: boolean },
+    actorUserId?: string,
   ): PublicUserRecord {
     const rec = this.load();
     if (!rec) throw new NangoError("INVALID_STATE", "Auth has not been initialized yet");
     const idx = rec.users.findIndex((u) => u.userId === userId);
     const existing = idx >= 0 ? rec.users[idx] : undefined;
     if (!existing) throw new NangoError("NOT_FOUND", `User not found: ${userId}`);
+
+    if (actorUserId && userId === actorUserId) {
+      if (patch.role !== undefined && patch.role !== existing.role) {
+        throw new NangoError("INVALID_STATE", "Cannot change your own role");
+      }
+      if (patch.disabled === true) {
+        throw new NangoError("INVALID_STATE", "Cannot disable your own account");
+      }
+    }
 
     const nextRole = patch.role ?? existing.role;
     const nextDisabled = patch.disabled ?? existing.disabled;
@@ -313,16 +333,24 @@ export class LocalAuthManager {
     return toPublicUser(updated);
   }
 
-  resetPassword(userId: string, tempPassword: string): PublicUserRecord {
+  resetPassword(
+    userId: string,
+    tempPassword?: string,
+    actorUserId?: string,
+  ): { user: PublicUserRecord; tempPassword: string } {
     const rec = this.load();
     if (!rec) throw new NangoError("INVALID_STATE", "Auth has not been initialized yet");
+    if (actorUserId && userId === actorUserId) {
+      throw new NangoError("INVALID_STATE", "Cannot reset your own password");
+    }
     const idx = rec.users.findIndex((u) => u.userId === userId);
     const existing = idx >= 0 ? rec.users[idx] : undefined;
     if (!existing) throw new NangoError("NOT_FOUND", `User not found: ${userId}`);
-    if (tempPassword.length < 6) {
+    const nextPass = tempPassword ?? generateTempPassword();
+    if (nextPass.length < 6) {
       throw new NangoError("INVALID_STATE", "Temporary password must be at least 6 characters");
     }
-    const { salt, hash } = hashPassword(tempPassword);
+    const { salt, hash } = hashPassword(nextPass);
     const updated: StoredUserRecord = {
       ...existing,
       salt,
@@ -334,7 +362,7 @@ export class LocalAuthManager {
     nextUsers[idx] = updated;
     this.persist({ ...rec, users: nextUsers });
     this.invalidateTicketsForUser(userId);
-    return toPublicUser(updated);
+    return { user: toPublicUser(updated), tempPassword: nextPass };
   }
 
   deleteUser(userId: string, actorUserId: string): void {

@@ -11,8 +11,10 @@ import {
   Settings,
   ShieldCheck,
   Terminal,
+  UserCog,
   Users,
 } from "lucide-react";
+import { FULLSCREEN_SECTIONS } from "../lib/router";
 import { useWorkbenchStore, type NavSection } from "../store/workbench";
 import { McpIcon } from "./icons/McpIcon";
 
@@ -31,18 +33,20 @@ const TOP_ITEMS: Array<{ id: NavSection; label: string; icon: NavIcon }> = [
   { id: "memory", label: "Memory", icon: Brain },
 ];
 
-const BOTTOM_ITEMS: Array<{ id: NavSection; label: string; icon: NavIcon }> = [
+const BOTTOM_ITEMS: Array<{ id: NavSection; label: string; icon: NavIcon; adminOnly?: boolean }> = [
   { id: "credentials", label: "Credentials", icon: KeyRound },
+  { id: "users", label: "Users", icon: UserCog, adminOnly: true },
   { id: "guardrails", label: "Guardrails", icon: ShieldCheck },
   { id: "settings", label: "Settings", icon: Settings },
 ];
 
 export function LeftRail({ pendingApprovals }: { pendingApprovals: number }) {
-  const { activeSection, leftOpen, setSection } = useWorkbenchStore();
+  const { activeSection, leftOpen, setSection, currentUser } = useWorkbenchStore();
+  const isAdmin = currentUser?.role === "admin";
+  const bottomItems = BOTTOM_ITEMS.filter((item) => !item.adminOnly || isAdmin);
 
   const renderItem = ({ id, label, icon: Icon }: (typeof TOP_ITEMS)[number]) => {
-    const isFullView =
-      id === "credentials" || id === "guardrails" || id === "settings" || id === "memory";
+    const isFullView = FULLSCREEN_SECTIONS.has(id);
     const active = isFullView ? activeSection === id : leftOpen && activeSection === id;
     return (
       <button
@@ -68,7 +72,7 @@ export function LeftRail({ pendingApprovals }: { pendingApprovals: number }) {
     <nav className="flex w-12 flex-shrink-0 flex-col items-center justify-between border-r border-border bg-background py-2">
       <div className="flex flex-col items-center gap-1">{TOP_ITEMS.map(renderItem)}</div>
       <div className="flex flex-col items-center gap-1 border-t border-border pt-2">
-        {BOTTOM_ITEMS.map(renderItem)}
+        {bottomItems.map(renderItem)}
       </div>
     </nav>
   );

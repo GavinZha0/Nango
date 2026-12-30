@@ -23,6 +23,7 @@ export type NavSection =
   | "datasources"
   | "mcp"
   | "credentials"
+  | "users"
   | "guardrails"
   | "settings";
 

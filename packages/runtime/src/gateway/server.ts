@@ -504,17 +504,21 @@ export class RuntimeGateway {
     });
 
     this.app.patch("/api/auth/users/:userId", async (c) => {
-      requireAdmin(c);
+      const admin = requireAdmin(c);
       const data = UpdateUserRequestSchema.parse(await c.req.json().catch(() => null));
-      return c.json({ item: this.auth.updateUser(c.req.param("userId"), data) });
+      return c.json({ item: this.auth.updateUser(c.req.param("userId"), data, admin.userId) });
     });
 
     this.app.post("/api/auth/users/:userId/reset-password", async (c) => {
-      requireAdmin(c);
-      const data = ResetPasswordRequestSchema.parse(await c.req.json().catch(() => null));
-      return c.json({
-        item: this.auth.resetPassword(c.req.param("userId"), data.tempPassword),
-      });
+      const admin = requireAdmin(c);
+      const body = (await c.req.json().catch(() => ({}))) ?? {};
+      const data = ResetPasswordRequestSchema.parse(body);
+      const result = this.auth.resetPassword(
+        c.req.param("userId"),
+        data.tempPassword,
+        admin.userId,
+      );
+      return c.json({ item: result.user, tempPassword: result.tempPassword });
     });
 
     this.app.delete("/api/auth/users/:userId", (c) => {

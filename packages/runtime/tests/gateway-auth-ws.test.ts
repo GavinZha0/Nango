@@ -808,17 +808,60 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
       });
       expect(replayStatus).toBe(401);
 
-      // 6. Admin reset-password invalidates Bob's active token and re-enables mustChangePassword.
+      // 6. Admin role change & self-protection guards.
+      const promoteRes = await fetch(`${url}/api/auth/users/${bob.userId}`, {
+        method: "PATCH",
+        headers: { authorization: `Bearer ${aliceToken}`, "content-type": "application/json" },
+        body: JSON.stringify({ role: "admin" }),
+      });
+      expect(promoteRes.status).toBe(200);
+      expect(((await promoteRes.json()) as { item: { role: string } }).item.role).toBe("admin");
+
+      const selfRoleRes = await fetch(`${url}/api/auth/users/${alice.userId}`, {
+        method: "PATCH",
+        headers: { authorization: `Bearer ${aliceToken}`, "content-type": "application/json" },
+        body: JSON.stringify({ role: "member" }),
+      });
+      expect(selfRoleRes.status).toBe(400);
+
+      const demoteRes = await fetch(`${url}/api/auth/users/${bob.userId}`, {
+        method: "PATCH",
+        headers: { authorization: `Bearer ${aliceToken}`, "content-type": "application/json" },
+        body: JSON.stringify({ role: "member" }),
+      });
+      expect(demoteRes.status).toBe(200);
+
+      // 7. Admin reset-password auto-generates a tempPassword, invalidates Bob's active token, and blocks self-reset.
+      const selfResetRes = await fetch(`${url}/api/auth/users/${alice.userId}/reset-password`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${aliceToken}`, "content-type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      expect(selfResetRes.status).toBe(400);
+
       const resetRes = await fetch(`${url}/api/auth/users/${bob.userId}/reset-password`, {
         method: "POST",
         headers: { authorization: `Bearer ${aliceToken}`, "content-type": "application/json" },
-        body: JSON.stringify({ tempPassword: "reset-temp-999" }),
+        body: JSON.stringify({}),
       });
       expect(resetRes.status).toBe(200);
+      const resetBody = (await resetRes.json()) as {
+        item: { mustChangePassword: boolean };
+        tempPassword: string;
+      };
+      expect(resetBody.item.mustChangePassword).toBe(true);
+      expect(resetBody.tempPassword.length).toBe(12);
       expect(
         (await fetch(`${url}/api/workspace`, { headers: { authorization: `Bearer ${bobToken}` } }))
           .status,
       ).toBe(401);
+
+      const bobRelogin = await fetch(`${url}/api/auth/login`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: "bob@team.local", password: resetBody.tempPassword }),
+      });
+      expect(bobRelogin.status).toBe(200);
     } finally {
       await gw.close();
       await kernel.shutdown();

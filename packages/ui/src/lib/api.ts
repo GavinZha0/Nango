@@ -166,12 +166,12 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(data),
     }),
-  resetUserPassword: (userId: string, tempPassword: string) =>
-    request<{ item: PublicUserRecord }>(
+  resetUserPassword: (userId: string, tempPassword?: string) =>
+    request<{ item: PublicUserRecord; tempPassword: string }>(
       `/api/auth/users/${encodeURIComponent(userId)}/reset-password`,
       {
         method: "POST",
-        body: JSON.stringify({ tempPassword }),
+        body: JSON.stringify(tempPassword ? { tempPassword } : {}),
       },
     ),
   deleteUser: (userId: string) =>
