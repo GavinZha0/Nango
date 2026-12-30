@@ -3,6 +3,7 @@ import {
   alphabeticCompare,
   type AgentDefinition,
   type DiscoveredExternalAgent,
+  type WorkspaceAgentDto,
 } from "@nango/shared";
 import {
   BookMarked,
@@ -15,7 +16,7 @@ import {
   Star,
   Webhook,
 } from "lucide-react";
-import { isUsableBuiltinAgent, type WorkspaceAgentDto } from "../../lib/api";
+import { isUsableBuiltinAgent } from "../../lib/api";
 
 export function AgentRoleIcon({ role, icon }: { role?: string; icon?: string }) {
   if (icon?.trim()) {

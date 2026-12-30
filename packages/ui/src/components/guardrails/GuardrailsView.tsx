@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { RefreshCw, ShieldCheck } from "lucide-react";
-import type { GuardrailsConfig, SecurityCheckpointId } from "@nango/shared";
-import {
-  api,
-  type SecurityAuditEventDto,
-  type SecurityGuardrailsDto,
-  type SecurityMapDto,
-  type SecurityMapNodeDto,
-} from "../../lib/api";
+import type {
+  GuardrailsConfig,
+  SecurityCheckpointId,
+  SecurityAuditEventDto,
+  SecurityGuardrailsDto,
+  SecurityMapDto,
+  SecurityMapNodeDto,
+} from "@nango/shared";
+import { api } from "../../lib/api";
 import { useWorkbenchStore } from "../../store/workbench";
 import { AuditTab } from "./AuditTab";
 import { NodeDrawer } from "./NodeDrawer";

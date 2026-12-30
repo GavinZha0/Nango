@@ -1,6 +1,6 @@
+import type { McpServerHealthDto } from "@nango/shared";
 // MCP Server capabilities & handshake metadata dialog (opened by clicking server version).
 import { X } from "lucide-react";
-import type { McpServerHealthDto } from "../../lib/api";
 
 interface McpServerInfoDialogProps {
   serverId: string;

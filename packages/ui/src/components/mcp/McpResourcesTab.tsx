@@ -1,6 +1,7 @@
+import type { McpServerHealthDto } from "@nango/shared";
 import { useState } from "react";
 import { Loader2 } from "lucide-react";
-import { api, type McpServerHealthDto } from "../../lib/api";
+import { api } from "../../lib/api";
 
 interface McpResourcesTabProps {
   serverId: string;

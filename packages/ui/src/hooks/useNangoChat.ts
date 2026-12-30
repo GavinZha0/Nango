@@ -15,8 +15,9 @@ import type {
   WorkspaceContext,
   WsClientMessage,
   WsServerMessage,
+  McpServerHealthDto,
 } from "@nango/shared";
-import { api, type McpServerHealthDto } from "../lib/api";
+import { api } from "../lib/api";
 import { useWorkbenchStore } from "../store/workbench";
 
 export interface InteractionDecisionPayload {

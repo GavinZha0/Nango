@@ -1,3 +1,9 @@
+import type {
+  McpSkillDto,
+  McpSkillFileReadDto,
+  McpSkillListingDto,
+  SkillImportResultDto,
+} from "@nango/shared";
 import { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
@@ -10,13 +16,7 @@ import {
   ShieldCheck,
   ShieldQuestion,
 } from "lucide-react";
-import {
-  api,
-  type McpSkillDto,
-  type McpSkillFileReadDto,
-  type McpSkillListingDto,
-  type SkillImportResultDto,
-} from "../../lib/api";
+import { api } from "../../lib/api";
 import { useWorkbenchStore } from "../../store/workbench";
 import { SkillFileTree } from "../skills/SkillFileTree";
 

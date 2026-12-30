@@ -7,7 +7,7 @@ import {
   type ClipboardEvent,
   type MouseEvent,
 } from "react";
-import type { KbDefinition } from "@nango/shared";
+import type { KbDefinition, KbFileDto } from "@nango/shared";
 import {
   Check,
   Copy,
@@ -20,7 +20,7 @@ import {
   Upload,
 } from "lucide-react";
 import { useFolderAssetEditor } from "../../hooks/useFolderAssetEditor";
-import { api, type KbFileDto } from "../../lib/api";
+import { api } from "../../lib/api";
 import { fileToBase64 } from "../../lib/file-utils";
 import { useWorkbenchStore } from "../../store/workbench";
 import { MessageResponse } from "../ai-elements";

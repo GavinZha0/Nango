@@ -1,5 +1,5 @@
+import type { SecurityMapNodeDto } from "@nango/shared";
 import { Lock, Shield, ShieldAlert, SlidersHorizontal } from "lucide-react";
-import type { SecurityMapNodeDto } from "../../lib/api";
 
 interface NodeCardProps {
   node: SecurityMapNodeDto;

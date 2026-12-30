@@ -5,8 +5,9 @@ import type {
   PrivacyPresetSpec,
   PrivacyRuleConfig,
   PrivacyScope,
+  PrivacyTestResultDto,
 } from "@nango/shared";
-import { api, type PrivacyTestResultDto } from "../../lib/api";
+import { api } from "../../lib/api";
 import { generateUniqueId } from "../../lib/form";
 
 type RuleSource = "preset" | "regex" | "keywords";

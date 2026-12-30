@@ -1,7 +1,8 @@
+import type { AgentPromptPreviewDto } from "@nango/shared";
 // Composed system/turn prompt preview panel for the Built-in Agent Editor.
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
-import { api, type AgentPromptPreviewDto } from "../../lib/api";
+import { api } from "../../lib/api";
 
 interface PromptPreviewProps {
   agentId: string;

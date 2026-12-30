@@ -4,8 +4,8 @@ import type {
   PrivacyPresetSpec,
   PrivacyScope,
   SecurityCheckpointId,
+  SecurityMapNodeDto,
 } from "@nango/shared";
-import type { SecurityMapNodeDto } from "../../lib/api";
 import { SensitiveRulesEditor } from "./SensitiveRulesEditor";
 
 interface NodeDrawerProps {

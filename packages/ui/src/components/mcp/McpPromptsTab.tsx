@@ -1,6 +1,7 @@
+import type { McpServerHealthDto } from "@nango/shared";
 import { useMemo, useState } from "react";
 import { Loader2, Play } from "lucide-react";
-import { api, type McpServerHealthDto } from "../../lib/api";
+import { api } from "../../lib/api";
 import { SchemaForm } from "./SchemaForm";
 
 interface McpPromptsTabProps {

@@ -1,8 +1,13 @@
 // Two-column wide-screen Schedule editor (left: configuration form, right: execution history).
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { alphabeticCompare, type ScheduleIntervalUnit } from "@nango/shared";
+import {
+  alphabeticCompare,
+  type ScheduleIntervalUnit,
+  type ScheduleDto,
+  type TaskBoardItem,
+} from "@nango/shared";
 import { CalendarClock, ExternalLink, Play, RefreshCw, RotateCcw } from "lucide-react";
-import { api, isUsableBuiltinAgent, type ScheduleDto, type TaskBoardItem } from "../../lib/api";
+import { api, isUsableBuiltinAgent } from "../../lib/api";
 import { fieldInputClass, generateUniqueId, useRequiredFields } from "../../lib/form";
 import { formatDurationMs } from "../../lib/format";
 import { useWorkbenchStore } from "../../store/workbench";

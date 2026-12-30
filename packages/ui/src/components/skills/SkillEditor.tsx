@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from "react";
-import { validateSkillStandard, type SkillDefinition } from "@nango/shared";
+import { validateSkillStandard, type SkillDefinition, type SkillFileDto } from "@nango/shared";
 import {
   AlertTriangle,
   Bot,
@@ -12,7 +12,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { parseSimpleFrontmatter, useFolderAssetEditor } from "../../hooks/useFolderAssetEditor";
-import { api, type SkillFileDto } from "../../lib/api";
+import { api } from "../../lib/api";
 import { useWorkbenchStore } from "../../store/workbench";
 import { DeleteConfirmDialog } from "../DeleteConfirmDialog";
 import { SkillFileTree } from "./SkillFileTree";

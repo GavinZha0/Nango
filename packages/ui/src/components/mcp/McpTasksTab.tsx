@@ -1,6 +1,7 @@
+import type { McpTaskDto } from "@nango/shared";
 import { useMemo, useState } from "react";
 import { RefreshCw, Square } from "lucide-react";
-import { api, type McpTaskDto } from "../../lib/api";
+import { api } from "../../lib/api";
 
 export const TASK_STATUS_COLOR: Record<string, string> = {
   working: "bg-blue-500/20 text-blue-400",

@@ -1,7 +1,8 @@
+import type { MemoryFileDto } from "@nango/shared";
 // File-first Cross-Session Memory editor (USER.md per-user profile & shared MEMORY.md).
 import { useEffect, useState } from "react";
 import { Brain, RefreshCw, Save } from "lucide-react";
-import { api, type MemoryFileDto } from "../lib/api";
+import { api } from "../lib/api";
 
 export function MemoryView() {
   const [userMem, setUserMem] = useState<MemoryFileDto | null>(null);

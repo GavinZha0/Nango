@@ -1,5 +1,5 @@
+import type { ScheduleDto } from "@nango/shared";
 import { CalendarClock } from "lucide-react";
-import type { ScheduleDto } from "../../lib/api";
 import { ResourceList } from "../shared/ResourceList";
 
 interface ScheduleListProps {

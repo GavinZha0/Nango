@@ -1,8 +1,8 @@
 // Modal dialog for creating / editing Virtual Tool Groups in ~/Nango/space/config/mcp.json.
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { McpServerConfig, ToolGroupConfig } from "@nango/shared";
+import type { McpServerConfig, ToolGroupConfig, McpDiscoveredToolDto } from "@nango/shared";
 import { ChevronDown, Loader2, Plus, Search, Trash2 } from "lucide-react";
-import { api, type McpDiscoveredToolDto } from "../../lib/api";
+import { api } from "../../lib/api";
 import { ModalDialog } from "../shared/ModalDialog";
 import { RequiredStar } from "../shared/RequiredStar";
 

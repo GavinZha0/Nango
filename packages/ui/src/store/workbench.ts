@@ -1,12 +1,14 @@
-import type { DiscoveredExternalAgent, ExternalEndpointHealth, UserRole } from "@nango/shared";
+import type {
+  DiscoveredExternalAgent,
+  ExternalEndpointHealth,
+  UserRole,
+  McpServerHealthDto,
+  ScheduleDto,
+  TaskBoardItem,
+  WorkspaceDto,
+} from "@nango/shared";
 import { create } from "zustand";
-import {
-  api,
-  type McpServerHealthDto,
-  type ScheduleDto,
-  type TaskBoardItem,
-  type WorkspaceDto,
-} from "../lib/api";
+import { api } from "../lib/api";
 import { formatRoute, parseRoute, pushRoute } from "../lib/router";
 
 export type NavSection =

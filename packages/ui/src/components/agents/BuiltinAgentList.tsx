@@ -1,7 +1,7 @@
 import { useMemo } from "react";
-import { alphabeticCompare } from "@nango/shared";
+import { alphabeticCompare, type WorkspaceAgentDto } from "@nango/shared";
 import { MessageCircleMore } from "lucide-react";
-import { isUsableBuiltinAgent, type WorkspaceAgentDto } from "../../lib/api";
+import { isUsableBuiltinAgent } from "../../lib/api";
 import { AgentRoleIcon } from "../chat/AgentSelector";
 
 interface BuiltinAgentListProps {

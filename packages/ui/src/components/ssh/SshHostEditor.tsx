@@ -6,10 +6,11 @@ import {
   compileCommandRule,
   type PublicCredentialRecord,
   type SshHostConfig,
+  type SshVerifyResultDto,
 } from "@nango/shared";
 import { CheckCircle2, Plug, ShieldCheck, Terminal, XCircle } from "lucide-react";
 import { useCredentials } from "../../hooks/useCredentials";
-import { api, type SshVerifyResultDto } from "../../lib/api";
+import { api } from "../../lib/api";
 import { fieldInputClass, generateUniqueId, useRequiredFields } from "../../lib/form";
 import { useWorkbenchStore } from "../../store/workbench";
 import { BadgeListInput } from "../shared/BadgeListInput";

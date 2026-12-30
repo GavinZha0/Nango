@@ -1,9 +1,14 @@
 // Two-column (4:6) DataSource Editor with connection testing, table discovery, and badge policies.
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import type { DataSourceConfig, DatabaseProvider, PublicCredentialRecord } from "@nango/shared";
+import type {
+  DataSourceConfig,
+  DatabaseProvider,
+  PublicCredentialRecord,
+  DataSourceTestResultDto,
+} from "@nango/shared";
 import { CheckCircle2, Database, Plug, RefreshCw, XCircle } from "lucide-react";
 import { useCredentials } from "../../hooks/useCredentials";
-import { api, type DataSourceTestResultDto } from "../../lib/api";
+import { api } from "../../lib/api";
 import { fieldInputClass, generateUniqueId, useRequiredFields } from "../../lib/form";
 import { useWorkbenchStore } from "../../store/workbench";
 import { BadgeListInput } from "../shared/BadgeListInput";

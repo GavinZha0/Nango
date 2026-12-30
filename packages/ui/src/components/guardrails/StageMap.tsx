@@ -1,7 +1,6 @@
 import { Fragment } from "react";
 import { ArrowDown } from "lucide-react";
-import type { SecurityCheckpointId, SecurityStage } from "@nango/shared";
-import type { SecurityMapNodeDto } from "../../lib/api";
+import type { SecurityCheckpointId, SecurityStage, SecurityMapNodeDto } from "@nango/shared";
 import { NodeCard } from "./NodeCard";
 
 const STAGES: ReadonlyArray<{ id: SecurityStage; label: string }> = [

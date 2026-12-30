@@ -1,6 +1,14 @@
 // Capability-driven multi-tab MCP Inspector (Tools, Resources, Prompts, Tasks, Skills).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { alphabeticCompare, type McpServerConfig, type ToolGroupConfig } from "@nango/shared";
+import {
+  alphabeticCompare,
+  type McpServerConfig,
+  type ToolGroupConfig,
+  type McpDiscoveredToolDto,
+  type McpServerHealthDto,
+  type McpTaskDto,
+  type McpToolHistoryDto,
+} from "@nango/shared";
 import {
   ArrowLeft,
   BicepsFlexed,
@@ -18,13 +26,7 @@ import {
   Trash2,
   Wrench,
 } from "lucide-react";
-import {
-  api,
-  type McpDiscoveredToolDto,
-  type McpServerHealthDto,
-  type McpTaskDto,
-  type McpToolHistoryDto,
-} from "../../lib/api";
+import { api } from "../../lib/api";
 import { formatDurationMs } from "../../lib/format";
 import { useCoeditingStore } from "../../store/coediting";
 import { useWorkbenchStore } from "../../store/workbench";

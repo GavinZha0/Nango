@@ -1,6 +1,9 @@
 import { RefreshCw } from "lucide-react";
-import type { SecurityCheckpointId } from "@nango/shared";
-import type { SecurityAuditEventDto, SecurityMapNodeDto } from "../../lib/api";
+import type {
+  SecurityCheckpointId,
+  SecurityAuditEventDto,
+  SecurityMapNodeDto,
+} from "@nango/shared";
 
 interface AuditTabProps {
   nodes: SecurityMapNodeDto[];
