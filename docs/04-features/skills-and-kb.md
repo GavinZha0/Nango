@@ -1,7 +1,7 @@
 # File-First Agent Skills & Personal Knowledge Base (LLM Wiki)
 
 > **Scope**: Filesystem layout, progressive disclosure, script execution across heterogeneous targets (Sandbox / SSH / DataSource SQL), Skills over MCP unification, and human+agent collaborative Knowledge Base (LLM Wiki) under `~/Nango/space/`.  
-> **Status**: Implemented — file-first skills & KBs, progressive disclosure tools, multi-target skill scripts (Sandbox / SSH / DataSource SQL), source-agnostic import, MCP skill import via the MCP Inspector, approval-gated `write_kb_page`. Planned — live remote MCP skills in the skill catalog, `critical` risk for agent writes under `skills/`.  
+> **Status**: Implemented — file-first skills & KBs, progressive disclosure tools, multi-target skill scripts (Sandbox / SSH / DataSource SQL), source-agnostic import, MCP skill import via the MCP Inspector, approval-gated `write_kb_page`, Layer 1 write protection for `skills/`, KB taint tracking for `_sources/` and non-local imports, Agent Skills open-standard validation, and built-in `kb-maintainer` skill. Planned — live remote MCP skills in the skill catalog.  
 > **Related Specs**: [Workspace & Storage](../01-architecture/workspace-and-storage.md) · [Safety Guardrails & Approval](../01-architecture/security-and-guardrails.md) · [MCP Hub](../03-protocols/mcp-hub.md)
 
 ---
@@ -70,12 +70,14 @@ scripts-on-db:
 ```
 
 - **Canonical ID**: The directory name under `~/Nango/space/skills/<id>/` is the canonical skill `id` so file paths, lookups, and conflict-renamed imports never diverge.
-- **`name`**: Display name or kebab-case slug, defaults to folder name.
+- **`name`**: Display name or kebab-case slug (≤ 64 chars per Agent Skills open standard; defaults to folder name).
 - **`version`**: Top-level `version` or nested `metadata.version` (Agent Skills spec), defaults to `1.0.0`.
-- **`description`**: Level-1 routing signal injected into `## Available Skills` (≤ 2048 chars).
+- **`description`**: Level-1 routing signal injected into `## Available Skills` (≤ 1024 chars per Agent Skills open standard; flattened and capped at 240 chars when rendered into system prompts).
+- **Open-Standard Diagnostics**: `validateSkillStandard()` (`packages/shared/src/workspace.ts`) enforces `name ≤ 64` and `description ≤ 1024` on load/save/import and surfaces advisory warnings (`name !== id`, missing `description`, `SKILL.md` body > 500 lines) in `SkillEditor` alongside script target badges and bound agents.
+- **Built-in `kb-maintainer` Skill**: Newly scaffolded workspaces seed `skills/kb-maintainer/SKILL.md` (`packages/runtime/src/workspace/builtin-skills.ts`) as the LLM Wiki schema (immutable `_sources/`, human-owned `INDEX.md`, per-page `description`, Ingest / Query & File Back / Lint workflows, and `kbId/path:line` citations).
 - **`scripts-on-ssh`**: Relative paths under `scripts/` (`.sh` or `.py`) explicitly authorized to run on a bound SSH host.
 - **`scripts-on-db`**: Relative paths under `scripts/` (`.sql`) explicitly authorized to run against a bound DataSource.
-- **Validation**: Every helper file read/write is confined to the skill directory via symlink-safe path jail; binary files are detected via NUL-byte heuristic and refused as text in `read_skill_file`.
+- **Validation**: Every helper file read/write is confined to the skill directory via ancestor-walk symlink-safe path jail (`isWithinRoot` + `resolveRealPath`, covering new files); binary files are detected via NUL-byte heuristic and refused as text in `read_skill_file`.
 
 ### 3.2 Progressive Disclosure Tools
 When an agent binds skills (`agents/*.md` → `skills: [...]`), only `` `id`: description `` lines are injected into the system prompt under `## Available Skills`:
@@ -136,7 +138,7 @@ Provenance is persisted in an optional `.nango-source.json` sidecar (or frontmat
 Knowledge is organized like a developer's personal wiki (compatible with VS Code, Obsidian, and Git), with **zero vector database overhead**:
 
 1. **Level 1 — Knowledge Base & Folder Outline (Resident Prompt)**:
-   For each enabled knowledge base bound to the agent (`agents/*.md` → `kbs: [...]`), the system prompt injects only its `description` (from `INDEX.md` / `README.md`) and a compact derived folder tree with page counts:
+   For each enabled knowledge base bound to the agent (`agents/*.md` → `kbs: [...]`), the system prompt injects only its flattened `description` (≤ 240 chars, from `INDEX.md` / `README.md`), a compact derived folder tree with page counts, and an instruction to cite sources as `kbId/path:line`:
    ```text
    ## Available Knowledge
    - **project-arch**: Core design decisions, API contracts, and deployment runbooks
@@ -167,9 +169,10 @@ Unlike V1's read-only KB, V2 treats KB as a **living personal wiki** that grows 
 
 ## 5. Security Boundaries for File-First Skills & KB
 
-1. **Preventing Skill Poisoning** (Planned): Because `scripts-on-ssh` and `scripts-on-db` scripts bypass raw command allowlists on the assumption that they were human-reviewed, `SecurityGateway` should treat any write targeting `~/Nango/space/skills/` as **`critical`** (always requires explicit human confirmation in `auto` mode, and `skills/` is excluded from autonomous agent write scopes by default). On shared team servers, skills declaring `scripts-on-ssh` or `scripts-on-db` must enter through Git PR human review.
-2. **Symlink & Path Isolation**: All `read_skill_file`, `run_skill_*`, and `read/write_kb_page` calls validate canonical real paths against their owning skill/collection root.
-3. **Auditability**: Every script execution records `{ skill, script, scriptSha256, target, durationMs }` in `run_event` for Trace inspection.
+1. **Preventing Skill Poisoning**: Because `scripts-on-ssh` and `scripts-on-db` scripts bypass raw command allowlists on the assumption that they were human-reviewed, `WorkspaceManager.syncSecurity()` registers `~/Nango/space/skills/` in Layer 1 `writeProtectedPaths` (alongside `config/` and `agents/`), hard-blocking autonomous agent filesystem writes under `skills/`. On shared team servers, skills declaring `scripts-on-ssh` or `scripts-on-db` must enter through human review.
+2. **KB Untrusted Content Tainting**: `read_kb_page` and `search_kb` dynamically mark outputs as `untrustedOutput` when reading under `_sources/` or from a KB with non-local provenance (e.g., GitHub import), propagating `runTainted` into downstream guards such as `memory-poisoning-hard`.
+3. **Symlink & Path Isolation**: All `read_skill_file`, `run_skill_*`, and `read/write_kb_page` calls validate canonical real paths (via nearest existing ancestor) against their owning skill/collection root.
+4. **Auditability**: Every script execution records `{ skill, script, scriptSha256, target, durationMs }` in `run_event` for Trace inspection.
 
 ---
 
@@ -184,9 +187,11 @@ Unlike V1's read-only KB, V2 treats KB as a **living personal wiki** that grows 
 3. **Runtime Providers** (`packages/runtime/src/skills/`, `packages/runtime/src/kb/`):
    - `SkillToolProvider`: `read_skill` (with optional folder/query file listing), `read_skill_file`, plus conditional script execution delegated to Sandbox / SSH / DataSource providers.
    - `KbToolProvider`: `list_kb_pages` (with optional `includeSources`), `read_kb_page`, `search_kb`, and `write_kb_page` (approval-gated).
-4. **Prompt Assembly** (`packages/runtime/src/create-runtime.ts`):
+4. **Prompt Assembly** (`packages/runtime/src/harness/prompt-composer.ts`):
    - Inject compact `## Available Skills` and `## Available Knowledge` Level-1 blocks only for skills/KBs bound to the active agent (`formatAvailableSkillsPrompt`, `formatAvailableKbsPrompt`).
-5. **Verification Tests** (`packages/runtime/tests/skills.test.ts`, `packages/runtime/tests/kb.test.ts`):
+5. **UI Surfaces** (`packages/ui/src/components/shared/`, `kb/`, `skills/`):
+   - Share `AssetFileTree`, `AssetImportDialog`, `useFolderAssetEditor`, and `file-utils.ts` across Skills and KBs while differentiating their views: `KbEditor` opens existing pages in Markdown Preview mode with internal relative `.md` link navigation; `SkillEditor` renders live open-standard validation badges, script target badges, and clickable bound-agent links.
+6. **Verification Tests** (`packages/runtime/tests/skills.test.ts`, `packages/runtime/tests/kb.test.ts`):
    - Progressive disclosure isolation (unbound skills/KBs refused with minimal error envelopes).
    - Path jail & hard guards (ancestor-walk symlink escape blocked, dotfiles & `INDEX.md` write-protected, `_sources/` read-only, SVG raw serving sandboxed).
    - Single-KB local/GitHub import with staging atomic swap and `-N` conflict rename.

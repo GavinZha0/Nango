@@ -1,6 +1,7 @@
 // Built-in workspace skills seeded into newly scaffolded ~/Nango/space/skills/ directories.
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { writeAtomicFile } from "@nango/kernel";
 
 export const KB_MAINTAINER_SKILL_ID = "kb-maintainer";
 
@@ -48,9 +49,7 @@ When asked to lint or audit a KB, inspect the tree and report:
 `;
 
 export function seedBuiltinSkills(rootDir: string): void {
-  const skillDir = join(rootDir, "skills", KB_MAINTAINER_SKILL_ID);
-  const skillMd = join(skillDir, "SKILL.md");
+  const skillMd = join(rootDir, "skills", KB_MAINTAINER_SKILL_ID, "SKILL.md");
   if (existsSync(skillMd)) return;
-  mkdirSync(skillDir, { recursive: true });
-  writeFileSync(skillMd, KB_MAINTAINER_SKILL_MD, "utf8");
+  writeAtomicFile(skillMd, KB_MAINTAINER_SKILL_MD);
 }

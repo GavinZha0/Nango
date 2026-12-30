@@ -11,7 +11,7 @@ import {
   Terminal,
   Trash2,
 } from "lucide-react";
-import { useFolderAssetEditor } from "../../hooks/useFolderAssetEditor";
+import { parseSimpleFrontmatter, useFolderAssetEditor } from "../../hooks/useFolderAssetEditor";
 import { api, type SkillFileDto } from "../../lib/api";
 import { useWorkbenchStore } from "../../store/workbench";
 import { DeleteConfirmDialog } from "../DeleteConfirmDialog";
@@ -39,25 +39,6 @@ const INITIAL_SKILL_FILE: SkillFileDto = {
   encoding: "utf8",
   size: DEFAULT_SKILL_TEMPLATE.length,
 };
-
-function parseSkillDraftForValidation(rawMd: string): {
-  name: string;
-  description: string;
-  body: string;
-} {
-  const fmMatch = rawMd.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
-  if (!fmMatch) return { name: "", description: "", body: rawMd };
-  const fm = fmMatch[1] ?? "";
-  const readField = (key: string) => {
-    const m = fm.match(new RegExp(`^${key}:\\s*(.+?)\\s*$`, "m"));
-    return m?.[1] ? m[1].replace(/^['"]|['"]$/g, "").trim() : "";
-  };
-  return {
-    name: readField("name"),
-    description: readField("description"),
-    body: (fmMatch[2] ?? "").trim(),
-  };
-}
 
 export function SkillEditor({ skillId, skill }: SkillEditorProps) {
   const workspace = useWorkbenchStore((s) => s.workspace);
@@ -121,10 +102,12 @@ export function SkillEditor({ skillId, skill }: SkillEditorProps) {
 
   const validationIssues = useMemo(() => {
     if (editor.selectedPath === "SKILL.md" && !editor.loading) {
-      const parsed = parseSkillDraftForValidation(editor.draftContent);
+      const { fields, body } = parseSimpleFrontmatter(editor.draftContent);
       return validateSkillStandard({
         id: isNew ? undefined : (skillId ?? undefined),
-        ...parsed,
+        name: fields.name ?? "",
+        description: fields.description ?? "",
+        body,
       });
     }
     if (!skill) return [];

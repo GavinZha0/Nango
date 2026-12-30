@@ -6,12 +6,24 @@ import { useWorkbenchStore } from "../store/workbench";
 
 const SAFE_ASSET_ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$/;
 
+export function parseSimpleFrontmatter(rawMd: string): {
+  fields: Record<string, string>;
+  body: string;
+} {
+  const fmMatch = rawMd.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+  if (!fmMatch) return { fields: {}, body: rawMd };
+  const fields: Record<string, string> = {};
+  for (const line of (fmMatch[1] ?? "").split(/\r?\n/)) {
+    const m = line.match(/^([a-zA-Z0-9_-]+):\s*(.+?)\s*$/);
+    if (m?.[1] && m[2]) {
+      fields[m[1]] = m[2].replace(/^['"]|['"]$/g, "").trim();
+    }
+  }
+  return { fields, body: (fmMatch[2] ?? "").trim() };
+}
+
 export function extractFrontmatterName(rawMd: string): string | null {
-  const fmMatch = rawMd.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  if (!fmMatch) return null;
-  const nameMatch = fmMatch[1]?.match(/^name:\s*(.+?)\s*$/m);
-  if (!nameMatch?.[1]) return null;
-  return nameMatch[1].replace(/^['"]|['"]$/g, "").trim() || null;
+  return parseSimpleFrontmatter(rawMd).fields.name || null;
 }
 
 export interface FolderAssetFile {
