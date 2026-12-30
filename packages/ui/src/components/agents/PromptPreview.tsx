@@ -10,16 +10,18 @@ interface PromptPreviewProps {
 
 export function PromptPreview({ agentId, isDirty }: PromptPreviewProps) {
   const [data, setData] = useState<AgentPromptPreviewDto | null>(null);
+  const [phaseByAgent, setPhaseByAgent] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"blocks" | "full">("blocks");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const phase = phaseByAgent[agentId];
 
   useEffect(() => {
     let cancelled = false;
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
     void api
-      .getAgentPromptPreview(agentId, tz)
+      .getAgentPromptPreview(agentId, tz, phase)
       .then((res) => {
         if (cancelled) return;
         setData(res);
@@ -35,14 +37,19 @@ export function PromptPreview({ agentId, isDirty }: PromptPreviewProps) {
     return () => {
       cancelled = true;
     };
-  }, [agentId]);
+  }, [agentId, phase]);
+
+  const handleSelectPhase = (nextPhase: string) => {
+    setLoading(true);
+    setPhaseByAgent((prev) => ({ ...prev, [agentId]: nextPhase }));
+  };
 
   const handleRefresh = async () => {
     setLoading(true);
     setError(null);
     try {
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
-      const res = await api.getAgentPromptPreview(agentId, tz);
+      const res = await api.getAgentPromptPreview(agentId, tz, phase);
       setData(res);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -79,6 +86,31 @@ export function PromptPreview({ agentId, isDirty }: PromptPreviewProps) {
         </div>
 
         <div className="flex items-center gap-1.5">
+          {data?.availablePhases && data.availablePhases.length > 1 && (
+            <div
+              className="inline-flex rounded-md border border-border bg-muted/40 p-0.5"
+              role="group"
+              aria-label="Strategy phase"
+            >
+              {data.availablePhases.map((p) => {
+                const active = (phase ?? data.phase) === p;
+                return (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => handleSelectPhase(p)}
+                    className={`rounded px-2 py-0.5 text-[11px] font-medium capitalize transition-colors ${
+                      active
+                        ? "bg-background text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {p}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <div className="inline-flex rounded-md border border-border bg-muted/40 p-0.5">
             <button
               type="button"

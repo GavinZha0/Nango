@@ -276,9 +276,7 @@ export function App() {
               running={chat.running}
               canStop={Boolean(chat.activeTaskId)}
               items={chat.items}
-              onSend={(text, strategy, approvalMode, workingDir, attachments) =>
-                void chat.sendMessage(text, strategy, approvalMode, workingDir, attachments)
-              }
+              onSend={chat.sendMessage}
               onStop={() => void chat.stopActiveRun()}
               onRetryTask={(taskId) => void chat.retryTask(taskId)}
               onResolveInteraction={(id, decision) => void chat.resolveInteraction(id, decision)}

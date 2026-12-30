@@ -14,10 +14,22 @@ import { tool } from "ai";
 import { z } from "zod";
 import type { ToolInvoker } from "../tools/invoker.js";
 import { runAgentLoop } from "./agent-loop.js";
-import { buildHumanInteractionTools, resolveStrategyToolNames } from "./interaction-tools.js";
+import {
+  PLAN_EXECUTE_PLANNING_INSTRUCTION,
+  PLAN_EXECUTE_SYNTHESIS_INSTRUCTION,
+  buildHumanInteractionTools,
+  describeStrategyPhase,
+  type StrategyPhase,
+  type StrategyPhaseSpec,
+} from "./interaction-tools.js";
 import type { ResolvedSubmissionTarget } from "./target-resolver.js";
 
-export { buildHumanInteractionTools, resolveStrategyToolNames };
+export {
+  buildHumanInteractionTools,
+  describeStrategyPhase,
+  type StrategyPhase,
+  type StrategyPhaseSpec,
+};
 
 const MAX_DELEGATION_DEPTH = 3;
 const MAX_ACTIVE_CHILDREN_PER_ROOT = 8;
@@ -700,10 +712,7 @@ export function createPlanExecuteStrategy(deps: DelegatingStrategyDeps): Orchest
         );
         const mountedTools = new Set<string>(Object.keys(synthesisTools));
         const baseSystem = deps.resolveSystem?.(ctx.agentId, ctx, mountedTools);
-        const synthesisSystem = [
-          baseSystem,
-          "Synthesize the plan step results from the task tree into a concise final report. Explicitly report any failed or skipped steps without claiming they succeeded.",
-        ]
+        const synthesisSystem = [baseSystem, PLAN_EXECUTE_SYNTHESIS_INSTRUCTION]
           .filter(Boolean)
           .join("\n\n");
         const baseTurnCtx = deps.resolveTurnContext?.(ctx.agentId, ctx, mountedTools);
@@ -827,10 +836,7 @@ export function createPlanExecuteStrategy(deps: DelegatingStrategyDeps): Orchest
 
       const mountedPlanTools = new Set<string>(Object.keys(submitPlanTools));
       const baseSystem = deps.resolveSystem?.(ctx.agentId, ctx, mountedPlanTools);
-      const planSystem = [
-        baseSystem,
-        "Create a structured execution plan by calling the `submit_plan` tool with a non-empty `steps` array (`id`, `title`, optional `goal`, `agentId`, `dependsOn`). Use `dependsOn` only when a step requires earlier steps to finish first.",
-      ]
+      const planSystem = [baseSystem, PLAN_EXECUTE_PLANNING_INSTRUCTION]
         .filter(Boolean)
         .join("\n\n");
       const limits = deps.resolveLimits?.(ctx.agentId, ctx);

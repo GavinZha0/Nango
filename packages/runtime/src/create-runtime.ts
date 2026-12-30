@@ -42,7 +42,7 @@ import {
   createPlanExecuteStrategy,
   createReactStrategy,
   createSupervisorStrategy,
-  resolveStrategyToolNames,
+  describeStrategyPhase,
 } from "./harness/strategies.js";
 import { KbToolProvider } from "./kb/provider.js";
 import { resolveContextWindowTokens, resolveLanguageModel } from "./llm/provider.js";
@@ -502,31 +502,66 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
     agentId: string,
     userId: string,
     timezone?: string | null,
-  ): Promise<(ComposedPromptBlocks & { agentId: string; mountedTools: string[] }) | null> => {
+    phase?: string,
+  ): Promise<
+    | (ComposedPromptBlocks & {
+        agentId: string;
+        strategy: string;
+        phase: string;
+        availablePhases: string[];
+        mountedTools: string[];
+      })
+    | null
+  > => {
     const snap = workspace.getSnapshot();
     const agent = snap.agents.get(agentId);
     if (!agent) return null;
     const grant = buildAgentGrant(agentId, userId);
-    const mounted = await tools.resolveMountedToolNames(grant);
     const strategy =
       agent.strategy ??
       (agent.role === "supervisor" || agentId === "supervisor" ? "supervisor" : "react");
-    for (const name of resolveStrategyToolNames(strategy, {
+    const phaseSpec = describeStrategyPhase(strategy, phase, {
       unattended: false,
       deniedTools: agent.deniedTools,
-    })) {
+    });
+    const mounted = phaseSpec.includeProviderTools
+      ? await tools.resolveMountedToolNames(grant)
+      : new Set<string>();
+    for (const name of phaseSpec.strategyTools) {
       mounted.add(name);
     }
-    mounted.add("propose_page_edit");
-    mounted.add("discard_page_edit");
+    if (phaseSpec.includeCoeditTools) {
+      mounted.add("propose_page_edit");
+      mounted.add("discard_page_edit");
+    }
     const composed = composeBlocksForAgent(agentId, {
       userId,
       mountedTools: mounted,
       unattended: false,
       timezone,
     });
+    if (phaseSpec.extraSystemInstruction) {
+      const extraText = phaseSpec.extraSystemInstruction;
+      const extraBlock = {
+        id: `strategy.${phaseSpec.phase}`,
+        slot: "instructions" as const,
+        placement: "system" as const,
+        source: "orchestration",
+        text: extraText,
+        chars: extraText.length,
+        tokenEstimate: Math.ceil(extraText.length / 4),
+        truncated: false,
+      };
+      composed.blocks.push(extraBlock);
+      composed.system = composed.system ? `${composed.system}\n\n${extraText}` : extraText;
+      composed.totalChars += extraBlock.chars;
+      composed.totalTokenEstimate += extraBlock.tokenEstimate;
+    }
     return {
       agentId,
+      strategy,
+      phase: phaseSpec.phase,
+      availablePhases: [...phaseSpec.availablePhases],
       mountedTools: [...mounted].sort(),
       ...composed,
     };

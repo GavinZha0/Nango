@@ -12,7 +12,9 @@ const runtime = createRuntime({
   spaceDir: readCliArg("--space-dir"),
 });
 
-const info = await runtime.start();
+const portArg = readCliArg("--port");
+const port = portArg ? Number(portArg) : undefined;
+const info = await runtime.start(Number.isFinite(port) ? port : undefined);
 console.log(
   `Nango Runtime listening on ${info.url} (workspace: ${runtime.spaceDir}, data: ${runtime.dataDir})`,
 );

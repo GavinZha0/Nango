@@ -56,11 +56,12 @@ interface ChatPanelProps {
   items: ChatItem[];
   onSend: (
     text: string,
-    strategy: TaskStrategy,
-    approvalMode: ApprovalMode,
+    strategy?: TaskStrategy,
+    approvalMode?: ApprovalMode,
     workingDir?: string | null,
     attachments?: MessageAttachment[],
-  ) => void;
+    answersInteractionId?: string,
+  ) => Promise<boolean>;
   onStop: () => void;
   onRetryTask?: (taskId: string) => void;
   onResolveInteraction: (interactionId: string, decision: InteractionDecisionPayload) => void;
@@ -135,7 +136,7 @@ function ChatErrorCard({
           className="flex min-w-0 flex-1 items-center gap-1.5 text-left font-medium"
         >
           <AlertCircle className="h-3.5 w-3.5 shrink-0 text-destructive" />
-          <span className="truncate">{item.title ?? "Run Error"}</span>
+          <span className="truncate">{item.title ?? (item.text || "Run Error")}</span>
           {item.statusCode !== undefined && (
             <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
               HTTP {item.statusCode}
@@ -290,7 +291,29 @@ export function ChatPanel({
         return;
       }
     }
-    onSend(fullText, strategy, approvalMode, workingDir, uploaded);
+    const pendingAnswerCard =
+      !uploaded && trimmed
+        ? items.find(
+            (it) =>
+              it.kind === "interaction" &&
+              !it.resolved &&
+              (it.interactionKind === "choice" || it.interactionKind === "question"),
+          )
+        : undefined;
+    const answersInteractionId =
+      pendingAnswerCard && pendingAnswerCard.kind === "interaction"
+        ? pendingAnswerCard.interactionId
+        : undefined;
+
+    const accepted = await onSend(
+      fullText,
+      strategyOverride ?? undefined,
+      approvalOverride ?? undefined,
+      workingDir,
+      uploaded,
+      answersInteractionId,
+    );
+    if (accepted === false) return;
     if (!sessionId && "draft" in workingDirOverrides) {
       setWorkingDirOverrides((prev) => {
         const next = { ...prev };
@@ -303,7 +326,12 @@ export function ChatPanel({
 
   function handleRegenerate() {
     if (running || !lastUserPrompt) return;
-    onSend(lastUserPrompt, strategy, approvalMode, workingDir);
+    void onSend(
+      lastUserPrompt,
+      strategyOverride ?? undefined,
+      approvalOverride ?? undefined,
+      workingDir,
+    );
   }
 
   function handleToggleHistory() {
@@ -496,7 +524,12 @@ export function ChatPanel({
                               options={item.suggestions.options}
                               multiple={item.suggestions.multiple}
                               onSelect={(text) => {
-                                onSend(text, strategy, approvalMode, workingDir);
+                                void onSend(
+                                  text,
+                                  strategyOverride ?? undefined,
+                                  approvalOverride ?? undefined,
+                                  workingDir,
+                                );
                               }}
                             />
                           )}

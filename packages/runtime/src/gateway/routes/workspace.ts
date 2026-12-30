@@ -70,10 +70,11 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
     const agentId = c.req.param("id");
     const userId = ctx.getRequestUserId(c);
     const timezone = c.req.query("timezone") || undefined;
+    const phase = c.req.query("phase") || undefined;
     if (!ctx.previewAgentPrompt) {
       return c.json({ code: "INVALID_STATE", error: "Prompt preview is not configured" }, 503);
     }
-    const preview = await ctx.previewAgentPrompt(agentId, userId, timezone);
+    const preview = await ctx.previewAgentPrompt(agentId, userId, timezone, phase);
     if (!preview) {
       return c.json({ code: "NOT_FOUND", error: `Agent not found: '${agentId}'` }, 404);
     }

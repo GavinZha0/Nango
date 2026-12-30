@@ -227,6 +227,48 @@ describe("PromptComposer & Prompt Preview API (T4)", () => {
         new Set(["call_tool"]),
       );
       expect(untrustedBlocks).toEqual([]);
+      // 5. plan_execute preview exposes planning / execution / synthesis phases matching live execution tools & instructions.
+      saveAgentFile(rt.spaceDir, "planner", {
+        name: "Release Planner",
+        role: "supervisor",
+        strategy: "plan_execute",
+        systemPrompt: "You plan complex rollouts.",
+        skills: ["deploy-guide"],
+        credentialId: "llm-1",
+        model: "gpt-4o",
+      });
+      rt.workspace.reload();
+
+      const planPreviewRes = await rt.gateway.app.request(
+        "/api/agents/planner/prompt-preview?phase=planning",
+        { headers: authHeaders },
+      );
+      expect(planPreviewRes.status).toBe(200);
+      const planPreview = (await planPreviewRes.json()) as {
+        phase: string;
+        availablePhases: string[];
+        mountedTools: string[];
+        system: string;
+      };
+      expect(planPreview.phase).toBe("planning");
+      expect(planPreview.availablePhases).toEqual(["planning", "execution", "synthesis"]);
+      expect(planPreview.mountedTools).toEqual(["ask", "submit_plan", "suggest_replies"]);
+      expect(planPreview.system).toContain("submit_plan");
+      expect(planPreview.system).not.toContain("Deploy Guide");
+
+      const synthPreviewRes = await rt.gateway.app.request(
+        "/api/agents/planner/prompt-preview?phase=synthesis",
+        { headers: authHeaders },
+      );
+      expect(synthPreviewRes.status).toBe(200);
+      const synthPreview = (await synthPreviewRes.json()) as {
+        phase: string;
+        mountedTools: string[];
+        system: string;
+      };
+      expect(synthPreview.phase).toBe("synthesis");
+      expect(synthPreview.mountedTools).toEqual(["ask", "suggest_replies"]);
+      expect(synthPreview.system).toContain("Synthesize the plan step results");
     } finally {
       await rt.stop();
     }

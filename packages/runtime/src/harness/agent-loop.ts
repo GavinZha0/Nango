@@ -118,30 +118,6 @@ export async function runAgentLoop(
     });
     historyEventIds.push(evt.id);
 
-    const ingressHits = (
-      ctx.task.input as {
-        ingressGuardHits?: Array<{
-          ruleId: string;
-          ruleName: string;
-          action: string;
-          count: number;
-        }>;
-      } | null
-    )?.ingressGuardHits;
-    if (Array.isArray(ingressHits)) {
-      const safePreview = ctx.task.goal.slice(0, 120);
-      for (const hit of ingressHits) {
-        store.appendRunEvent(ctx.run.id, 0, "guardrail.hit", {
-          nodeId: "ingress.sensitive",
-          ruleId: hit.ruleId,
-          action: hit.action,
-          scope: "input",
-          count: hit.count,
-          preview: hit.action === "warn" ? `Matched ${hit.ruleName} (${hit.count}x)` : safePreview,
-        });
-      }
-    }
-
     // SECURITY: Inject task-bound proactive inboxEvents as untrusted read_inbox tool data via
     // formatInboxAsData() — never concatenated into the user goal.
     const rawInboxEvents = (ctx.task.input as { inboxEvents?: unknown } | null)?.inboxEvents;
@@ -253,8 +229,6 @@ export async function runAgentLoop(
   >();
   let stepCounter = ctx.run.stepCursor;
   let consecutiveToolErrors = 0;
-  let lastStepHadToolCalls = false;
-  let lastStepMessages: ModelMessage[] = messages;
 
   const tools: ToolSet = {};
   for (const [name, def] of Object.entries(rawTools)) {
@@ -405,6 +379,7 @@ export async function runAgentLoop(
   }> = [];
   const totalUsage: TokenUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
 
+  const allowSummaryStep = cfg.summarizeOnMaxSteps !== false;
   const result = streamText({
     model: cfg.model,
     system: effectiveSystem || undefined,
@@ -413,11 +388,11 @@ export async function runAgentLoop(
     toolApproval,
     abortSignal: signal,
     stopWhen: [
-      isStepCount(maxSteps),
+      isStepCount(allowSummaryStep ? maxSteps + 1 : maxSteps),
       () => checkRunSuspended() !== null,
       () => consecutiveToolErrors >= maxConsecutiveToolErrors,
     ],
-    prepareStep: ({ messages: stepMsgs }) => {
+    prepareStep: ({ stepNumber, messages: stepMsgs }) => {
       const next: ModelMessage[] = [...stepMsgs];
       while (historyEventIds.length < next.length) {
         historyEventIds.push(null);
@@ -465,13 +440,28 @@ export async function runAgentLoop(
             : compacted.length;
         historyEventIds.splice(insertIdx, 0, null);
       }
-      lastStepMessages = withTurnContext;
       lastMeasuredMessageCount = withTurnContext.length;
+
+      // Prefix-cache-preserving final summary step inside the main loop (inherits full tool results,
+      // stream redaction, redactText, token accounting, and step.messages checkpointing).
+      if (allowSummaryStep && stepNumber === maxSteps) {
+        const withSummaryPrompt: ModelMessage[] = [
+          ...withTurnContext,
+          {
+            role: "user",
+            content:
+              "Step limit reached. Summarize what you accomplished and any remaining next steps without calling more tools.",
+          },
+        ];
+        historyEventIds.push(null);
+        lastMeasuredMessageCount = withSummaryPrompt.length;
+        return { messages: withSummaryPrompt, toolChoice: "none" };
+      }
+
       return { messages: withTurnContext };
     },
     onStepEnd: (step) => {
       stepCounter += 1;
-      lastStepHadToolCalls = step.toolCalls.length > 0;
       const events: Array<{ eventType: CanonicalEvent["type"]; payload: unknown }> = [];
       const redact = cfg.redactText ?? ((t: string) => t);
       if (stepReasoningText.trim()) {
@@ -805,57 +795,6 @@ export async function runAgentLoop(
   if (consecutiveToolErrors >= maxConsecutiveToolErrors) {
     const errMsg = `Aborted after ${consecutiveToolErrors} consecutive tool error steps`;
     return { status: "failed", text: finalText, error: errMsg, usage: totalUsage };
-  }
-
-  // Prefix-cache-preserving final summary when hitting maxSteps mid-tool-loop.
-  if (
-    stepCounter >= maxSteps &&
-    lastStepHadToolCalls &&
-    !finalText &&
-    cfg.summarizeOnMaxSteps !== false
-  ) {
-    const summaryStream = streamText({
-      model: cfg.model,
-      system: effectiveSystem || undefined,
-      messages: [
-        ...lastStepMessages,
-        {
-          role: "user",
-          content:
-            "Step limit reached. Summarize what you accomplished and any remaining next steps without calling more tools.",
-        },
-      ],
-      tools,
-      toolChoice: "none",
-      abortSignal: signal,
-      stopWhen: isStepCount(1),
-    });
-    let summaryText = "";
-    for await (const part of summaryStream.fullStream) {
-      if (part.type === "text-delta") {
-        summaryText += part.text;
-        emitPersisted("text.delta", stepCounter + 1, 0, { delta: part.text });
-      }
-    }
-    if (summaryText) {
-      finalText = summaryText;
-      stepCounter += 1;
-      const committed = store.commitStepCheckpoint({
-        runId: ctx.run.id,
-        taskId: ctx.task.id,
-        stepNo: stepCounter,
-        events: [{ eventType: "text.message", payload: { role: "assistant", text: summaryText } }],
-      });
-      for (const e of committed.events) {
-        emitPersisted(
-          e.eventType as CanonicalEvent["type"],
-          e.stepNo,
-          e.seq,
-          e.payload,
-          e.createdAt,
-        );
-      }
-    }
   }
 
   const latest = store.getTaskOrThrow(ctx.task.id);

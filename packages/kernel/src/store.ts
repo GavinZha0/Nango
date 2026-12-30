@@ -810,7 +810,18 @@ export class KernelStore {
     return rows.map(mapInteraction);
   }
 
-  resolveInteraction(id: string, decision: unknown): InteractionRecord {
+  getInteractionByClientRequestId(clientRequestId: string): InteractionRecord | null {
+    const row = this.db.sqlite
+      .prepare(`SELECT * FROM interaction WHERE client_request_id = ?`)
+      .get(clientRequestId) as Record<string, unknown> | undefined;
+    return row ? mapInteraction(row) : null;
+  }
+
+  resolveInteraction(
+    id: string,
+    decision: unknown,
+    clientRequestId?: string | null,
+  ): InteractionRecord {
     const existing = this.getInteractionOrThrow(id);
     if (existing.status !== "pending") {
       throw new NangoError("INVALID_STATE", `Interaction ${id} is already ${existing.status}`);
@@ -818,9 +829,14 @@ export class KernelStore {
     const now = nowIso();
     this.db.sqlite
       .prepare(
-        `UPDATE interaction SET status = 'resolved', decision_json = ?, resolved_at = ? WHERE id = ?`,
+        `UPDATE interaction
+         SET status = 'resolved',
+             decision_json = ?,
+             resolved_at = ?,
+             client_request_id = COALESCE(client_request_id, ?)
+         WHERE id = ?`,
       )
-      .run(JSON.stringify(decision), now, id);
+      .run(JSON.stringify(decision), now, clientRequestId ?? null, id);
     return this.getInteractionOrThrow(id);
   }
 

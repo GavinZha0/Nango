@@ -102,17 +102,17 @@ export function handleGatewayWsMessage(host: WsHandlerHost, ws: WSContext, raw: 
       const goalCheck = host.sanitizeUserInput
         ? host.sanitizeUserInput(msg.goal)
         : { text: msg.goal, blocked: false, hits: [] };
+      for (const hit of goalCheck.hits) {
+        host.kernel.store.history.appendSecurityAuditEvent({
+          userId,
+          sessionId: msg.sessionId,
+          nodeId: "ingress.sensitive",
+          action: hit.action,
+          ruleOrGuard: hit.ruleId,
+          summary: `${goalCheck.blocked ? "Blocked" : "Matched"} input (${hit.ruleName}, ${hit.count}x)`,
+        });
+      }
       if (goalCheck.blocked) {
-        for (const hit of goalCheck.hits) {
-          host.kernel.store.history.appendSecurityAuditEvent({
-            userId,
-            sessionId: msg.sessionId,
-            nodeId: "ingress.sensitive",
-            action: hit.action,
-            ruleOrGuard: hit.ruleId,
-            summary: `Blocked input (${hit.ruleName}, ${hit.count}x)`,
-          });
-        }
         throw new NangoError(
           "POLICY_DENIED",
           goalCheck.blockReason ?? "Input blocked by sensitive-data guardrail.",
@@ -122,17 +122,17 @@ export function handleGatewayWsMessage(host: WsHandlerHost, ws: WSContext, raw: 
       let safeTitle = msg.title;
       if (safeTitle && host.sanitizeUserInput) {
         const titleCheck = host.sanitizeUserInput(safeTitle);
+        for (const hit of titleCheck.hits) {
+          host.kernel.store.history.appendSecurityAuditEvent({
+            userId,
+            sessionId: msg.sessionId,
+            nodeId: "ingress.sensitive",
+            action: hit.action,
+            ruleOrGuard: hit.ruleId,
+            summary: `${titleCheck.blocked ? "Blocked" : "Matched"} title (${hit.ruleName}, ${hit.count}x)`,
+          });
+        }
         if (titleCheck.blocked) {
-          for (const hit of titleCheck.hits) {
-            host.kernel.store.history.appendSecurityAuditEvent({
-              userId,
-              sessionId: msg.sessionId,
-              nodeId: "ingress.sensitive",
-              action: hit.action,
-              ruleOrGuard: hit.ruleId,
-              summary: `Blocked title (${hit.ruleName}, ${hit.count}x)`,
-            });
-          }
           throw new NangoError(
             "POLICY_DENIED",
             titleCheck.blockReason ?? "Title blocked by sensitive-data guardrail.",
@@ -145,27 +145,54 @@ export function handleGatewayWsMessage(host: WsHandlerHost, ws: WSContext, raw: 
       if (msg.workspaceContext) {
         host.setSessionContext(msg.sessionId, msg.workspaceContext);
       }
-      // Answer-by-chat: if a top-level attended task in this session is waiting on a choice/question,
-      // route a plain user message to resolve that interaction instead of spawning a parallel task.
-      if (attachments.length === 0 && safeGoal.trim()) {
-        const waitingTopLevel = host.kernel.store
-          .listTasks({ sessionId: msg.sessionId, status: "waiting_interaction" })
-          .find((t) => t.parentTaskId === null && !t.unattended);
-        if (waitingTopLevel) {
-          const pending = host.kernel.store
-            .listInteractions({ taskId: waitingTopLevel.id, status: "pending" })
-            .find((i) => i.kind === "choice" || i.kind === "question");
-          if (pending) {
-            const text = safeGoal.trim();
-            const answeredInteraction = host.kernel.resolveInteraction(
-              pending.id,
-              { approved: true, answeredBy: "chat", text, answer: text },
-              userId,
-            );
-            ackOk({ task: waitingTopLevel, answeredInteraction });
-            return;
-          }
+
+      // 1. Deduplicate by clientRequestId BEFORE handling answer-by-chat or creating a new task.
+      if (msg.clientRequestId) {
+        const existingInt = host.kernel.store.getInteractionByClientRequestId(msg.clientRequestId);
+        if (existingInt) {
+          host.kernel.store.assertInteractionOwner(existingInt.id, userId);
+          ackOk({
+            task: host.kernel.store.getTask(existingInt.taskId),
+            answeredInteraction: existingInt,
+          });
+          return;
         }
+        const existingTask = host.kernel.store.getTaskByClientRequestId(
+          msg.sessionId,
+          msg.clientRequestId,
+        );
+        if (existingTask) {
+          ackOk({ task: existingTask });
+          return;
+        }
+      }
+
+      // 2. Explicit answer-by-chat: only resolve an interaction when the client names it via answersInteractionId.
+      if (msg.answersInteractionId) {
+        const target = host.kernel.store.assertInteractionOwner(msg.answersInteractionId, userId);
+        const parentTask = host.kernel.store.getTask(target.taskId);
+        if (target.status === "resolved") {
+          ackOk({ task: parentTask, answeredInteraction: target });
+          return;
+        }
+        if (
+          target.status === "pending" &&
+          (target.kind === "choice" || target.kind === "question")
+        ) {
+          const text = safeGoal.trim();
+          const answeredInteraction = host.kernel.resolveInteraction(
+            target.id,
+            { approved: true, answeredBy: "chat", text, answer: text },
+            userId,
+            msg.clientRequestId ?? null,
+          );
+          ackOk({ task: parentTask, answeredInteraction });
+          return;
+        }
+        throw new NangoError(
+          "INVALID_STATE",
+          `Interaction '${target.id}' is ${target.status} and can no longer be answered.`,
+        );
       }
       const validatedWorkingDir = host.resolveValidatedWorkingDir(msg.workingDir);
       const fallbackTitle = attachments[0]?.name ?? "Image attachment";
@@ -191,7 +218,6 @@ export function handleGatewayWsMessage(host: WsHandlerHost, ws: WSContext, raw: 
         : resolvedTarget.approvalModeSource;
       const taskInput: Record<string, unknown> = {};
       if (attachments.length > 0) taskInput.attachments = attachments;
-      if (goalCheck.hits.length > 0) taskInput.ingressGuardHits = goalCheck.hits;
       const task = host.kernel.submitTask({
         sessionId: msg.sessionId,
         userId,

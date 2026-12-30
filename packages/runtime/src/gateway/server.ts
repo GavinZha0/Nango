@@ -122,6 +122,7 @@ export interface GatewayRouteContext {
     agentId: string,
     userId: string,
     timezone?: string | null,
+    phase?: string,
   ) => Promise<unknown | null>;
   getRequestUserId(c: Context): string;
   getRequestIdentity(c: Context): AuthIdentity | null;
@@ -147,6 +148,7 @@ export interface RuntimeGatewayOptions {
     agentId: string,
     userId: string,
     timezone?: string | null,
+    phase?: string,
   ) => Promise<unknown | null>;
 }
 

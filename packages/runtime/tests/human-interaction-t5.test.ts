@@ -192,6 +192,7 @@ describe("T5 Human Interaction (ask choice/question, suggest_replies, answer-by-
         title: "Deploy app",
         goal: "Deploy the app",
         strategy: "react",
+        clientRequestId: "creq_original_task",
       });
       await kernel.waitForIdle();
 
@@ -200,11 +201,24 @@ describe("T5 Human Interaction (ask choice/question, suggest_replies, answer-by-
       expect(pending).toHaveLength(1);
       expect(pending[0]!.kind).toBe("choice");
 
-      // Answer-by-chat via ws-handler resolves the pending interaction without creating a second task
       const acks: unknown[] = [];
       const host: WsHandlerHost = {
         kernel,
-        workspace: { getSnapshot: () => ({ agents: new Map() }) } as never,
+        workspace: {
+          getSnapshot: () => ({
+            agents: new Map([
+              [
+                "assistant",
+                {
+                  id: "assistant",
+                  name: "Assistant",
+                  strategy: "react",
+                  approvalMode: "auto",
+                },
+              ],
+            ]),
+          }),
+        } as never,
         getExternalAgents: () => [],
         getSocketUser: () => "local",
         send: (_ws, payload) => acks.push(payload),
@@ -213,19 +227,44 @@ describe("T5 Human Interaction (ask choice/question, suggest_replies, answer-by-
         resolveValidatedWorkingDir: () => undefined,
         resolvePendingClientTool: () => {},
       };
+
+      // Scenario A: retrying the original task's clientRequestId while a question is pending
+      // deduplicates to the original task and must NOT answer the pending interaction.
+      handleGatewayWsMessage(
+        host,
+        {} as never,
+        JSON.stringify({
+          type: "run.start",
+          requestId: "req_dup_task",
+          clientRequestId: "creq_original_task",
+          sessionId: ses.id,
+          goal: "Deploy the app",
+        }),
+      );
+      expect(kernel.store.listInteractions({ taskId: task.id, status: "pending" })).toHaveLength(1);
+      expect(acks[0]).toMatchObject({
+        type: "rpc.ack",
+        requestId: "req_dup_task",
+        ok: true,
+        data: { task: { id: task.id } },
+      });
+
+      // Explicit answer-by-chat with answersInteractionId resolves the pending interaction without creating a second task.
       handleGatewayWsMessage(
         host,
         {} as never,
         JSON.stringify({
           type: "run.start",
           requestId: "req_1",
+          clientRequestId: "creq_answer_1",
+          answersInteractionId: pending[0]!.id,
           sessionId: ses.id,
           goal: "staging please",
         }),
       );
 
       expect(kernel.store.listTasks({ sessionId: ses.id })).toHaveLength(1);
-      expect(acks[0]).toMatchObject({
+      expect(acks[1]).toMatchObject({
         type: "rpc.ack",
         requestId: "req_1",
         ok: true,
@@ -236,6 +275,44 @@ describe("T5 Human Interaction (ask choice/question, suggest_replies, answer-by-
           },
         },
       });
+
+      // Scenario B: retrying the answer request with the same clientRequestId after resolution
+      // returns the original answeredInteraction and must NOT spawn a new task.
+      handleGatewayWsMessage(
+        host,
+        {} as never,
+        JSON.stringify({
+          type: "run.start",
+          requestId: "req_dup_answer",
+          clientRequestId: "creq_answer_1",
+          answersInteractionId: pending[0]!.id,
+          sessionId: ses.id,
+          goal: "staging please",
+        }),
+      );
+      expect(kernel.store.listTasks({ sessionId: ses.id })).toHaveLength(1);
+      expect(acks[2]).toMatchObject({
+        type: "rpc.ack",
+        requestId: "req_dup_answer",
+        ok: true,
+        data: { answeredInteraction: { id: pending[0]!.id } },
+      });
+
+      // P1-1: run.start without approvalMode preserves approvalModeSource: "agent".
+      handleGatewayWsMessage(
+        host,
+        {} as never,
+        JSON.stringify({
+          type: "run.start",
+          requestId: "req_agent_default",
+          sessionId: ses.id,
+          goal: "Normal follow-up",
+        }),
+      );
+      const createdTask = kernel.store
+        .listTasks({ sessionId: ses.id })
+        .find((t) => t.goal === "Normal follow-up");
+      expect(createdTask?.approvalModeSource).toBe("agent");
 
       await kernel.waitForIdle();
       expect(kernel.store.getTaskOrThrow(task.id).status).toBe("completed");

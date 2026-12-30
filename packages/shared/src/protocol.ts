@@ -42,6 +42,7 @@ export const WsClientMessageSchema = z.discriminatedUnion("type", [
     type: z.literal("run.start"),
     requestId: z.string().optional(),
     clientRequestId: z.string().min(1).max(120).optional(),
+    answersInteractionId: z.string().min(1).optional(),
     sessionId: z.string().min(1),
     title: z.string().optional(),
     goal: z.string(),

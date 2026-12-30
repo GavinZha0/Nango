@@ -67,7 +67,7 @@ describe("node:sqlite kernel db & BlobStore", () => {
     const dbPath = join(dir, "baseline.db");
     const db = openKernelDb(dbPath);
     const store = new KernelStore(db, new BlobStore(join(dir, "blobs")));
-    expect(CURRENT_SCHEMA_VERSION).toBe(3);
+    expect(CURRENT_SCHEMA_VERSION).toBe(4);
     const localSes = store.createSession({ activeAgentId: "supervisor" });
     expect(localSes.userId).toBe("local");
     store.updateSession(localSes.id, { timezone: "Asia/Shanghai" });

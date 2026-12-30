@@ -6,7 +6,7 @@ test.describe("workbench chat", () => {
     await page.goto("/");
     await expect(page.getByRole("heading", { name: "Welcome to Nango" })).toBeVisible();
     await expect(page.getByText(E2E_USER_NAME)).toBeVisible();
-    const chatInput = page.getByPlaceholder("Message Nango…");
+    const chatInput = page.getByPlaceholder(/^Message /);
     await expect(chatInput).toBeEnabled();
     await chatInput.fill("Hello from modular E2E");
     await page.getByRole("button", { name: "Send" }).click();

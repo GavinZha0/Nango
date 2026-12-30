@@ -218,6 +218,14 @@ CREATE INDEX IF NOT EXISTS idx_security_audit_created ON security_audit_event(cr
 CREATE INDEX IF NOT EXISTS idx_security_audit_user ON security_audit_event(user_id, created_at DESC);
 `,
   },
+  {
+    version: 4,
+    sql: `
+ALTER TABLE interaction ADD COLUMN client_request_id TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_interaction_client_req
+  ON interaction(client_request_id) WHERE client_request_id IS NOT NULL;
+`,
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;

@@ -312,6 +312,9 @@ export interface AgentPromptPreviewBlock {
 
 export interface AgentPromptPreviewDto {
   agentId: string;
+  strategy?: string;
+  phase?: string;
+  availablePhases?: string[];
   mountedTools: string[];
   system?: string;
   turnContext?: string;
@@ -411,8 +414,11 @@ export const api = {
     request<{ ok: boolean }>(`/api/workspace/agents/${encodeURIComponent(id)}`, {
       method: "DELETE",
     }),
-  getAgentPromptPreview: (id: string, timezone?: string) => {
-    const qs = timezone ? `?timezone=${encodeURIComponent(timezone)}` : "";
+  getAgentPromptPreview: (id: string, timezone?: string, phase?: string) => {
+    const params = new URLSearchParams();
+    if (timezone) params.set("timezone", timezone);
+    if (phase) params.set("phase", phase);
+    const qs = params.toString() ? `?${params.toString()}` : "";
     return request<AgentPromptPreviewDto>(
       `/api/agents/${encodeURIComponent(id)}/prompt-preview${qs}`,
     );

@@ -292,7 +292,15 @@ export function useNangoChat(opts: UseNangoChatOptions) {
 
   const wsRef = useRef<WebSocket | null>(null);
   const reqSeq = useRef(0);
-  const pendingAcks = useRef(new Map<string, (data: unknown) => void>());
+  const pendingAcks = useRef(
+    new Map<
+      string,
+      {
+        resolve: (data: unknown) => void;
+        reject: (err: { code: string; message: string }) => void;
+      }
+    >(),
+  );
   const sessionIdRef = useRef<string | null>(sessionId);
   const lastEventIdRef = useRef<string | null>(null);
   const optsRef = useRef(opts);
@@ -313,9 +321,16 @@ export function useNangoChat(opts: UseNangoChatOptions) {
 
   const rpc = useCallback(
     <T = unknown>(msg: WsClientMessage): Promise<T> => {
+      const ws = wsRef.current;
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        return Promise.reject({ code: "UNAVAILABLE", message: "Not connected to daemon" });
+      }
       const requestId = `req_${++reqSeq.current}`;
-      return new Promise<T>((resolve) => {
-        pendingAcks.current.set(requestId, (data) => resolve(data as T));
+      return new Promise<T>((resolve, reject) => {
+        pendingAcks.current.set(requestId, {
+          resolve: (data) => resolve(data as T),
+          reject,
+        });
         sendRaw({ ...msg, requestId } as WsClientMessage);
       });
     },
@@ -666,18 +681,23 @@ export function useNangoChat(opts: UseNangoChatOptions) {
       ws.onmessage = async (evt) => {
         const msg = JSON.parse(String(evt.data)) as WsServerMessage;
         if (msg.type === "rpc.ack") {
-          const resolver = pendingAcks.current.get(msg.requestId);
-          if (resolver) {
+          const pending = pendingAcks.current.get(msg.requestId);
+          if (pending) {
             pendingAcks.current.delete(msg.requestId);
-            resolver(msg.ok ? msg.data : null);
+            if (msg.ok) {
+              pending.resolve(msg.data);
+            } else {
+              pending.reject({
+                code: msg.code ?? "INTERNAL",
+                message: msg.error || "Request failed",
+              });
+            }
           }
         } else if (msg.type === "event") {
           handleCanonicalEvent(msg.event);
         } else if (msg.type === "error") {
-          setRunning(false);
-          setActiveTaskId(null);
           setItems((prev) => [
-            ...finalizeAllStreaming(prev),
+            ...prev,
             { id: `ws_err_${Date.now()}`, kind: "error", text: msg.message || "Request error" },
           ]);
         } else if (msg.type === "workspace.updated") {
@@ -729,31 +749,42 @@ export function useNangoChat(opts: UseNangoChatOptions) {
   const sendMessage = useCallback(
     async (
       text: string,
-      strategy: TaskStrategy = "react",
+      strategy?: TaskStrategy,
       approvalMode?: ApprovalMode,
       workingDir?: string | null,
       attachments?: MessageAttachment[],
-    ) => {
+      answersInteractionId?: string,
+    ): Promise<boolean> => {
       const trimmed = text.trim();
       const hasAttachments = Boolean(attachments && attachments.length > 0);
-      if (!trimmed && !hasAttachments) return;
+      if (!trimmed && !hasAttachments) return false;
       let targetSessionId = sessionIdRef.current;
       if (!targetSessionId) {
-        const created = await rpc<{ session: SessionRecord }>({
-          type: "session.create",
-          activeAgentId,
-        });
-        if (!created?.session) return;
-        targetSessionId = created.session.id;
-        sessionIdRef.current = targetSessionId;
-        setSessionId(targetSessionId);
-        setActiveAgentId(created.session.activeAgentId);
-        setSessions((prev) => [created.session, ...prev]);
+        try {
+          const created = await rpc<{ session: SessionRecord }>({
+            type: "session.create",
+            activeAgentId,
+          });
+          if (!created?.session) return false;
+          targetSessionId = created.session.id;
+          sessionIdRef.current = targetSessionId;
+          setSessionId(targetSessionId);
+          setActiveAgentId(created.session.activeAgentId);
+          setSessions((prev) => [created.session, ...prev]);
+        } catch (err) {
+          const msg =
+            err && typeof err === "object" && "message" in err
+              ? String((err as { message: unknown }).message)
+              : "Failed to create session";
+          setItems((prev) => [...prev, { id: `rpc_err_${Date.now()}`, kind: "error", text: msg }]);
+          return false;
+        }
       }
+      const optimisticId = `u_${Date.now()}`;
       setItems((prev) => [
         ...prev,
         {
-          id: `u_${Date.now()}`,
+          id: optimisticId,
           kind: "message",
           role: "user",
           text: trimmed,
@@ -761,14 +792,29 @@ export function useNangoChat(opts: UseNangoChatOptions) {
         },
       ]);
       if (running) {
-        if (trimmed) {
+        if (!trimmed) return true;
+        try {
           await rpc({ type: "steering.send", sessionId: targetSessionId, text: trimmed });
+          return true;
+        } catch (err) {
+          const msg =
+            err && typeof err === "object" && "message" in err
+              ? String((err as { message: unknown }).message)
+              : "Steering message rejected";
+          // Keep running & activeTaskId intact when steering is rejected.
+          setItems((prev) => [
+            ...prev.filter((it) => it.id !== optimisticId),
+            { id: `rpc_err_${Date.now()}`, kind: "error", text: msg },
+          ]);
+          return false;
         }
       } else {
         setRunning(true);
         const fallbackTitle = attachments?.[0]?.name ?? "Image attachment";
-        setSessions((prev) =>
-          prev.map((s) =>
+        let prevSessionsSnapshot: SessionRecord[] | null = null;
+        setSessions((prev) => {
+          prevSessionsSnapshot = prev;
+          return prev.map((s) =>
             s.id === targetSessionId
               ? {
                   ...s,
@@ -777,34 +823,52 @@ export function useNangoChat(opts: UseNangoChatOptions) {
                   updatedAt: new Date().toISOString(),
                 }
               : s,
-          ),
-        );
+          );
+        });
         const workspaceContext = optsRef.current.getWorkspaceContext?.() ?? undefined;
         const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
-        const res = await rpc<{ task?: TaskRecord; answeredInteraction?: InteractionRecord }>({
-          type: "run.start",
-          clientRequestId: createClientRequestId(),
-          sessionId: targetSessionId,
-          goal: trimmed,
-          ...(hasAttachments ? { attachments } : {}),
-          strategy,
-          ...(approvalMode ? { approvalMode } : {}),
-          ...(workingDir !== undefined ? { workingDir } : {}),
-          ...(browserTimeZone ? { timezone: browserTimeZone } : {}),
-          ...(workspaceContext ? { workspaceContext } : {}),
-        });
-        if (res?.answeredInteraction) {
-          const answeredId = res.answeredInteraction.id;
-          setItems((prev) =>
-            prev.map((it) =>
-              it.kind === "interaction" && it.interactionId === answeredId
-                ? { ...it, resolved: true, answeredBy: "chat" }
-                : it,
-            ),
-          );
+        try {
+          const res = await rpc<{ task?: TaskRecord; answeredInteraction?: InteractionRecord }>({
+            type: "run.start",
+            clientRequestId: createClientRequestId(),
+            ...(answersInteractionId ? { answersInteractionId } : {}),
+            sessionId: targetSessionId,
+            goal: trimmed,
+            ...(hasAttachments ? { attachments } : {}),
+            ...(strategy ? { strategy } : {}),
+            ...(approvalMode ? { approvalMode } : {}),
+            ...(workingDir !== undefined ? { workingDir } : {}),
+            ...(browserTimeZone ? { timezone: browserTimeZone } : {}),
+            ...(workspaceContext ? { workspaceContext } : {}),
+          });
+          if (res?.answeredInteraction) {
+            const answeredId = res.answeredInteraction.id;
+            setItems((prev) =>
+              prev.map((it) =>
+                it.kind === "interaction" && it.interactionId === answeredId
+                  ? { ...it, resolved: true, answeredBy: "chat" }
+                  : it,
+              ),
+            );
+          }
+          if (res?.task?.id) setActiveTaskId(res.task.id);
+          optsRef.current.onBoardChange?.();
+          return true;
+        } catch (err) {
+          const msg =
+            err && typeof err === "object" && "message" in err
+              ? String((err as { message: unknown }).message)
+              : "Request rejected";
+          setRunning(false);
+          if (prevSessionsSnapshot) {
+            setSessions(prevSessionsSnapshot);
+          }
+          setItems((prev) => [
+            ...prev.filter((it) => it.id !== optimisticId),
+            { id: `rpc_err_${Date.now()}`, kind: "error", text: msg },
+          ]);
+          return false;
         }
-        if (res?.task?.id) setActiveTaskId(res.task.id);
-        optsRef.current.onBoardChange?.();
       }
     },
     [activeAgentId, running, rpc],
@@ -812,16 +876,24 @@ export function useNangoChat(opts: UseNangoChatOptions) {
 
   const resolveInteraction = useCallback(
     async (interactionId: string, decision: InteractionDecisionPayload) => {
-      setItems((prev) =>
-        prev.map((it) =>
-          it.kind === "interaction" && it.interactionId === interactionId
-            ? { ...it, resolved: true }
-            : it,
-        ),
-      );
-      setRunning(true);
-      await rpc({ type: "interaction.resolve", interactionId, decision });
-      optsRef.current.onBoardChange?.();
+      try {
+        await rpc({ type: "interaction.resolve", interactionId, decision });
+        setItems((prev) =>
+          prev.map((it) =>
+            it.kind === "interaction" && it.interactionId === interactionId
+              ? { ...it, resolved: true }
+              : it,
+          ),
+        );
+        setRunning(true);
+        optsRef.current.onBoardChange?.();
+      } catch (err) {
+        const msg =
+          err && typeof err === "object" && "message" in err
+            ? String((err as { message: unknown }).message)
+            : "Interaction reply rejected";
+        setItems((prev) => [...prev, { id: `rpc_err_${Date.now()}`, kind: "error", text: msg }]);
+      }
     },
     [rpc],
   );

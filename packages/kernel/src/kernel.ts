@@ -293,12 +293,30 @@ export class NangoKernel extends EventEmitter {
     return { id: record.id, text, createdAt: record.createdAt };
   }
 
-  resolveInteraction(interactionId: string, decision: unknown, userId?: string): InteractionRecord {
+  resolveInteraction(
+    interactionId: string,
+    decision: unknown,
+    userId?: string,
+    clientRequestId?: string | null,
+  ): InteractionRecord {
     const result = this.db.tx(() => {
+      if (clientRequestId) {
+        const deduped = this.store.getInteractionByClientRequestId(clientRequestId);
+        if (deduped) {
+          if (userId !== undefined) {
+            this.store.assertInteractionOwner(deduped.id, userId);
+          }
+          return {
+            resolved: deduped,
+            task: this.store.getTaskOrThrow(deduped.taskId),
+            ready: false,
+          };
+        }
+      }
       if (userId !== undefined) {
         this.store.assertInteractionOwner(interactionId, userId);
       }
-      const resolved = this.store.resolveInteraction(interactionId, decision);
+      const resolved = this.store.resolveInteraction(interactionId, decision, clientRequestId);
       const task = this.store.getTaskOrThrow(resolved.taskId);
       // Only resume the task once ALL pending interactions for this step have been resolved.
       const remaining = this.store.listInteractions({ taskId: task.id, status: "pending" });

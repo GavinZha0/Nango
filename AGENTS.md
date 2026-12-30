@@ -74,6 +74,6 @@ Every change must pass all applicable checks before completion or commit:
 5. **Tests**:
    - `pnpm test:unit` — headless unit tests (`packages/*/tests`).
    - `pnpm test:integration` — cross-package & real-process `SIGKILL` crash-recovery tests (`tests/integration`).
-   - `pnpm test:e2e` — Playwright UI end-to-end tests (`tests/e2e`, as UI workflows land).
+   - `pnpm test:e2e` — Playwright UI end-to-end tests (`tests/e2e`); **required for any UI change and before release**.
    - **Keep tests updated & lean**: Whenever adding or modifying code, check and update the relevant unit, integration, and E2E tests. Keep the test suite concise and low-maintenance — avoid duplicating coverage of the same scenario, prefer cross-cutting tests that verify core flows together, focus on primary paths and hard security/durability boundaries, and skip ultra-rare edge cases (no over-testing).
 6. **Commits**: Use Conventional Commits (`feat|fix|refactor|docs|test|chore|perf|build|ci`), keeping each line ≤ 100 characters.

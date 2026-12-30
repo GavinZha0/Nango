@@ -19,7 +19,7 @@ export default defineConfig({
   reporter: process.env.CI ? [["html", { open: "never" }], ["list"]] : [["list"]],
   globalTeardown: "./tests/e2e/teardown.global.ts",
   use: {
-    baseURL: "http://localhost:9320",
+    baseURL: "http://localhost:9329",
     trace: "on-first-retry",
     screenshot: "only-on-failure",
     ...devices["Desktop Chrome"],
@@ -45,14 +45,16 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: `pnpm exec tsx packages/runtime/src/dev-server.ts --data-dir "${dataDir}" --space-dir "${spaceDir}"`,
-      url: "http://127.0.0.1:9310/api/health",
+      command: `node --import tsx/esm packages/runtime/src/dev-server.ts --port 9319 --data-dir "${dataDir}" --space-dir "${spaceDir}"`,
+      url: "http://127.0.0.1:9319/api/health",
       reuseExistingServer: false,
       timeout: 30_000,
     },
     {
-      command: "pnpm --filter @nango/ui dev",
-      url: "http://localhost:9320",
+      command: "node ./node_modules/vite/bin/vite.js --port 9329",
+      cwd: "packages/ui",
+      env: { NANGO_RUNTIME_ORIGIN: "http://127.0.0.1:9319" },
+      url: "http://localhost:9329",
       reuseExistingServer: false,
       timeout: 30_000,
     },

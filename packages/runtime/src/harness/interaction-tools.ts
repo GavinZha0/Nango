@@ -4,18 +4,30 @@ import { toolError, type RunContext } from "@nango/shared";
 import { tool, type ToolSet } from "ai";
 import { z } from "zod";
 
-// Single source of truth for strategy-injected tool names (used by both execution and prompt preview).
-export function resolveStrategyToolNames(
-  strategy: string,
-  opts: { unattended: boolean; isAsyncChild?: boolean; deniedTools?: readonly string[] },
-): string[] {
+export type StrategyPhase = "default" | "planning" | "execution" | "synthesis";
+
+export interface StrategyPhaseSpec {
+  readonly phase: StrategyPhase;
+  readonly availablePhases: readonly StrategyPhase[];
+  readonly includeProviderTools: boolean;
+  readonly includeCoeditTools: boolean;
+  readonly strategyTools: readonly string[];
+  readonly extraSystemInstruction?: string;
+}
+
+export const PLAN_EXECUTE_PLANNING_INSTRUCTION =
+  "Create a structured execution plan by calling the `submit_plan` tool with a non-empty `steps` array (`id`, `title`, optional `goal`, `agentId`, `dependsOn`). Use `dependsOn` only when a step requires earlier steps to finish first.";
+
+export const PLAN_EXECUTE_SYNTHESIS_INSTRUCTION =
+  "Synthesize the plan step results from the task tree into a concise final report. Explicitly report any failed or skipped steps without claiming they succeeded.";
+
+function resolveInteractionTools(opts: {
+  unattended: boolean;
+  isAsyncChild?: boolean;
+  deniedTools?: readonly string[];
+}): string[] {
   const denied = new Set(opts.deniedTools ?? []);
   const names: string[] = [];
-  if (strategy === "supervisor") {
-    names.push("delegate", "delegate_parallel", "handoff", "update_plan");
-  } else if (strategy === "plan_execute") {
-    names.push("submit_plan");
-  }
   if ((!opts.unattended || opts.isAsyncChild) && !denied.has("ask")) {
     names.push("ask");
   }
@@ -25,6 +37,75 @@ export function resolveStrategyToolNames(
   return names;
 }
 
+// Single source of truth for per-strategy, per-phase mounted tools and system instructions
+// (shared by live strategy execution and prompt preview).
+export function describeStrategyPhase(
+  strategy: string,
+  requestedPhase: string | undefined,
+  opts: { unattended: boolean; isAsyncChild?: boolean; deniedTools?: readonly string[] },
+): StrategyPhaseSpec {
+  const interactionTools = resolveInteractionTools(opts);
+
+  if (strategy === "supervisor") {
+    return {
+      phase: "default",
+      availablePhases: ["default"],
+      includeProviderTools: true,
+      includeCoeditTools: true,
+      strategyTools: [
+        "delegate",
+        "delegate_parallel",
+        "handoff",
+        "update_plan",
+        ...interactionTools,
+      ],
+    };
+  }
+
+  if (strategy === "plan_execute") {
+    const availablePhases: readonly StrategyPhase[] = ["planning", "execution", "synthesis"];
+    const phase: StrategyPhase =
+      requestedPhase === "execution" || requestedPhase === "synthesis"
+        ? requestedPhase
+        : "planning";
+    if (phase === "planning") {
+      return {
+        phase,
+        availablePhases,
+        includeProviderTools: false,
+        includeCoeditTools: false,
+        strategyTools: ["submit_plan", ...interactionTools],
+        extraSystemInstruction: PLAN_EXECUTE_PLANNING_INSTRUCTION,
+      };
+    }
+    if (phase === "synthesis") {
+      return {
+        phase,
+        availablePhases,
+        includeProviderTools: false,
+        includeCoeditTools: false,
+        strategyTools: [...interactionTools],
+        extraSystemInstruction: PLAN_EXECUTE_SYNTHESIS_INSTRUCTION,
+      };
+    }
+    return {
+      phase: "execution",
+      availablePhases,
+      includeProviderTools: true,
+      includeCoeditTools: true,
+      strategyTools: [...interactionTools],
+    };
+  }
+
+  return {
+    phase: "default",
+    availablePhases: ["default"],
+    includeProviderTools: true,
+    includeCoeditTools: true,
+    strategyTools: [...interactionTools],
+  };
+}
+
 export function buildHumanInteractionTools(
   ctx: RunContext,
   store: KernelStore,
@@ -32,11 +113,11 @@ export function buildHumanInteractionTools(
 ): ToolSet {
   const isAsyncChild = ctx.task.parentTaskId !== null && ctx.task.deliveryMode === "notify";
   const allowed = new Set(
-    resolveStrategyToolNames("react", {
+    describeStrategyPhase("react", "default", {
       unattended: ctx.unattended,
       isAsyncChild,
       deniedTools,
-    }),
+    }).strategyTools,
   );
   const tools: ToolSet = {};
 

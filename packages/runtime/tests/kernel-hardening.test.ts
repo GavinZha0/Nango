@@ -808,4 +808,97 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
 
     await kernel.shutdown();
   });
+
+  it("runs maxSteps summary inside the main loop with full tool results, output redaction, and token accounting (P1-3)", async () => {
+    const dir = makeTemp();
+    const kernel = new NangoKernel({ dataDir: dir });
+    const streamedDeltas: string[] = [];
+    kernel.on("event", (ev) => {
+      if (ev.type === "text.delta") streamedDeltas.push(ev.payload.delta);
+    });
+
+    let callCount = 0;
+    let summaryPromptJson = "";
+    const model = new MockLanguageModelV4({
+      doStream: async (opts) => {
+        callCount++;
+        if (callCount === 1) {
+          return streamChunks([
+            {
+              type: "tool-call",
+              toolCallId: "tc_ping_1",
+              toolName: "ping_tool",
+              input: "{}",
+            },
+            {
+              type: "finish",
+              finishReason: { unified: "tool-calls", raw: "tool_calls" },
+              usage: FINISH_STOP.usage,
+            },
+          ]);
+        }
+        summaryPromptJson = JSON.stringify(opts.prompt);
+        return streamChunks([
+          { type: "text-start", id: "t_sum" },
+          { type: "text-delta", id: "t_sum", delta: "Result was PONG42, secret=TOP_SECRET_999." },
+          { type: "text-end", id: "t_sum" },
+          FINISH_STOP,
+        ]);
+      },
+    });
+
+    const exec = new BuiltinExecutor();
+    exec.registerStrategy(
+      createReactStrategy({
+        store: kernel.store,
+        inbox: kernel.inbox,
+        resolveModel: () => model,
+        resolveLimits: () => ({ maxSteps: 1 }),
+        redactText: (text) => text.replaceAll("TOP_SECRET_999", "[REDACTED]"),
+        resolveTools: () => ({
+          tools: {
+            ping_tool: tool({
+              description: "Ping tool",
+              inputSchema: z.object({}),
+              execute: async () => ({ pong: "PONG42" }),
+            }),
+          },
+          writeTools: new Set(),
+        }),
+      }),
+    );
+    kernel.registerExecutor(exec);
+    kernel.boot();
+
+    const ses = kernel.createSession({ activeAgentId: "worker" });
+    const task = kernel.submitTask({
+      sessionId: ses.id,
+      title: "Max steps summary",
+      goal: "Ping once",
+    });
+    await kernel.waitForIdle();
+
+    expect(callCount).toBe(2);
+    // Summary step received the last tool result (PONG42) and step-limit prompt.
+    expect(summaryPromptJson).toContain("PONG42");
+    expect(summaryPromptJson).toContain("Step limit reached");
+
+    // Both streamed deltas and persisted text.message are redacted.
+    expect(streamedDeltas.join("")).not.toContain("TOP_SECRET_999");
+    expect(streamedDeltas.join("")).toContain("[REDACTED]");
+    const doneTask = kernel.store.getTaskOrThrow(task.id);
+    expect(doneTask.status).toBe("completed");
+    expect(doneTask.outcomeSummary).toContain("[REDACTED]");
+    expect(doneTask.outcomeSummary).not.toContain("TOP_SECRET_999");
+
+    // Summary step was checkpointed into step.messages with token usage accounted.
+    const stepMsgEvents = kernel.store
+      .listTaskEvents(task.id)
+      .filter((e) => e.eventType === "step.messages");
+    expect(stepMsgEvents).toHaveLength(2);
+    const runs = kernel.store.listRuns({ taskId: task.id });
+    expect(runs[0]?.usage?.totalTokens).toBeGreaterThan(15);
+
+    await kernel.shutdown();
+  });
 });

@@ -141,6 +141,14 @@ export function registerMcpRoutes(app: Hono, ctx: GatewayRouteContext): void {
     if (outcome.kind === "denied" || outcome.kind === "needs_approval") {
       const durationMs = outcome.kind === "denied" ? outcome.durationMs : 0;
       const result = toolError("POLICY_DENIED", outcome.reason).error;
+      ctx.kernel.store.history.appendSecurityAuditEvent({
+        userId,
+        nodeId: outcome.checkpoint ?? "pretool.approval",
+        eventType: "policy.denied",
+        action: "deny",
+        ruleOrGuard: outcome.guardId ?? body.toolName,
+        summary: `[origin:inspector] ${outcome.reason}`,
+      });
       return c.json(
         { ok: false, kind: "result", result, isError: true, durationMs, manualRequestId },
         403,
