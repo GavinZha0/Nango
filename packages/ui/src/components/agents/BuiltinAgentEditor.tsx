@@ -10,7 +10,9 @@ import {
   Save,
   Trash2,
 } from "lucide-react";
+import { useCredentials } from "../../hooks/useCredentials";
 import { api } from "../../lib/api";
+import { MISSING_FIELD_CLASS, generateUniqueId, useRequiredFields } from "../../lib/form";
 import { sanitizeDraft, useCoeditingStore } from "../../store/coediting";
 import { useWorkbenchStore } from "../../store/workbench";
 import { DeleteConfirmDialog } from "../DeleteConfirmDialog";
@@ -47,22 +49,6 @@ const AGENT_FIELDS = [
   "dataSources",
   "systemPrompt",
 ] as const;
-
-function generateUniqueAgentId(name: string, existingIds: ReadonlySet<string>): string {
-  const slug = name
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 50);
-  const base =
-    slug && /^[a-z0-9]/.test(slug) ? slug : `agent-${Math.random().toString(36).slice(2, 8)}`;
-  if (!existingIds.has(base)) return base;
-  for (let i = 2; i < 1000; i++) {
-    const candidate = `${base}-${i}`;
-    if (!existingIds.has(candidate)) return candidate;
-  }
-  return `agent-${Date.now().toString(36)}`;
-}
 
 function Section({
   title,
@@ -107,7 +93,8 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
   const setWorkspaceContext = useCoeditingStore((s) => s.setWorkspaceContext);
 
   const [draft, setDraft] = useState<Record<string, unknown>>(baseline);
-  const [llmCreds, setLlmCreds] = useState<PublicCredentialRecord[]>([]);
+  const filterLlmCreds = useCallback((c: PublicCredentialRecord) => c.serviceType === "llm", []);
+  const { credentials: llmCreds } = useCredentials(filterLlmCreds);
   const [fetchedModels, setFetchedModels] = useState<string[]>([]);
   const [modelDropdownOpen, setModelDropdownOpen] = useState(false);
   const [loadingModels, setLoadingModels] = useState(false);
@@ -118,7 +105,7 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
   const [rightTab, setRightTab] = useState<"prompt" | "preview">("prompt");
   const [previewRefreshKey, setPreviewRefreshKey] = useState(0);
   const [deleting, setDeleting] = useState(false);
-  const [missingFields, setMissingFields] = useState<Set<string>>(() => new Set());
+  const { missingFields, setMissingFields, clearMissing } = useRequiredFields();
   const [error, setError] = useState<string | null>(null);
   const baselineRef = useRef(baseline);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -129,19 +116,6 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
   useEffect(() => {
     baselineRef.current = baseline;
   }, [baseline]);
-
-  useEffect(() => {
-    let active = true;
-    api
-      .listCredentials()
-      .then((res) => {
-        if (active) setLlmCreds(res.items.filter((c) => c.serviceType === "llm"));
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, []);
 
   const selectedCredRef = String(draft.credentialId ?? "");
   const matchedCred = useMemo(
@@ -300,19 +274,8 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
     });
   }
 
-  function clearMissing(field: string) {
-    if (!missingFields.has(field)) return;
-    setMissingFields((prev) => {
-      const next = new Set(prev);
-      next.delete(field);
-      return next;
-    });
-  }
-
   function fieldBorder(field: string): string {
-    return missingFields.has(field)
-      ? "border-destructive ring-1 ring-destructive/40"
-      : "border-input";
+    return missingFields.has(field) ? MISSING_FIELD_CLASS : "border-input";
   }
 
   async function handleSave() {
@@ -333,7 +296,7 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
     }
 
     const existingIds = new Set((workspace?.agents ?? []).map((a) => a.id));
-    const targetId = isNew ? generateUniqueAgentId(cleanName, existingIds) : agentId;
+    const targetId = isNew ? generateUniqueId(cleanName, "agent", existingIds, 50) : agentId;
     const payload: Record<string, unknown> = {
       ...draft,
       name: cleanName,

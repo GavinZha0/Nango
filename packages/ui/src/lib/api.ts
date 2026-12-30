@@ -745,11 +745,13 @@ export const api = {
   getBlobText: (path: string) =>
     request<{ content: string }>(`/api/blobs?path=${encodeURIComponent(path)}`),
   uploadImageBlob: async (file: File): Promise<{ attachment: MessageAttachment }> => {
+    const token = getStoredToken();
     const form = new FormData();
     form.append("file", file);
     const res = await fetch("/api/blobs", {
       method: "POST",
       credentials: "include",
+      headers: token ? { authorization: `Bearer ${token}` } : undefined,
       body: form,
     });
     const data = (await res.json().catch(() => ({}))) as {

@@ -8,7 +8,9 @@ import {
   type PublicCredentialRecord,
 } from "@nango/shared";
 import { Check, Copy, KeyRound, Lock, LockOpen, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { useCredentials } from "../hooks/useCredentials";
 import { api } from "../lib/api";
+import { MISSING_FIELD_CLASS, useRequiredFields } from "../lib/form";
 import { useWorkbenchStore } from "../store/workbench";
 import { DeleteConfirmDialog } from "./DeleteConfirmDialog";
 import {
@@ -48,7 +50,7 @@ function formatCountdown(sec: number): string {
 export function CredentialsView() {
   const currentUser = useWorkbenchStore((s) => s.currentUser);
   const isAdmin = currentUser?.role === "admin";
-  const [items, setItems] = useState<PublicCredentialRecord[]>([]);
+  const { credentials: items, reload: load } = useCredentials();
   const [activeService, setActiveService] = useState<CredentialServiceType>(() => {
     if (typeof window === "undefined") return "llm";
     const tab = new URLSearchParams(window.location.search).get("tab");
@@ -88,44 +90,18 @@ export function CredentialsView() {
   const [probing, setProbing] = useState(false);
   const [probeStatus, setProbeStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [fetchedModels, setFetchedModels] = useState<string[]>([]);
-  const [missingFields, setMissingFields] = useState<Set<string>>(() => new Set());
+  const { missingFields, setMissingFields, clearMissing } = useRequiredFields();
   const [formError, setFormError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<PublicCredentialRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const providerInputRef = useRef<HTMLInputElement>(null);
 
-  function clearMissing(field: string) {
-    if (!missingFields.has(field)) return;
-    setMissingFields((prev) => {
-      const next = new Set(prev);
-      next.delete(field);
-      return next;
-    });
-  }
-
   function fieldBorder(field: string): string {
-    return missingFields.has(field)
-      ? "border-destructive ring-1 ring-destructive/40"
-      : "border-input";
+    return missingFields.has(field) ? MISSING_FIELD_CLASS : "border-input";
   }
 
   const isUnlocked = unlockRemainingSec > 0;
-
-  async function load() {
-    const res = await api.listCredentials();
-    setItems(res.items);
-  }
-
-  useEffect(() => {
-    let active = true;
-    api.listCredentials().then((res) => {
-      if (active) setItems(res.items);
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   useEffect(() => {
     if (!isUnlocked) return;

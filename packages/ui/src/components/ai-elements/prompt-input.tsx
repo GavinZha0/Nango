@@ -25,6 +25,7 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "../../lib/cn";
+import { formatBytes } from "../../lib/format";
 
 export type ChatAttachment =
   | {
@@ -95,11 +96,6 @@ function getSpeechRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
     webkitSpeechRecognition?: new () => SpeechRecognitionLike;
   };
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
-}
-
-function formatFileSize(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${bytes} B`;
 }
 
 function dirBasename(path: string): string {
@@ -401,7 +397,7 @@ export function PromptInput({
                 )}
                 <span className="truncate">{file.name}</span>
                 <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
-                  {formatFileSize(file.size)}
+                  {formatBytes(file.size)}
                 </span>
                 <button
                   type="button"

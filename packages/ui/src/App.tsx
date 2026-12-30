@@ -8,6 +8,7 @@ import { LeftRail } from "./components/LeftRail";
 import { LoginPage } from "./components/LoginPage";
 import { useNangoChat } from "./hooks/useNangoChat";
 import { api, setLastUsername } from "./lib/api";
+import { FULLSCREEN_SECTIONS } from "./lib/router";
 import { useCoeditingStore } from "./store/coediting";
 import { useWorkbenchStore } from "./store/workbench";
 
@@ -53,12 +54,7 @@ export function App() {
     refreshExternalAgents,
   } = useWorkbenchStore();
 
-  const showLeftPanel =
-    leftOpen &&
-    activeSection !== "credentials" &&
-    activeSection !== "guardrails" &&
-    activeSection !== "settings" &&
-    activeSection !== "memory";
+  const showLeftPanel = leftOpen && !FULLSCREEN_SECTIONS.has(activeSection);
 
   function startResize(side: "left" | "right", startX: number) {
     const startW = side === "left" ? leftWidth : rightWidth;

@@ -1,26 +1,23 @@
 // Two-column (4:6) DataSource Editor with connection testing, table discovery, and badge policies.
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import {
-  alphabeticCompare,
-  type DataSourceConfig,
-  type DatabaseProvider,
-  type PublicCredentialRecord,
-} from "@nango/shared";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import type { DataSourceConfig, DatabaseProvider, PublicCredentialRecord } from "@nango/shared";
 import {
   ArrowLeft,
   CheckCircle2,
   Database,
   Plug,
-  Plus,
   RefreshCw,
   Save,
   Trash2,
-  X,
   XCircle,
 } from "lucide-react";
+import { useCredentials } from "../../hooks/useCredentials";
 import { api, type DataSourceTestResultDto } from "../../lib/api";
+import { fieldInputClass, generateUniqueId, useRequiredFields } from "../../lib/form";
 import { useWorkbenchStore } from "../../store/workbench";
 import { DeleteConfirmDialog } from "../DeleteConfirmDialog";
+import { BadgeListInput } from "../shared/BadgeListInput";
+import { RequiredStar } from "../shared/RequiredStar";
 
 const DB_PROVIDERS: ReadonlyArray<{
   id: DatabaseProvider;
@@ -38,128 +35,8 @@ interface DataSourceEditorProps {
   source?: DataSourceConfig;
 }
 
-function generateUniqueSourceId(name: string, existingIds: ReadonlySet<string>): string {
-  const slug = name
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48);
-  const base =
-    slug && /^[a-z0-9]/.test(slug) ? slug : `ds-${Math.random().toString(36).slice(2, 8)}`;
-  if (!existingIds.has(base)) return base;
-  for (let i = 2; i < 1000; i++) {
-    const candidate = `${base}-${i}`;
-    if (!existingIds.has(candidate)) return candidate;
-  }
-  return `ds-${Date.now().toString(36)}`;
-}
-
-function RequiredStar() {
-  return <span className="ml-0.5 text-destructive">*</span>;
-}
-
-function TableBadgeInput({
-  label,
-  placeholder,
-  emptyHint,
-  items,
-  variant,
-  onChange,
-}: {
-  label: string;
-  placeholder: string;
-  emptyHint: string;
-  items: string[];
-  variant: "allow" | "deny";
-  onChange: (next: string[]) => void;
-}) {
-  const [draft, setDraft] = useState("");
-
-  function addTables(raw: string) {
-    const candidates = raw
-      .split(/[\r\n,;]+/)
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0);
-    if (candidates.length === 0) return;
-    const existing = new Set(items);
-    const merged = [...items];
-    for (const c of candidates) {
-      if (!existing.has(c)) {
-        existing.add(c);
-        merged.push(c);
-      }
-    }
-    setDraft("");
-    onChange(merged);
-  }
-
-  const badgeClass =
-    variant === "deny"
-      ? "border-destructive/35 bg-destructive/10 text-foreground"
-      : "border-emerald-500/35 bg-emerald-500/10 text-foreground";
-
-  return (
-    <div className="space-y-2">
-      <span className="block text-muted-foreground">{label}</span>
-      <div className="flex items-center gap-1.5">
-        <input
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              addTables(draft);
-            }
-          }}
-          onPaste={(e) => {
-            const pasted = e.clipboardData.getData("text");
-            if (/[\n,;]/.test(pasted)) {
-              e.preventDefault();
-              addTables(pasted);
-            }
-          }}
-          placeholder={placeholder}
-          className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2.5 font-mono text-xs outline-none focus:border-indigo-400"
-        />
-        <button
-          type="button"
-          onClick={() => addTables(draft)}
-          disabled={!draft.trim()}
-          className="flex h-8 shrink-0 items-center gap-1 rounded-md border border-border px-2.5 text-xs hover:bg-accent disabled:opacity-40"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          <span>Add</span>
-        </button>
-      </div>
-
-      {items.length === 0 ? (
-        <p className="rounded-md border border-dashed border-border/60 px-3 py-2 text-[11px] text-muted-foreground">
-          {emptyHint}
-        </p>
-      ) : (
-        <div className="flex flex-wrap gap-1.5 rounded-md border border-border/60 bg-muted/15 p-2.5">
-          {items.map((tbl) => (
-            <span
-              key={tbl}
-              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] ${badgeClass}`}
-            >
-              <span>{tbl}</span>
-              <button
-                type="button"
-                onClick={() => onChange(items.filter((x) => x !== tbl))}
-                title={`Remove ${tbl}`}
-                aria-label={`Remove ${tbl}`}
-                className="rounded p-0.5 opacity-70 transition hover:bg-background/40 hover:opacity-100"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
+const TABLE_DELIMITER_RE = /[\r\n,;]+/;
+const TABLE_PASTE_RE = /[\n,;]/;
 
 export function DataSourceEditor({ sourceId, source }: DataSourceEditorProps) {
   const { workspace, refreshWorkspace, selectItem } = useWorkbenchStore();
@@ -184,8 +61,12 @@ export function DataSourceEditor({ sourceId, source }: DataSourceEditorProps) {
     ...(source?.tableAllowlist ?? []),
   ]);
 
-  const [credentials, setCredentials] = useState<PublicCredentialRecord[]>([]);
-  const [missingFields, setMissingFields] = useState<Set<string>>(() => new Set());
+  const filterBasicCreds = useCallback(
+    (c: PublicCredentialRecord) => c.authType === "basic_auth",
+    [],
+  );
+  const { credentials } = useCredentials(filterBasicCreds);
+  const { missingFields, setMissingFields, clearMissing } = useRequiredFields();
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<DataSourceTestResultDto | null>(null);
   const [fetchingTables, setFetchingTables] = useState(false);
@@ -203,24 +84,6 @@ export function DataSourceEditor({ sourceId, source }: DataSourceEditorProps) {
   const credRef = useRef<HTMLSelectElement>(null);
 
   const isSqlite = provider === "sqlite";
-
-  useEffect(() => {
-    let active = true;
-    api
-      .listCredentials()
-      .then((res) => {
-        if (!active) return;
-        setCredentials(
-          res.items
-            .filter((c) => c.authType === "basic_auth")
-            .sort((a, b) => alphabeticCompare(a.name, b.name)),
-        );
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, []);
 
   useEffect(() => {
     if (!sourceId || isNew) return;
@@ -243,21 +106,11 @@ export function DataSourceEditor({ sourceId, source }: DataSourceEditorProps) {
     [credentials, credentialRef],
   );
 
-  function clearMissing(field: string) {
-    if (!missingFields.has(field)) return;
-    setMissingFields((prev) => {
-      const next = new Set(prev);
-      next.delete(field);
-      return next;
-    });
-  }
-
   function inputClass(field: string, extra = ""): string {
-    return `w-full rounded-md border bg-background px-2.5 text-xs outline-none transition ${
-      missingFields.has(field)
-        ? "border-destructive ring-1 ring-destructive/40"
-        : "border-input focus:border-indigo-400"
-    } ${extra}`;
+    return `${fieldInputClass(
+      "w-full rounded-md border bg-background px-2.5 text-xs outline-none transition",
+      missingFields.has(field),
+    )} ${extra}`;
   }
 
   function validateConnectionFields(requireName: boolean): boolean {
@@ -340,7 +193,7 @@ export function DataSourceEditor({ sourceId, source }: DataSourceEditorProps) {
     setError(null);
     if (!validateConnectionFields(true)) return;
     const existingIds = new Set((workspace?.dataSources ?? []).map((s) => s.id));
-    const targetId = isNew ? generateUniqueSourceId(name.trim(), existingIds) : sourceId!;
+    const targetId = isNew ? generateUniqueId(name.trim(), "ds", existingIds) : sourceId!;
     setSaving(true);
     try {
       const res = await api.saveDataSource(targetId, buildPayload());
@@ -650,7 +503,9 @@ export function DataSourceEditor({ sourceId, source }: DataSourceEditorProps) {
 
         {/* RIGHT COLUMN (60%) — Table Access Policies & Discovery */}
         <div className="space-y-5 overflow-y-auto p-5 text-xs">
-          <TableBadgeInput
+          <BadgeListInput
+            delimiterRe={TABLE_DELIMITER_RE}
+            pasteTestRe={TABLE_PASTE_RE}
             label="Denied Tables (always takes precedence)"
             placeholder="e.g. users_pii, audit_secrets (press Enter)"
             emptyHint="No denied tables configured."
@@ -660,7 +515,9 @@ export function DataSourceEditor({ sourceId, source }: DataSourceEditorProps) {
           />
 
           <div className="pt-4">
-            <TableBadgeInput
+            <BadgeListInput
+              delimiterRe={TABLE_DELIMITER_RE}
+              pasteTestRe={TABLE_PASTE_RE}
               label="Allowed Tables (empty = allow all non-denied tables)"
               placeholder="e.g. orders, customers, products (press Enter)"
               emptyHint="Empty — all tables except Denied Tables can be queried."

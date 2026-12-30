@@ -12,8 +12,11 @@ import {
   Trash2,
 } from "lucide-react";
 import { api, isUsableBuiltinAgent, type ScheduleDto, type TaskBoardItem } from "../../lib/api";
+import { fieldInputClass, generateUniqueId, useRequiredFields } from "../../lib/form";
+import { formatDurationMs } from "../../lib/format";
 import { useWorkbenchStore } from "../../store/workbench";
 import { DeleteConfirmDialog } from "../DeleteConfirmDialog";
+import { RequiredStar } from "../shared/RequiredStar";
 
 interface ScheduleEditorProps {
   scheduleId?: string | null;
@@ -44,36 +47,11 @@ function localDateTimeToIso(localVal: string): string {
   return Number.isNaN(d.getTime()) ? "" : d.toISOString();
 }
 
-function generateUniqueScheduleId(name: string, existing: ReadonlySet<string>): string {
-  const slug = name
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 50);
-  const base =
-    slug && /^[a-z0-9]/.test(slug) ? slug : `sched-${Math.random().toString(36).slice(2, 8)}`;
-  if (!existing.has(base)) return base;
-  for (let i = 2; i < 1000; i++) {
-    const c = `${base}-${i}`;
-    if (!existing.has(c)) return c;
-  }
-  return `sched-${Date.now().toString(36)}`;
-}
-
 function formatDuration(startIso: string, endIso: string | null): string | null {
   if (!endIso) return null;
   const ms = Date.parse(endIso) - Date.parse(startIso);
   if (Number.isNaN(ms) || ms < 0) return null;
-  if (ms < 1000) return `${ms}ms`;
-  const sec = ms / 1000;
-  if (sec < 60) return `${sec.toFixed(1)}s`;
-  const mins = Math.floor(sec / 60);
-  const remSec = Math.round(sec % 60);
-  return remSec > 0 ? `${mins}m ${remSec}s` : `${mins}m`;
-}
-
-function RequiredStar() {
-  return <span className="ml-0.5 text-destructive">*</span>;
+  return formatDurationMs(ms);
 }
 
 export function ScheduleEditor({
@@ -117,7 +95,7 @@ export function ScheduleEditor({
   const [timezone, setTimezone] = useState(schedule?.timezone ?? browserTz);
   const [enabled, setEnabled] = useState(schedule?.enabled ?? true);
 
-  const [missingFields, setMissingFields] = useState<Set<string>>(() => new Set());
+  const { missingFields, setMissingFields, clearMissing } = useRequiredFields();
   const [saving, setSaving] = useState(false);
   const [runningNow, setRunningNow] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -190,21 +168,11 @@ export function ScheduleEditor({
     };
   }, [scheduleId, isNew]);
 
-  function clearMissing(field: string) {
-    if (!missingFields.has(field)) return;
-    setMissingFields((prev) => {
-      const next = new Set(prev);
-      next.delete(field);
-      return next;
-    });
-  }
-
   function inputClass(field: string, extra = ""): string {
-    return `w-full rounded-md border bg-background px-2.5 text-xs outline-none transition ${
-      missingFields.has(field)
-        ? "border-destructive ring-1 ring-destructive/40"
-        : "border-input focus:border-indigo-400"
-    } ${extra}`;
+    return `${fieldInputClass(
+      "w-full rounded-md border bg-background px-2.5 text-xs outline-none transition",
+      missingFields.has(field),
+    )} ${extra}`;
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -234,7 +202,9 @@ export function ScheduleEditor({
     }
 
     const existingIds = new Set(schedules.map((s) => s.id));
-    const targetScheduleId = isNew ? generateUniqueScheduleId(cleanName, existingIds) : scheduleId!;
+    const targetScheduleId = isNew
+      ? generateUniqueId(cleanName, "sched", existingIds, 50)
+      : scheduleId!;
     const endIso = repeatMode === "interval" && endLocal ? localDateTimeToIso(endLocal) : null;
 
     setSaving(true);

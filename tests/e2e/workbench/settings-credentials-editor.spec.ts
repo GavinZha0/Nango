@@ -17,7 +17,7 @@ test.describe("credentials, settings, and co-editing", () => {
     await page.getByRole("button", { name: /DeepSeek/ }).click();
     await page.getByPlaceholder("e.g. OpenAI Main").fill("DeepSeek Test");
     await page.getByPlaceholder("Paste API key").fill("sk-e2e-secret-4321");
-    await page.getByRole("button", { name: "Save Credential" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
 
     await expect(page.getByText("DeepSeek Test")).toBeVisible();
     await expect(page.getByText("…4321")).toBeVisible();
@@ -28,28 +28,27 @@ test.describe("credentials, settings, and co-editing", () => {
     await expect(page.getByRole("button", { name: /Lock$/ })).toBeVisible();
     await expect(page.getByTitle("Copy secret")).toBeVisible();
 
-    // 2. Settings: update shell timeout and persist
+    // 2. Settings: update MCP discovery timeout and persist
     await page.getByTitle("Settings").click();
     await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
-    await page.locator("#cfg_host\\.shell\\.timeout_sec").fill("45");
-    await page.getByRole("button", { name: "Save Settings" }).click();
-    await expect(page.getByText(/Settings saved/)).toBeVisible();
+    const timeoutInput = page.locator("#cfg_mcp\\.discovery_timeout_sec");
+    await timeoutInput.fill("25");
+    await page.getByRole("button", { name: /^Save \(1\)$/ }).click();
+    await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
 
-    // 3. Agents co-editor: create agent, edit prompt -> amber Save -> persists across reload
+    // 3. Agents editor: create built-in agent with auto-generated slug ID and persist across reload
     await page.getByTitle("Agents").click();
-    await page.getByTitle("New agent").click();
-    await page.getByPlaceholder("New agent id…").fill("qa-bot");
-    await page.getByRole("button", { name: "Add" }).click();
+    await page.getByRole("button", { name: "New Built-in Agent" }).click();
+    await page.locator("#agent-name").fill("QA Bot");
+    await page.locator("#agent-cred").selectOption("DeepSeek Test");
+    await page.locator("#agent-model").fill("deepseek-chat");
+    await page.locator("textarea").first().fill("Verify all changes carefully.");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
 
-    await page.getByLabel("System Prompt").fill("Verify all changes carefully.");
-    await expect(page.getByText("Pending Changes (1)")).toBeVisible();
-    await page.getByRole("button", { name: "Save" }).click();
-    await expect(page.getByText("Pending Changes")).toHaveCount(0);
-
-    // Reload page -> URL preserves /agents/qa-bot and agent is still listed in ~/NangoSpace/
+    // Reload page -> URL preserves /agents/qa-bot and agent is still listed in ~/Nango/space/
     await expect(page).toHaveURL(/\/agents\/qa-bot$/);
     await page.reload();
     await expect(page).toHaveURL(/\/agents\/qa-bot$/);
-    await expect(page.getByRole("button", { name: /qa-bot/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /QA Bot/ }).first()).toBeVisible();
   });
 });

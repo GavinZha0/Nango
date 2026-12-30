@@ -228,7 +228,7 @@ export function SettingsView() {
 
   return (
     <main className="flex-1 overflow-y-auto p-6 space-y-8">
-      <form onSubmit={handleSave} className="w-full space-y-5">
+      <form onSubmit={handleSave} noValidate className="w-full space-y-5">
         <div className="flex items-center justify-between border-b border-border pb-3">
           <div className="flex items-center gap-2.5">
             <Settings className="h-5 w-5 text-indigo-400" />
@@ -352,7 +352,7 @@ export function SettingsView() {
                                 <input
                                   id={`cfg_${key}`}
                                   type="number"
-                                  min={1}
+                                  min={0}
                                   disabled={!isAdmin}
                                   value={Number(val)}
                                   onChange={(e) =>

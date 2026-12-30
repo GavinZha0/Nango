@@ -1,9 +1,8 @@
 // Two-column SSH Host Editor with fingerprint verification, SFTP toggle, and shared shell guardrails.
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   BUILTIN_READONLY_CATEGORIES,
   DEFAULT_SSH_COMMAND_DENY,
-  alphabeticCompare,
   compileCommandRule,
   type PublicCredentialRecord,
   type SshHostConfig,
@@ -12,181 +11,32 @@ import {
   ArrowLeft,
   CheckCircle2,
   Plug,
-  Plus,
-  RotateCcw,
   Save,
   ShieldCheck,
   Terminal,
   Trash2,
-  X,
   XCircle,
 } from "lucide-react";
+import { useCredentials } from "../../hooks/useCredentials";
 import { api, type SshVerifyResultDto } from "../../lib/api";
+import { fieldInputClass, generateUniqueId, useRequiredFields } from "../../lib/form";
 import { useWorkbenchStore } from "../../store/workbench";
 import { DeleteConfirmDialog } from "../DeleteConfirmDialog";
+import { BadgeListInput } from "../shared/BadgeListInput";
+import { RequiredStar } from "../shared/RequiredStar";
 
 interface SshHostEditorProps {
   hostId?: string;
   host?: SshHostConfig;
 }
 
-function generateUniqueHostId(name: string, existingIds: ReadonlySet<string>): string {
-  const slug = name
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48);
-  const base =
-    slug && /^[a-z0-9]/.test(slug) ? slug : `ssh-${Math.random().toString(36).slice(2, 8)}`;
-  if (!existingIds.has(base)) return base;
-  for (let i = 2; i < 1000; i++) {
-    const candidate = `${base}-${i}`;
-    if (!existingIds.has(candidate)) return candidate;
+function validateSshCommandRule(candidate: string): string | null {
+  try {
+    compileCommandRule(candidate);
+    return null;
+  } catch (err) {
+    return `Invalid rule '${candidate}': ${err instanceof Error ? err.message : String(err)}`;
   }
-  return `ssh-${Date.now().toString(36)}`;
-}
-
-function RequiredStar() {
-  return <span className="ml-0.5 text-destructive">*</span>;
-}
-
-function CommandBadgeInput({
-  label,
-  placeholder,
-  emptyHint,
-  items,
-  variant,
-  onChange,
-  onResetDefaults,
-}: {
-  label: string;
-  placeholder: string;
-  emptyHint: string;
-  items: string[];
-  variant: "allow" | "deny";
-  onChange: (next: string[]) => void;
-  onResetDefaults?: () => void;
-}) {
-  const [draft, setDraft] = useState("");
-  const [ruleError, setRuleError] = useState<string | null>(null);
-
-  function addRules(raw: string) {
-    const candidates = raw
-      .split(/\r?\n/)
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0);
-    if (candidates.length === 0) return;
-
-    for (const c of candidates) {
-      try {
-        compileCommandRule(c);
-      } catch (err) {
-        setRuleError(`Invalid rule '${c}': ${err instanceof Error ? err.message : String(err)}`);
-        return;
-      }
-    }
-
-    const existing = new Set(items);
-    const merged = [...items];
-    for (const c of candidates) {
-      if (!existing.has(c)) {
-        existing.add(c);
-        merged.push(c);
-      }
-    }
-    setRuleError(null);
-    setDraft("");
-    onChange(merged);
-  }
-
-  const badgeClass =
-    variant === "deny"
-      ? "border-destructive/35 bg-destructive/10 text-foreground"
-      : "border-emerald-500/35 bg-emerald-500/10 text-foreground";
-
-  return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-muted-foreground">{label}</span>
-        {onResetDefaults && (
-          <button
-            type="button"
-            onClick={onResetDefaults}
-            className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
-          >
-            <RotateCcw className="h-3 w-3" />
-            <span>Reset defaults</span>
-          </button>
-        )}
-      </div>
-
-      <div className="flex items-center gap-1.5">
-        <input
-          value={draft}
-          onChange={(e) => {
-            setDraft(e.target.value);
-            if (ruleError) setRuleError(null);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              addRules(draft);
-            }
-          }}
-          onPaste={(e) => {
-            const pasted = e.clipboardData.getData("text");
-            if (pasted.includes("\n")) {
-              e.preventDefault();
-              addRules(pasted);
-            }
-          }}
-          placeholder={placeholder}
-          className={`h-8 min-w-0 flex-1 rounded-md border bg-background px-2.5 font-mono text-xs outline-none transition ${
-            ruleError
-              ? "border-destructive ring-1 ring-destructive/40"
-              : "border-input focus:border-indigo-400"
-          }`}
-        />
-        <button
-          type="button"
-          onClick={() => addRules(draft)}
-          disabled={!draft.trim()}
-          className="flex h-8 shrink-0 items-center gap-1 rounded-md border border-border px-2.5 text-xs hover:bg-accent disabled:opacity-40"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          <span>Add</span>
-        </button>
-      </div>
-
-      {ruleError && <p className="text-[11px] text-destructive">{ruleError}</p>}
-
-      {items.length === 0 ? (
-        <p className="rounded-md border border-dashed border-border/60 px-3 py-2 text-[11px] text-muted-foreground">
-          {emptyHint}
-        </p>
-      ) : (
-        <div className="flex flex-wrap gap-1.5 rounded-md border border-border/60 bg-muted/15 p-2.5">
-          {items.map((cmd) => (
-            <span
-              key={cmd}
-              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] ${badgeClass}`}
-            >
-              <span>{cmd}</span>
-              <button
-                type="button"
-                onClick={() => onChange(items.filter((x) => x !== cmd))}
-                title={`Remove ${cmd}`}
-                aria-label={`Remove ${cmd}`}
-                className="rounded p-0.5 opacity-70 transition hover:bg-background/40 hover:opacity-100"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
-    </div>
-  );
 }
 
 export function SshHostEditor({ hostId, host }: SshHostEditorProps) {
@@ -207,8 +57,12 @@ export function SshHostEditor({ hostId, host }: SshHostEditorProps) {
     isNew ? [...DEFAULT_SSH_COMMAND_DENY] : [...(host?.commandDeny ?? [])],
   );
 
-  const [credentials, setCredentials] = useState<PublicCredentialRecord[]>([]);
-  const [missingFields, setMissingFields] = useState<Set<string>>(() => new Set());
+  const filterSshCreds = useCallback(
+    (c: PublicCredentialRecord) => c.authType === "basic_auth" || c.authType === "private_key",
+    [],
+  );
+  const { credentials } = useCredentials(filterSshCreds);
+  const { missingFields, setMissingFields, clearMissing } = useRequiredFields();
   const [verifying, setVerifying] = useState(false);
   const [verifyResult, setVerifyResult] = useState<SshVerifyResultDto | null>(null);
   const [saving, setSaving] = useState(false);
@@ -221,43 +75,16 @@ export function SshHostEditor({ hostId, host }: SshHostEditorProps) {
   const portRef = useRef<HTMLInputElement>(null);
   const credRef = useRef<HTMLSelectElement>(null);
 
-  useEffect(() => {
-    let active = true;
-    api
-      .listCredentials()
-      .then((res) => {
-        if (!active) return;
-        const eligible = res.items
-          .filter((c) => c.authType === "basic_auth" || c.authType === "private_key")
-          .sort((a, b) => alphabeticCompare(a.name, b.name));
-        setCredentials(eligible);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, []);
-
   const matchedCred = useMemo(
     () => credentials.find((c) => c.name === credentialRef || c.id === credentialRef),
     [credentials, credentialRef],
   );
 
-  function clearMissing(field: string) {
-    if (!missingFields.has(field)) return;
-    setMissingFields((prev) => {
-      const next = new Set(prev);
-      next.delete(field);
-      return next;
-    });
-  }
-
   function inputClass(field: string, extra = ""): string {
-    return `w-full rounded-md border bg-background px-2.5 text-xs outline-none transition ${
-      missingFields.has(field)
-        ? "border-destructive ring-1 ring-destructive/40"
-        : "border-input focus:border-indigo-400"
-    } ${extra}`;
+    return `${fieldInputClass(
+      "w-full rounded-md border bg-background px-2.5 text-xs outline-none transition",
+      missingFields.has(field),
+    )} ${extra}`;
   }
 
   async function handleVerify() {
@@ -320,7 +147,7 @@ export function SshHostEditor({ hostId, host }: SshHostEditorProps) {
     }
 
     const existingIds = new Set((workspace?.sshHosts ?? []).map((h) => h.id));
-    const targetId = isNew ? generateUniqueHostId(cleanName, existingIds) : hostId!;
+    const targetId = isNew ? generateUniqueId(cleanName, "ssh", existingIds) : hostId!;
 
     setSaving(true);
     try {
@@ -610,7 +437,8 @@ export function SshHostEditor({ hostId, host }: SshHostEditorProps) {
 
         {/* RIGHT COLUMN — Command Guardrails */}
         <div className="space-y-5 overflow-y-auto p-5 text-xs">
-          <CommandBadgeInput
+          <BadgeListInput
+            validate={validateSshCommandRule}
             label="Denied Commands (always takes precedence)"
             placeholder="e.g. shutdown, reboot, rm -rf / (press Enter)"
             emptyHint="No custom denied commands configured."
@@ -621,7 +449,8 @@ export function SshHostEditor({ hostId, host }: SshHostEditorProps) {
           />
 
           <div className="pt-4">
-            <CommandBadgeInput
+            <BadgeListInput
+              validate={validateSshCommandRule}
               label="Allowed Commands (supports * wildcard or /regex/)"
               placeholder="e.g. systemctl restart nginx, docker compose up -d (press Enter)"
               emptyHint="Empty — any non-denied command is permitted (mutating commands require approval under Auto mode)."

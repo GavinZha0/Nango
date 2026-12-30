@@ -2,6 +2,7 @@ import { useState, type ComponentProps } from "react";
 import type { BlobRef } from "@nango/shared";
 import { Check, CheckCircle2, ChevronDown, Copy, Loader2, Wrench, XCircle } from "lucide-react";
 import { api } from "../../lib/api";
+import { formatBytes, formatDurationMs } from "../../lib/format";
 import { cn } from "../../lib/cn";
 
 export type ToolState = "running" | "completed" | "error";
@@ -52,14 +53,6 @@ function buildCombinedPayload(input: unknown, output: unknown): Record<string, u
 function getOutputBytes(value: unknown): number | undefined {
   if (value === undefined) return undefined;
   return new TextEncoder().encode(formatJson(value)).byteLength;
-}
-
-function formatBytes(bytes: number): string {
-  return bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${bytes} B`;
-}
-
-function formatDuration(ms: number): string {
-  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`;
 }
 
 export function Tool({
@@ -119,7 +112,7 @@ export function Tool({
             <span className="ml-auto shrink-0 font-mono text-[11px] text-muted-foreground">
               {[
                 outputBytes !== undefined ? formatBytes(outputBytes) : null,
-                durationMs !== undefined ? formatDuration(durationMs) : null,
+                durationMs !== undefined ? formatDurationMs(durationMs) : null,
               ]
                 .filter(Boolean)
                 .join(" · ")}
@@ -236,7 +229,7 @@ export function ToolCallGroup({ items }: { items: readonly ToolCallEntry[] }) {
             <span className="font-mono text-muted-foreground">
               {[
                 totalBytes > 0 ? formatBytes(totalBytes) : null,
-                totalMs > 0 ? formatDuration(totalMs) : null,
+                totalMs > 0 ? formatDurationMs(totalMs) : null,
               ]
                 .filter(Boolean)
                 .join(" · ")}

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Download, Plus, RefreshCw } from "lucide-react";
 import { api } from "../lib/api";
+import { FULLSCREEN_SECTIONS } from "../lib/router";
 import { useWorkbenchStore } from "../store/workbench";
 import { AgentPanel } from "./agents/AgentPanel";
 import { DataSourceList } from "./datasource/DataSourceList";
@@ -49,11 +50,7 @@ export function LeftPanel({
   const [showKbImportDialog, setShowKbImportDialog] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
-  if (
-    activeSection === "credentials" ||
-    activeSection === "settings" ||
-    activeSection === "memory"
-  ) {
+  if (FULLSCREEN_SECTIONS.has(activeSection)) {
     return null;
   }
 

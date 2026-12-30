@@ -1,12 +1,11 @@
 // Unified Add / Edit MCP Server modal dialog (supports stdio, streamable-http, and openapi).
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useRef, useState, type FormEvent } from "react";
 import type { McpServerConfig, PublicCredentialRecord } from "@nango/shared";
 import { Plus, Trash2, X } from "lucide-react";
+import { useCredentials } from "../../hooks/useCredentials";
 import { api } from "../../lib/api";
-
-function RequiredStar() {
-  return <span className="ml-0.5 text-destructive">*</span>;
-}
+import { fieldInputClass, useRequiredFields } from "../../lib/form";
+import { RequiredStar } from "../shared/RequiredStar";
 
 interface McpServerDialogProps {
   existing?: McpServerConfig;
@@ -38,8 +37,12 @@ export function McpServerDialog({
   const [headerRows, setHeaderRows] = useState<Array<{ key: string; value: string }>>(() =>
     Object.entries(existing?.headers ?? {}).map(([key, value]) => ({ key, value })),
   );
-  const [credentials, setCredentials] = useState<PublicCredentialRecord[]>([]);
-  const [missingFields, setMissingFields] = useState<Set<string>>(() => new Set());
+  const filterMcpCreds = useCallback(
+    (c: PublicCredentialRecord) => c.serviceType === "mcp" || c.serviceType === "openapi",
+    [],
+  );
+  const { credentials } = useCredentials(filterMcpCreds);
+  const { missingFields, setMissingFields, clearMissing } = useRequiredFields();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const idRef = useRef<HTMLInputElement>(null);
@@ -47,32 +50,13 @@ export function McpServerDialog({
   const cmdRef = useRef<HTMLInputElement>(null);
   const specRef = useRef<HTMLInputElement>(null);
 
-  function clearMissing(field: string) {
-    if (!missingFields.has(field)) return;
-    setMissingFields((prev) => {
-      const next = new Set(prev);
-      next.delete(field);
-      return next;
-    });
-  }
-
   function inputClass(field: string, extra = ""): string {
-    const invalid = missingFields.has(field);
-    return `w-full rounded-md border bg-card px-2.5 py-1.5 text-xs outline-none transition ${
-      invalid ? "border-destructive ring-1 ring-destructive/40" : "border-border"
-    } ${extra}`;
+    return `${fieldInputClass(
+      "w-full rounded-md border bg-card px-2.5 py-1.5 text-xs outline-none transition",
+      missingFields.has(field),
+      "border-border",
+    )} ${extra}`;
   }
-
-  useEffect(() => {
-    void api
-      .listCredentials()
-      .then((res) =>
-        setCredentials(
-          res.items.filter((c) => c.serviceType === "mcp" || c.serviceType === "openapi"),
-        ),
-      )
-      .catch(() => {});
-  }, []);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useRef, useState, type FormEvent } from "react";
 import type {
   CliPreset,
   ExternalEndpointConfig,
@@ -7,8 +7,11 @@ import type {
   RestPreset,
 } from "@nango/shared";
 import { Trash2, X } from "lucide-react";
+import { useCredentials } from "../../hooks/useCredentials";
 import { api } from "../../lib/api";
+import { fieldInputClass, generateUniqueId, useRequiredFields } from "../../lib/form";
 import { DeleteConfirmDialog } from "../DeleteConfirmDialog";
+import { RequiredStar } from "../shared/RequiredStar";
 
 interface ExternalEndpointDialogProps {
   initial?: ExternalEndpointConfig | null;
@@ -49,25 +52,6 @@ function formatArgsText(args?: readonly string[]): string {
   if (!args?.length) return "";
   return args.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(" ");
 }
-function generateUniqueEndpointId(name: string, existingIds: ReadonlySet<string>): string {
-  const slug = name
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 50);
-  const base =
-    slug && /^[a-z0-9]/.test(slug) ? slug : `endpoint-${Math.random().toString(36).slice(2, 8)}`;
-  if (!existingIds.has(base)) return base;
-  for (let i = 2; i < 1000; i++) {
-    const candidate = `${base}-${i}`;
-    if (!existingIds.has(candidate)) return candidate;
-  }
-  return `endpoint-${Date.now().toString(36)}`;
-}
-
-function RequiredStar() {
-  return <span className="ml-0.5 text-destructive">*</span>;
-}
 
 export function ExternalEndpointDialog({
   initial,
@@ -91,8 +75,12 @@ export function ExternalEndpointDialog({
   const [enabled, setEnabled] = useState(initial?.enabled ?? true);
   const [description, setDescription] = useState(initial?.description ?? "");
 
-  const [agentCreds, setAgentCreds] = useState<PublicCredentialRecord[]>([]);
-  const [missingFields, setMissingFields] = useState<Set<string>>(() => new Set());
+  const filterAgentCreds = useCallback(
+    (c: PublicCredentialRecord) => c.serviceType === "agent",
+    [],
+  );
+  const { credentials: agentCreds } = useCredentials(filterAgentCreds);
+  const { missingFields, setMissingFields, clearMissing } = useRequiredFields();
   const [saving, setSaving] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -103,41 +91,17 @@ export function ExternalEndpointDialog({
   const commandRef = useRef<HTMLInputElement>(null);
   const agentIdsRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    let active = true;
-    api
-      .listCredentials()
-      .then((res) => {
-        if (active) setAgentCreds(res.items.filter((c) => c.serviceType === "agent"));
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, []);
-
   const needsAgentIds = kind === "a2a" || kind === "agui";
   const urlPlaceholder =
     kind === "rest"
       ? (URL_PLACEHOLDERS[preset] ?? URL_PLACEHOLDERS.generic)
       : URL_PLACEHOLDERS[kind];
 
-  function clearMissing(field: string) {
-    if (!missingFields.has(field)) return;
-    setMissingFields((prev) => {
-      const next = new Set(prev);
-      next.delete(field);
-      return next;
-    });
-  }
-
   function inputClass(field: string, extra = ""): string {
-    const invalid = missingFields.has(field);
-    return `h-8 w-full rounded-md border bg-background px-2.5 text-xs outline-none transition ${
-      invalid
-        ? "border-destructive ring-1 ring-destructive/40"
-        : "border-input focus:border-indigo-400"
-    } ${extra}`;
+    return `${fieldInputClass(
+      "h-8 w-full rounded-md border bg-background px-2.5 text-xs outline-none transition",
+      missingFields.has(field),
+    )} ${extra}`;
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -180,7 +144,7 @@ export function ExternalEndpointDialog({
 
     const targetId = isEdit
       ? initial!.id
-      : generateUniqueEndpointId(cleanName, new Set(existingIds));
+      : generateUniqueId(cleanName, "endpoint", new Set(existingIds), 50);
 
     setSaving(true);
     try {

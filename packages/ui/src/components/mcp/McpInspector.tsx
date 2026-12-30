@@ -25,6 +25,7 @@ import {
   type McpTaskDto,
   type McpToolHistoryDto,
 } from "../../lib/api";
+import { formatDurationMs } from "../../lib/format";
 import { useCoeditingStore } from "../../store/coediting";
 import { useWorkbenchStore } from "../../store/workbench";
 import { McpPromptsTab } from "./McpPromptsTab";
@@ -43,10 +44,6 @@ interface McpInspectorProps {
 
 function isTerminalTaskStatus(status?: string): boolean {
   return status === "completed" || status === "failed" || status === "cancelled";
-}
-
-function formatDuration(ms: number): string {
-  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`;
 }
 
 export function McpInspector({ server, group, onHealthUpdated }: McpInspectorProps) {
@@ -585,7 +582,7 @@ export function McpInspector({ server, group, onHealthUpdated }: McpInspectorPro
                               </span>
                             </div>
                             <div className="mt-0.5 text-[10px] text-muted-foreground">
-                              {formatDuration(item.durationMs)} ·{" "}
+                              {formatDurationMs(item.durationMs)} ·{" "}
                               {new Date(item.createdAt).toLocaleTimeString()}
                             </div>
                           </button>
@@ -830,7 +827,7 @@ export function McpInspector({ server, group, onHealthUpdated }: McpInspectorPro
                 {output && (
                   <>
                     <span className="font-mono text-[11px] text-muted-foreground">
-                      {formattedBytes} · {formatDuration(output.durationMs)}
+                      {formattedBytes} · {formatDurationMs(output.durationMs)}
                     </span>
                     <button
                       type="button"

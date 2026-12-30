@@ -7,6 +7,7 @@ import type {
   PrivacyScope,
 } from "@nango/shared";
 import { api, type PrivacyTestResultDto } from "../../lib/api";
+import { generateUniqueId } from "../../lib/form";
 
 type RuleSource = "preset" | "regex" | "keywords";
 
@@ -18,19 +19,6 @@ interface RuleDialogProps {
   existingIds: ReadonlySet<string>;
   onCancel: () => void;
   onSave: (rule: PrivacyRuleConfig) => void;
-}
-
-function slugifyRuleId(name: string, existing: ReadonlySet<string>): string {
-  const base =
-    name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 48) || "rule";
-  if (!existing.has(base)) return base;
-  let i = 2;
-  while (existing.has(`${base}-${i}`)) i++;
-  return `${base}-${i}`;
 }
 
 function parseKeywords(raw: string): string[] {
@@ -128,7 +116,7 @@ export function RuleDialog({
       ? Math.max(1, Math.min(256, Math.floor(parsedMax)))
       : 64;
 
-    const id = initialRule?.id ?? slugifyRuleId(name.trim(), existingIds);
+    const id = initialRule?.id ?? generateUniqueId(name.trim(), "rule", existingIds);
     return {
       id,
       name: name.trim(),
