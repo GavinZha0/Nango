@@ -7,22 +7,14 @@ import {
   type PublicCredentialRecord,
   type SshHostConfig,
 } from "@nango/shared";
-import {
-  ArrowLeft,
-  CheckCircle2,
-  Plug,
-  Save,
-  ShieldCheck,
-  Terminal,
-  Trash2,
-  XCircle,
-} from "lucide-react";
+import { CheckCircle2, Plug, ShieldCheck, Terminal, XCircle } from "lucide-react";
 import { useCredentials } from "../../hooks/useCredentials";
 import { api, type SshVerifyResultDto } from "../../lib/api";
 import { fieldInputClass, generateUniqueId, useRequiredFields } from "../../lib/form";
 import { useWorkbenchStore } from "../../store/workbench";
-import { DeleteConfirmDialog } from "../DeleteConfirmDialog";
 import { BadgeListInput } from "../shared/BadgeListInput";
+import { CredentialSelect } from "../shared/CredentialSelect";
+import { ResourceEditorShell } from "../shared/ResourceEditorShell";
 import { RequiredStar } from "../shared/RequiredStar";
 
 interface SshHostEditorProps {
@@ -190,310 +182,262 @@ export function SshHostEditor({ hostId, host }: SshHostEditorProps) {
   }
 
   return (
-    <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-      {/* Top Bar */}
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
-        <div className="flex min-w-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={() => selectItem(null)}
-            title="Back"
-            className="shrink-0 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-          </button>
-          <Terminal className="h-4 w-4 shrink-0 text-emerald-400" />
-          <h1 className="truncate text-sm font-semibold">
-            {isNew ? "New SSH Host" : host.name}
-            {!isNew && (
-              <span className="ml-1.5 font-mono text-[11px] font-normal text-muted-foreground">
-                ({host.id})
-              </span>
-            )}
-          </h1>
+    <ResourceEditorShell
+      formId="ssh-host-form"
+      icon={<Terminal className="h-4 w-4 shrink-0 text-emerald-400" />}
+      title={isNew ? "New SSH Host" : host.name}
+      subtitleId={!isNew ? host.id : undefined}
+      saving={saving}
+      error={error}
+      onBack={() => selectItem(null)}
+      onSubmit={(e) => void handleSubmit(e)}
+      actions={
+        <button
+          type="button"
+          disabled={verifying}
+          onClick={() => void handleVerify()}
+          className="flex items-center gap-1 rounded-md border border-border px-2.5 py-1 hover:bg-accent disabled:opacity-40"
+        >
+          <Plug className="h-3 w-3" />
+          <span>{verifying ? "Testing…" : "Test Connection"}</span>
+        </button>
+      }
+      deleteButtonTitle="Delete SSH host"
+      deleteDialog={
+        !isNew
+          ? {
+              open: deleteOpen,
+              title: "Delete SSH host",
+              description: (
+                <>
+                  Delete SSH host <strong>{host?.name ?? hostId}</strong> ({host?.host}:{host?.port}
+                  )? This cannot be undone.
+                </>
+              ),
+              deleting,
+              onOpen: () => setDeleteOpen(true),
+              onCancel: () => setDeleteOpen(false),
+              onConfirm: () => void handleConfirmDelete(),
+            }
+          : undefined
+      }
+    >
+      {/* LEFT COLUMN — Connection & Auth */}
+      <div className="space-y-4 overflow-y-auto border-border/60 p-5 text-xs lg:border-r">
+        <label className="block space-y-1">
+          <span className="text-muted-foreground">
+            Name
+            <RequiredStar />
+          </span>
+          <input
+            ref={nameRef}
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              clearMissing("name");
+            }}
+            placeholder="e.g. Prod App 01"
+            className={inputClass("name", "h-8")}
+          />
+        </label>
+
+        <label className="block space-y-1">
+          <span className="text-muted-foreground">Description</span>
+          <input
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Role & environment notes injected into agent prompt"
+            className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none focus:border-indigo-400"
+          />
+        </label>
+
+        <div className="grid grid-cols-3 gap-3">
+          <label className="col-span-2 block space-y-1">
+            <span className="text-muted-foreground">
+              Host Address
+              <RequiredStar />
+            </span>
+            <input
+              ref={hostRef}
+              value={hostname}
+              onChange={(e) => {
+                setHostname(e.target.value);
+                clearMissing("host");
+              }}
+              placeholder="10.0.12.45 or app.internal"
+              className={inputClass("host", "h-8 font-mono")}
+            />
+          </label>
+          <label className="block space-y-1">
+            <span className="text-muted-foreground">
+              Port
+              <RequiredStar />
+            </span>
+            <input
+              ref={portRef}
+              type="number"
+              min={1}
+              max={65535}
+              value={port}
+              onChange={(e) => {
+                setPort(e.target.value);
+                clearMissing("port");
+              }}
+              className={inputClass("port", "h-8 font-mono")}
+            />
+          </label>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5 text-xs">
-          <button
-            type="button"
-            disabled={verifying}
-            onClick={() => void handleVerify()}
-            className="flex items-center gap-1 rounded-md border border-border px-2.5 py-1 hover:bg-accent disabled:opacity-40"
-          >
-            <Plug className="h-3 w-3" />
-            <span>{verifying ? "Testing…" : "Test Connection"}</span>
-          </button>
-          <button
-            type="submit"
-            form="ssh-host-form"
-            disabled={saving}
-            className="flex items-center gap-1 rounded-md bg-indigo-600 px-3 py-1 font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
-          >
-            <Save className="h-3.5 w-3.5" />
-            <span>{saving ? "Saving…" : "Save"}</span>
-          </button>
-          {!isNew && (
-            <button
-              type="button"
-              onClick={() => setDeleteOpen(true)}
-              title="Delete SSH host"
-              className="rounded-md border border-border p-1.5 text-muted-foreground hover:border-destructive/50 hover:text-destructive"
+        <label className="block space-y-1">
+          <span className="text-muted-foreground">
+            Credential
+            <RequiredStar />
+          </span>
+          <CredentialSelect
+            ref={credRef}
+            credentials={credentials}
+            value={matchedCred?.name ?? credentialRef}
+            onChange={(val) => {
+              setCredentialRef(val);
+              clearMissing("credentialRef");
+            }}
+            className={inputClass("credentialRef", "h-8")}
+            emptyLabel="No SSH credentials — add a Basic Auth or Private Key credential first"
+            formatOption={(c) =>
+              `${c.name} (${c.authType === "private_key" ? "Private Key" : "Password"})`
+            }
+          />
+        </label>
+
+        <div className="space-y-1.5">
+          <label className="block space-y-1">
+            <span className="text-muted-foreground">Known Host Fingerprint</span>
+            <input
+              value={fingerprint}
+              onChange={(e) => setFingerprint(e.target.value)}
+              placeholder="SHA256:... (auto-captured via Test Connection or Save)"
+              className="h-8 w-full rounded-md border border-input bg-background px-2.5 font-mono text-xs outline-none focus:border-indigo-400"
+            />
+          </label>
+
+          {verifyResult && (
+            <div
+              className={`flex items-start gap-2 rounded-md border px-2.5 py-2 text-[11px] ${
+                verifyResult.ok
+                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
+                  : "border-destructive/40 bg-destructive/10 text-destructive"
+              }`}
             >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
+              {verifyResult.ok ? (
+                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              )}
+              <div className="min-w-0 flex-1 space-y-0.5">
+                {verifyResult.ok ? (
+                  <p>
+                    Connected in {verifyResult.latencyMs}ms.
+                    {!verifyResult.previousFingerprint &&
+                      " First connection — review fingerprint and click Save to pin."}
+                  </p>
+                ) : (
+                  <p>{verifyResult.error ?? "Connection failed"}</p>
+                )}
+                {verifyResult.fingerprintChanged && verifyResult.fingerprint && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFingerprint(verifyResult.fingerprint!);
+                      setVerifyResult(null);
+                    }}
+                    className="underline underline-offset-2 hover:text-foreground"
+                  >
+                    Accept new fingerprint ({verifyResult.fingerprint})
+                  </button>
+                )}
+              </div>
+            </div>
           )}
+        </div>
+
+        <div className="space-y-2 rounded-md border border-border/60 bg-muted/20 p-3">
+          <label className="flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              checked={enabled}
+              onChange={(e) => setEnabled(e.target.checked)}
+            />
+            <span>Enabled</span>
+          </label>
+          <label className="flex cursor-pointer items-start gap-2">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={loginShell}
+              onChange={(e) => setLoginShell(e.target.checked)}
+            />
+            <div>
+              <div>Login shell (`bash -lc`)</div>
+            </div>
+          </label>
+          <label className="flex cursor-pointer items-start gap-2">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={sftpEnabled}
+              onChange={(e) => setSftpEnabled(e.target.checked)}
+            />
+            <div>
+              <div>SFTP file transfer</div>
+            </div>
+          </label>
         </div>
       </div>
 
-      {error && (
-        <div className="mx-4 mt-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-          {error}
-        </div>
-      )}
+      {/* RIGHT COLUMN — Command Guardrails */}
+      <div className="space-y-5 overflow-y-auto p-5 text-xs">
+        <BadgeListInput
+          validate={validateSshCommandRule}
+          label="Denied Commands (always takes precedence)"
+          placeholder="e.g. shutdown, reboot, rm -rf / (press Enter)"
+          emptyHint="No custom denied commands configured."
+          items={commandDeny}
+          variant="deny"
+          onChange={setCommandDeny}
+          onResetDefaults={() => setCommandDeny([...DEFAULT_SSH_COMMAND_DENY])}
+        />
 
-      <form
-        id="ssh-host-form"
-        noValidate
-        onSubmit={(e) => void handleSubmit(e)}
-        className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[2fr_3fr] lg:overflow-hidden"
-      >
-        {/* LEFT COLUMN — Connection & Auth */}
-        <div className="space-y-4 overflow-y-auto border-border/60 p-5 text-xs lg:border-r">
-          <label className="block space-y-1">
-            <span className="text-muted-foreground">
-              Name
-              <RequiredStar />
-            </span>
-            <input
-              ref={nameRef}
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value);
-                clearMissing("name");
-              }}
-              placeholder="e.g. Prod App 01"
-              className={inputClass("name", "h-8")}
-            />
-          </label>
-
-          <label className="block space-y-1">
-            <span className="text-muted-foreground">Description</span>
-            <input
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Role & environment notes injected into agent prompt"
-              className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none focus:border-indigo-400"
-            />
-          </label>
-
-          <div className="grid grid-cols-3 gap-3">
-            <label className="col-span-2 block space-y-1">
-              <span className="text-muted-foreground">
-                Host Address
-                <RequiredStar />
-              </span>
-              <input
-                ref={hostRef}
-                value={hostname}
-                onChange={(e) => {
-                  setHostname(e.target.value);
-                  clearMissing("host");
-                }}
-                placeholder="10.0.12.45 or app.internal"
-                className={inputClass("host", "h-8 font-mono")}
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-muted-foreground">
-                Port
-                <RequiredStar />
-              </span>
-              <input
-                ref={portRef}
-                type="number"
-                min={1}
-                max={65535}
-                value={port}
-                onChange={(e) => {
-                  setPort(e.target.value);
-                  clearMissing("port");
-                }}
-                className={inputClass("port", "h-8 font-mono")}
-              />
-            </label>
-          </div>
-
-          <label className="block space-y-1">
-            <span className="text-muted-foreground">
-              Credential
-              <RequiredStar />
-            </span>
-            <select
-              ref={credRef}
-              value={matchedCred?.name ?? credentialRef}
-              onChange={(e) => {
-                setCredentialRef(e.target.value);
-                clearMissing("credentialRef");
-              }}
-              className={inputClass("credentialRef", "h-8")}
-            >
-              <option value="" disabled>
-                {credentials.length === 0
-                  ? "No SSH credentials — add a Basic Auth or Private Key credential first"
-                  : "Select credential…"}
-              </option>
-              {credentials.map((c) => (
-                <option key={c.id} value={c.name}>
-                  {c.name} ({c.authType === "private_key" ? "Private Key" : "Password"})
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <div className="space-y-1.5">
-            <label className="block space-y-1">
-              <span className="text-muted-foreground">Known Host Fingerprint</span>
-              <input
-                value={fingerprint}
-                onChange={(e) => setFingerprint(e.target.value)}
-                placeholder="SHA256:... (auto-captured via Test Connection or Save)"
-                className="h-8 w-full rounded-md border border-input bg-background px-2.5 font-mono text-xs outline-none focus:border-indigo-400"
-              />
-            </label>
-
-            {verifyResult && (
-              <div
-                className={`flex items-start gap-2 rounded-md border px-2.5 py-2 text-[11px] ${
-                  verifyResult.ok
-                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
-                    : "border-destructive/40 bg-destructive/10 text-destructive"
-                }`}
-              >
-                {verifyResult.ok ? (
-                  <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                ) : (
-                  <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                )}
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  {verifyResult.ok ? (
-                    <p>
-                      Connected in {verifyResult.latencyMs}ms.
-                      {!verifyResult.previousFingerprint &&
-                        " First connection — review fingerprint and click Save to pin."}
-                    </p>
-                  ) : (
-                    <p>{verifyResult.error ?? "Connection failed"}</p>
-                  )}
-                  {verifyResult.fingerprintChanged && verifyResult.fingerprint && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFingerprint(verifyResult.fingerprint!);
-                        setVerifyResult(null);
-                      }}
-                      className="underline underline-offset-2 hover:text-foreground"
-                    >
-                      Accept new fingerprint ({verifyResult.fingerprint})
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="space-y-2 rounded-md border border-border/60 bg-muted/20 p-3">
-            <label className="flex cursor-pointer items-center gap-2">
-              <input
-                type="checkbox"
-                checked={enabled}
-                onChange={(e) => setEnabled(e.target.checked)}
-              />
-              <span>Enabled</span>
-            </label>
-            <label className="flex cursor-pointer items-start gap-2">
-              <input
-                type="checkbox"
-                className="mt-0.5"
-                checked={loginShell}
-                onChange={(e) => setLoginShell(e.target.checked)}
-              />
-              <div>
-                <div>Login shell (`bash -lc`)</div>
-              </div>
-            </label>
-            <label className="flex cursor-pointer items-start gap-2">
-              <input
-                type="checkbox"
-                className="mt-0.5"
-                checked={sftpEnabled}
-                onChange={(e) => setSftpEnabled(e.target.checked)}
-              />
-              <div>
-                <div>SFTP file transfer</div>
-              </div>
-            </label>
-          </div>
-        </div>
-
-        {/* RIGHT COLUMN — Command Guardrails */}
-        <div className="space-y-5 overflow-y-auto p-5 text-xs">
+        <div className="pt-4">
           <BadgeListInput
             validate={validateSshCommandRule}
-            label="Denied Commands (always takes precedence)"
-            placeholder="e.g. shutdown, reboot, rm -rf / (press Enter)"
-            emptyHint="No custom denied commands configured."
-            items={commandDeny}
-            variant="deny"
-            onChange={setCommandDeny}
-            onResetDefaults={() => setCommandDeny([...DEFAULT_SSH_COMMAND_DENY])}
+            label="Allowed Commands (supports * wildcard or /regex/)"
+            placeholder="e.g. systemctl restart nginx, docker compose up -d (press Enter)"
+            emptyHint="Empty — any non-denied command is permitted (mutating commands require approval under Auto mode)."
+            items={commandAllow}
+            variant="allow"
+            onChange={setCommandAllow}
           />
+        </div>
 
-          <div className="pt-4">
-            <BadgeListInput
-              validate={validateSshCommandRule}
-              label="Allowed Commands (supports * wildcard or /regex/)"
-              placeholder="e.g. systemctl restart nginx, docker compose up -d (press Enter)"
-              emptyHint="Empty — any non-denied command is permitted (mutating commands require approval under Auto mode)."
-              items={commandAllow}
-              variant="allow"
-              onChange={setCommandAllow}
-            />
+        <div className="rounded-md border border-border/60 bg-muted/20 p-3">
+          <div className="flex items-center gap-1.5 font-medium text-foreground">
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+            <span>Built-in Read-Only Diagnostics (Auto-Allowed)</span>
           </div>
-
-          <div className="rounded-md border border-border/60 bg-muted/20 p-3">
-            <div className="flex items-center gap-1.5 font-medium text-foreground">
-              <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-              <span>Built-in Read-Only Diagnostics (Auto-Allowed)</span>
-            </div>
-            <p className="mt-1 text-[11px] text-muted-foreground">
-              Safe read-only commands are automatically allowed and merged with your allowlist;
-              non-read-only commands require human approval under Auto mode.
-            </p>
-            <div className="mt-2.5 space-y-1.5 border-t border-border/60 pt-2">
-              {BUILTIN_READONLY_CATEGORIES.map((cat) => (
-                <div key={cat.id} className="text-[11px]">
-                  <span className="font-medium text-foreground">{cat.label}: </span>
-                  <span className="font-mono text-muted-foreground">{cat.commands.join(", ")}</span>
-                </div>
-              ))}
-            </div>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            Safe read-only commands are automatically allowed and merged with your allowlist;
+            non-read-only commands require human approval under Auto mode.
+          </p>
+          <div className="mt-2.5 space-y-1.5 border-t border-border/60 pt-2">
+            {BUILTIN_READONLY_CATEGORIES.map((cat) => (
+              <div key={cat.id} className="text-[11px]">
+                <span className="font-medium text-foreground">{cat.label}: </span>
+                <span className="font-mono text-muted-foreground">{cat.commands.join(", ")}</span>
+              </div>
+            ))}
           </div>
         </div>
-      </form>
-
-      <DeleteConfirmDialog
-        open={deleteOpen}
-        title="Delete SSH host"
-        description={
-          <>
-            Delete SSH host <strong>{host?.name ?? hostId}</strong> ({host?.host}:{host?.port})?
-            This cannot be undone.
-          </>
-        }
-        deleting={deleting}
-        onCancel={() => setDeleteOpen(false)}
-        onConfirm={() => void handleConfirmDelete()}
-      />
-    </main>
+      </div>
+    </ResourceEditorShell>
   );
 }

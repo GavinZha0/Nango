@@ -5,6 +5,7 @@ import { Plus, Trash2, X } from "lucide-react";
 import { useCredentials } from "../../hooks/useCredentials";
 import { api } from "../../lib/api";
 import { fieldInputClass, useRequiredFields } from "../../lib/form";
+import { ModalDialog } from "../shared/ModalDialog";
 import { RequiredStar } from "../shared/RequiredStar";
 
 interface McpServerDialogProps {
@@ -118,288 +119,249 @@ export function McpServerDialog({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="w-full max-w-lg rounded-xl border border-border bg-background shadow-xl">
-        <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
-          <h2 className="text-sm font-semibold">
-            {isEdit ? `Edit MCP Server (${existing?.id})` : "Add MCP Server"}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-            aria-label="Close"
+    <ModalDialog
+      title={isEdit ? `Edit MCP Server (${existing?.id})` : "Add MCP Server"}
+      onClose={onClose}
+      onSubmit={(e) => void handleSubmit(e)}
+      saving={saving}
+      error={error}
+    >
+      <div className="grid grid-cols-2 gap-3">
+        <label className="block space-y-1">
+          <span className="font-medium text-muted-foreground">
+            Name
+            <RequiredStar />
+          </span>
+          <input
+            ref={idRef}
+            value={id}
+            disabled={isEdit}
+            onChange={(e) => {
+              setId(e.target.value);
+              clearMissing("id");
+            }}
+            placeholder="unique id (e.g. playwright)"
+            className={inputClass("id", "font-mono disabled:opacity-60")}
+          />
+        </label>
+        <label className="block space-y-1">
+          <span className="font-medium text-muted-foreground">Group</span>
+          {customGroup ? (
+            <div className="flex items-center gap-1">
+              <input
+                autoFocus
+                value={group}
+                onChange={(e) => setGroup(e.target.value)}
+                placeholder="New group name"
+                className="min-w-0 flex-1 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs"
+              />
+              <button
+                type="button"
+                title="Back to list"
+                onClick={() => {
+                  setCustomGroup(false);
+                  setGroup("");
+                }}
+                className="rounded-md border border-border p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ) : (
+            <select
+              value={group}
+              onChange={(e) => {
+                if (e.target.value === "__new__") {
+                  setCustomGroup(true);
+                  setGroup("");
+                } else {
+                  setGroup(e.target.value);
+                }
+              }}
+              className="w-full rounded-md border border-border bg-card px-2.5 py-1.5 text-xs"
+            >
+              <option value="">Default</option>
+              {existingGroups.map((g) => (
+                <option key={g} value={g}>
+                  {g}
+                </option>
+              ))}
+              <option value="__new__">+ New group…</option>
+            </select>
+          )}
+        </label>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3">
+        <label className="block space-y-1">
+          <span className="font-medium text-muted-foreground">Transport</span>
+          <select
+            value={transport}
+            onChange={(e) => setTransport(e.target.value as McpServerConfig["transport"])}
+            className="w-full rounded-md border border-border bg-card px-2.5 py-1.5 text-xs"
           >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+            <option value="streamable-http">Streamable HTTP</option>
+            <option value="stdio">Stdio (Local Process)</option>
+            <option value="openapi">OpenAPI 3.0+</option>
+          </select>
+        </label>
+        <label className="block space-y-1">
+          <span className="font-medium text-muted-foreground">Credential</span>
+          <select
+            value={credentialRef}
+            onChange={(e) => setCredentialRef(e.target.value)}
+            className="w-full rounded-md border border-border bg-card px-2.5 py-1.5 text-xs"
+          >
+            <option value="">None</option>
+            {credentials.map((c) => (
+              <option key={c.id} value={c.name}>
+                {c.name} ({c.serviceType} · {c.authType})
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
 
-        <form
-          noValidate
-          onSubmit={(e) => void handleSubmit(e)}
-          className="space-y-3.5 px-5 py-4 text-xs"
-        >
-          {error && (
-            <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-destructive">
-              {error}
-            </div>
-          )}
+      {transport === "streamable-http" && (
+        <label className="block space-y-1">
+          <span className="font-medium text-muted-foreground">
+            Server URL
+            <RequiredStar />
+          </span>
+          <input
+            ref={urlRef}
+            value={url}
+            onChange={(e) => {
+              setUrl(e.target.value);
+              clearMissing("url");
+            }}
+            placeholder="http://localhost:7693/mcp"
+            className={inputClass("url", "font-mono")}
+          />
+        </label>
+      )}
 
-          <div className="grid grid-cols-2 gap-3">
-            <label className="block space-y-1">
-              <span className="font-medium text-muted-foreground">
-                Name
-                <RequiredStar />
-              </span>
-              <input
-                ref={idRef}
-                value={id}
-                disabled={isEdit}
-                onChange={(e) => {
-                  setId(e.target.value);
-                  clearMissing("id");
-                }}
-                placeholder="unique id (e.g. playwright)"
-                className={inputClass("id", "font-mono disabled:opacity-60")}
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="font-medium text-muted-foreground">Group</span>
-              {customGroup ? (
-                <div className="flex items-center gap-1">
-                  <input
-                    autoFocus
-                    value={group}
-                    onChange={(e) => setGroup(e.target.value)}
-                    placeholder="New group name"
-                    className="min-w-0 flex-1 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs"
-                  />
-                  <button
-                    type="button"
-                    title="Back to list"
-                    onClick={() => {
-                      setCustomGroup(false);
-                      setGroup("");
-                    }}
-                    className="rounded-md border border-border p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              ) : (
-                <select
-                  value={group}
-                  onChange={(e) => {
-                    if (e.target.value === "__new__") {
-                      setCustomGroup(true);
-                      setGroup("");
-                    } else {
-                      setGroup(e.target.value);
-                    }
-                  }}
-                  className="w-full rounded-md border border-border bg-card px-2.5 py-1.5 text-xs"
-                >
-                  <option value="">Default</option>
-                  {existingGroups.map((g) => (
-                    <option key={g} value={g}>
-                      {g}
-                    </option>
-                  ))}
-                  <option value="__new__">+ New group…</option>
-                </select>
-              )}
-            </label>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <label className="block space-y-1">
-              <span className="font-medium text-muted-foreground">Transport</span>
-              <select
-                value={transport}
-                onChange={(e) => setTransport(e.target.value as McpServerConfig["transport"])}
-                className="w-full rounded-md border border-border bg-card px-2.5 py-1.5 text-xs"
-              >
-                <option value="streamable-http">Streamable HTTP</option>
-                <option value="stdio">Stdio (Local Process)</option>
-                <option value="openapi">OpenAPI 3.0+</option>
-              </select>
-            </label>
-            <label className="block space-y-1">
-              <span className="font-medium text-muted-foreground">Credential</span>
-              <select
-                value={credentialRef}
-                onChange={(e) => setCredentialRef(e.target.value)}
-                className="w-full rounded-md border border-border bg-card px-2.5 py-1.5 text-xs"
-              >
-                <option value="">None</option>
-                {credentials.map((c) => (
-                  <option key={c.id} value={c.name}>
-                    {c.name} ({c.serviceType} · {c.authType})
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          {transport === "streamable-http" && (
-            <label className="block space-y-1">
-              <span className="font-medium text-muted-foreground">
-                Server URL
-                <RequiredStar />
-              </span>
-              <input
-                ref={urlRef}
-                value={url}
-                onChange={(e) => {
-                  setUrl(e.target.value);
-                  clearMissing("url");
-                }}
-                placeholder="http://localhost:7693/mcp"
-                className={inputClass("url", "font-mono")}
-              />
-            </label>
-          )}
-
-          {transport === "stdio" && (
-            <div className="space-y-3">
-              <label className="block space-y-1">
-                <span className="font-medium text-muted-foreground">
-                  Command
-                  <RequiredStar />
-                </span>
-                <input
-                  ref={cmdRef}
-                  value={command}
-                  onChange={(e) => {
-                    setCommand(e.target.value);
-                    clearMissing("command");
-                  }}
-                  placeholder="npx"
-                  className={inputClass("command", "font-mono")}
-                />
-              </label>
-              <label className="block space-y-1">
-                <span className="font-medium text-muted-foreground">Arguments</span>
-                <input
-                  value={argsText}
-                  onChange={(e) => setArgsText(e.target.value)}
-                  placeholder="-y @playwright/mcp@latest"
-                  className="w-full rounded-md border border-border bg-card px-2.5 py-1.5 font-mono text-xs"
-                />
-              </label>
-            </div>
-          )}
-
-          {transport === "openapi" && (
-            <div className="space-y-3">
-              <label className="block space-y-1">
-                <span className="font-medium text-muted-foreground">
-                  OpenAPI Spec (URL or Local Path)
-                  <RequiredStar />
-                </span>
-                <input
-                  ref={specRef}
-                  value={specSource}
-                  onChange={(e) => {
-                    setSpecSource(e.target.value);
-                    clearMissing("spec");
-                  }}
-                  placeholder="https://petstore3.swagger.io/api/v3/openapi.json"
-                  className={inputClass("spec", "font-mono")}
-                />
-              </label>
-              <label className="block space-y-1">
-                <span className="font-medium text-muted-foreground">Base URL</span>
-                <input
-                  value={baseUrl}
-                  onChange={(e) => setBaseUrl(e.target.value)}
-                  placeholder="Auto-resolved from spec servers[0].url"
-                  className="w-full rounded-md border border-border bg-card px-2.5 py-1.5 font-mono text-xs"
-                />
-              </label>
-            </div>
-          )}
-
+      {transport === "stdio" && (
+        <div className="space-y-3">
           <label className="block space-y-1">
-            <span className="font-medium text-muted-foreground">Tool Filter</span>
+            <span className="font-medium text-muted-foreground">
+              Command
+              <RequiredStar />
+            </span>
             <input
-              value={toolFilterText}
-              onChange={(e) => setToolFilterText(e.target.value)}
-              placeholder="e.g. get_*, /v1/orders, GET, read-only, !delete_*"
+              ref={cmdRef}
+              value={command}
+              onChange={(e) => {
+                setCommand(e.target.value);
+                clearMissing("command");
+              }}
+              placeholder="npx"
+              className={inputClass("command", "font-mono")}
+            />
+          </label>
+          <label className="block space-y-1">
+            <span className="font-medium text-muted-foreground">Arguments</span>
+            <input
+              value={argsText}
+              onChange={(e) => setArgsText(e.target.value)}
+              placeholder="-y @playwright/mcp@latest"
               className="w-full rounded-md border border-border bg-card px-2.5 py-1.5 font-mono text-xs"
             />
           </label>
+        </div>
+      )}
 
-          {transport !== "stdio" && (
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="font-medium text-muted-foreground">Custom Headers</span>
-                <button
-                  type="button"
-                  onClick={() => setHeaderRows((prev) => [...prev, { key: "", value: "" }])}
-                  className="flex items-center gap-1 rounded-md border border-border px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
-                >
-                  <Plus className="h-3 w-3" />
-                  <span>Add Header</span>
-                </button>
-              </div>
-              {headerRows.length > 0 && (
-                <div className="space-y-1.5">
-                  {headerRows.map((row, idx) => (
-                    <div key={idx} className="flex items-center gap-1.5">
-                      <input
-                        value={row.key}
-                        onChange={(e) =>
-                          setHeaderRows((prev) =>
-                            prev.map((r, i) => (i === idx ? { ...r, key: e.target.value } : r)),
-                          )
-                        }
-                        placeholder="Header-Name"
-                        className="w-2/5 rounded-md border border-border bg-card px-2 py-1 font-mono text-xs"
-                      />
-                      <input
-                        value={row.value}
-                        onChange={(e) =>
-                          setHeaderRows((prev) =>
-                            prev.map((r, i) => (i === idx ? { ...r, value: e.target.value } : r)),
-                          )
-                        }
-                        placeholder="value"
-                        className="min-w-0 flex-1 rounded-md border border-border bg-card px-2 py-1 font-mono text-xs"
-                      />
-                      <button
-                        type="button"
-                        title="Remove"
-                        onClick={() => setHeaderRows((prev) => prev.filter((_, i) => i !== idx))}
-                        className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-destructive"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+      {transport === "openapi" && (
+        <div className="space-y-3">
+          <label className="block space-y-1">
+            <span className="font-medium text-muted-foreground">
+              OpenAPI Spec (URL or Local Path)
+              <RequiredStar />
+            </span>
+            <input
+              ref={specRef}
+              value={specSource}
+              onChange={(e) => {
+                setSpecSource(e.target.value);
+                clearMissing("spec");
+              }}
+              placeholder="https://petstore3.swagger.io/api/v3/openapi.json"
+              className={inputClass("spec", "font-mono")}
+            />
+          </label>
+          <label className="block space-y-1">
+            <span className="font-medium text-muted-foreground">Base URL</span>
+            <input
+              value={baseUrl}
+              onChange={(e) => setBaseUrl(e.target.value)}
+              placeholder="Auto-resolved from spec servers[0].url"
+              className="w-full rounded-md border border-border bg-card px-2.5 py-1.5 font-mono text-xs"
+            />
+          </label>
+        </div>
+      )}
 
-          <div className="flex justify-end gap-2 border-t border-border pt-3">
+      <label className="block space-y-1">
+        <span className="font-medium text-muted-foreground">Tool Filter</span>
+        <input
+          value={toolFilterText}
+          onChange={(e) => setToolFilterText(e.target.value)}
+          placeholder="e.g. get_*, /v1/orders, GET, read-only, !delete_*"
+          className="w-full rounded-md border border-border bg-card px-2.5 py-1.5 font-mono text-xs"
+        />
+      </label>
+
+      {transport !== "stdio" && (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="font-medium text-muted-foreground">Custom Headers</span>
             <button
               type="button"
-              onClick={onClose}
-              className="rounded-md border border-border px-3 py-1.5 text-xs hover:bg-accent"
+              onClick={() => setHeaderRows((prev) => [...prev, { key: "", value: "" }])}
+              className="flex items-center gap-1 rounded-md border border-border px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
             >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="rounded-md bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-            >
-              {saving ? "Saving…" : "Save"}
+              <Plus className="h-3 w-3" />
+              <span>Add Header</span>
             </button>
           </div>
-        </form>
-      </div>
-    </div>
+          {headerRows.length > 0 && (
+            <div className="space-y-1.5">
+              {headerRows.map((row, idx) => (
+                <div key={idx} className="flex items-center gap-1.5">
+                  <input
+                    value={row.key}
+                    onChange={(e) =>
+                      setHeaderRows((prev) =>
+                        prev.map((r, i) => (i === idx ? { ...r, key: e.target.value } : r)),
+                      )
+                    }
+                    placeholder="Header-Name"
+                    className="w-2/5 rounded-md border border-border bg-card px-2 py-1 font-mono text-xs"
+                  />
+                  <input
+                    value={row.value}
+                    onChange={(e) =>
+                      setHeaderRows((prev) =>
+                        prev.map((r, i) => (i === idx ? { ...r, value: e.target.value } : r)),
+                      )
+                    }
+                    placeholder="value"
+                    className="min-w-0 flex-1 rounded-md border border-border bg-card px-2 py-1 font-mono text-xs"
+                  />
+                  <button
+                    type="button"
+                    title="Remove"
+                    onClick={() => setHeaderRows((prev) => prev.filter((_, i) => i !== idx))}
+                    className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-destructive"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </ModalDialog>
   );
 }

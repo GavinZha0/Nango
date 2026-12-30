@@ -1,23 +1,15 @@
 // Two-column (4:6) DataSource Editor with connection testing, table discovery, and badge policies.
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { DataSourceConfig, DatabaseProvider, PublicCredentialRecord } from "@nango/shared";
-import {
-  ArrowLeft,
-  CheckCircle2,
-  Database,
-  Plug,
-  RefreshCw,
-  Save,
-  Trash2,
-  XCircle,
-} from "lucide-react";
+import { CheckCircle2, Database, Plug, RefreshCw, XCircle } from "lucide-react";
 import { useCredentials } from "../../hooks/useCredentials";
 import { api, type DataSourceTestResultDto } from "../../lib/api";
 import { fieldInputClass, generateUniqueId, useRequiredFields } from "../../lib/form";
 import { useWorkbenchStore } from "../../store/workbench";
-import { DeleteConfirmDialog } from "../DeleteConfirmDialog";
 import { BadgeListInput } from "../shared/BadgeListInput";
+import { CredentialSelect } from "../shared/CredentialSelect";
 import { RequiredStar } from "../shared/RequiredStar";
+import { ResourceEditorShell } from "../shared/ResourceEditorShell";
 
 const DB_PROVIDERS: ReadonlyArray<{
   id: DatabaseProvider;
@@ -220,390 +212,341 @@ export function DataSourceEditor({ sourceId, source }: DataSourceEditorProps) {
   }
 
   return (
-    <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-      {/* Top Bar */}
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
-        <div className="flex min-w-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={() => selectItem(null)}
-            title="Back"
-            className="shrink-0 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+    <ResourceEditorShell
+      formId="datasource-form"
+      icon={<Database className="h-4 w-4 shrink-0 text-sky-400" />}
+      title={isNew ? "New Data Source" : source.name}
+      subtitleId={!isNew ? source.id : undefined}
+      saving={saving}
+      error={error}
+      onBack={() => selectItem(null)}
+      onSubmit={(e) => void handleSubmit(e)}
+      actions={
+        <button
+          type="button"
+          disabled={testing}
+          onClick={() => void handleTest()}
+          className="flex items-center gap-1 rounded-md border border-border px-2.5 py-1 hover:bg-accent disabled:opacity-40"
+        >
+          <Plug className="h-3 w-3" />
+          <span>{testing ? "Testing…" : "Test Connection"}</span>
+        </button>
+      }
+      deleteButtonTitle="Delete data source"
+      deleteDialog={
+        !isNew
+          ? {
+              open: deleteOpen,
+              title: "Delete data source",
+              description: (
+                <>
+                  Delete data source <strong>{source?.name ?? sourceId}</strong>? This cannot be
+                  undone.
+                </>
+              ),
+              deleting,
+              onOpen: () => setDeleteOpen(true),
+              onCancel: () => setDeleteOpen(false),
+              onConfirm: () => void handleConfirmDelete(),
+            }
+          : undefined
+      }
+    >
+      {/* LEFT COLUMN (40%) — Connection & Limits */}
+      <div className="space-y-4 overflow-y-auto border-border/60 p-5 text-xs lg:border-r">
+        <label className="block space-y-1">
+          <span className="text-muted-foreground">
+            Name
+            <RequiredStar />
+          </span>
+          <input
+            ref={nameRef}
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              clearMissing("name");
+            }}
+            placeholder="e.g. Prod Analytics PG"
+            className={inputClass("name", "h-8")}
+          />
+        </label>
+
+        <label className="block space-y-1">
+          <span className="text-muted-foreground">Description</span>
+          <input
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Business domain notes injected into agent prompt"
+            className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none focus:border-indigo-400"
+          />
+        </label>
+
+        <label className="block space-y-1">
+          <span className="text-muted-foreground">
+            Database Engine
+            <RequiredStar />
+          </span>
+          <select
+            value={provider}
+            onChange={(e) => {
+              const next = e.target.value as DatabaseProvider;
+              setProvider(next);
+              const meta = DB_PROVIDERS.find((p) => p.id === next);
+              if (meta && meta.defaultPort > 0) setPort(String(meta.defaultPort));
+              setTestResult(null);
+              setDiscoveredTables([]);
+            }}
+            className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none focus:border-indigo-400"
           >
-            <ArrowLeft className="h-3.5 w-3.5" />
-          </button>
-          <Database className="h-4 w-4 shrink-0 text-sky-400" />
-          <h1 className="truncate text-sm font-semibold">
-            {isNew ? "New Data Source" : source.name}
-            {!isNew && (
-              <span className="ml-1.5 font-mono text-[11px] font-normal text-muted-foreground">
-                ({source.id})
+            {DB_PROVIDERS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        {!isSqlite && (
+          <div className="grid grid-cols-3 gap-3">
+            <label className="col-span-2 block space-y-1">
+              <span className="text-muted-foreground">
+                Host
+                <RequiredStar />
               </span>
+              <input
+                ref={hostRef}
+                value={host}
+                onChange={(e) => {
+                  setHost(e.target.value);
+                  clearMissing("host");
+                }}
+                placeholder="10.0.8.20"
+                className={inputClass("host", "h-8 font-mono")}
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-muted-foreground">
+                Port
+                <RequiredStar />
+              </span>
+              <input
+                ref={portRef}
+                type="number"
+                min={1}
+                max={65535}
+                value={port}
+                onChange={(e) => {
+                  setPort(e.target.value);
+                  clearMissing("port");
+                }}
+                className={inputClass("port", "h-8 font-mono")}
+              />
+            </label>
+          </div>
+        )}
+
+        <label className="block space-y-1">
+          <span className="text-muted-foreground">
+            {isSqlite ? "SQLite File Path" : "Database Name"}
+            <RequiredStar />
+          </span>
+          <input
+            ref={dbRef}
+            value={database}
+            onChange={(e) => {
+              setDatabase(e.target.value);
+              clearMissing("database");
+            }}
+            placeholder={isSqlite ? "C:/data/analytics.db or ./sample.sqlite" : "analytics"}
+            className={inputClass("database", "h-8 font-mono")}
+          />
+        </label>
+
+        {!isSqlite && (
+          <label className="block space-y-1">
+            <span className="text-muted-foreground">
+              Credential
+              <RequiredStar />
+            </span>
+            <CredentialSelect
+              ref={credRef}
+              credentials={credentials}
+              value={matchedCred?.name ?? credentialRef}
+              onChange={(val) => {
+                setCredentialRef(val);
+                clearMissing("credentialRef");
+              }}
+              className={inputClass("credentialRef", "h-8")}
+              emptyLabel="No Basic Auth credentials — add one in Credentials first"
+              formatOption={(c) => `${c.name} (${c.metadata.username ?? "basic_auth"})`}
+            />
+          </label>
+        )}
+
+        {testResult && (
+          <div
+            className={`flex items-start gap-2 rounded-md border px-2.5 py-2 text-[11px] ${
+              testResult.ok
+                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
+                : "border-destructive/40 bg-destructive/10 text-destructive"
+            }`}
+          >
+            {testResult.ok ? (
+              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             )}
-          </h1>
+            <p>
+              {testResult.ok
+                ? `Connected in ${testResult.latencyMs}ms (${testResult.tableCount ?? 0} tables found).`
+                : (testResult.error ?? "Connection failed")}
+            </p>
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-3">
+          <label className="block space-y-1">
+            <span className="text-muted-foreground">Max Rows</span>
+            <input
+              type="number"
+              min={1}
+              max={5000000}
+              value={maxRows}
+              onChange={(e) => setMaxRows(e.target.value)}
+              className="h-8 w-full rounded-md border border-input bg-background px-2.5 font-mono text-xs outline-none focus:border-indigo-400"
+            />
+          </label>
+          <label className="block space-y-1">
+            <span className="text-muted-foreground">Timeout (sec)</span>
+            <input
+              type="number"
+              min={1}
+              max={600}
+              value={timeoutSec}
+              onChange={(e) => setTimeoutSec(e.target.value)}
+              className="h-8 w-full rounded-md border border-input bg-background px-2.5 font-mono text-xs outline-none focus:border-indigo-400"
+            />
+          </label>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5 text-xs">
-          <button
-            type="button"
-            disabled={testing}
-            onClick={() => void handleTest()}
-            className="flex items-center gap-1 rounded-md border border-border px-2.5 py-1 hover:bg-accent disabled:opacity-40"
-          >
-            <Plug className="h-3 w-3" />
-            <span>{testing ? "Testing…" : "Test Connection"}</span>
-          </button>
-          <button
-            type="submit"
-            form="datasource-form"
-            disabled={saving}
-            className="flex items-center gap-1 rounded-md bg-indigo-600 px-3 py-1 font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
-          >
-            <Save className="h-3.5 w-3.5" />
-            <span>{saving ? "Saving…" : "Save"}</span>
-          </button>
-          {!isNew && (
-            <button
-              type="button"
-              onClick={() => setDeleteOpen(true)}
-              title="Delete data source"
-              className="rounded-md border border-border p-1.5 text-muted-foreground hover:border-destructive/50 hover:text-destructive"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
+        <div className="space-y-2 rounded-md border border-border/60 bg-muted/20 p-3">
+          <label className="flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              checked={enabled}
+              onChange={(e) => setEnabled(e.target.checked)}
+            />
+            <span>Enabled</span>
+          </label>
+          <label className="flex cursor-pointer items-start gap-2">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={readOnly}
+              onChange={(e) => setReadOnly(e.target.checked)}
+            />
+            <div>
+              <div>Read only</div>
+            </div>
+          </label>
+          {!isSqlite && (
+            <label className="flex cursor-pointer items-center gap-2">
+              <input type="checkbox" checked={ssl} onChange={(e) => setSsl(e.target.checked)} />
+              <span>Use TLS / SSL</span>
+            </label>
           )}
         </div>
       </div>
 
-      {error && (
-        <div className="mx-4 mt-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-          {error}
-        </div>
-      )}
+      {/* RIGHT COLUMN (60%) — Table Access Policies & Discovery */}
+      <div className="space-y-5 overflow-y-auto p-5 text-xs">
+        <BadgeListInput
+          delimiterRe={TABLE_DELIMITER_RE}
+          pasteTestRe={TABLE_PASTE_RE}
+          label="Denied Tables (always takes precedence)"
+          placeholder="e.g. users_pii, audit_secrets (press Enter)"
+          emptyHint="No denied tables configured."
+          items={tableDenylist}
+          variant="deny"
+          onChange={setTableDenylist}
+        />
 
-      <form
-        id="datasource-form"
-        noValidate
-        onSubmit={(e) => void handleSubmit(e)}
-        className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[2fr_3fr] lg:overflow-hidden"
-      >
-        {/* LEFT COLUMN (40%) — Connection & Limits */}
-        <div className="space-y-4 overflow-y-auto border-border/60 p-5 text-xs lg:border-r">
-          <label className="block space-y-1">
-            <span className="text-muted-foreground">
-              Name
-              <RequiredStar />
-            </span>
-            <input
-              ref={nameRef}
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value);
-                clearMissing("name");
-              }}
-              placeholder="e.g. Prod Analytics PG"
-              className={inputClass("name", "h-8")}
-            />
-          </label>
-
-          <label className="block space-y-1">
-            <span className="text-muted-foreground">Description</span>
-            <input
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Business domain notes injected into agent prompt"
-              className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none focus:border-indigo-400"
-            />
-          </label>
-
-          <label className="block space-y-1">
-            <span className="text-muted-foreground">
-              Database Engine
-              <RequiredStar />
-            </span>
-            <select
-              value={provider}
-              onChange={(e) => {
-                const next = e.target.value as DatabaseProvider;
-                setProvider(next);
-                const meta = DB_PROVIDERS.find((p) => p.id === next);
-                if (meta && meta.defaultPort > 0) setPort(String(meta.defaultPort));
-                setTestResult(null);
-                setDiscoveredTables([]);
-              }}
-              className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none focus:border-indigo-400"
-            >
-              {DB_PROVIDERS.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          {!isSqlite && (
-            <div className="grid grid-cols-3 gap-3">
-              <label className="col-span-2 block space-y-1">
-                <span className="text-muted-foreground">
-                  Host
-                  <RequiredStar />
-                </span>
-                <input
-                  ref={hostRef}
-                  value={host}
-                  onChange={(e) => {
-                    setHost(e.target.value);
-                    clearMissing("host");
-                  }}
-                  placeholder="10.0.8.20"
-                  className={inputClass("host", "h-8 font-mono")}
-                />
-              </label>
-              <label className="block space-y-1">
-                <span className="text-muted-foreground">
-                  Port
-                  <RequiredStar />
-                </span>
-                <input
-                  ref={portRef}
-                  type="number"
-                  min={1}
-                  max={65535}
-                  value={port}
-                  onChange={(e) => {
-                    setPort(e.target.value);
-                    clearMissing("port");
-                  }}
-                  className={inputClass("port", "h-8 font-mono")}
-                />
-              </label>
-            </div>
-          )}
-
-          <label className="block space-y-1">
-            <span className="text-muted-foreground">
-              {isSqlite ? "SQLite File Path" : "Database Name"}
-              <RequiredStar />
-            </span>
-            <input
-              ref={dbRef}
-              value={database}
-              onChange={(e) => {
-                setDatabase(e.target.value);
-                clearMissing("database");
-              }}
-              placeholder={isSqlite ? "C:/data/analytics.db or ./sample.sqlite" : "analytics"}
-              className={inputClass("database", "h-8 font-mono")}
-            />
-          </label>
-
-          {!isSqlite && (
-            <label className="block space-y-1">
-              <span className="text-muted-foreground">
-                Credential
-                <RequiredStar />
-              </span>
-              <select
-                ref={credRef}
-                value={matchedCred?.name ?? credentialRef}
-                onChange={(e) => {
-                  setCredentialRef(e.target.value);
-                  clearMissing("credentialRef");
-                }}
-                className={inputClass("credentialRef", "h-8")}
-              >
-                <option value="" disabled>
-                  {credentials.length === 0
-                    ? "No Basic Auth credentials — add one in Credentials first"
-                    : "Select credential…"}
-                </option>
-                {credentials.map((c) => (
-                  <option key={c.id} value={c.name}>
-                    {c.name} ({c.metadata.username ?? "basic_auth"})
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-
-          {testResult && (
-            <div
-              className={`flex items-start gap-2 rounded-md border px-2.5 py-2 text-[11px] ${
-                testResult.ok
-                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
-                  : "border-destructive/40 bg-destructive/10 text-destructive"
-              }`}
-            >
-              {testResult.ok ? (
-                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              ) : (
-                <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              )}
-              <p>
-                {testResult.ok
-                  ? `Connected in ${testResult.latencyMs}ms (${testResult.tableCount ?? 0} tables found).`
-                  : (testResult.error ?? "Connection failed")}
-              </p>
-            </div>
-          )}
-
-          <div className="grid grid-cols-2 gap-3">
-            <label className="block space-y-1">
-              <span className="text-muted-foreground">Max Rows</span>
-              <input
-                type="number"
-                min={1}
-                max={5000000}
-                value={maxRows}
-                onChange={(e) => setMaxRows(e.target.value)}
-                className="h-8 w-full rounded-md border border-input bg-background px-2.5 font-mono text-xs outline-none focus:border-indigo-400"
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-muted-foreground">Timeout (sec)</span>
-              <input
-                type="number"
-                min={1}
-                max={600}
-                value={timeoutSec}
-                onChange={(e) => setTimeoutSec(e.target.value)}
-                className="h-8 w-full rounded-md border border-input bg-background px-2.5 font-mono text-xs outline-none focus:border-indigo-400"
-              />
-            </label>
-          </div>
-
-          <div className="space-y-2 rounded-md border border-border/60 bg-muted/20 p-3">
-            <label className="flex cursor-pointer items-center gap-2">
-              <input
-                type="checkbox"
-                checked={enabled}
-                onChange={(e) => setEnabled(e.target.checked)}
-              />
-              <span>Enabled</span>
-            </label>
-            <label className="flex cursor-pointer items-start gap-2">
-              <input
-                type="checkbox"
-                className="mt-0.5"
-                checked={readOnly}
-                onChange={(e) => setReadOnly(e.target.checked)}
-              />
-              <div>
-                <div>Read only</div>
-              </div>
-            </label>
-            {!isSqlite && (
-              <label className="flex cursor-pointer items-center gap-2">
-                <input type="checkbox" checked={ssl} onChange={(e) => setSsl(e.target.checked)} />
-                <span>Use TLS / SSL</span>
-              </label>
-            )}
-          </div>
-        </div>
-
-        {/* RIGHT COLUMN (60%) — Table Access Policies & Discovery */}
-        <div className="space-y-5 overflow-y-auto p-5 text-xs">
+        <div className="pt-4">
           <BadgeListInput
             delimiterRe={TABLE_DELIMITER_RE}
             pasteTestRe={TABLE_PASTE_RE}
-            label="Denied Tables (always takes precedence)"
-            placeholder="e.g. users_pii, audit_secrets (press Enter)"
-            emptyHint="No denied tables configured."
-            items={tableDenylist}
-            variant="deny"
-            onChange={setTableDenylist}
+            label="Allowed Tables (empty = allow all non-denied tables)"
+            placeholder="e.g. orders, customers, products (press Enter)"
+            emptyHint="Empty — all tables except Denied Tables can be queried."
+            items={tableAllowlist}
+            variant="allow"
+            onChange={setTableAllowlist}
           />
-
-          <div className="pt-4">
-            <BadgeListInput
-              delimiterRe={TABLE_DELIMITER_RE}
-              pasteTestRe={TABLE_PASTE_RE}
-              label="Allowed Tables (empty = allow all non-denied tables)"
-              placeholder="e.g. orders, customers, products (press Enter)"
-              emptyHint="Empty — all tables except Denied Tables can be queried."
-              items={tableAllowlist}
-              variant="allow"
-              onChange={setTableAllowlist}
-            />
-          </div>
-
-          <div className="rounded-md border border-border/60 bg-muted/20 p-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="font-medium text-foreground">
-                  Discovered Tables
-                  {discoveredTables.length > 0 ? ` (${discoveredTables.length})` : ""}
-                </span>
-                {tablesFetchedAt && (
-                  <span className="font-mono text-[10px] text-muted-foreground">
-                    Updated {new Date(tablesFetchedAt).toLocaleString()}
-                  </span>
-                )}
-              </div>
-              <button
-                type="button"
-                disabled={fetchingTables}
-                onClick={() => void handleFetchTables()}
-                className="flex items-center gap-1 rounded border border-border px-2 py-0.5 text-[11px] hover:bg-accent disabled:opacity-40"
-              >
-                <RefreshCw className={`h-3 w-3 ${fetchingTables ? "animate-spin" : ""}`} />
-                <span>{fetchingTables ? "Fetching…" : "Fetch Tables"}</span>
-              </button>
-            </div>
-            {discoveredTables.length === 0 ? (
-              <p className="mt-1.5 text-[11px] text-muted-foreground">
-                Click Fetch Tables to inspect tables in this database and quickly add them to Deny
-                or Allow lists.
-              </p>
-            ) : (
-              <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-border/60 pt-2">
-                {discoveredTables.map((tbl) => (
-                  <span
-                    key={tbl}
-                    className="inline-flex items-center gap-1 rounded border border-border/70 bg-background/80 px-2 py-0.5 font-mono text-[11px]"
-                  >
-                    <span>{tbl}</span>
-                    <button
-                      type="button"
-                      title={`Deny ${tbl}`}
-                      onClick={() => {
-                        if (!tableDenylist.includes(tbl)) setTableDenylist([...tableDenylist, tbl]);
-                      }}
-                      className="rounded px-1 text-[10px] text-destructive hover:bg-destructive/15"
-                    >
-                      -
-                    </button>
-                    <button
-                      type="button"
-                      title={`Allow ${tbl}`}
-                      onClick={() => {
-                        if (!tableAllowlist.includes(tbl))
-                          setTableAllowlist([...tableAllowlist, tbl]);
-                      }}
-                      className="rounded px-1 text-[10px] text-emerald-500 hover:bg-emerald-500/15"
-                    >
-                      +
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
         </div>
-      </form>
 
-      <DeleteConfirmDialog
-        open={deleteOpen}
-        title="Delete data source"
-        description={
-          <>
-            Delete data source <strong>{source?.name ?? sourceId}</strong>? This cannot be undone.
-          </>
-        }
-        deleting={deleting}
-        onCancel={() => setDeleteOpen(false)}
-        onConfirm={() => void handleConfirmDelete()}
-      />
-    </main>
+        <div className="rounded-md border border-border/60 bg-muted/20 p-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="font-medium text-foreground">
+                Discovered Tables
+                {discoveredTables.length > 0 ? ` (${discoveredTables.length})` : ""}
+              </span>
+              {tablesFetchedAt && (
+                <span className="font-mono text-[10px] text-muted-foreground">
+                  Updated {new Date(tablesFetchedAt).toLocaleString()}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={fetchingTables}
+              onClick={() => void handleFetchTables()}
+              className="flex items-center gap-1 rounded border border-border px-2 py-0.5 text-[11px] hover:bg-accent disabled:opacity-40"
+            >
+              <RefreshCw className={`h-3 w-3 ${fetchingTables ? "animate-spin" : ""}`} />
+              <span>{fetchingTables ? "Fetching…" : "Fetch Tables"}</span>
+            </button>
+          </div>
+          {discoveredTables.length === 0 ? (
+            <p className="mt-1.5 text-[11px] text-muted-foreground">
+              Click Fetch Tables to inspect tables in this database and quickly add them to Deny or
+              Allow lists.
+            </p>
+          ) : (
+            <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-border/60 pt-2">
+              {discoveredTables.map((tbl) => (
+                <span
+                  key={tbl}
+                  className="inline-flex items-center gap-1 rounded border border-border/70 bg-background/80 px-2 py-0.5 font-mono text-[11px]"
+                >
+                  <span>{tbl}</span>
+                  <button
+                    type="button"
+                    title={`Deny ${tbl}`}
+                    onClick={() => {
+                      if (!tableDenylist.includes(tbl)) setTableDenylist([...tableDenylist, tbl]);
+                    }}
+                    className="rounded px-1 text-[10px] text-destructive hover:bg-destructive/15"
+                  >
+                    -
+                  </button>
+                  <button
+                    type="button"
+                    title={`Allow ${tbl}`}
+                    onClick={() => {
+                      if (!tableAllowlist.includes(tbl))
+                        setTableAllowlist([...tableAllowlist, tbl]);
+                    }}
+                    className="rounded px-1 text-[10px] text-emerald-500 hover:bg-emerald-500/15"
+                  >
+                    +
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </ResourceEditorShell>
   );
 }
