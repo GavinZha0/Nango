@@ -361,7 +361,12 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
         unattended: false,
         workingDir: null,
       }),
-    ).toEqual({ action: "deny", reason: "DDL blocked by sql-readonly guard" });
+    ).toEqual({
+      action: "deny",
+      reason: "DDL blocked by sql-readonly guard",
+      checkpoint: "pretool.resource",
+      guardId: "sql-readonly",
+    });
 
     // 2. Write barrier serializes concurrent writes & maxConsecutiveToolErrors aborts runaway loops.
     const writeTimeline: string[] = [];

@@ -21,6 +21,7 @@ export type NavSection =
   | "datasources"
   | "mcp"
   | "credentials"
+  | "guardrails"
   | "settings";
 
 export interface CurrentUserInfo {

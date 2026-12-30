@@ -56,6 +56,7 @@ export function App() {
   const showLeftPanel =
     leftOpen &&
     activeSection !== "credentials" &&
+    activeSection !== "guardrails" &&
     activeSection !== "settings" &&
     activeSection !== "memory";
 

@@ -1,6 +1,36 @@
-import type { BlobRef, RunEventRecord, SessionRecord, TaskRecord } from "@nango/shared";
+import type {
+  BlobRef,
+  RunEventRecord,
+  SecurityCheckpointId,
+  SessionRecord,
+  TaskRecord,
+} from "@nango/shared";
 import type { KernelDb } from "../db/client.js";
 import { mapRunEvent } from "../db/schema.js";
+
+export interface SecurityAuditEvent {
+  id: string;
+  createdAt: string;
+  eventType: "policy.denied" | "interaction.requested" | "guardrail.hit";
+  nodeId: SecurityCheckpointId;
+  action: string;
+  ruleOrGuard: string | null;
+  toolName: string | null;
+  summary: string;
+  userId: string;
+  sessionId: string;
+  sessionTitle: string | null;
+  taskId: string;
+  agentId: string;
+}
+
+export interface ListSecurityEventsFilter {
+  userId?: string;
+  nodeId?: SecurityCheckpointId;
+  action?: string;
+  since?: string;
+  limit?: number;
+}
 
 export interface SessionHistoryHost {
   assertSessionOwner(sessionId: string, userId: string): SessionRecord;
@@ -290,6 +320,162 @@ export class SessionHistoryStore {
       cnt: number;
     };
     return row.cnt;
+  }
+
+  listSecurityEvents(filter?: ListSecurityEventsFilter): SecurityAuditEvent[] {
+    const limit = Math.max(1, Math.min(500, filter?.limit ?? 100));
+    const conds: string[] = [
+      "re.event_type IN ('policy.denied', 'guardrail.hit', 'interaction.requested')",
+    ];
+    const args: Array<string | number> = [];
+
+    if (filter?.userId) {
+      conds.push("s.user_id = ?");
+      args.push(filter.userId);
+    }
+    if (filter?.since) {
+      conds.push("re.created_at >= ?");
+      args.push(filter.since);
+    }
+
+    const rows = this.db.sqlite
+      .prepare(
+        `SELECT re.id, re.event_type, re.payload_json, re.created_at,
+                r.task_id, r.agent_id, t.session_id, s.user_id, s.title AS session_title
+         FROM run_event re
+         JOIN run r ON r.id = re.run_id
+         JOIN task t ON t.id = r.task_id
+         JOIN session s ON s.id = t.session_id
+         WHERE ${conds.join(" AND ")}
+         ORDER BY re.created_at DESC, re.rowid DESC
+         LIMIT ?`,
+      )
+      .all(...args, limit * 3) as Array<{
+      id: string;
+      event_type: string;
+      payload_json: string;
+      created_at: string;
+      task_id: string;
+      agent_id: string;
+      session_id: string;
+      user_id: string;
+      session_title: string | null;
+    }>;
+
+    const out: SecurityAuditEvent[] = [];
+    for (const row of rows) {
+      let payload: Record<string, unknown> = {};
+      try {
+        payload = JSON.parse(row.payload_json) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      if (row.event_type === "interaction.requested" && payload.kind !== "approval") {
+        continue;
+      }
+      const nested =
+        payload.payload && typeof payload.payload === "object"
+          ? (payload.payload as Record<string, unknown>)
+          : null;
+      const nodeId = (payload.nodeId ??
+        nested?.nodeId ??
+        "pretool.approval") as SecurityCheckpointId;
+      const action =
+        row.event_type === "policy.denied"
+          ? "deny"
+          : row.event_type === "interaction.requested"
+            ? "require_approval"
+            : String(payload.action ?? "redact");
+
+      if (filter?.nodeId && nodeId !== filter.nodeId) continue;
+      if (filter?.action && action !== filter.action) continue;
+
+      const toolName =
+        typeof payload.toolName === "string"
+          ? payload.toolName
+          : typeof nested?.toolName === "string"
+            ? nested.toolName
+            : null;
+      const ruleOrGuard =
+        typeof payload.ruleId === "string"
+          ? payload.ruleId
+          : typeof payload.guardId === "string"
+            ? payload.guardId
+            : typeof nested?.guardId === "string"
+              ? nested.guardId
+              : toolName;
+      const summary =
+        typeof payload.preview === "string"
+          ? payload.preview
+          : typeof payload.reason === "string"
+            ? payload.reason
+            : typeof nested?.reason === "string"
+              ? nested.reason
+              : typeof payload.title === "string"
+                ? payload.title
+                : row.event_type;
+
+      out.push({
+        id: row.id,
+        createdAt: row.created_at,
+        eventType: row.event_type as SecurityAuditEvent["eventType"],
+        nodeId,
+        action,
+        ruleOrGuard,
+        toolName,
+        summary,
+        userId: row.user_id,
+        sessionId: row.session_id,
+        sessionTitle: row.session_title,
+        taskId: row.task_id,
+        agentId: row.agent_id,
+      });
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  countSecurityEventsByNodeSince(since: string, userId?: string): Record<string, number> {
+    const conds: string[] = [
+      "re.event_type IN ('policy.denied', 'guardrail.hit', 'interaction.requested')",
+      "re.created_at >= ?",
+    ];
+    const args: Array<string | number> = [since];
+    if (userId) {
+      conds.push("s.user_id = ?");
+      args.push(userId);
+    }
+
+    const rows = this.db.sqlite
+      .prepare(
+        `SELECT re.event_type, re.payload_json
+         FROM run_event re
+         JOIN run r ON r.id = re.run_id
+         JOIN task t ON t.id = r.task_id
+         JOIN session s ON s.id = t.session_id
+         WHERE ${conds.join(" AND ")}`,
+      )
+      .all(...args) as Array<{ event_type: string; payload_json: string }>;
+
+    const counts: Record<string, number> = {};
+    for (const row of rows) {
+      let payload: Record<string, unknown> = {};
+      try {
+        payload = JSON.parse(row.payload_json) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      if (row.event_type === "interaction.requested" && payload.kind !== "approval") {
+        continue;
+      }
+      const nested =
+        payload.payload && typeof payload.payload === "object"
+          ? (payload.payload as Record<string, unknown>)
+          : null;
+      const nodeId = String(payload.nodeId ?? nested?.nodeId ?? "pretool.approval");
+      counts[nodeId] = (counts[nodeId] ?? 0) + 1;
+    }
+    return counts;
   }
 
   exportSessionMarkdown(sessionId: string): string {

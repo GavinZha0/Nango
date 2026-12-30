@@ -117,6 +117,8 @@ export async function applyResumeInteractions(params: ResumeInteractionsParams):
               toolCallId: r.toolCallId,
               toolName,
               reason: outcome.reason,
+              nodeId: outcome.checkpoint ?? "pretool.approval",
+              ...(outcome.guardId ? { guardId: outcome.guardId } : {}),
             });
           });
           emitPersisted(

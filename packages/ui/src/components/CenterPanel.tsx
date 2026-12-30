@@ -15,6 +15,7 @@ import { BuiltinAgentEditor } from "./agents/BuiltinAgentEditor";
 import { ExternalAgentInspector } from "./agents/ExternalAgentInspector";
 import { CredentialsView } from "./CredentialsView";
 import { DataSourceEditor } from "./datasource/DataSourceEditor";
+import { GuardrailsView } from "./guardrails/GuardrailsView";
 import { KbEditor } from "./kb/KbEditor";
 import { McpInspector } from "./mcp/McpInspector";
 import { MemoryView } from "./MemoryView";
@@ -41,6 +42,7 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
   } = useWorkbenchStore();
 
   if (activeSection === "credentials") return <CredentialsView />;
+  if (activeSection === "guardrails") return <GuardrailsView />;
   if (activeSection === "settings") return <SettingsView />;
   if (activeSection === "memory") return <MemoryView />;
 

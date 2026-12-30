@@ -9,6 +9,7 @@ import {
   type ApprovalModeSource,
   type BlobRef,
   type SecurityCheck,
+  type SecurityCheckpointId,
   type SecurityDecision,
   type ToolError,
   type ToolOutcome,
@@ -62,8 +63,19 @@ export type InvokeOutcome =
       durationMs: number;
       blobRef?: BlobRef;
     }
-  | { kind: "denied"; reason: string; durationMs: number }
-  | { kind: "needs_approval"; reason: string };
+  | {
+      kind: "denied";
+      reason: string;
+      durationMs: number;
+      checkpoint?: SecurityCheckpointId;
+      guardId?: string;
+    }
+  | {
+      kind: "needs_approval";
+      reason: string;
+      checkpoint?: SecurityCheckpointId;
+      guardId?: string;
+    };
 
 export interface ToolInvokerOptions {
   security: SecurityCheck;
@@ -157,7 +169,13 @@ export class ToolInvoker {
 
     if (!hooks?.skipPolicyCheck) {
       if (pre.decision.action === "deny") {
-        return { kind: "denied", reason: pre.decision.reason, durationMs: Date.now() - startMs };
+        return {
+          kind: "denied",
+          reason: pre.decision.reason,
+          durationMs: Date.now() - startMs,
+          checkpoint: pre.decision.checkpoint,
+          guardId: pre.decision.guardId,
+        };
       }
       if (pre.decision.action === "require_approval") {
         if (ctx.suspendPolicy === "deny") {
@@ -165,9 +183,16 @@ export class ToolInvoker {
             kind: "denied",
             reason: `Approval required but caller cannot suspend: ${pre.decision.reason}`,
             durationMs: Date.now() - startMs,
+            checkpoint: pre.decision.checkpoint,
+            guardId: pre.decision.guardId,
           };
         }
-        return { kind: "needs_approval", reason: pre.decision.reason };
+        return {
+          kind: "needs_approval",
+          reason: pre.decision.reason,
+          checkpoint: pre.decision.checkpoint,
+          guardId: pre.decision.guardId,
+        };
       }
     }
 

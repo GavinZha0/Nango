@@ -40,6 +40,7 @@ import { registerDataSourceRoutes } from "./routes/datasources.js";
 import { registerKbRoutes } from "./routes/kb.js";
 import { registerMcpRoutes } from "./routes/mcp.js";
 import { registerScheduleRoutes } from "./routes/schedules.js";
+import { registerSecurityRoutes } from "./routes/security.js";
 import { registerSshRoutes } from "./routes/ssh.js";
 import { registerWorkspaceRoutes } from "./routes/workspace.js";
 import { handleGatewayWsMessage } from "./ws-handler.js";
@@ -672,6 +673,7 @@ export class RuntimeGateway {
     registerSshRoutes(this.app, routeCtx, this.sshPool);
     registerDataSourceRoutes(this.app, routeCtx);
     registerCredentialRoutes(this.app, routeCtx);
+    registerSecurityRoutes(this.app, routeCtx);
     registerMcpRoutes(this.app, routeCtx);
 
     this.app.get("/api/notifications", (c) => {

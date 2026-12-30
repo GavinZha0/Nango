@@ -5,6 +5,7 @@ import type {
   InboxRecord,
   MessageAttachment,
   RunContext,
+  SecurityCheckpointId,
   TokenUsage,
   ToolRiskLevel,
 } from "@nango/shared";
@@ -390,6 +391,10 @@ export async function runAgentLoop(
   const persistedToolCallIds = new Set<string>();
   const toolStartTimes = new Map<string, number>();
   const deniedToolCalls = new Map<string, string>();
+  const approvalMetaByCallId = new Map<
+    string,
+    { nodeId: SecurityCheckpointId; guardId?: string }
+  >();
   let stepCounter = ctx.run.stepCursor;
   let consecutiveToolErrors = 0;
   let lastStepHadToolCalls = false;
@@ -491,6 +496,8 @@ export async function runAgentLoop(
         toolCallId: toolCall.toolCallId,
         toolName: pre.effectiveName,
         reason: verdict.reason,
+        nodeId: verdict.checkpoint ?? "pretool.approval",
+        ...(verdict.guardId ? { guardId: verdict.guardId } : {}),
       });
       emitPersisted(
         "policy.denied",
@@ -501,8 +508,13 @@ export async function runAgentLoop(
       );
       return { type: "denied", reason: verdict.reason };
     }
-    if (verdict.action === "require_approval")
+    if (verdict.action === "require_approval") {
+      approvalMetaByCallId.set(toolCall.toolCallId, {
+        nodeId: verdict.checkpoint ?? "pretool.approval",
+        ...(verdict.guardId ? { guardId: verdict.guardId } : {}),
+      });
       return { type: "user-approval", reason: verdict.reason };
+    }
     return "approved";
   };
 
@@ -903,12 +915,30 @@ export async function runAgentLoop(
     for (let i = 0; i < interactions.length; i++) {
       const rec = interactions[i]!;
       const pa = pendingApprovals[i]!;
-      emitPersisted("interaction.requested", stepCounter, store.nextEventSeq(ctx.run.id), {
+      const meta = approvalMetaByCallId.get(pa.toolCallId);
+      const evtPayload = {
         interactionId: rec.id,
         kind: "approval",
         title: rec.title,
+        toolName: pa.toolName,
+        reason: pa.reason ?? "Approval required by security policy",
+        nodeId: meta?.nodeId ?? "pretool.approval",
+        ...(meta?.guardId ? { guardId: meta.guardId } : {}),
         payload: pa,
-      });
+      };
+      const persisted = store.appendRunEvent(
+        ctx.run.id,
+        stepCounter,
+        "interaction.requested",
+        evtPayload,
+      );
+      emitPersisted(
+        "interaction.requested",
+        persisted.stepNo,
+        persisted.seq,
+        persisted.payload,
+        persisted.createdAt,
+      );
     }
     return {
       status: "waiting",

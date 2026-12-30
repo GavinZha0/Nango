@@ -144,12 +144,14 @@ export class SecurityGateway implements SecurityCheck {
         return {
           action: "deny",
           reason: `Tool '${req.toolName}' denied for agent '${req.agentId}'`,
+          checkpoint: "pretool.approval",
         };
       }
       if (grant.allowedTools && !grant.allowedTools.includes(req.toolName)) {
         return {
           action: "deny",
           reason: `Tool '${req.toolName}' not in allowedTools for agent '${req.agentId}'`,
+          checkpoint: "pretool.approval",
         };
       }
     }
@@ -176,7 +178,11 @@ export class SecurityGateway implements SecurityCheck {
           this.semantics,
         );
         if (!access.allowed) {
-          return { action: "deny", reason: `${access.reason} (${key})` };
+          return {
+            action: "deny",
+            reason: `${access.reason} (${key})`,
+            checkpoint: "pretool.path",
+          };
         }
       }
 
@@ -190,6 +196,7 @@ export class SecurityGateway implements SecurityCheck {
           return {
             action: "deny",
             reason: "Command references a blocked sensitive directory or credential file",
+            checkpoint: "pretool.resource",
           };
         }
         // SECURITY: Block shell delete commands targeting critical roots (/, ~, workingDir, space).
@@ -218,6 +225,7 @@ export class SecurityGateway implements SecurityCheck {
               return {
                 action: "deny",
                 reason: `Deleting critical path '${rawTarget}' via run_cmd is forbidden`,
+                checkpoint: "pretool.resource",
               };
             }
           }
@@ -229,16 +237,27 @@ export class SecurityGateway implements SecurityCheck {
     for (const guard of this.guards.values()) {
       if (guard.stage !== "hard") continue;
       const verdict = guard.evaluate(req);
-      if (verdict) return verdict;
+      if (verdict) {
+        if (verdict.action === "allow") return verdict;
+        return {
+          ...verdict,
+          checkpoint: verdict.checkpoint ?? guard.checkpoint,
+          guardId: verdict.guardId ?? guard.id,
+        };
+      }
     }
 
     // Layer 1/3: Policy rules & policy guards evaluated by strict precedence (deny > require_approval > allow).
     let policyRuleRequireApproval: string | null = null;
-    let guardRequireApproval: string | null = null;
+    let guardRequireApproval: {
+      reason: string;
+      checkpoint: SecurityCheckpointId;
+      guardId: string;
+    } | null = null;
     for (const rule of this.rules) {
       if (!rule.toolPattern.test(req.toolName)) continue;
       if (rule.action === "deny") {
-        return { action: "deny", reason: rule.reason };
+        return { action: "deny", reason: rule.reason, checkpoint: "pretool.approval" };
       }
       if (rule.action === "require_approval" && !policyRuleRequireApproval) {
         policyRuleRequireApproval = rule.reason;
@@ -249,9 +268,19 @@ export class SecurityGateway implements SecurityCheck {
       if (guard.stage !== "policy") continue;
       const verdict = guard.evaluate(req);
       if (!verdict) continue;
-      if (verdict.action === "deny") return verdict;
+      if (verdict.action === "deny") {
+        return {
+          ...verdict,
+          checkpoint: verdict.checkpoint ?? guard.checkpoint,
+          guardId: verdict.guardId ?? guard.id,
+        };
+      }
       if (verdict.action === "require_approval" && !guardRequireApproval) {
-        guardRequireApproval = verdict.reason;
+        guardRequireApproval = {
+          reason: verdict.reason,
+          checkpoint: verdict.checkpoint ?? guard.checkpoint,
+          guardId: verdict.guardId ?? guard.id,
+        };
       } else if (verdict.action === "allow") {
         guardExplicitAllow = true;
       }
@@ -266,14 +295,29 @@ export class SecurityGateway implements SecurityCheck {
 
     if (approvalMode === "never") {
       if (approvalSource !== "agent" && policyRuleRequireApproval) {
-        return { action: "require_approval", reason: policyRuleRequireApproval };
+        return {
+          action: "require_approval",
+          reason: policyRuleRequireApproval,
+          checkpoint: "pretool.approval",
+        };
       }
       return { action: "allow" };
     }
 
-    const policyRequireApproval = policyRuleRequireApproval ?? guardRequireApproval;
-    if (policyRequireApproval) {
-      return { action: "require_approval", reason: policyRequireApproval };
+    if (policyRuleRequireApproval) {
+      return {
+        action: "require_approval",
+        reason: policyRuleRequireApproval,
+        checkpoint: "pretool.approval",
+      };
+    }
+    if (guardRequireApproval) {
+      return {
+        action: "require_approval",
+        reason: guardRequireApproval.reason,
+        checkpoint: guardRequireApproval.checkpoint,
+        guardId: guardRequireApproval.guardId,
+      };
     }
 
     // Dynamic policy-guard downgrade (e.g. verified read-only SSH command on a worst-case high-risk tool).
@@ -291,6 +335,7 @@ export class SecurityGateway implements SecurityCheck {
       return {
         action: "require_approval",
         reason: `Tool '${req.toolName}' (${risk}) requires human approval`,
+        checkpoint: "pretool.approval",
       };
     }
 

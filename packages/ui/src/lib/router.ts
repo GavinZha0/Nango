@@ -13,6 +13,7 @@ const VALID_SECTIONS: ReadonlySet<string> = new Set<NavSection>([
   "datasources",
   "mcp",
   "credentials",
+  "guardrails",
   "settings",
 ]);
 
@@ -31,7 +32,11 @@ export function parseRoute(pathname: string): ParsedRoute {
   const section = head as NavSection;
   const rawId = parts[1];
   const selectedId =
-    rawId && section !== "credentials" && section !== "settings" && section !== "memory"
+    rawId &&
+    section !== "credentials" &&
+    section !== "guardrails" &&
+    section !== "settings" &&
+    section !== "memory"
       ? decodeURIComponent(rawId)
       : null;
   return { section, selectedId };
@@ -39,7 +44,13 @@ export function parseRoute(pathname: string): ParsedRoute {
 
 export function formatRoute(section: NavSection, selectedId: string | null): string {
   if (section === "tasks" && !selectedId) return "/";
-  if (selectedId && section !== "credentials" && section !== "settings" && section !== "memory") {
+  if (
+    selectedId &&
+    section !== "credentials" &&
+    section !== "guardrails" &&
+    section !== "settings" &&
+    section !== "memory"
+  ) {
     return `/${section}/${encodeURIComponent(selectedId)}`;
   }
   return `/${section}`;

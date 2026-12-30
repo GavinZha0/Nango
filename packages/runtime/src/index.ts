@@ -28,6 +28,7 @@ export * from "./gateway/server.js";
 export * from "./gateway/routes/ssh.js";
 export * from "./gateway/routes/datasources.js";
 export * from "./guardrails/index.js";
+export * from "./guardrails/map.js";
 export * from "./guardrails/sanitize.js";
 export * from "./guardrails/stream-redactor.js";
 export * from "./triggers/async-poller.js";

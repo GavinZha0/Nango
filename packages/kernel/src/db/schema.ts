@@ -109,6 +109,7 @@ CREATE TABLE IF NOT EXISTS run_event (
   UNIQUE(run_id, seq)
 );
 CREATE INDEX IF NOT EXISTS idx_run_event_run_seq ON run_event(run_id, seq);
+CREATE INDEX IF NOT EXISTS idx_run_event_type_created ON run_event(event_type, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS interaction (
   id TEXT PRIMARY KEY,

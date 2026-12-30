@@ -19,6 +19,9 @@ import type {
   RunEventRecord,
   RunRecord,
   ScheduleConfig,
+  SecurityCheckpointId,
+  SecurityNodeKind,
+  SecurityStage,
   SessionRecord,
   SkillDefinition,
   SshHostConfig,
@@ -847,4 +850,74 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  getSecurityMap: () => request<SecurityMapDto>("/api/security/map"),
+  listSecurityAudit: (filter?: {
+    nodeId?: SecurityCheckpointId;
+    action?: string;
+    userId?: string;
+    since?: string;
+    limit?: number;
+  }) => {
+    const params = new URLSearchParams();
+    if (filter?.nodeId) params.set("nodeId", filter.nodeId);
+    if (filter?.action) params.set("action", filter.action);
+    if (filter?.userId) params.set("userId", filter.userId);
+    if (filter?.since) params.set("since", filter.since);
+    if (filter?.limit) params.set("limit", String(filter.limit));
+    const qs = params.toString();
+    return request<SecurityAuditResponseDto>(`/api/security/audit${qs ? `?${qs}` : ""}`);
+  },
 };
+
+export interface SecurityMapNodeDto {
+  id: SecurityCheckpointId;
+  stage: SecurityStage;
+  kind: SecurityNodeKind;
+  title: string;
+  description: string;
+  owner: string;
+  planned: boolean;
+  configKeys?: readonly string[];
+  linkedSettings?: readonly string[];
+  enabled: boolean;
+  status: "implemented" | "planned";
+  summary: string;
+  guards: string[];
+  hits24h: number;
+}
+
+export interface SecurityMapDto {
+  nodes: SecurityMapNodeDto[];
+  totals: {
+    total: number;
+    alwaysOn: number;
+    configurable: number;
+    platform: number;
+    planned: number;
+    hits24h: number;
+  };
+  role: UserRole;
+  readOnly: boolean;
+}
+
+export interface SecurityAuditEventDto {
+  id: string;
+  createdAt: string;
+  eventType: "policy.denied" | "interaction.requested" | "guardrail.hit";
+  nodeId: SecurityCheckpointId;
+  action: string;
+  ruleOrGuard: string | null;
+  toolName: string | null;
+  summary: string;
+  userId: string;
+  sessionId: string;
+  sessionTitle: string | null;
+  taskId: string;
+  agentId: string;
+}
+
+export interface SecurityAuditResponseDto {
+  events: SecurityAuditEventDto[];
+  role: UserRole;
+  readOnly: boolean;
+}

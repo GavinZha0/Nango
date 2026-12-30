@@ -9,6 +9,7 @@ import {
   KeyRound,
   ListTodo,
   Settings,
+  ShieldCheck,
   Terminal,
   Users,
 } from "lucide-react";
@@ -32,6 +33,7 @@ const TOP_ITEMS: Array<{ id: NavSection; label: string; icon: NavIcon }> = [
 
 const BOTTOM_ITEMS: Array<{ id: NavSection; label: string; icon: NavIcon }> = [
   { id: "credentials", label: "Credentials", icon: KeyRound },
+  { id: "guardrails", label: "Guardrails", icon: ShieldCheck },
   { id: "settings", label: "Settings", icon: Settings },
 ];
 
@@ -39,7 +41,8 @@ export function LeftRail({ pendingApprovals }: { pendingApprovals: number }) {
   const { activeSection, leftOpen, setSection } = useWorkbenchStore();
 
   const renderItem = ({ id, label, icon: Icon }: (typeof TOP_ITEMS)[number]) => {
-    const isFullView = id === "credentials" || id === "settings" || id === "memory";
+    const isFullView =
+      id === "credentials" || id === "guardrails" || id === "settings" || id === "memory";
     const active = isFullView ? activeSection === id : leftOpen && activeSection === id;
     return (
       <button

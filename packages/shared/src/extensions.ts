@@ -207,8 +207,13 @@ export interface ToolProvider {
 
 export type SecurityDecision =
   | { action: "allow" }
-  | { action: "deny"; reason: string }
-  | { action: "require_approval"; reason: string };
+  | { action: "deny"; reason: string; checkpoint?: SecurityCheckpointId; guardId?: string }
+  | {
+      action: "require_approval";
+      reason: string;
+      checkpoint?: SecurityCheckpointId;
+      guardId?: string;
+    };
 
 export interface ToolPolicyRequest {
   toolName: string;

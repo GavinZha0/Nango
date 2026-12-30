@@ -150,7 +150,8 @@ rules:
 - Checkpoint 4 tool output sanitizer ([packages/runtime/src/guardrails/sanitize.ts](../../packages/runtime/src/guardrails/sanitize.ts)) and Checkpoint 5 hold-back stream redactor ([packages/runtime/src/guardrails/stream-redactor.ts](../../packages/runtime/src/guardrails/stream-redactor.ts)) plus > 8 KB `BlobStore` externalization.
 - Child-process environment stripping (safe baseline allowlist only) in `LocalFsToolProvider` (`run_cmd`) and `McpHubToolProvider` (`stdio` transport, injecting only the server's own credential env var).
 - Mandatory `formatInboxAsData()` untrusted framing ([packages/kernel/src/inbox-outbox.ts](../../packages/kernel/src/inbox-outbox.ts)).
-- Parallel multi-tool persisted HITL approvals with fail-closed decision checks, immediate `streamText` halt on `ask`/`waitFor` suspension, and `policy.denied` Trace events ([packages/runtime/src/harness/agent-loop.ts](../../packages/runtime/src/harness/agent-loop.ts)).
+- Parallel multi-tool persisted HITL approvals with fail-closed decision checks, immediate `streamText` halt on `ask`/`waitFor` suspension, and `nodeId`/`guardId`-attributed `policy.denied` and approval `interaction.requested` audit events ([packages/runtime/src/harness/agent-loop.ts](../../packages/runtime/src/harness/agent-loop.ts), [packages/kernel/src/store/history.ts](../../packages/kernel/src/store/history.ts)).
+- Read-only Guardrails Map & Audit API (`GET /api/security/map`, `GET /api/security/audit` with member own-session scoping in [packages/runtime/src/gateway/routes/security.ts](../../packages/runtime/src/gateway/routes/security.ts)) and `/guardrails` UI page (5-stage Map + detail drawer + Audit tab in [packages/ui/src/components/guardrails/GuardrailsView.tsx](../../packages/ui/src/components/guardrails/GuardrailsView.tsx)).
 
 ### Follow-Up Work
 1. Wire secret redaction into streamed LLM text, logs, and error envelopes; add pattern-based secret detection.

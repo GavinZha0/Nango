@@ -3,6 +3,7 @@ export * from "./db/client.js";
 export * from "./db/blobs.js";
 export * from "./db/lock.js";
 export * from "./store.js";
+export type { ListSecurityEventsFilter, SecurityAuditEvent } from "./store/history.js";
 export * from "./recovery.js";
 export * from "./scheduler.js";
 export * from "./inbox-outbox.js";
