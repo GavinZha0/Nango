@@ -1,0 +1,26 @@
+{
+  "name": "@nango/testkit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./core": "./src/core/index.ts",
+    "./llm": "./src/llm/index.ts",
+    "./fake-llm": "./src/fake-llm-server/index.ts",
+    "./runtime": "./src/runtime/index.ts",
+    "./seed": "./src/seed/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@nango/runtime": "workspace:*",
+    "@nango/shared": "workspace:*",
+    "ai": "^7.1.21",
+    "vitest": "^5.1.2",
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.2"
+  }
+}

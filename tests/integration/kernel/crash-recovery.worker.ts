@@ -112,11 +112,11 @@ const deps: DelegatingStrategyDeps = {
         writeTools: new Set(["publish_report"]),
       };
     }
-    return { tools: {} };
+    return { tools: {} as Record<string, typeof writeTool>, writeTools: new Set<string>() };
   },
   resolveModel: (agentId, ctx) =>
     new MockLanguageModelV4({
-      doStream: async ({ prompt }) => {
+      doStream: async ({ prompt }: { prompt: unknown }) => {
         const promptText = JSON.stringify(prompt);
 
         // Steering test

@@ -197,6 +197,9 @@ importers:
       '@commitlint/config-conventional':
         specifier: ^21.3.0
         version: 21.3.0
+      '@nango/testkit':
+        specifier: workspace:*
+        version: link:tests/testkit
       '@playwright/test':
         specifier: ^1.66.1
         version: 1.66.1
@@ -432,6 +435,28 @@ importers:
       vite:
         specifier: ^8.4.6
         version: 8.4.6(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1)
+
+  tests/testkit:
+    dependencies:
+      '@nango/runtime':
+        specifier: workspace:*
+        version: link:../../packages/runtime
+      '@nango/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+      ai:
+        specifier: ^7.1.21
+        version: 7.1.21(zod@4.6.7)
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.6(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1))
+      ws:
+        specifier: ^8.23.4
+        version: 8.23.4
+    devDependencies:
+      '@types/ws':
+        specifier: ^8.18.2
+        version: 8.18.2
 
 packages:
 

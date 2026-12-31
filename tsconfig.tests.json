@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "Bundler"
+  },
+  "include": [
+    "tests/integration/**/*.ts",
+    "tests/e2e/**/*.ts",
+    "tests/smoke/**/*.ts",
+    "packages/runtime/tests/testkit-pilot.test.ts"
+  ]
+}

@@ -1,6 +1,7 @@
 packages:
   - packages/*
   - packages/domains/*
+  - tests/testkit
 
 catalog:
   zod: ^4.6.7

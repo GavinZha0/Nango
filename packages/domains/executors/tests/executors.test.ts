@@ -46,6 +46,7 @@ function makeRunCtx(agentId: string, goal: string): RunContext {
       waitFor: null,
       workingDir: null,
       unattended: false,
+      scheduleId: null,
       status: "running",
       outcomeSummary: null,
       error: null,
@@ -285,7 +286,8 @@ describe("packages/domains/executors", () => {
     } | null = null;
     const hub = new ExternalAgentHub({
       getEndpoints: () => endpoints,
-      resolveHeaders: async (ref) => (ref ? { Authorization: "Bearer secret-tok" } : {}),
+      resolveHeaders: async (ref): Promise<Record<string, string>> =>
+        ref ? { Authorization: "Bearer secret-tok" } : {},
       getLastSessionExternalRef: () => savedRef,
       fetchImpl: mockFetch,
     });
@@ -309,7 +311,7 @@ describe("packages/domains/executors", () => {
     for await (const _ of hub.rest.start(difyTurn1, new AbortController().signal)) {
       // consume
     }
-    expect(savedRef?.contextId).toBe("conv_42");
+    expect((savedRef as { contextId?: string } | null)?.contextId).toBe("conv_42");
 
     const difyTurn2 = makeRunCtx("ext:my-dify:helper", "turn 2");
     difyTurn2.task.id = "tsk_2";
@@ -423,7 +425,7 @@ describe("packages/domains/executors", () => {
     expect(ev1.some((e) => e.type === "text.message" && e.payload.text === "fresh-reply")).toBe(
       true,
     );
-    expect(savedRef?.contextId).toBe("cls_99");
+    expect((savedRef as { contextId?: string } | null)?.contextId).toBe("cls_99");
 
     // Turn 2: automatically injects --resume cls_99
     const c2 = makeRunCtx("ext:local-claude:local-claude", "second");
@@ -445,7 +447,7 @@ describe("packages/domains/executors", () => {
     expect(aev1.some((e) => e.type === "text.message" && e.payload.text === "agy-fresh")).toBe(
       true,
     );
-    expect(savedRef?.contextId).toBe("agy_conv_7");
+    expect((savedRef as { contextId?: string } | null)?.contextId).toBe("agy_conv_7");
 
     const a2 = makeRunCtx("ext:local-agy:local-agy", "second");
     a2.task.id = "tsk_3";
