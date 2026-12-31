@@ -227,6 +227,7 @@ export interface TestRuntimeHandle {
   url: string;
   wsUrl: string;
   anon(): ApiClient;
+  login(email: string, password: string): Promise<ApiClient>;
   admin(opts?: { email?: string; displayName?: string; password?: string }): Promise<ApiClient>;
   member(name?: string, opts?: { password?: string }): Promise<ApiClient>;
   restart(): Promise<void>;
@@ -287,6 +288,20 @@ export async function startTestRuntime(
     anon() {
       return track(new ApiClient(started.url));
     },
+    async login(email, password) {
+      const client = track(new ApiClient(started.url));
+      const res = await client.post<{ token: string; user: { userId: string } }>(
+        "/api/auth/login",
+        { email, password },
+      );
+      if (!res.ok) {
+        throw new Error(`Login failed (${res.status}): ${JSON.stringify(res.body)}`);
+      }
+      client.token = res.body.token;
+      client.userId = res.body.user.userId;
+      client.email = email;
+      return client;
+    },
     async admin(adminOpts = {}) {
       if (cachedAdmin) return cachedAdmin;
       const email = adminOpts.email ?? "admin@test.local";
@@ -297,6 +312,10 @@ export async function startTestRuntime(
         "/api/auth/setup",
         { email, displayName, password },
       );
+      if (setup.status === 409) {
+        cachedAdmin = await handle.login(email, password);
+        return cachedAdmin;
+      }
       if (!setup.ok) {
         throw new Error(`Admin setup failed (${setup.status}): ${JSON.stringify(setup.body)}`);
       }

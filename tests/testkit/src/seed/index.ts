@@ -27,18 +27,18 @@ export function llmCredential(opts: {
   baseUrl: string;
   apiKey?: string;
   provider?: string;
-  scope?: "shared" | "personal";
+  ownerUserId?: string;
 }): CreateCredentialRequest {
   return CreateCredentialRequestSchema.parse({
     name: opts.name ?? "test-llm",
     serviceType: "llm",
     authType: "api_key",
     provider: opts.provider ?? "openai",
-    scope: opts.scope ?? "shared",
-    payload: { apiKey: opts.apiKey ?? "sk-testkit-fake-key-123456" },
+    payload: { key: opts.apiKey ?? "sk-testkit-fake-key-123456" },
     metadata: {
       apiProtocol: "openai-compatible",
       baseUrl: opts.baseUrl,
+      ...(opts.ownerUserId ? { ownerUserId: opts.ownerUserId } : {}),
     },
   });
 }
