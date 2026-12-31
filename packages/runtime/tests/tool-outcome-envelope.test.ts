@@ -44,8 +44,7 @@ describe("Unified ToolOutcome envelope & model output (T4.5 acceptance)", () => 
     security.setGrant({ agentId: "assistant", allowWrites: true, approvalMode: "auto" });
     security.setRules([
       {
-        id: "deny-secret-path",
-        effect: "deny",
+        action: "deny",
         toolPattern: /^read_file$/,
         reason: "Access to /etc/shadow is forbidden",
       },
@@ -267,7 +266,7 @@ describe("Unified ToolOutcome envelope & model output (T4.5 acceptance)", () => 
             ssh_probe: tool({
               description: "SSH probe",
               inputSchema: z.object({ hostId: z.string() }),
-              execute: async () => {
+              execute: async (): Promise<unknown> => {
                 throw new NangoError("NOT_FOUND", "Unknown SSH host 'missing'", {
                   hint: "Available hosts: prod-01",
                 });
@@ -276,7 +275,11 @@ describe("Unified ToolOutcome envelope & model output (T4.5 acceptance)", () => 
             shell_probe: tool({
               description: "Shell probe",
               inputSchema: z.object({}),
-              execute: async () => ({ exitCode: 1, stdout: "", stderr: "grep: no matches" }),
+              execute: async (): Promise<unknown> => ({
+                exitCode: 1,
+                stdout: "",
+                stderr: "grep: no matches",
+              }),
             }),
           },
           writeTools: new Set(),
@@ -514,11 +517,13 @@ describe("Unified ToolOutcome envelope & model output (T4.5 acceptance)", () => 
       userId: "local",
       task,
       run,
-      signal: new AbortController().signal,
+      agentId: task.agentId ?? "assistant",
+      workingDir: null,
+      unattended: false,
+      resumeFromSleep: false,
       resumeInteractions: [],
-      wakeReceipts: [],
-      inbox: kernel.inbox,
-      store: kernel.store,
+      security: kernel.security,
+      emit: () => {},
       primitives: {} as never,
     });
     const toolMsg = messages.find((m) => m.role === "tool");

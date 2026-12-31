@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fakeTurn } from "@nango/testkit/fake-llm";
+import { fakeTurn } from "@nango/testkit/fake-llm/server";
 import { expect, test } from "../fixtures";
 
 test.describe("HITL approval journey", () => {

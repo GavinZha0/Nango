@@ -7,6 +7,7 @@
     "./core": "./src/core/index.ts",
     "./llm": "./src/llm/index.ts",
     "./fake-llm": "./src/fake-llm-server/index.ts",
+    "./fake-llm/server": "./src/fake-llm-server/server.ts",
     "./fake-mcp": "./src/fake-mcp-server/index.ts",
     "./runtime": "./src/runtime/index.ts",
     "./seed": "./src/seed/index.ts"

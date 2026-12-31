@@ -162,10 +162,16 @@ describe("P1.3A foundation: config, credentials, session history, ToolRegistry, 
           strategy: "react",
           temperature: 0.3,
           maxSteps: 30,
+          toolTimeoutSec: 60,
           allowWrites: false,
           approvalMode: "auto",
           mcpServers: [],
+          toolGroups: [],
+          toolDiscoveryMode: "direct",
           skills: [],
+          kbs: [],
+          sshHosts: [],
+          dataSources: [],
           systemPrompt: "",
           sourcePath: "",
         },
@@ -191,10 +197,16 @@ describe("P1.3A foundation: config, credentials, session history, ToolRegistry, 
           strategy: "react",
           temperature: 0.3,
           maxSteps: 30,
+          toolTimeoutSec: 60,
           allowWrites: false,
           approvalMode: "auto",
           mcpServers: [],
+          toolGroups: [],
+          toolDiscoveryMode: "direct",
           skills: [],
+          kbs: [],
+          sshHosts: [],
+          dataSources: [],
           systemPrompt: "",
           sourcePath: "",
         },
@@ -288,9 +300,12 @@ describe("P1.3A foundation: config, credentials, session history, ToolRegistry, 
     expect(writeTools.has("run_cmd")).toBe(true);
     expect(writeTools.has("read_file")).toBe(false);
 
-    const writeExec = (tools.write_file as { execute: (args: unknown) => Promise<unknown> })
-      .execute;
-    const readExec = (tools.read_file as { execute: (args: unknown) => Promise<unknown> }).execute;
+    const writeExec = (
+      tools.write_file as unknown as { execute: (args: unknown) => Promise<unknown> }
+    ).execute;
+    const readExec = (
+      tools.read_file as unknown as { execute: (args: unknown) => Promise<unknown> }
+    ).execute;
 
     // Write & read inside workspace
     const wRes = (await writeExec({ path: "notes.txt", content: "line1\nline2" })) as {
@@ -331,7 +346,8 @@ describe("P1.3A foundation: config, credentials, session history, ToolRegistry, 
     const prevSecret = process.env.NANGO_TEST_SECRET_LEAK;
     process.env.NANGO_TEST_SECRET_LEAK = "should-not-leak";
     try {
-      const cmdExec = (tools.run_cmd as { execute: (args: unknown) => Promise<unknown> }).execute;
+      const cmdExec = (tools.run_cmd as unknown as { execute: (args: unknown) => Promise<unknown> })
+        .execute;
       const echoCmd =
         process.platform === "win32"
           ? 'Write-Output "VAL=$env:NANGO_TEST_SECRET_LEAK"'

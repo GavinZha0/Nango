@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { test as base } from "@playwright/test";
-import type { FakeLlmTurn, RecordedLlmRequest } from "@nango/testkit/fake-llm";
+import type { FakeLlmTurn, RecordedLlmRequest } from "@nango/testkit/fake-llm/server";
 import { E2E_FAKE_LLM_ORIGIN } from "./constants";
 
 export interface FakeLlmControl {

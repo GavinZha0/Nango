@@ -24,8 +24,8 @@ afterEach(() => {
   while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
 });
 
-function streamChunks(chunks: Parameters<typeof simulateReadableStream>[0]["chunks"]) {
-  return { stream: simulateReadableStream({ chunks }) };
+function streamChunks(chunks: unknown[]): { stream: ReadableStream<never> } {
+  return { stream: simulateReadableStream({ chunks: chunks as never[] }) };
 }
 
 const FINISH_STOP = {
@@ -305,10 +305,16 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
           strategy: "react",
           temperature: 0.3,
           maxSteps: 30,
+          toolTimeoutSec: 60,
           allowWrites: false,
           approvalMode: "auto",
           mcpServers: [],
+          toolGroups: [],
+          toolDiscoveryMode: "direct",
           skills: [],
+          kbs: [],
+          sshHosts: [],
+          dataSources: [],
           systemPrompt: "",
           sourcePath: "",
         },
@@ -326,10 +332,16 @@ describe("Kernel & Runtime hardening (multi-turn, multi-approval, follow-up, fas
         strategy: "react",
         temperature: 0.3,
         maxSteps: 30,
+        toolTimeoutSec: 60,
         allowWrites: false,
         approvalMode: "auto",
         mcpServers: [],
+        toolGroups: [],
+        toolDiscoveryMode: "direct",
         skills: [],
+        kbs: [],
+        sshHosts: [],
+        dataSources: [],
         systemPrompt: "",
         sourcePath: "",
       },

@@ -25,8 +25,8 @@ afterEach(() => {
   while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
 });
 
-function streamChunks(chunks: Parameters<typeof simulateReadableStream>[0]["chunks"]) {
-  return { stream: simulateReadableStream({ chunks }) };
+function streamChunks(chunks: unknown[]): { stream: ReadableStream<never> } {
+  return { stream: simulateReadableStream({ chunks: chunks as never[] }) };
 }
 
 const FINISH_STOP = {
@@ -253,12 +253,12 @@ describe("ToolInvoker, approval overrides, secret redaction, and read_tool_outpu
             read_big: tool({
               description: "Return 50KB output",
               inputSchema: z.object({}),
-              execute: async () => bigText,
+              execute: async () => ({ text: bigText }),
             }),
             fail_secret: tool({
               description: "Throw error containing secret",
               inputSchema: z.object({}),
-              execute: async () => {
+              execute: async (): Promise<unknown> => {
                 throw new Error(`Upstream failed with ${secret}`);
               },
             }),

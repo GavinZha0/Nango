@@ -32,7 +32,7 @@ describe("guardrails checkpoint catalog (drift test)", () => {
       spaceDir: join(rootDir, "space"),
       dataDir: join(rootDir, "data"),
       watchWorkspace: false,
-      startTriggers: false,
+      warmUp: false,
     });
 
     try {
@@ -100,7 +100,7 @@ describe("guardrails checkpoint catalog (drift test)", () => {
       spaceDir: join(rootDir, "space"),
       dataDir: join(rootDir, "data"),
       watchWorkspace: false,
-      startTriggers: false,
+      warmUp: false,
     });
 
     try {
@@ -140,7 +140,6 @@ describe("guardrails checkpoint catalog (drift test)", () => {
       const adminSes = rt.kernel.store.createSession({
         userId: admin.userId,
         activeAgentId: "assistant",
-        title: "Admin Session",
       });
       const adminTask = rt.kernel.store.createTask({
         sessionId: adminSes.id,
@@ -163,7 +162,6 @@ describe("guardrails checkpoint catalog (drift test)", () => {
       const memberSes = rt.kernel.store.createSession({
         userId: memberUser.userId,
         activeAgentId: "assistant",
-        title: "Member Session",
       });
       const memberTask = rt.kernel.store.createTask({
         sessionId: memberSes.id,

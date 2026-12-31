@@ -198,11 +198,9 @@ describe("WorkspaceManager (~/Nango/space & ~/Nango/data)", () => {
 
   it("bypasses allowedTools for client co-edit tools while still honoring deniedTools", async () => {
     const registry = new ToolRegistry();
-    registry.register(
-      new ClientToolProvider({
-        requestClientTool: async () => ({ ok: true }),
-      }),
-    );
+    const clientProvider = new ClientToolProvider();
+    clientProvider.setInvoker(async () => ({ ok: true }));
+    registry.register(clientProvider);
 
     const mounted = await registry.resolveMountedToolNames({
       agentId: "a1",

@@ -37,6 +37,7 @@ function makeExecCtx(agentId = "agent-1", userId = "user-1"): ToolExecContext {
     runId: "run-1",
     sessionId: "session-1",
     workingDir: process.cwd(),
+    unattended: false,
     signal: new AbortController().signal,
   };
 }
@@ -192,6 +193,7 @@ describe("SkillToolProvider progressive disclosure", () => {
     const caps = {
       agentId: "agent-1",
       userId: "user-1",
+      allowWrites: false,
       skills: ["small-skill", "large-skill"],
     };
     const promptBlocks = await provider.promptBlocks(caps);

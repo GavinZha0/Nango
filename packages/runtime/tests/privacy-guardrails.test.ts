@@ -138,7 +138,7 @@ describe("G4 sensitive data protection & privacy rules engine", () => {
       spaceDir,
       dataDir: join(rootDir, "data"),
       watchWorkspace: false,
-      startTriggers: false,
+      warmUp: false,
     });
 
     try {
@@ -318,7 +318,6 @@ describe("G4 sensitive data protection & privacy rules engine", () => {
       const ses = rt.kernel.store.createSession({
         userId: admin.userId,
         activeAgentId: "assistant",
-        title: "Export test",
       });
       const task = rt.kernel.store.createTask({
         sessionId: ses.id,

@@ -24,8 +24,8 @@ afterEach(() => {
   while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
 });
 
-function streamChunks(chunks: Parameters<typeof simulateReadableStream>[0]["chunks"]) {
-  return { stream: simulateReadableStream({ chunks }) };
+function streamChunks(chunks: unknown[]): { stream: ReadableStream<never> } {
+  return { stream: simulateReadableStream({ chunks: chunks as never[] }) };
 }
 
 const FINISH_STOP = {
@@ -153,7 +153,6 @@ describe("Supervisor and Plan-Execute strategy hardening", () => {
       goal: "Analyze",
       strategy: "plan_execute",
       status: "failed",
-      error: "process_crashed",
     });
     const child1 = kernel.store.createTask({
       sessionId: ses.id,
@@ -188,7 +187,6 @@ describe("Supervisor and Plan-Execute strategy hardening", () => {
       goal: "Analyze missing child",
       strategy: "plan_execute",
       status: "failed",
-      error: "process_crashed",
     });
     kernel.store.createTask({
       sessionId: ses.id,

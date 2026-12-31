@@ -55,6 +55,7 @@ describe("T5 Human Interaction (ask choice/question, suggest_replies, answer-by-
           unattended: overrides.unattended,
           resumeFromSleep: false,
           resumeInteractions: [],
+          security: kernel.security,
           emit: () => {},
           primitives: {} as never,
         };
@@ -342,14 +343,20 @@ describe("T5 Human Interaction (ask choice/question, suggest_replies, answer-by-
         urlTemplate: "https://agent.example.test/a2a",
         enabled: true,
         syncTimeoutSec: 10,
+        agentIds: [],
+        sendFullHistory: false,
       }),
       getDiscoveredAgent: () => ({
         key: "ext:remote-1:helper",
+        id: "helper",
         endpointId: "remote-1",
+        endpointName: "Remote 1",
         remoteAgentId: "helper",
         name: "Helper",
         kind: "a2a",
-        capabilities: { streaming: false },
+        executorKind: "a2a",
+        endpoint: "https://agent.example.test/a2a",
+        capabilities: { streaming: false, asyncTasks: false, hitl: true, resume: false },
       }),
       resolveHeaders: async () => ({}),
       fetchImpl: async () =>
@@ -399,9 +406,10 @@ describe("T5 Human Interaction (ask choice/question, suggest_replies, answer-by-
           unattended: false,
           resumeFromSleep: false,
           resumeInteractions: [],
+          security: kernel.security,
           emit: () => {},
           primitives: {
-            ask: async (spec) => {
+            ask: async (spec: { kind: string; payload: unknown }) => {
               asked.push({ kind: spec.kind, payload: spec.payload });
               return { interactionId: "int_1" };
             },

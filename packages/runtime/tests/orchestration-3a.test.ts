@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NangoKernel } from "@nango/kernel";
 import type { RunMetrics, ScheduleConfig } from "@nango/shared";
-import { simulateReadableStream, tool } from "ai";
+import { simulateReadableStream, tool, type ToolSet } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
@@ -20,6 +20,7 @@ import {
   resolveSubmissionTarget,
   saveAgentFile,
   validatePlanDag,
+  type DelegatingStrategyDeps,
 } from "../src/index.js";
 
 const dirs: string[] = [];
@@ -212,7 +213,6 @@ describe("Phase 3A: Target/Strategy Resolution (O-1a), Nango Delegation (O-2a), 
         goal: "Run daily plan",
         startAt: "2026-01-01T00:00:00Z",
         timezone: "UTC",
-        sourcePath: "",
       };
       const trigger = new ScheduleTrigger({
         kernel,
@@ -453,38 +453,28 @@ describe("Phase 3A: Target/Strategy Resolution (O-1a), Nango Delegation (O-2a), 
     const buildKernel = () => {
       const k = new NangoKernel({ dataDir: dir, maxConcurrentRuns: 1 });
       const exec = new BuiltinExecutor();
-      const deps = {
+      const deps: DelegatingStrategyDeps = {
         store: k.store,
         inbox: k.inbox,
-        resolveTools: (
-          agentId: string,
-          ctx: {
-            primitives: {
-              ask: (spec: {
-                kind: "question";
-                title: string;
-                payload: unknown;
-                toolCallId?: string;
-              }) => Promise<{ interactionId: string }>;
-            };
-          },
-        ) =>
-          agentId === "qa-member"
-            ? {
-                tools: {
-                  ask: tool({
-                    description: "Ask user a question",
-                    inputSchema: z.object({
-                      kind: z.literal("question"),
-                      title: z.string(),
-                      payload: z.unknown(),
-                    }),
-                    execute: async (input, opts) =>
-                      ctx.primitives.ask({ ...input, toolCallId: opts.toolCallId }),
+        resolveTools: (agentId, ctx) => {
+          if (agentId === "qa-member") {
+            return {
+              tools: {
+                ask: tool({
+                  description: "Ask user a question",
+                  inputSchema: z.object({
+                    kind: z.literal("question"),
+                    title: z.string(),
+                    payload: z.unknown(),
                   }),
-                },
-              }
-            : { tools: {} },
+                  execute: async (input, opts) =>
+                    ctx.primitives.ask({ ...input, toolCallId: opts.toolCallId }),
+                }),
+              },
+            };
+          }
+          return { tools: {} as ToolSet };
+        },
         resolveDelegateTarget: (targetId: string) => ({
           agentId: targetId,
           executorKind: "builtin",

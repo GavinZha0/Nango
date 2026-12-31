@@ -1,4 +1,4 @@
-import { startFakeLlm } from "./index.js";
+import { startFakeLlm } from "./server.js";
 
 const portIdx = process.argv.indexOf("--port");
 const portArg = portIdx !== -1 ? Number(process.argv[portIdx + 1]) : undefined;
