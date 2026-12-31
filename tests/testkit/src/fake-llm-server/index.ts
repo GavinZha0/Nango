@@ -325,6 +325,7 @@ export async function startFakeLlm(opts: { port?: number } = {}): Promise<FakeLl
   const close = () => {
     if (closed) return Promise.resolve();
     closed = true;
+    server.closeAllConnections?.();
     return new Promise<void>((resolve) => server.close(() => resolve()));
   };
 

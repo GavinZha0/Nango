@@ -45,6 +45,12 @@ export default defineConfig({
   ],
   webServer: [
     {
+      command: "node --import tsx/esm tests/testkit/src/fake-llm-server/cli.ts --port 9339",
+      url: "http://127.0.0.1:9339/health",
+      reuseExistingServer: false,
+      timeout: 30_000,
+    },
+    {
       command: `node --import tsx/esm packages/runtime/src/dev-server.ts --port 9319 --data-dir "${dataDir}" --space-dir "${spaceDir}"`,
       url: "http://127.0.0.1:9319/api/health",
       reuseExistingServer: false,

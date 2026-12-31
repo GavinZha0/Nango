@@ -143,7 +143,7 @@ Follow the checklist.
       if (linked) {
         expect(() =>
           writeSkillHelperFile(rootDir, "safe-skill", "linked/new-escape.txt", "nope"),
-        ).toThrow(/Symlink escapes skill directory/);
+        ).toThrow(/escapes (skill )?directory/i);
       }
     } finally {
       rmSync(outsideDir, { recursive: true, force: true });

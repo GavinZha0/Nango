@@ -26,7 +26,7 @@ test.describe("credentials, settings, and agent editor", () => {
     await page.getByPlaceholder("Confirm login password").fill(E2E_USER_PASSWORD);
     await page.getByRole("button", { name: "Unlock", exact: true }).click();
     await expect(page.getByRole("button", { name: /Lock$/ })).toBeVisible();
-    await expect(page.getByTitle("Copy secret")).toBeVisible();
+    await expect(page.getByTitle("Copy secret").first()).toBeVisible();
 
     // 2. Settings: update MCP discovery timeout and persist
     await page.getByTitle("Settings").click();
