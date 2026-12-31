@@ -9,6 +9,7 @@ Live docs describe the **current effective contract**. Design trade-offs and ope
 - [credentials-and-auth.md](./01-architecture/credentials-and-auth.md) — Unified `CredentialVault` (AES-256-GCM, file master key; OS Keychain planned), `AuthResolver` (static / OAuth client credentials / OAuth 2.1 PKCE refresh / Token Server; SigV4 / mTLS planned), and 7-surface leakage defense
 - [security-and-guardrails.md](./01-architecture/security-and-guardrails.md) — 5-stage safety pipeline, 13-checkpoint Guardrail Map & Audit UI, consolidated `policies.yaml` with sensitive-data & privacy rules, Layer 1 hard invariants + domain-owned `ToolProvider.guards()`, approval classification with `auto`/`never` modes, and planned Decision Model moderation
 - [team-and-distributed-workbench.md](./01-architecture/team-and-distributed-workbench.md) — Equal-rights small-team Linux server mode (`session.user_id`, zero RBAC), Server Switcher topology, optional Git-based asset distribution, and configuration-driven security baseline (no hardcoded local/team mode)
+- [testing-architecture.md](./01-architecture/testing-architecture.md) — L1/L2/L3/L4 testing architecture, `@nango/testkit` harness (`fake-llm-server`, `fake-mcp-server`, `startTestRuntime`), Vitest projects & strict tags, Playwright E2E setup, CI gates, and coverage roadmap
 - [desktop-shell.md](./01-architecture/desktop-shell.md) — **Planned** thin Electron wrapper (< 500 LOC): Node 26 sidecar supervision, tray residency with window-close RAM reclamation, OS Keychain (`safeStorage`) bridge, native notifications, and packaging
 
 ## 02 — Micro-Kernel
@@ -36,10 +37,8 @@ Live docs describe the **current effective contract**. Design trade-offs and ope
 - [testing-platform.md](./04-features/testing-platform.md) — Unified 3-tier testing engine (`verification` / `evaluation` / `web-auto` via `UIAutomationDriver`), immutable plans, QuickJS WASM assertions, tool-less LLM & local/online Decision Model Judges, and full-lifecycle QA Copilot
 - [voice-and-web-search.md](./04-features/voice-and-web-search.md) — Three-stage decoupled Voice (Client-VAD + local SenseVoice / AI SDK ASR-TTS) and MCP-first Web Search (SearXNG / Jina / Exa / Tavily / Brave via MCP Hub & OpenAPI)
 
-## Reviews and Implementation Plan
-- [2026-12-28-implementation-plan.md](./reviews/2026-12-28-implementation-plan.md) — **Authoritative** phased plan (P0 kernel/runtime fixes → orchestration → always-on → V1 feature migration) with acceptance tests; supersedes the reviews as the task list
+## Reviews
 - [2026-12-28-consolidated-final-review.md](./reviews/2026-12-28-consolidated-final-review.md) — Design rationale and evidence (frozen)
-- [2026-12-28-runtime-kernel-final-review.md](./reviews/2026-12-28-runtime-kernel-final-review.md), [2026-12-28-architecture-kernel-review-devin.md](./reviews/2026-12-28-architecture-kernel-review-devin.md), [2026-12-28-architecture-kernel-review.md](./reviews/2026-12-28-architecture-kernel-review.md) — Source reviews and Owner decisions (frozen)
 
 ## Architecture Decision Records (ADRs)
 - [0000-template.md](./adr/0000-template.md)
@@ -48,6 +47,7 @@ Live docs describe the **current effective contract**. Design trade-offs and ope
 - [0003-replace-copilotkit-with-ws.md](./adr/0003-replace-copilotkit-with-ws.md)
 - [0004-unified-testing-quickjs-judge.md](./adr/0004-unified-testing-quickjs-judge.md)
 - [0005-equal-rights-team-and-git-sync.md](./adr/0005-equal-rights-team-and-git-sync.md)
+- [0006-execution-contracts-and-approval-policy.md](./adr/0006-execution-contracts-and-approval-policy.md)
 
 ## Planned Guides (`05-guides/`, P1–P4)
 - `05-guides/` (`extension-development.md`, `testing-and-verification.md`, `coding-conventions.md`)
