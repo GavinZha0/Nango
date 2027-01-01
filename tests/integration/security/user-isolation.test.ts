@@ -34,6 +34,11 @@ describe("L2 Security: Cross-user isolation (admin vs member)", () => {
     });
     await adminWs.waitForEvent("run.finished", (ev) => ev.taskId === started.task.id);
 
+    // Interactive foreground chat turns must NOT create outbox notifications.
+    const adminChatNotifs = await admin.get<{ items: Array<{ id: string }> }>("/api/notifications");
+    expect(adminChatNotifs.status).toBe(200);
+    expect(adminChatNotifs.body.items).toHaveLength(0);
+
     // Bob's board & session list must not contain admin's data.
     const bobBoard = await bob.get<{ items: Array<{ task: { id: string } }> }>("/api/board");
     expect(bobBoard.status).toBe(200);
@@ -115,5 +120,59 @@ describe("L2 Security: Cross-user isolation (admin vs member)", () => {
     const bobMemRead = await bob.get<{ user: { content: string } }>("/api/memory");
     expect(bobMemRead.status).toBe(200);
     expect(bobMemRead.body.user.content).not.toContain("ADMIN_ONLY_MEM_TOKEN");
+
+    // 4. Background task notifications: owner-only WS push, read persistence, and cross-user isolation.
+    const schedSave = await admin.put("/api/workspace/schedules/notify-test-sched", {
+      name: "Nightly check",
+      enabled: true,
+      targetType: "agent",
+      targetId: "supervisor",
+      goal: "Run nightly background check",
+      startAt: new Date(Date.now() + 3_600_000).toISOString(),
+      intervalValue: 1,
+      intervalUnit: "day",
+      timezone: "UTC",
+    });
+    expect(schedSave.status).toBe(200);
+
+    const schedRun = await admin.post<{ task: { id: string } }>(
+      "/api/workspace/schedules/notify-test-sched/run",
+      {},
+    );
+    expect(schedRun.status).toBe(200);
+    const bgTaskId = schedRun.body.task.id;
+
+    const notifFrame = await adminWs.waitForMessage(
+      (m) => m.type === "notification" && m.notification.taskId === bgTaskId,
+    );
+    expect(notifFrame.type).toBe("notification");
+    const notifId = notifFrame.type === "notification" ? notifFrame.notification.id : "";
+
+    const adminNotifs = await admin.get<{
+      items: Array<{ id: string; taskId: string; readAt: string | null }>;
+    }>("/api/notifications");
+    expect(adminNotifs.status).toBe(200);
+    expect(adminNotifs.body.items.some((n) => n.id === notifId && n.readAt === null)).toBe(true);
+
+    // Bob must neither receive the WS notification nor see or mutate admin's notifications.
+    const bobNotifs = await bob.get<{ items: Array<{ id: string }> }>("/api/notifications");
+    expect(bobNotifs.status).toBe(200);
+    expect(bobNotifs.body.items).toHaveLength(0);
+    expect(bobWs.messages.filter((m) => m.type === "notification")).toHaveLength(0);
+    expect((await bob.post(`/api/notifications/${notifId}/read`, {})).status).toBe(404);
+
+    // Admin marks the notification read and unreadOnly list becomes empty.
+    const marked = await admin.post<{ item: { id: string; readAt: string | null } }>(
+      `/api/notifications/${notifId}/read`,
+      {},
+    );
+    expect(marked.status).toBe(200);
+    expect(marked.body.item.readAt).toBeTruthy();
+
+    const adminUnread = await admin.get<{ items: Array<{ id: string }> }>(
+      "/api/notifications?unreadOnly=true",
+    );
+    expect(adminUnread.status).toBe(200);
+    expect(adminUnread.body.items).toHaveLength(0);
   });
 });

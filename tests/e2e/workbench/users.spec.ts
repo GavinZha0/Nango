@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { E2E_USER_NAME } from "../constants";
 
 test.describe("users management", () => {
   test("creates user, updates role, resets password with generated temp password, toggles status, and deletes user", async ({
@@ -75,7 +76,7 @@ test.describe("users management", () => {
     await expect(page.getByTitle("Memory")).toHaveCount(0);
 
     // Open User Profile via top-right user menu
-    await page.locator("header button[aria-haspopup='menu']").click();
+    await page.getByRole("button", { name: new RegExp(E2E_USER_NAME) }).click();
     await page.getByRole("menuitem", { name: "User Profile" }).click();
 
     await expect(page).toHaveURL(/\/profile$/);

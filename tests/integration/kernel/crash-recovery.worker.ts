@@ -219,6 +219,7 @@ rl.on("line", async (line) => {
         title: "Analyze A, B, C",
         goal: "Analyze datasets A, B, C and write final report",
         strategy: "plan_execute",
+        unattended: true,
       });
       await kernel.waitForIdle();
       sendMsg({

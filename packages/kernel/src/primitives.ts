@@ -227,6 +227,7 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
         title: spec.title,
         payload: spec.payload,
       };
+      const isUnattended = store.getTask(ctx.taskId)?.unattended === true;
       const res = store.commitStepCheckpoint({
         runId: ctx.runId,
         taskId: ctx.taskId,
@@ -242,18 +243,23 @@ export function createPrimitives(ctx: PrimitivesContext): KernelPrimitives {
           payload: spec.payload,
           expiresAt: spec.expiresAt ?? null,
         },
-        outbox: [
-          {
-            channel: "desktop",
-            payload: {
-              type: "interaction.requested",
-              userId: store.getSessionOrThrow(ctx.sessionId).userId,
-              taskId: ctx.taskId,
-              kind: spec.kind,
-              title: spec.title,
-            },
-          },
-        ],
+        ...(isUnattended
+          ? {
+              outbox: [
+                {
+                  channel: "desktop",
+                  payload: {
+                    type: "interaction.requested",
+                    userId: store.getSessionOrThrow(ctx.sessionId).userId,
+                    sessionId: ctx.sessionId,
+                    taskId: ctx.taskId,
+                    kind: spec.kind,
+                    title: spec.title,
+                  },
+                },
+              ],
+            }
+          : {}),
       });
       ctx.onEvent?.("interaction.requested", evtPayload, res.events[0]?.seq);
       return { interactionId };

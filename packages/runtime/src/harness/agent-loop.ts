@@ -745,15 +745,20 @@ export async function runAgentLoop(
           reason: pa.reason ?? "Approval required by security policy",
         },
       })),
-      outbox: pendingApprovals.map((pa) => ({
-        channel: "desktop",
-        payload: {
-          type: "interaction.requested",
-          userId: ctx.userId,
-          taskId: ctx.task.id,
-          title: `Approval needed: ${pa.toolName}`,
-        },
-      })),
+      ...(ctx.unattended
+        ? {
+            outbox: pendingApprovals.map((pa) => ({
+              channel: "desktop",
+              payload: {
+                type: "interaction.requested",
+                userId: ctx.userId,
+                sessionId: ctx.sessionId,
+                taskId: ctx.task.id,
+                title: `Approval needed: ${pa.toolName}`,
+              },
+            })),
+          }
+        : {}),
     });
     for (let i = 0; i < interactions.length; i++) {
       const rec = interactions[i]!;

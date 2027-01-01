@@ -248,8 +248,8 @@ export function finishRun(deps: LifecycleDeps, input: FinishRunInput): FinishRun
       }
     }
 
-    // Deduped outbox notification intent inside the same transaction.
-    if (finalTask.deliveryMode === "notify") {
+    // Deduped outbox notification intent inside the same transaction (background/unattended only).
+    if (finalTask.deliveryMode === "notify" && finalTask.unattended) {
       for (const channel of defaultNotifyChannels) {
         const dedupeKey = `terminal:${finalTask.id}:${attemptNo}:${channel}`;
         store.enqueueOutbox(
@@ -258,6 +258,7 @@ export function finishRun(deps: LifecycleDeps, input: FinishRunInput): FinishRun
           {
             type: `task.${finalTask.status}`,
             userId,
+            sessionId: finalTask.sessionId,
             taskId: finalTask.id,
             title: finalTask.title,
             summary: finalTask.outcomeSummary,

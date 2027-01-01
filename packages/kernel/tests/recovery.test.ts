@@ -372,6 +372,7 @@ describe("recovery & graceful shutdown", () => {
       userId: "alice",
       title: "Alice ask",
       goal: "gA",
+      unattended: true,
     });
     const taskBob = kernel.submitTask({
       sessionId: sesBob.id,
@@ -461,16 +462,29 @@ describe("recovery & graceful shutdown", () => {
       expect(silentFinal.status).toBe("failed");
       expect(silentFinal.error).toBe("executor_no_outcome");
 
-      // K-3: Throwing executor on a notify task produces EXACTLY ONE task.failed outbox row.
+      // K-3: Throwing executor on an unattended notify task produces EXACTLY ONE task.failed outbox row.
       const boom = kernel.submitTask({
         sessionId: ses.id,
         title: "ThrowNotify",
         goal: "throw",
         deliveryMode: "notify",
+        unattended: true,
       });
       await kernel.waitForIdle();
       expect(kernel.store.getTaskOrThrow(boom.id).status).toBe("failed");
       expect(kernel.store.notifications.listOutbox(boom.id)).toHaveLength(1);
+
+      // Interactive (attended) tasks do NOT emit outbox notifications on terminal transition.
+      const interactiveTask = kernel.submitTask({
+        sessionId: ses.id,
+        title: "InteractiveDone",
+        goal: "done",
+        deliveryMode: "notify",
+        unattended: false,
+      });
+      await kernel.waitForIdle();
+      expect(kernel.store.getTaskOrThrow(interactiveTask.id).status).toBe("completed");
+      expect(kernel.store.notifications.listOutbox(interactiveTask.id)).toHaveLength(0);
 
       // K-3: Stale attempt's late finishRun is rejected.
       const staleTask = kernel.store.createTask({
@@ -510,6 +524,7 @@ describe("recovery & graceful shutdown", () => {
         title: "CancelRace",
         goal: "race",
         deliveryMode: "notify",
+        unattended: true,
       });
       await cancelRaceReady;
       kernel.cancelTask(raceTask.id);

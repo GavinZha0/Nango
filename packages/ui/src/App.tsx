@@ -50,6 +50,8 @@ export function App() {
     toggleRight,
     refreshWorkspace,
     refreshBoard,
+    refreshNotifications,
+    clearNotifications,
     refreshSchedules,
     refreshExternalAgents,
   } = useWorkbenchStore();
@@ -142,9 +144,17 @@ export function App() {
     if (!readyForWorkbench) return;
     void refreshWorkspace();
     void refreshBoard();
+    void refreshNotifications();
     void refreshSchedules();
     void refreshExternalAgents();
-  }, [readyForWorkbench, refreshWorkspace, refreshBoard, refreshSchedules, refreshExternalAgents]);
+  }, [
+    readyForWorkbench,
+    refreshWorkspace,
+    refreshBoard,
+    refreshNotifications,
+    refreshSchedules,
+    refreshExternalAgents,
+  ]);
 
   const chat = useNangoChat({
     enabled: readyForWorkbench,
@@ -164,6 +174,7 @@ export function App() {
   async function handleLogout() {
     await api.authLogout();
     useWorkbenchStore.getState().setCurrentUser(null);
+    clearNotifications();
     setAuthState((s) => ({ ...s, authenticated: false, mustChangePassword: false }));
   }
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { BotMessageSquare, LogOut, Moon, Sun, UserRound, WifiOff } from "lucide-react";
 import { useWorkbenchStore } from "../store/workbench";
+import { NotificationBell } from "./NotificationBell";
 
 interface HeaderProps {
   connected: boolean;
@@ -78,6 +79,7 @@ export function Header({ connected, displayName, pendingApprovals, onLogout }: H
           </span>
         )}
 
+        <NotificationBell />
         <button
           type="button"
           onClick={toggleRight}

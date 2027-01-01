@@ -29,6 +29,7 @@ import type {
   McpToolHistoryDto,
   MemoryFileDto,
   MessageAttachment,
+  OutboxRecord,
   PrivacyRuleConfig,
   PrivacyScope,
   PrivacyTestResultDto,
@@ -686,5 +687,20 @@ export const api = {
     request<PrivacyTestResultDto>("/api/security/privacy/test", {
       method: "POST",
       body: JSON.stringify(body),
+    }),
+  listNotifications: (opts?: { unreadOnly?: boolean; limit?: number }) => {
+    const params = new URLSearchParams();
+    if (opts?.unreadOnly) params.set("unreadOnly", "true");
+    if (opts?.limit) params.set("limit", String(opts.limit));
+    const qs = params.toString();
+    return request<{ items: OutboxRecord[] }>(`/api/notifications${qs ? `?${qs}` : ""}`);
+  },
+  markNotificationRead: (id: string) =>
+    request<{ item: OutboxRecord }>(`/api/notifications/${encodeURIComponent(id)}/read`, {
+      method: "POST",
+    }),
+  markAllNotificationsRead: () =>
+    request<{ ok: boolean; updated: number }>("/api/notifications/read-all", {
+      method: "POST",
     }),
 };

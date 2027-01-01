@@ -433,6 +433,7 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
         title: "Offline notify task",
         goal: "Run offline",
         deliveryMode: "notify",
+        unattended: true,
       });
       await kernel.waitForIdle();
       await kernel.outbox.flush();
@@ -470,6 +471,7 @@ describe("LocalAuthManager & RuntimeGateway (HTTP + WebSocket)", () => {
         title: "Live notify task",
         goal: "Run live",
         deliveryMode: "notify",
+        unattended: true,
       });
       await kernel.waitForIdle();
       await kernel.outbox.flush();

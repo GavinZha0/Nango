@@ -3,6 +3,7 @@ import type {
   ExternalEndpointHealth,
   UserRole,
   McpServerHealthDto,
+  OutboxRecord,
   ScheduleDto,
   TaskBoardItem,
   WorkspaceDto,
@@ -45,6 +46,7 @@ interface WorkbenchState {
   theme: "dark" | "light";
   workspace: WorkspaceDto | null;
   board: TaskBoardItem[];
+  notifications: OutboxRecord[];
   schedules: ScheduleDto[];
   mcpHealth: Record<string, McpServerHealthDto>;
   externalAgents: DiscoveredExternalAgent[];
@@ -62,6 +64,11 @@ interface WorkbenchState {
   toggleTheme: () => void;
   refreshWorkspace: () => Promise<void>;
   refreshBoard: () => Promise<void>;
+  refreshNotifications: () => Promise<void>;
+  pushNotification: (item: OutboxRecord) => void;
+  markNotificationRead: (id: string) => Promise<void>;
+  markAllNotificationsRead: () => Promise<void>;
+  clearNotifications: () => void;
   refreshSchedules: () => Promise<void>;
   setMcpHealthList: (servers: McpServerHealthDto[]) => void;
   setMcpServerHealth: (health: McpServerHealthDto) => void;
@@ -85,6 +92,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   theme: "dark",
   workspace: null,
   board: [],
+  notifications: [],
   schedules: [],
   mcpHealth: {},
   externalAgents: [],
@@ -163,6 +171,41 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     const { items } = await api.getBoard();
     set({ board: items });
   },
+
+  refreshNotifications: async () => {
+    const { items } = await api.listNotifications({ limit: 50 });
+    set({ notifications: items });
+  },
+
+  pushNotification: (item) => {
+    set((s) => {
+      const next = [item, ...s.notifications.filter((n) => n.id !== item.id)].slice(0, 50);
+      return { notifications: next };
+    });
+  },
+
+  markNotificationRead: async (id) => {
+    const now = new Date().toISOString();
+    set((s) => ({
+      notifications: s.notifications.map((n) =>
+        n.id === id ? { ...n, readAt: n.readAt ?? now } : n,
+      ),
+    }));
+    const { item } = await api.markNotificationRead(id);
+    set((s) => ({
+      notifications: s.notifications.map((n) => (n.id === id ? item : n)),
+    }));
+  },
+
+  markAllNotificationsRead: async () => {
+    const now = new Date().toISOString();
+    set((s) => ({
+      notifications: s.notifications.map((n) => (n.readAt ? n : { ...n, readAt: now })),
+    }));
+    await api.markAllNotificationsRead();
+  },
+
+  clearNotifications: () => set({ notifications: [] }),
 
   refreshSchedules: async () => {
     const { items } = await api.listSchedules();

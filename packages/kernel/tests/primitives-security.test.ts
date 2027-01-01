@@ -38,6 +38,7 @@ describe("7 primitives & SecurityGateway", () => {
       title: "Main",
       goal: "g",
       status: "running",
+      unattended: true,
     });
     const run = store.createRun({ taskId: task.id, executorKind: "builtin", agentId: "router" });
     const scheduled: string[] = [];

@@ -645,6 +645,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
 
       ws.onopen = async () => {
         setConnected(true);
+        void useWorkbenchStore.getState().refreshNotifications();
         try {
           const listed = await api.listSessions(50);
           setSessions(listed.items);
@@ -705,6 +706,30 @@ export function useNangoChat(opts: UseNangoChatOptions) {
           optsRef.current.onWorkspaceUpdated?.();
         } else if (msg.type === "mcp.health") {
           useWorkbenchStore.getState().setMcpHealthList(msg.servers as McpServerHealthDto[]);
+        } else if (msg.type === "notification") {
+          const wb = useWorkbenchStore.getState();
+          wb.pushNotification(msg.notification);
+          optsRef.current.onBoardChange?.();
+          if (
+            typeof document !== "undefined" &&
+            document.visibilityState !== "visible" &&
+            typeof Notification !== "undefined" &&
+            Notification.permission === "granted"
+          ) {
+            const p = (msg.notification.payload ?? {}) as {
+              title?: string;
+              summary?: string;
+              error?: string;
+            };
+            const sysNotif = new Notification(p.title || "Nango notification", {
+              body: p.error || p.summary || undefined,
+              silent: true,
+            });
+            sysNotif.onclick = () => {
+              window.focus();
+              wb.navigate(`/tasks/${encodeURIComponent(msg.notification.taskId)}`);
+            };
+          }
         } else if (msg.type === "client_tool.request") {
           const handler = optsRef.current.onClientTool;
           if (!handler) {
