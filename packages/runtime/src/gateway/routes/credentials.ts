@@ -198,11 +198,42 @@ export function registerCredentialRoutes(app: Hono, ctx: GatewayRouteContext): v
     }
     const identity = ctx.getRequestIdentity(c);
     const userId = identity?.userId ?? ctx.getRequestUserId(c);
+    const { ipAddress, userAgent } = ctx.getClientMeta(c);
+    const ipKey = `unlock:ip:${ipAddress ?? "unknown"}`;
+    const userKey = `unlock:user:${userId}:${ipAddress ?? "unknown"}`;
+    const rateKeys = [userKey, ipKey];
+
+    const limit = ctx.authRateLimiter.check(rateKeys);
+    if (!limit.allowed) {
+      ctx.recordAuditLog({
+        category: "auth",
+        action: "login_locked",
+        actorUserId: userId,
+        actorEmail: identity?.email,
+        actorName: identity?.displayName,
+        outcome: "failure",
+        ipAddress,
+        userAgent,
+        detail: `Credential unlock rate limited (${limit.retryAfterSec}s)`,
+      });
+      c.header("Retry-After", String(limit.retryAfterSec));
+      return c.json(
+        {
+          code: "RATE_LIMITED",
+          error: "Too many failed attempts. Please try again later.",
+          retryAfterSec: limit.retryAfterSec,
+        },
+        429,
+      );
+    }
+
     try {
       ctx.auth.verifyPassword(parsed.data.password, userId);
     } catch {
+      ctx.authRateLimiter.recordFailure(rateKeys);
       return c.json({ code: "POLICY_DENIED", error: "Invalid password" }, 401);
     }
+    ctx.authRateLimiter.reset([userKey]);
     return c.json({
       secrets: ctx.vault.unlockAll(userId, { includeShared: identity?.role === "admin" }),
       ttlSec: 300,

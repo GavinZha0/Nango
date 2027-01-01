@@ -9,6 +9,7 @@ const PAGE_SIZE = 25;
 const ACTION_BADGE: Record<string, { label: string; cls: string }> = {
   login: { label: "Sign In", cls: "bg-emerald-500/15 text-emerald-400" },
   login_failed: { label: "Sign In Failed", cls: "bg-destructive/15 text-destructive" },
+  login_locked: { label: "Rate Limited", cls: "bg-amber-500/15 text-amber-400" },
   logout: { label: "Sign Out", cls: "bg-muted text-muted-foreground" },
   setup: { label: "Initial Setup", cls: "bg-indigo-500/15 text-indigo-400" },
   password_change: { label: "Password Changed", cls: "bg-amber-500/15 text-amber-400" },
@@ -135,6 +136,7 @@ export function AuditView() {
               <option value="">All Events</option>
               <option value="login">Sign In</option>
               <option value="login_failed">Sign In Failed</option>
+              <option value="login_locked">Rate Limited</option>
               <option value="logout">Sign Out</option>
               <option value="setup">Initial Setup</option>
               <option value="password_change">Password Changed</option>

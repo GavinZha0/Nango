@@ -108,4 +108,55 @@ describe("L2 Security: Auth gate, admin-only routes, and WS auth", () => {
     const ws2 = await WsClient.connect(rt.wsUrl, { authorization: `Bearer ${admin.token!}` });
     await ws2.close();
   });
+
+  it("rate-limits failed login and credential unlock attempts with 429 and audit logs", async () => {
+    const rt = await startTestRuntime();
+    const admin = await rt.admin({ email: "admin@test.local", password: "AdminPassword123!" });
+    const anon = rt.anon();
+
+    // 5 failed login attempts return 401; 6th returns 429 with Retry-After and login_locked audit log.
+    for (let i = 0; i < 5; i++) {
+      const res = await anon.post("/api/auth/login", {
+        email: "admin@test.local",
+        password: "wrong-password",
+      });
+      expect(res.status).toBe(401);
+    }
+    const lockedLogin = await anon.post<{ code?: string; retryAfterSec?: number }>(
+      "/api/auth/login",
+      {
+        email: "admin@test.local",
+        password: "AdminPassword123!",
+      },
+    );
+    expect(lockedLogin.status).toBe(429);
+    expect(lockedLogin.body.code).toBe("RATE_LIMITED");
+    expect(lockedLogin.body.retryAfterSec).toBeGreaterThan(0);
+
+    // Non-existent email on the same IP also gets generic 429 without revealing existence.
+    const unknownLocked = await anon.post<{ code?: string; error?: string }>("/api/auth/login", {
+      email: "nobody@test.local",
+      password: "wrong-password",
+    });
+    expect(unknownLocked.status).toBe(429);
+    expect(unknownLocked.body.error).not.toMatch(/not found|exist/i);
+
+    // Credential unlock uses the same 5-attempt lockout independently of login bucket.
+    for (let i = 0; i < 5; i++) {
+      const res = await admin.post("/api/credentials/unlock", { password: "wrong-password" });
+      expect(res.status).toBe(401);
+    }
+    const lockedUnlock = await admin.post<{ code?: string; retryAfterSec?: number }>(
+      "/api/credentials/unlock",
+      { password: "AdminPassword123!" },
+    );
+    expect(lockedUnlock.status).toBe(429);
+    expect(lockedUnlock.body.code).toBe("RATE_LIMITED");
+
+    const audit = await admin.get<{ items: Array<{ action: string; outcome: string }> }>(
+      "/api/audit?action=login_locked",
+    );
+    expect(audit.status).toBe(200);
+    expect(audit.body.items.length).toBeGreaterThanOrEqual(2);
+  });
 });

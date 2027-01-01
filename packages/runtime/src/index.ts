@@ -25,6 +25,7 @@ export * from "./kb/importer.js";
 export * from "./memory/store.js";
 export * from "./memory/provider.js";
 export * from "./gateway/auth.js";
+export * from "./gateway/rate-limit.js";
 export * from "./gateway/server.js";
 export * from "./guardrails/index.js";
 export * from "./guardrails/map.js";

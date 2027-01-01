@@ -42,6 +42,7 @@ import { ToolInvoker } from "../tools/invoker.js";
 import type { ScheduleTrigger } from "../triggers/schedule-trigger.js";
 import type { WorkspaceManager } from "../workspace/watcher.js";
 import type { AuthIdentity, LocalAuthManager } from "./auth.js";
+import { AuthRateLimiter } from "./rate-limit.js";
 import { registerCredentialRoutes } from "./routes/credentials.js";
 import { registerDataSourceRoutes } from "./routes/datasources.js";
 import { registerKbRoutes } from "./routes/kb.js";
@@ -75,6 +76,9 @@ export interface GatewayRouteContext {
   ) => Promise<unknown | null>;
   getRequestUserId(c: Context): string;
   getRequestIdentity(c: Context): AuthIdentity | null;
+  getClientMeta(c: Context): { ipAddress: string | null; userAgent: string | null };
+  recordAuditLog(entry: Parameters<NangoKernel["store"]["recordAuditLog"]>[0]): void;
+  authRateLimiter: AuthRateLimiter;
   redactExternal(value: unknown): unknown;
 }
 
@@ -93,6 +97,7 @@ export interface RuntimeGatewayOptions {
   sandboxRuntime?: PyodideRuntimeManager;
   openSandbox?: OpenSandboxAdapter;
   marketCatalog?: readonly unknown[];
+  authRateLimiter?: AuthRateLimiter;
   previewAgentPrompt?: (
     agentId: string,
     userId: string,
@@ -123,6 +128,7 @@ export class RuntimeGateway {
   private readonly sandboxRuntime?: PyodideRuntimeManager;
   private readonly openSandbox?: OpenSandboxAdapter;
   private readonly marketCatalog: readonly unknown[];
+  private readonly authRateLimiter: AuthRateLimiter;
   private readonly previewAgentPrompt?: RuntimeGatewayOptions["previewAgentPrompt"];
   private readonly sockets = new Set<WSContext>();
   private readonly socketUsers = new Map<WSContext, string>();
@@ -175,6 +181,7 @@ export class RuntimeGateway {
     this.sandboxRuntime = opts.sandboxRuntime;
     this.openSandbox = opts.openSandbox;
     this.marketCatalog = opts.marketCatalog ?? [];
+    this.authRateLimiter = opts.authRateLimiter ?? new AuthRateLimiter();
     this.previewAgentPrompt = opts.previewAgentPrompt;
     this.app = new Hono();
 
@@ -436,15 +443,43 @@ export class RuntimeGateway {
     this.app.post("/api/auth/login", async (c) => {
       const data = AuthLoginRequestSchema.parse(await c.req.json().catch(() => null));
       const { ipAddress, userAgent } = getClientMeta(c);
+      const email = data.email.trim().toLowerCase();
+      const ipKey = `login:ip:${ipAddress ?? "unknown"}`;
+      const accountKey = `login:acct:${email}:${ipAddress ?? "unknown"}`;
+      const rateKeys = [accountKey, ipKey];
+
+      const limit = this.authRateLimiter.check(rateKeys);
+      if (!limit.allowed) {
+        safeRecordAuditLog({
+          category: "auth",
+          action: "login_locked",
+          actorEmail: email,
+          outcome: "failure",
+          ipAddress,
+          userAgent,
+          detail: `Rate limited (${limit.retryAfterSec}s)`,
+        });
+        c.header("Retry-After", String(limit.retryAfterSec));
+        return c.json(
+          {
+            code: "RATE_LIMITED",
+            error: "Too many failed attempts. Please try again later.",
+            retryAfterSec: limit.retryAfterSec,
+          },
+          429,
+        );
+      }
+
       let result: ReturnType<LocalAuthManager["login"]>;
       try {
         result = this.auth.login(data.email, data.password);
       } catch (err) {
+        this.authRateLimiter.recordFailure(rateKeys);
         const message = err instanceof Error ? err.message : String(err);
         safeRecordAuditLog({
           category: "auth",
           action: "login_failed",
-          actorEmail: data.email.trim().toLowerCase(),
+          actorEmail: email,
           outcome: "failure",
           ipAddress,
           userAgent,
@@ -453,6 +488,7 @@ export class RuntimeGateway {
         const code = isNangoError(err) ? err.code : "POLICY_DENIED";
         return c.json({ code, error: message }, 401);
       }
+      this.authRateLimiter.reset([accountKey]);
       const { token, user } = result;
       this.setAuthCookie(c, token);
       safeRecordAuditLog({
@@ -651,6 +687,9 @@ export class RuntimeGateway {
       previewAgentPrompt: this.previewAgentPrompt,
       getRequestUserId: (c) => this.getRequestUserId(c),
       getRequestIdentity: (c) => this.getRequestIdentity(c),
+      getClientMeta,
+      recordAuditLog: safeRecordAuditLog,
+      authRateLimiter: this.authRateLimiter,
       redactExternal: (v) => this.redactExternal(v),
     };
     registerWorkspaceRoutes(this.app, routeCtx);

@@ -3,6 +3,7 @@ export type ErrorCode =
   | "NOT_FOUND"
   | "CONFLICT"
   | "POLICY_DENIED"
+  | "RATE_LIMITED"
   | "APPROVAL_REQUIRED"
   | "CONCURRENCY_LIMIT"
   | "UPSTREAM_ERROR"
