@@ -6,9 +6,11 @@ import {
   Code2,
   FileCode2,
   FileText,
+  Image,
   Layers,
   List,
   Maximize2,
+  Table2,
   X,
 } from "lucide-react";
 import { cn } from "../../lib/cn";
@@ -25,6 +27,8 @@ export function CanvasKindIcon({
   const first = kinds[0];
   if (first === "code") return <Code2 className={className} />;
   if (first === "html") return <FileCode2 className={className} />;
+  if (first === "table") return <Table2 className={className} />;
+  if (first === "image") return <Image className={className} />;
   if (first === "card_list") return <List className={className} />;
   return <FileText className={className} />;
 }

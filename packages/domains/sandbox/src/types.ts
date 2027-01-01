@@ -1,8 +1,20 @@
 // Uniform Sandbox contracts, output truncation, and host-path masking.
+import type { SandboxOutputKind, SandboxOutputRef } from "@nango/shared";
 
 export type SandboxMode = "wasm" | "opensandbox";
 export type SandboxLanguage = "python" | "javascript";
 export type SandboxTermination = "timeout" | "oom" | "signal" | "abort";
+
+export interface SandboxRawOutput {
+  kind: SandboxOutputKind;
+  title?: string;
+  name?: string;
+  mimeType?: string;
+  base64: string;
+  rowCount?: number;
+  columns?: string[];
+  traceTypes?: string[];
+}
 
 export interface SandboxInput {
   code: string;
@@ -26,6 +38,8 @@ export interface SandboxOutput {
   truncated: boolean;
   termination?: SandboxTermination;
   emittedValues?: Record<string, unknown>;
+  rawOutputs?: SandboxRawOutput[];
+  outputs?: SandboxOutputRef[];
 }
 
 export interface SandboxStatus {

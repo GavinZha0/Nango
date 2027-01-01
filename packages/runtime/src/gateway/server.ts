@@ -2,6 +2,7 @@
 import type { ServerType } from "@hono/node-server";
 import { serve } from "@hono/node-server";
 import { createNodeWebSocket } from "@hono/node-ws";
+import type { ParquetSlotCache } from "@nango/domain-datasource";
 import type { ExternalAgentHub } from "@nango/domain-executors";
 import type { McpHubToolProvider } from "@nango/domain-mcp-hub";
 import type { OpenSandboxAdapter, PyodideRuntimeManager } from "@nango/domain-sandbox";
@@ -67,6 +68,7 @@ export interface GatewayRouteContext {
   externalHub?: ExternalAgentHub;
   scheduleTrigger?: ScheduleTrigger;
   memory?: MemoryStore;
+  parquetCache?: ParquetSlotCache;
   marketCatalog: readonly unknown[];
   previewAgentPrompt?: (
     agentId: string,
@@ -94,6 +96,7 @@ export interface RuntimeGatewayOptions {
   scheduleTrigger?: ScheduleTrigger;
   memory?: MemoryStore;
   sshPool?: SshConnectionPool;
+  parquetCache?: ParquetSlotCache;
   sandboxRuntime?: PyodideRuntimeManager;
   openSandbox?: OpenSandboxAdapter;
   marketCatalog?: readonly unknown[];
@@ -125,6 +128,7 @@ export class RuntimeGateway {
   private readonly scheduleTrigger?: ScheduleTrigger;
   private readonly memory?: MemoryStore;
   private readonly sshPool?: SshConnectionPool;
+  private readonly parquetCache?: ParquetSlotCache;
   private readonly sandboxRuntime?: PyodideRuntimeManager;
   private readonly openSandbox?: OpenSandboxAdapter;
   private readonly marketCatalog: readonly unknown[];
@@ -178,6 +182,7 @@ export class RuntimeGateway {
     this.scheduleTrigger = opts.scheduleTrigger;
     this.memory = opts.memory;
     this.sshPool = opts.sshPool;
+    this.parquetCache = opts.parquetCache;
     this.sandboxRuntime = opts.sandboxRuntime;
     this.openSandbox = opts.openSandbox;
     this.marketCatalog = opts.marketCatalog ?? [];
@@ -683,6 +688,7 @@ export class RuntimeGateway {
       externalHub: this.externalHub,
       scheduleTrigger: this.scheduleTrigger,
       memory: this.memory,
+      parquetCache: this.parquetCache,
       marketCatalog: this.marketCatalog,
       previewAgentPrompt: this.previewAgentPrompt,
       getRequestUserId: (c) => this.getRequestUserId(c),

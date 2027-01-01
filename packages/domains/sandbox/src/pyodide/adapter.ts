@@ -12,6 +12,7 @@ import {
   type ISandboxAdapter,
   type SandboxInput,
   type SandboxOutput,
+  type SandboxRawOutput,
   type SandboxTermination,
 } from "../types.js";
 import type { PyodideRuntimeManager } from "./runtime-manager.js";
@@ -140,6 +141,7 @@ export class PyodideSandboxAdapter implements ISandboxAdapter {
       let rawStdout = "";
       let rawStderr = "";
       let emittedValues: Record<string, unknown> | undefined;
+      let rawOutputs: SandboxRawOutput[] | undefined;
       let childErr = "";
 
       const finish = (exitCode: number) => {
@@ -157,6 +159,7 @@ export class PyodideSandboxAdapter implements ISandboxAdapter {
           truncated: out.truncated || err.truncated,
           ...(termination ? { termination } : {}),
           ...(emittedValues ? { emittedValues } : {}),
+          ...(rawOutputs ? { rawOutputs } : {}),
         });
       };
 
@@ -195,6 +198,9 @@ export class PyodideSandboxAdapter implements ISandboxAdapter {
           rawStderr = String(payload.stderr ?? "");
           if (payload.emittedValues && typeof payload.emittedValues === "object") {
             emittedValues = payload.emittedValues as Record<string, unknown>;
+          }
+          if (Array.isArray(payload.rawOutputs) && payload.rawOutputs.length > 0) {
+            rawOutputs = payload.rawOutputs as SandboxRawOutput[];
           }
           finish(typeof payload.exitCode === "number" ? payload.exitCode : 0);
         }

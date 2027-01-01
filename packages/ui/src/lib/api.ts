@@ -78,6 +78,10 @@ export function getBlobRawUrl(blobPath: string, mimeType: string): string {
   return `/api/blobs/raw?path=${encodeURIComponent(blobPath)}&mime=${encodeURIComponent(mimeType)}`;
 }
 
+export function getDatasetCsvUrl(datasetName: string): string {
+  return `/api/datasets/${encodeURIComponent(datasetName)}/csv`;
+}
+
 export function getLastUsername(): string | null {
   try {
     return localStorage.getItem(LAST_USER_KEY);

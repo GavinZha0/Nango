@@ -57,6 +57,7 @@ export class SessionHistoryStore {
 
   // SECURITY: Verify that a BlobStore path was produced by a tool.result or canvas.upsert owned by this userId.
   hasUserBlobRef(userId: string, blobPath: string): boolean {
+    const quoted = `%"${blobPath}"%`;
     const row = this.db.sqlite
       .prepare(
         `SELECT 1 AS found FROM run_event re
@@ -69,10 +70,11 @@ export class SessionHistoryStore {
              json_extract(re.payload_json, '$.result.blobRef') = ?
              OR json_extract(re.payload_json, '$.result.__blobRef.path') = ?
              OR json_extract(re.payload_json, '$.blobRef.path') = ?
+             OR re.payload_json LIKE ?
            )
          LIMIT 1`,
       )
-      .get(userId, blobPath, blobPath, blobPath);
+      .get(userId, blobPath, blobPath, blobPath, quoted);
     return Boolean(row);
   }
 

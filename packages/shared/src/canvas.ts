@@ -53,6 +53,45 @@ export interface CardListBlockPayload {
   cards: CardListItem[];
 }
 
+export type TableColumnFormat = "text" | "number" | "integer" | "percent" | "date" | "boolean";
+
+export interface TableColumnSchema {
+  name: string;
+  label?: string;
+  type?: string;
+  format?: TableColumnFormat;
+}
+
+export interface TableBlockPayload {
+  columns: TableColumnSchema[];
+  rows: Record<string, unknown>[];
+  totalRows: number;
+  truncated?: boolean;
+  datasetRef?: string;
+}
+
+export interface ImageBlockPayload {
+  blobPath: string;
+  mimeType: string;
+  alt?: string;
+  caption?: string;
+}
+
+export type SandboxOutputKind = "image" | "plotly" | "echarts" | "table";
+
+export interface SandboxOutputRef {
+  ref: string;
+  kind: SandboxOutputKind;
+  title?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  blobPath?: string;
+  datasetName?: string;
+  rowCount?: number;
+  columns?: string[];
+  traceTypes?: string[];
+}
+
 export interface CanvasBlock {
   blockId?: string;
   kind: CanvasBlockKind;
@@ -86,6 +125,7 @@ export interface CanvasUpsertPayload {
   blockKinds: CanvasBlockKind[];
   blocks?: CanvasBlock[];
   blobRef?: BlobRef;
+  assetBlobPaths?: string[];
   summary?: string;
   provenance: CanvasItemProvenance;
 }

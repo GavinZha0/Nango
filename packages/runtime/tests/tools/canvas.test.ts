@@ -1,10 +1,19 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ParquetSlotCache } from "@nango/domain-datasource";
 import { NangoKernel } from "@nango/kernel";
-import type { CanonicalEvent, CapabilityGrant, ToolExecContext, ToolOutcome } from "@nango/shared";
+import type {
+  CanonicalEvent,
+  CapabilityGrant,
+  ImageBlockPayload,
+  TableBlockPayload,
+  ToolExecContext,
+  ToolOutcome,
+} from "@nango/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { CanvasToolProvider, applyHtmlEdits } from "../../src/tools/canvas.js";
+import { SandboxOutputRegistry } from "../../src/tools/sandbox-outputs.js";
 
 const tempDirs: string[] = [];
 
@@ -63,6 +72,8 @@ describe("CanvasToolProvider", () => {
       "render_code",
       "render_html",
       "edit_html",
+      "render_table",
+      "render_image",
       "render_report",
     ]);
 
@@ -215,5 +226,146 @@ describe("CanvasToolProvider", () => {
 
     const missing = applyHtmlEdits("<a/>", [{ find: "<z/>", replace: "" }]);
     expect(missing.ok).toBe(false);
+  });
+
+  it("caps render_table display at 300 rows while exporting full dataset CSV via ParquetSlotCache", async () => {
+    const { kernel, session, ctx } = createTestKernel();
+    const parquetCache = new ParquetSlotCache(tempDirs[tempDirs.length - 1]!);
+    const provider = new CanvasToolProvider({
+      store: kernel.store,
+      blobs: kernel.blobs,
+      parquetCache,
+      emitEvent: () => {},
+    });
+
+    const total = 350;
+    await parquetCache.writeOrReadSlot({
+      userId: "u_alice",
+      dataSourceId: "demo_db",
+      datasetName: "orders_q3",
+      sql: "SELECT id, amount FROM orders",
+      maxRows: 1000,
+      previewLimit: 10,
+      stream: async function* () {
+        const rows = Array.from({ length: total }, (_, i) => ({
+          id: i + 1,
+          amount: (i + 1) * 10.5,
+        }));
+        yield {
+          columns: [
+            { name: "id", type: "BIGINT" },
+            { name: "amount", type: "DOUBLE" },
+          ],
+          rows,
+        };
+      },
+    });
+
+    const res = (await provider.invoke(
+      "render_table",
+      { title: "Orders Q3", datasetRef: "orders_q3" },
+      ctx,
+    )) as ToolOutcome;
+    expect(res.ok).toBe(true);
+    if (!res.ok) throw new Error("unexpected");
+    const itemId = (res.data as { itemId: string }).itemId;
+
+    const item = kernel.store.history.getSessionCanvasItem(session.id, itemId);
+    const payload = item?.blocks[0]?.payload as TableBlockPayload;
+    expect(payload.rows).toHaveLength(300);
+    expect(payload.totalRows).toBe(350);
+    expect(payload.truncated).toBe(true);
+    expect(payload.datasetRef).toBe("orders_q3");
+
+    const exported = await parquetCache.exportSlotCsv("u_alice", "orders_q3");
+    expect(exported.totalRows).toBe(350);
+    expect(exported.csv.split("\r\n")).toHaveLength(351);
+    await kernel.shutdown();
+  });
+
+  it("enforces session/user scoping on sandbox image refs and path jail on workspace images", async () => {
+    const { kernel, session, ctx } = createTestKernel();
+    const rootDir = tempDirs[tempDirs.length - 1]!;
+    const spaceDir = join(rootDir, "space");
+    const dataDir = join(rootDir, "data");
+    mkdirSync(spaceDir, { recursive: true });
+    mkdirSync(dataDir, { recursive: true });
+    const samplePng = Buffer.from("89504e470d0a1a0a", "hex");
+    writeFileSync(join(spaceDir, "plot.png"), samplePng);
+    writeFileSync(join(dataDir, "secret.png"), samplePng);
+
+    const sandboxOutputs = new SandboxOutputRegistry({
+      store: kernel.store,
+      blobs: kernel.blobs,
+    });
+    const provider = new CanvasToolProvider({
+      store: kernel.store,
+      blobs: kernel.blobs,
+      sandboxOutputs,
+      spaceDir,
+      dataDir,
+      emitEvent: () => {},
+    });
+
+    const [imgRef] = await sandboxOutputs.promoteOutputs(
+      [
+        {
+          kind: "image",
+          title: "Distribution",
+          mimeType: "image/png",
+          base64: samplePng.toString("base64"),
+        },
+      ],
+      ctx,
+    );
+    expect(imgRef?.ref).toBeTruthy();
+
+    // Owning session/user can render sandbox image ref
+    const okRef = (await provider.invoke(
+      "render_image",
+      { title: "Plot", ref: imgRef!.ref },
+      ctx,
+    )) as ToolOutcome;
+    expect(okRef.ok).toBe(true);
+    const okItem = kernel.store.history.listSessionCanvasItems(session.id)[0];
+    const imgPayload = okItem?.blocks[0]?.payload as ImageBlockPayload;
+    expect(imgPayload.blobPath).toBe(imgRef!.blobPath);
+    expect(kernel.store.history.hasUserBlobRef("u_alice", imgPayload.blobPath)).toBe(true);
+    expect(kernel.store.history.hasUserBlobRef("u_bob", imgPayload.blobPath)).toBe(false);
+
+    // Cross-session or cross-user ref is rejected
+    const crossUser = (await provider.invoke(
+      "render_image",
+      { title: "Stolen", ref: imgRef!.ref },
+      { ...ctx, userId: "u_bob" },
+    )) as ToolOutcome;
+    expect(crossUser.ok).toBe(false);
+
+    // Remote URLs are forbidden
+    const remote = (await provider.invoke(
+      "render_image",
+      { title: "Remote", path: "https://example.com/a.png" },
+      ctx,
+    )) as ToolOutcome;
+    expect(remote.ok).toBe(false);
+    if (!remote.ok) expect(remote.error.code).toBe("POLICY_DENIED");
+
+    // Workspace file inside spaceDir succeeds; escaping into dataDir is blocked
+    const localOk = (await provider.invoke(
+      "render_image",
+      { title: "Local Plot", path: "plot.png" },
+      ctx,
+    )) as ToolOutcome;
+    expect(localOk.ok).toBe(true);
+
+    const escaped = (await provider.invoke(
+      "render_image",
+      { title: "Secret", path: "../data/secret.png" },
+      ctx,
+    )) as ToolOutcome;
+    expect(escaped.ok).toBe(false);
+    if (!escaped.ok) expect(escaped.error.code).toBe("POLICY_DENIED");
+
+    await kernel.shutdown();
   });
 });

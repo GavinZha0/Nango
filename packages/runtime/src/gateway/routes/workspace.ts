@@ -407,6 +407,13 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
   });
 
   const ALLOWED_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+  const ALLOWED_RAW_IMAGE_MIMES = new Set([
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/gif",
+    "image/svg+xml",
+  ]);
   const MAX_IMAGE_UPLOAD_BYTES = 10 * 1024 * 1024;
   const BLOB_PATH_RE = /^\d{4}-\d{2}\/[a-f0-9]{64}$/;
 
@@ -451,7 +458,7 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
       throw new NangoError("INVALID_STATE", "Invalid blob path");
     }
     const reqMime = (c.req.query("mime") ?? "application/octet-stream").toLowerCase();
-    const mimeType = ALLOWED_IMAGE_MIMES.has(reqMime) ? reqMime : "application/octet-stream";
+    const mimeType = ALLOWED_RAW_IMAGE_MIMES.has(reqMime) ? reqMime : "application/octet-stream";
     let bytes: Buffer;
     try {
       bytes = ctx.kernel.store.blobs.readBytes({
@@ -472,6 +479,22 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
         "Cache-Control": "private, max-age=31536000, immutable",
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "default-src 'none'; sandbox",
+      },
+    });
+  });
+
+  app.get("/api/datasets/:name/csv", async (c) => {
+    if (!ctx.parquetCache) {
+      throw new NangoError("INVALID_STATE", "Dataset cache is not configured.");
+    }
+    const userId = ctx.getRequestUserId(c);
+    const name = c.req.param("name");
+    const { filename, csv } = await ctx.parquetCache.exportSlotCsv(userId, name);
+    return new Response(csv, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": `attachment; filename="${filename}"`,
       },
     });
   });

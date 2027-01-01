@@ -1,18 +1,22 @@
 // Unified Canvas & Artifact block renderer registry (Phase 1: markdown, code, html, card_list).
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type {
   CanvasBlock,
   CanvasBlockKind,
   CardListBlockPayload,
   CodeBlockPayload,
   HtmlBlockPayload,
+  ImageBlockPayload,
   MarkdownBlockPayload,
   OutcomeRenderer,
   OutcomeRendererContext,
+  TableBlockPayload,
 } from "@nango/shared";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, X } from "lucide-react";
+import { getBlobRawUrl } from "../../lib/api";
 import { MessageResponse } from "../ai-elements/message";
 import { CodeView } from "./CodeView";
+import { DataTable } from "./DataTable";
 
 const DEFAULT_HTML_CSP =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none';";
@@ -129,11 +133,92 @@ const cardListRenderer: OutcomeRenderer<ReactNode> = {
   },
 };
 
+function ImageBlockView({
+  payload,
+  surface,
+}: {
+  payload: Partial<ImageBlockPayload>;
+  surface: OutcomeRendererContext["surface"];
+}) {
+  const [enlarged, setEnlarged] = useState(false);
+  if (!payload.blobPath) {
+    return <div className="text-xs text-muted-foreground">Missing image payload.</div>;
+  }
+  const src = getBlobRawUrl(payload.blobPath, payload.mimeType ?? "image/webp");
+  // SECURITY: Always render images (including SVG) through <img>, never inline SVG.
+  return (
+    <>
+      <figure className="flex flex-col items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => setEnlarged(true)}
+          className="group relative overflow-hidden rounded-lg border border-border bg-muted/20"
+        >
+          <img
+            src={src}
+            alt={payload.alt ?? payload.caption ?? "Canvas image"}
+            className={
+              surface === "maximized" || surface === "viewer"
+                ? "max-h-[75vh] w-auto object-contain"
+                : "max-h-72 w-auto object-contain"
+            }
+          />
+        </button>
+        {payload.caption && (
+          <figcaption className="text-center text-[11px] text-muted-foreground">
+            {payload.caption}
+          </figcaption>
+        )}
+      </figure>
+
+      {enlarged && (
+        <div
+          onClick={() => setEnlarged(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-6"
+        >
+          <button
+            type="button"
+            onClick={() => setEnlarged(false)}
+            aria-label="Close image preview"
+            className="absolute right-4 top-4 rounded-full bg-background/90 p-2 text-foreground shadow"
+          >
+            <X className="h-4 w-4" />
+          </button>
+          <img
+            src={src}
+            alt={payload.alt ?? payload.caption ?? "Canvas image"}
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[90vh] max-w-[90vw] rounded-lg bg-white object-contain shadow-2xl"
+          />
+        </div>
+      )}
+    </>
+  );
+}
+
+const tableRenderer: OutcomeRenderer<ReactNode> = {
+  kind: "table",
+  render(block, ctx) {
+    const payload = (block.payload ?? {}) as TableBlockPayload;
+    return <DataTable payload={payload} surface={ctx.surface} mode={ctx.mode} title={ctx.title} />;
+  },
+};
+
+const imageRenderer: OutcomeRenderer<ReactNode> = {
+  kind: "image",
+  render(block, ctx) {
+    const payload = (block.payload ?? {}) as Partial<ImageBlockPayload>;
+    return <ImageBlockView payload={payload} surface={ctx.surface} />;
+  },
+};
+
 const registry = new Map<CanvasBlockKind, OutcomeRenderer<ReactNode>>([
   [markdownRenderer.kind, markdownRenderer],
   [codeRenderer.kind, codeRenderer],
   [htmlRenderer.kind, htmlRenderer],
   [cardListRenderer.kind, cardListRenderer],
+  [tableRenderer.kind, tableRenderer],
+  [imageRenderer.kind, imageRenderer],
 ]);
 
 export function registerOutcomeRenderer(renderer: OutcomeRenderer<ReactNode>): void {

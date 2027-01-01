@@ -1,6 +1,10 @@
-// Canvas deliverable tools: render_markdown, render_code, render_html, edit_html, render_report.
+// Canvas deliverable tools: render_markdown, render_code, render_html, edit_html, render_table, render_image, render_report.
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { extname, isAbsolute, relative, resolve } from "node:path";
+import type { ParquetSlotCache } from "@nango/domain-datasource";
 import type { BlobStore, KernelStore } from "@nango/kernel";
 import {
+  DEFAULT_USER_ID,
   EXCLUSIVE_CANVAS_BLOCK_KINDS,
   createId,
   toolError,
@@ -12,17 +16,33 @@ import {
   type CanvasUpsertPayload,
   type CapabilityGrant,
   type CardListItem,
+  type ImageBlockPayload,
   type PromptBlock,
+  type TableBlockPayload,
+  type TableColumnSchema,
   type ToolDefinition,
   type ToolExecContext,
   type ToolProvider,
 } from "@nango/shared";
 import { z } from "zod";
+import type { SandboxOutputRegistry } from "./sandbox-outputs.js";
 
 const MAX_CODE_BYTES = 256 * 1024;
 const MAX_HTML_BYTES = 1024 * 1024;
 const MAX_MARKDOWN_BYTES = 512 * 1024;
 const MAX_REPORT_BLOCKS = 20;
+const MAX_TABLE_ROWS = 300;
+const MAX_TABLE_BYTES = 1024 * 1024;
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+
+const IMAGE_EXT_MIME: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".svg": "image/svg+xml",
+};
 
 const CardListItemSchema = z.object({
   index: z.number().int().positive().optional(),
@@ -33,6 +53,13 @@ const CardListItemSchema = z.object({
   snippet: z.string().optional(),
   meta: z.string().optional(),
   image: z.string().optional(),
+});
+
+const TableColumnSchemaZ = z.object({
+  name: z.string().min(1),
+  label: z.string().optional(),
+  type: z.string().optional(),
+  format: z.enum(["text", "number", "integer", "percent", "date", "boolean"]).optional(),
 });
 
 const RenderMarkdownSchema = z.object({
@@ -72,6 +99,26 @@ const EditHtmlSchema = z.object({
   title: z.string().trim().min(1).max(200).optional(),
 });
 
+const RenderTableSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  columns: z.array(TableColumnSchemaZ).optional(),
+  rows: z.array(z.record(z.string(), z.unknown())).optional(),
+  datasetRef: z.string().trim().min(1).max(128).optional(),
+  ref: z.string().trim().min(1).max(128).optional(),
+  itemId: z.string().trim().min(1).max(120).optional(),
+  mode: z.enum(["replace", "append"]).optional(),
+});
+
+const RenderImageSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  ref: z.string().trim().min(1).max(128).optional(),
+  path: z.string().trim().min(1).max(500).optional(),
+  alt: z.string().max(300).optional(),
+  caption: z.string().max(500).optional(),
+  itemId: z.string().trim().min(1).max(120).optional(),
+  mode: z.enum(["replace", "append"]).optional(),
+});
+
 const ReportBlockInputSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("markdown"),
@@ -95,6 +142,22 @@ const ReportBlockInputSchema = z.discriminatedUnion("kind", [
     blockId: z.string().trim().min(1).max(120).optional(),
     cards: z.array(CardListItemSchema).min(1),
   }),
+  z.object({
+    kind: z.literal("table"),
+    blockId: z.string().trim().min(1).max(120).optional(),
+    columns: z.array(TableColumnSchemaZ).optional(),
+    rows: z.array(z.record(z.string(), z.unknown())).optional(),
+    datasetRef: z.string().trim().min(1).max(128).optional(),
+    ref: z.string().trim().min(1).max(128).optional(),
+  }),
+  z.object({
+    kind: z.literal("image"),
+    blockId: z.string().trim().min(1).max(120).optional(),
+    ref: z.string().trim().min(1).max(128).optional(),
+    path: z.string().trim().min(1).max(500).optional(),
+    alt: z.string().max(300).optional(),
+    caption: z.string().max(500).optional(),
+  }),
 ]);
 
 const RenderReportSchema = z.object({
@@ -108,6 +171,10 @@ export interface CanvasToolProviderOptions {
   store: KernelStore;
   blobs: BlobStore;
   emitEvent: (event: CanonicalEvent) => void;
+  parquetCache?: ParquetSlotCache;
+  sandboxOutputs?: SandboxOutputRegistry;
+  spaceDir?: string;
+  dataDir?: string;
 }
 
 function summarizeBlocks(blocks: readonly CanvasBlock[]): string {
@@ -116,6 +183,17 @@ function summarizeBlocks(blocks: readonly CanvasBlock[]): string {
     if (b.kind === "code") {
       const p = b.payload as { language?: string; filename?: string } | undefined;
       return p?.filename ? `${p.filename} · ${p.language ?? "code"}` : (p?.language ?? "code");
+    }
+    if (b.kind === "table") {
+      const p = b.payload as Partial<TableBlockPayload> | undefined;
+      const rows = p?.totalRows ?? p?.rows?.length ?? 0;
+      const cols = p?.columns?.length ?? 0;
+      const base = `${rows.toLocaleString()} rows × ${cols} cols`;
+      return p?.datasetRef ? `${p.datasetRef} · ${base}` : base;
+    }
+    if (b.kind === "image") {
+      const p = b.payload as Partial<ImageBlockPayload> | undefined;
+      return p?.caption ?? p?.alt ?? "image";
     }
     if (b.kind === "card_list") {
       const p = b.payload as { cards?: CardListItem[] } | undefined;
@@ -126,6 +204,47 @@ function summarizeBlocks(blocks: readonly CanvasBlock[]): string {
   }
   const uniqueKinds = [...new Set(blocks.map((b) => b.kind))];
   return `${blocks.length} blocks · ${uniqueKinds.join(", ")}`;
+}
+
+function inferColumnsFromRows(rows: readonly Record<string, unknown>[]): TableColumnSchema[] {
+  const keys = new Set<string>();
+  for (const row of rows.slice(0, 20)) {
+    for (const k of Object.keys(row)) keys.add(k);
+  }
+  return [...keys].map((name) => {
+    const sample = rows.find((r) => r[name] !== null && r[name] !== undefined)?.[name];
+    let format: TableColumnSchema["format"];
+    if (typeof sample === "boolean") format = "boolean";
+    else if (typeof sample === "number") format = Number.isInteger(sample) ? "integer" : "number";
+    return { name, ...(format ? { format } : {}) };
+  });
+}
+
+function capRowsToByteBudget(
+  rows: readonly Record<string, unknown>[],
+  maxRows: number,
+  maxBytes: number,
+): { rows: Record<string, unknown>[]; capped: boolean } {
+  const out: Record<string, unknown>[] = [];
+  let bytes = 2;
+  let capped = rows.length > maxRows;
+  const limit = Math.min(rows.length, maxRows);
+  for (let i = 0; i < limit; i++) {
+    const row = rows[i]!;
+    const rowBytes = Buffer.byteLength(JSON.stringify(row), "utf8") + 1;
+    if (out.length > 0 && bytes + rowBytes > maxBytes) {
+      capped = true;
+      break;
+    }
+    out.push(row);
+    bytes += rowBytes;
+  }
+  return { rows: out, capped };
+}
+
+function isInsideDir(baseDir: string, targetPath: string): boolean {
+  const rel = relative(resolve(baseDir), resolve(targetPath));
+  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
 }
 
 export function applyHtmlEdits(
@@ -156,11 +275,19 @@ export class CanvasToolProvider implements ToolProvider {
   private readonly store: KernelStore;
   private readonly blobs: BlobStore;
   private readonly emitEvent: (event: CanonicalEvent) => void;
+  private readonly parquetCache?: ParquetSlotCache;
+  private readonly sandboxOutputs?: SandboxOutputRegistry;
+  private readonly spaceDir?: string;
+  private readonly dataDir?: string;
 
   constructor(opts: CanvasToolProviderOptions) {
     this.store = opts.store;
     this.blobs = opts.blobs;
     this.emitEvent = opts.emitEvent;
+    this.parquetCache = opts.parquetCache;
+    this.sandboxOutputs = opts.sandboxOutputs;
+    this.spaceDir = opts.spaceDir;
+    this.dataDir = opts.dataDir;
   }
 
   async listTools(_caps: CapabilityGrant): Promise<ToolDefinition[]> {
@@ -190,9 +317,21 @@ export class CanvasToolProvider implements ToolProvider {
         inputSchema: z.toJSONSchema(EditHtmlSchema) as Record<string, unknown>,
       },
       {
+        name: "render_table",
+        description:
+          "Display a tabular deliverable in the Canvas panel from inline rows, an extracted datasetRef, or a sandbox output ref (displays up to 300 rows / 1 MB; full dataset CSV export available).",
+        inputSchema: z.toJSONSchema(RenderTableSchema) as Record<string, unknown>,
+      },
+      {
+        name: "render_image",
+        description:
+          "Display an image deliverable in the Canvas panel from a sandbox output ref or a workspace image file path (remote URLs are forbidden).",
+        inputSchema: z.toJSONSchema(RenderImageSchema) as Record<string, unknown>,
+      },
+      {
         name: "render_report",
         description:
-          "Display a composite multi-block report (combining markdown, code, html, and card_list blocks) in a single Canvas card.",
+          "Display a composite multi-block report (combining markdown, code, html, table, image, and card_list blocks) in a single Canvas card.",
         inputSchema: z.toJSONSchema(RenderReportSchema) as Record<string, unknown>,
       },
     ];
@@ -203,6 +342,8 @@ export class CanvasToolProvider implements ToolProvider {
       !mountedTools.has("render_code") &&
       !mountedTools.has("render_html") &&
       !mountedTools.has("render_markdown") &&
+      !mountedTools.has("render_table") &&
+      !mountedTools.has("render_image") &&
       !mountedTools.has("render_report")
     ) {
       return [];
@@ -214,16 +355,226 @@ export class CanvasToolProvider implements ToolProvider {
         placement: "system",
         title: "Canvas Deliverables",
         text: [
-          "Keep prose, explanations, and short inline code blocks in chat.",
-          "Use Canvas tools for tangible deliverables the user wants to inspect or keep:",
+          "Keep prose, explanations, short inline code blocks, and small Markdown tables (<= 10 rows and <= 6 columns) in chat.",
+          "Raw tool outputs (SQL extractions, sandbox outputs) stay in chat tool cards; use Canvas tools for deliverables the user wants to inspect or keep:",
+          "- `render_table`: tabular answers (> 10 rows or > 6 columns) or aggregated results from `datasetRef`, sandbox `ref`, or inline rows.",
+          "- `render_image`: deliverable plots/images from a sandbox output `ref` or workspace file path (never remote URLs).",
           "- `render_code`: standalone scripts, queries, or configs (writing to disk still uses file tools).",
           "- `render_html`: standalone interactive HTML pages; use `edit_html` for subsequent incremental edits instead of resending the full document.",
           "- `render_markdown`: standalone long-form documents.",
-          "- `render_report`: composite deliverables combining multiple blocks (markdown, code, html, card_list) in one card.",
+          "- `render_report`: composite deliverables combining multiple blocks (markdown, table, image, code, html, card_list) in one card.",
           'Pass `itemId` to update an existing Canvas card in place (or `mode: "append"` to append blocks) instead of creating duplicate cards.',
         ].join("\n"),
       },
     ];
+  }
+
+  private async resolveTablePayload(
+    ctx: ToolExecContext,
+    input: {
+      columns?: TableColumnSchema[];
+      rows?: Record<string, unknown>[];
+      datasetRef?: string;
+      ref?: string;
+    },
+  ): Promise<
+    { ok: true; payload: TableBlockPayload } | { ok: false; error: ReturnType<typeof toolError> }
+  > {
+    const userId = ctx.userId ?? DEFAULT_USER_ID;
+
+    let resolvedDatasetRef = input.datasetRef;
+    if (input.ref) {
+      const outRef = this.sandboxOutputs?.resolveRef(ctx.sessionId, userId, input.ref) ?? null;
+      if (!outRef) {
+        return {
+          ok: false,
+          error: toolError(
+            "NOT_FOUND",
+            `Sandbox output ref '${input.ref}' not found in this session.`,
+          ),
+        };
+      }
+      if (outRef.kind !== "table" || !outRef.datasetName) {
+        return {
+          ok: false,
+          error: toolError("INVALID_ARGUMENT", `Sandbox ref '${input.ref}' is not a table output.`),
+        };
+      }
+      resolvedDatasetRef = outRef.datasetName;
+    }
+
+    if (resolvedDatasetRef) {
+      if (!this.parquetCache) {
+        return {
+          ok: false,
+          error: toolError("UNAVAILABLE", "Dataset cache is not configured."),
+        };
+      }
+      const slot = await this.parquetCache.readSlot(userId, resolvedDatasetRef, MAX_TABLE_ROWS);
+      const { rows, capped } = capRowsToByteBudget(slot.rows, MAX_TABLE_ROWS, MAX_TABLE_BYTES);
+      const columns: TableColumnSchema[] =
+        input.columns && input.columns.length > 0
+          ? input.columns
+          : slot.meta.columns.map((c) => ({
+              name: c.name,
+              type: c.type,
+              ...(c.type === "BIGINT"
+                ? { format: "integer" as const }
+                : c.type === "DOUBLE"
+                  ? { format: "number" as const }
+                  : c.type === "BOOLEAN"
+                    ? { format: "boolean" as const }
+                    : {}),
+            }));
+      return {
+        ok: true,
+        payload: {
+          columns,
+          rows,
+          totalRows: slot.meta.totalRows,
+          truncated: slot.truncated || capped,
+          datasetRef: resolvedDatasetRef,
+        },
+      };
+    }
+
+    if (Array.isArray(input.rows)) {
+      const { rows, capped } = capRowsToByteBudget(input.rows, MAX_TABLE_ROWS, MAX_TABLE_BYTES);
+      const columns =
+        input.columns && input.columns.length > 0 ? input.columns : inferColumnsFromRows(rows);
+      return {
+        ok: true,
+        payload: {
+          columns,
+          rows,
+          totalRows: input.rows.length,
+          truncated: capped,
+        },
+      };
+    }
+
+    return {
+      ok: false,
+      error: toolError(
+        "INVALID_ARGUMENT",
+        "Provide one of `rows`, `datasetRef`, or sandbox `ref`.",
+      ),
+    };
+  }
+
+  private resolveImagePayload(
+    ctx: ToolExecContext,
+    input: { ref?: string; path?: string; alt?: string; caption?: string },
+  ): { ok: true; payload: ImageBlockPayload } | { ok: false; error: ReturnType<typeof toolError> } {
+    const userId = ctx.userId ?? DEFAULT_USER_ID;
+
+    if (input.ref) {
+      const outRef = this.sandboxOutputs?.resolveRef(ctx.sessionId, userId, input.ref) ?? null;
+      if (!outRef) {
+        return {
+          ok: false,
+          error: toolError(
+            "NOT_FOUND",
+            `Sandbox output ref '${input.ref}' not found in this session.`,
+          ),
+        };
+      }
+      if (outRef.kind !== "image" || !outRef.blobPath) {
+        return {
+          ok: false,
+          error: toolError(
+            "INVALID_ARGUMENT",
+            `Sandbox ref '${input.ref}' is not an image output.`,
+          ),
+        };
+      }
+      return {
+        ok: true,
+        payload: {
+          blobPath: outRef.blobPath,
+          mimeType: outRef.mimeType ?? "image/webp",
+          ...(input.alt ? { alt: input.alt } : outRef.title ? { alt: outRef.title } : {}),
+          ...(input.caption ? { caption: input.caption } : {}),
+        },
+      };
+    }
+
+    if (input.path) {
+      if (/^(https?:|data:|file:)/i.test(input.path)) {
+        return {
+          ok: false,
+          error: toolError(
+            "POLICY_DENIED",
+            "Remote URLs and data URIs are not allowed in render_image.",
+          ),
+        };
+      }
+      if (!this.spaceDir) {
+        return {
+          ok: false,
+          error: toolError("UNAVAILABLE", "Workspace directory is not configured."),
+        };
+      }
+      const absPath = isAbsolute(input.path)
+        ? resolve(input.path)
+        : resolve(ctx.workingDir ?? this.spaceDir, input.path);
+      // SECURITY: Hard path jail — only workspace files under spaceDir (never dataDir).
+      if (
+        !isInsideDir(this.spaceDir, absPath) ||
+        (this.dataDir && isInsideDir(this.dataDir, absPath))
+      ) {
+        return {
+          ok: false,
+          error: toolError("POLICY_DENIED", "Image path must be inside the workspace directory."),
+        };
+      }
+      const ext = extname(absPath).toLowerCase();
+      const mimeType = IMAGE_EXT_MIME[ext];
+      if (!mimeType) {
+        return {
+          ok: false,
+          error: toolError("INVALID_ARGUMENT", `Unsupported image extension '${ext || "(none)"}'.`),
+        };
+      }
+      if (!existsSync(absPath)) {
+        return {
+          ok: false,
+          error: toolError("NOT_FOUND", `Image file not found: '${input.path}'.`),
+        };
+      }
+      const size = statSync(absPath).size;
+      if (size === 0 || size > MAX_IMAGE_BYTES) {
+        return {
+          ok: false,
+          error: toolError(
+            "INVALID_ARGUMENT",
+            `Image file must be between 1 B and ${MAX_IMAGE_BYTES} B.`,
+          ),
+        };
+      }
+      const bytes = new Uint8Array(readFileSync(absPath));
+      const { blobRef } = this.blobs.maybeExternalize(bytes, mimeType);
+      if (!blobRef) {
+        return { ok: false, error: toolError("INTERNAL", "Failed to store image blob.") };
+      }
+      return {
+        ok: true,
+        payload: {
+          blobPath: blobRef.path.replace(/\\/g, "/"),
+          mimeType,
+          ...(input.alt ? { alt: input.alt } : {}),
+          ...(input.caption ? { caption: input.caption } : {}),
+        },
+      };
+    }
+
+    return {
+      ok: false,
+      error: toolError(
+        "INVALID_ARGUMENT",
+        "Provide either a sandbox output `ref` or workspace `path`.",
+      ),
+    };
   }
 
   async invoke(toolName: string, args: unknown, ctx: ToolExecContext): Promise<unknown> {
@@ -278,6 +629,32 @@ export class CanvasToolProvider implements ToolProvider {
       });
     }
 
+    if (toolName === "render_table") {
+      const parsed = RenderTableSchema.safeParse(args);
+      if (!parsed.success) return toolError("INVALID_ARGUMENT", parsed.error.message);
+      const resolved = await this.resolveTablePayload(ctx, parsed.data);
+      if (!resolved.ok) return resolved.error;
+      return this.upsertItem(ctx, {
+        itemId: parsed.data.itemId,
+        title: parsed.data.title,
+        mode: parsed.data.mode,
+        blocks: [{ blockId: createId("blk"), kind: "table", payload: resolved.payload }],
+      });
+    }
+
+    if (toolName === "render_image") {
+      const parsed = RenderImageSchema.safeParse(args);
+      if (!parsed.success) return toolError("INVALID_ARGUMENT", parsed.error.message);
+      const resolved = this.resolveImagePayload(ctx, parsed.data);
+      if (!resolved.ok) return resolved.error;
+      return this.upsertItem(ctx, {
+        itemId: parsed.data.itemId,
+        title: parsed.data.title,
+        mode: parsed.data.mode,
+        blocks: [{ blockId: createId("blk"), kind: "image", payload: resolved.payload }],
+      });
+    }
+
     if (toolName === "render_report") {
       const parsed = RenderReportSchema.safeParse(args);
       if (!parsed.success) return toolError("INVALID_ARGUMENT", parsed.error.message);
@@ -313,6 +690,14 @@ export class CanvasToolProvider implements ToolProvider {
           blocks.push({ blockId, kind: "html", payload: { html: b.html } });
         } else if (b.kind === "card_list") {
           blocks.push({ blockId, kind: "card_list", payload: { cards: b.cards } });
+        } else if (b.kind === "table") {
+          const resolved = await this.resolveTablePayload(ctx, b);
+          if (!resolved.ok) return resolved.error;
+          blocks.push({ blockId, kind: "table", payload: resolved.payload });
+        } else if (b.kind === "image") {
+          const resolved = this.resolveImagePayload(ctx, b);
+          if (!resolved.ok) return resolved.error;
+          blocks.push({ blockId, kind: "image", payload: resolved.payload });
         }
       }
       return this.upsertItem(ctx, { itemId, title, mode, blocks });
@@ -433,6 +818,14 @@ export class CanvasToolProvider implements ToolProvider {
       runId: ctx.runId,
     };
 
+    const assetBlobPaths: string[] = [];
+    for (const b of input.blocks) {
+      if (b.kind === "image") {
+        const bp = (b.payload as Partial<ImageBlockPayload> | undefined)?.blobPath;
+        if (typeof bp === "string" && bp.length > 0) assetBlobPaths.push(bp);
+      }
+    }
+
     // CONTRACT: Externalize blocks > 8 KB through kernel BlobStore so run_event stays compact and lossless.
     const ext = this.blobs.maybeExternalize(input.blocks, "application/json");
     const payload: CanvasUpsertPayload = {
@@ -441,6 +834,7 @@ export class CanvasToolProvider implements ToolProvider {
       revision: input.revision,
       blockKinds,
       ...(ext.blobRef ? { blobRef: ext.blobRef } : { blocks: input.blocks }),
+      ...(assetBlobPaths.length > 0 ? { assetBlobPaths } : {}),
       summary,
       provenance,
     };

@@ -3,19 +3,24 @@ import { readSkillScriptFile, resolveBoundSkill } from "@nango/kernel";
 import {
   NangoError,
   type CapabilityGrant,
+  type SandboxOutputRef,
   type SkillDefinition,
   type ToolDefinition,
   type ToolExecContext,
   type ToolProvider,
 } from "@nango/shared";
 import { createSandboxGuards } from "./guard.js";
-import type { ISandboxAdapter, SandboxLanguage } from "./types.js";
+import type { ISandboxAdapter, SandboxLanguage, SandboxOutput, SandboxRawOutput } from "./types.js";
 
 export interface SandboxToolProviderOptions {
   adapter?: ISandboxAdapter;
   getAdapter?: () => ISandboxAdapter;
   getSkills?: () => ReadonlyMap<string, SkillDefinition>;
   getAgentSkills?: (agentId: string) => readonly string[] | undefined;
+  promoteOutputs?: (
+    rawOutputs: readonly SandboxRawOutput[],
+    ctx: ToolExecContext,
+  ) => Promise<SandboxOutputRef[]>;
 }
 
 export class SandboxToolProvider implements ToolProvider {
@@ -135,6 +140,14 @@ export class SandboxToolProvider implements ToolProvider {
     return tools;
   }
 
+  private async finalizeOutput(res: SandboxOutput, ctx: ToolExecContext): Promise<SandboxOutput> {
+    if (!res.rawOutputs || res.rawOutputs.length === 0) return res;
+    const { rawOutputs, ...rest } = res;
+    if (!this.opts.promoteOutputs) return rest;
+    const outputs = await this.opts.promoteOutputs(rawOutputs, ctx);
+    return outputs.length > 0 ? { ...rest, outputs } : rest;
+  }
+
   async invoke(toolName: string, args: unknown, ctx: ToolExecContext): Promise<unknown> {
     const adapter = this.resolveAdapter();
     const input = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
@@ -156,7 +169,7 @@ export class SandboxToolProvider implements ToolProvider {
           "JavaScript execution requires sandbox.mode = 'opensandbox'.",
         );
       }
-      return await adapter.run({
+      const res = await adapter.run({
         code,
         language,
         packages,
@@ -167,6 +180,7 @@ export class SandboxToolProvider implements ToolProvider {
         userId: ctx.userId,
         signal: ctx.signal,
       });
+      return await this.finalizeOutput(res, ctx);
     }
 
     if (toolName === "run_skill_script") {
@@ -210,7 +224,8 @@ export class SandboxToolProvider implements ToolProvider {
         userId: ctx.userId,
         signal: ctx.signal,
       });
-      return { ...res, skill: skill.id, script: filename, scriptSha256 };
+      const finalized = await this.finalizeOutput(res, ctx);
+      return { ...finalized, skill: skill.id, script: filename, scriptSha256 };
     }
 
     throw new NangoError("NOT_FOUND", `Unknown sandbox tool: '${toolName}'`);

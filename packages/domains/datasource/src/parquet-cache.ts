@@ -278,6 +278,123 @@ export class ParquetSlotCache {
     }
   }
 
+  async readSlot(
+    userId: string,
+    datasetName: string,
+    limit: number,
+  ): Promise<{ meta: SlotMeta; rows: Record<string, unknown>[]; truncated: boolean }> {
+    assertDatasetName(datasetName);
+    const dir = this.slotDir(userId || DEFAULT_USER_ID, datasetName);
+    const metaPath = join(dir, "meta.json");
+    const parquetPath = join(dir, "part-001.parquet");
+    if (!existsSync(metaPath) || !existsSync(parquetPath)) {
+      throw new NangoError("NOT_FOUND", `Dataset '${datasetName}' not found.`);
+    }
+    const meta = JSON.parse(readFileSync(metaPath, "utf8")) as SlotMeta;
+    const rows = await this.readPreviewFromParquet(parquetPath, limit);
+    return { meta, rows, truncated: rows.length < meta.totalRows };
+  }
+
+  async exportSlotCsv(
+    userId: string,
+    datasetName: string,
+  ): Promise<{ filename: string; csv: string; totalRows: number }> {
+    assertDatasetName(datasetName);
+    const dir = this.slotDir(userId || DEFAULT_USER_ID, datasetName);
+    const metaPath = join(dir, "meta.json");
+    const parquetPath = join(dir, "part-001.parquet");
+    if (!existsSync(metaPath) || !existsSync(parquetPath)) {
+      throw new NangoError("NOT_FOUND", `Dataset '${datasetName}' not found.`);
+    }
+    const meta = JSON.parse(readFileSync(metaPath, "utf8")) as SlotMeta;
+    const instance = await DuckDBInstance.create(":memory:");
+    const conn = await instance.connect();
+    try {
+      const escaped = parquetPath.replace(/\\/g, "/").replace(/'/g, "''");
+      const reader = await conn.runAndReadAll(`SELECT * FROM read_parquet('${escaped}')`);
+      const rows = reader.getRowObjects();
+      const headers =
+        meta.columns.length > 0
+          ? meta.columns.map((c) => c.name)
+          : rows[0]
+            ? Object.keys(rows[0])
+            : [];
+      const escapeCell = (val: unknown): string => {
+        const clean = sanitizePreviewValue(val);
+        if (clean === null || clean === undefined) return "";
+        const str = typeof clean === "object" ? JSON.stringify(clean) : String(clean);
+        return /[",\r\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+      };
+      const lines = [headers.map(escapeCell).join(",")];
+      for (const row of rows) {
+        lines.push(headers.map((h) => escapeCell(row[h])).join(","));
+      }
+      return {
+        filename: `${datasetName}.csv`,
+        csv: lines.join("\r\n"),
+        totalRows: rows.length,
+      };
+    } finally {
+      conn.closeSync();
+      instance.closeSync();
+    }
+  }
+
+  async writeParquetBufferSlot(opts: {
+    userId?: string;
+    datasetName: string;
+    parquetBytes: Buffer;
+    dataSourceId?: string;
+    ttlSec?: number;
+  }): Promise<SlotMeta> {
+    assertDatasetName(opts.datasetName);
+    const userId = opts.userId ?? DEFAULT_USER_ID;
+    const ttlSec = opts.ttlSec ?? DEFAULT_TTL_SEC;
+    const dir = this.slotDir(userId, opts.datasetName);
+    const tmpDir = `${dir}.tmp-${process.pid}-${Date.now()}`;
+    mkdirSync(tmpDir, { recursive: true });
+    const tmpParquet = join(tmpDir, "part-001.parquet");
+
+    const instance = await DuckDBInstance.create(":memory:");
+    const conn = await instance.connect();
+    try {
+      writeFileSync(tmpParquet, opts.parquetBytes);
+      const escaped = tmpParquet.replace(/\\/g, "/").replace(/'/g, "''");
+      const descReader = await conn.runAndReadAll(
+        `DESCRIBE SELECT * FROM read_parquet('${escaped}')`,
+      );
+      const columns: ColumnSchema[] = descReader.getRowObjects().map((r) => ({
+        name: String(r.column_name ?? ""),
+        type: String(r.column_type ?? "VARCHAR"),
+      }));
+      const cntReader = await conn.runAndReadAll(
+        `SELECT COUNT(*) AS cnt FROM read_parquet('${escaped}')`,
+      );
+      const totalRows = Number(cntReader.getRowObjects()[0]?.cnt ?? 0);
+      const queryHash = createHash("sha256").update(opts.parquetBytes).digest("hex").slice(0, 24);
+      const meta: SlotMeta = {
+        datasetName: opts.datasetName,
+        dataSourceId: opts.dataSourceId ?? "sandbox",
+        queryHash,
+        columns,
+        totalRows,
+        createdAt: new Date().toISOString(),
+        ttlSec,
+      };
+      writeFileSync(join(tmpDir, "meta.json"), JSON.stringify(meta, null, 2), "utf8");
+      mkdirSync(join(dir, ".."), { recursive: true });
+      if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+      renameSync(tmpDir, dir);
+      return meta;
+    } catch (err) {
+      rmSync(tmpDir, { recursive: true, force: true });
+      throw err;
+    } finally {
+      conn.closeSync();
+      instance.closeSync();
+    }
+  }
+
   private async readPreviewFromParquet(
     parquetPath: string,
     limit: number,

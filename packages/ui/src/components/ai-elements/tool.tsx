@@ -1,7 +1,7 @@
 import { useState, type ComponentProps } from "react";
-import type { BlobRef } from "@nango/shared";
-import { Check, CheckCircle2, ChevronDown, Copy, Loader2, Wrench, XCircle } from "lucide-react";
-import { api } from "../../lib/api";
+import type { BlobRef, SandboxOutputRef } from "@nango/shared";
+import { Check, CheckCircle2, ChevronDown, Copy, Loader2, Wrench, X, XCircle } from "lucide-react";
+import { api, getBlobRawUrl } from "../../lib/api";
 import { formatBytes, formatDurationMs } from "../../lib/format";
 import { cn } from "../../lib/cn";
 
@@ -55,6 +55,21 @@ function getOutputBytes(value: unknown): number | undefined {
   return new TextEncoder().encode(formatJson(value)).byteLength;
 }
 
+function extractImageOutputs(output: unknown): SandboxOutputRef[] {
+  const normalized = parseIfJson(output);
+  if (!normalized || typeof normalized !== "object") return [];
+  const obj = normalized as { data?: { outputs?: unknown }; outputs?: unknown };
+  const list = obj.data?.outputs ?? obj.outputs;
+  if (!Array.isArray(list)) return [];
+  return list.filter(
+    (item): item is SandboxOutputRef =>
+      Boolean(item) &&
+      typeof item === "object" &&
+      (item as SandboxOutputRef).kind === "image" &&
+      typeof (item as SandboxOutputRef).blobPath === "string",
+  );
+}
+
 export function Tool({
   name,
   state,
@@ -69,7 +84,9 @@ export function Tool({
   const [open, setOpen] = useState(defaultOpen || state === "error");
   const [copied, setCopied] = useState(false);
   const [copying, setCopying] = useState(false);
+  const [enlargedImg, setEnlargedImg] = useState<{ src: string; alt: string } | null>(null);
   const outputBytes = blobRef?.sizeBytes ?? getOutputBytes(output);
+  const imageOutputs = extractImageOutputs(output);
 
   const hasBody = input !== undefined || output !== undefined;
 
@@ -158,6 +175,26 @@ export function Tool({
         </div>
       </div>
 
+      {imageOutputs.length > 0 && (
+        <div className="flex flex-wrap gap-2 border-t border-border/60 bg-background/40 px-3 py-2">
+          {imageOutputs.map((img) => {
+            const src = getBlobRawUrl(img.blobPath!, img.mimeType ?? "image/webp");
+            const alt = img.title ?? "Sandbox plot";
+            return (
+              <button
+                key={img.ref}
+                type="button"
+                onClick={() => setEnlargedImg({ src, alt })}
+                title={`Enlarge ${alt}`}
+                className="overflow-hidden rounded border border-border/70 bg-white transition hover:ring-2 hover:ring-indigo-500/50"
+              >
+                <img src={src} alt={alt} className="h-16 w-auto max-w-28 object-contain" />
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {open && hasBody && (
         <div className="border-t border-border bg-background/50 p-3">
           <pre
@@ -168,6 +205,28 @@ export function Tool({
           >
             {formatJson(buildCombinedPayload(input, output))}
           </pre>
+        </div>
+      )}
+
+      {enlargedImg && (
+        <div
+          onClick={() => setEnlargedImg(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-6"
+        >
+          <button
+            type="button"
+            onClick={() => setEnlargedImg(null)}
+            aria-label="Close image preview"
+            className="absolute right-4 top-4 rounded-full bg-background/90 p-2 text-foreground shadow"
+          >
+            <X className="h-4 w-4" />
+          </button>
+          <img
+            src={enlargedImg.src}
+            alt={enlargedImg.alt}
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[90vh] max-w-[90vw] rounded-lg bg-white object-contain shadow-2xl"
+          />
         </div>
       )}
     </div>

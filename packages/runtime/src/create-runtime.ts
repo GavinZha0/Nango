@@ -45,6 +45,7 @@ import { ClientToolProvider } from "./tools/client-tools.js";
 import { ToolInvoker } from "./tools/invoker.js";
 import { ToolRegistry } from "./tools/registry.js";
 import { OutputReaderToolProvider } from "./tools/results.js";
+import { SandboxOutputRegistry } from "./tools/sandbox-outputs.js";
 import { TimeToolProvider } from "./tools/time.js";
 import { AsyncJobPoller } from "./triggers/async-poller.js";
 import { ProactiveRuleEngine } from "./triggers/proactive-rule.js";
@@ -239,12 +240,18 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
     getApiKey: () => resolveSandboxApiKey(vault, config.get("sandbox.opensandbox.api_key_ref")),
     getTtlSec: () => config.get("sandbox.opensandbox.ttl_sec"),
   });
+  const sandboxOutputs = new SandboxOutputRegistry({
+    store: kernel.store,
+    blobs: kernel.blobs,
+    parquetCache,
+  });
   tools.register(
     new SandboxToolProvider({
       getAdapter: () =>
         config.get("sandbox.mode") === "opensandbox" ? openSandboxAdapter : pyodideAdapter,
       getSkills: () => workspace.getSnapshot().skills,
       getAgentSkills: (agentId) => workspace.getSnapshot().agents.get(agentId)?.skills,
+      promoteOutputs: (rawOutputs, ctx) => sandboxOutputs.promoteOutputs(rawOutputs, ctx),
     }),
   );
 
@@ -268,6 +275,10 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
     new CanvasToolProvider({
       store: kernel.store,
       blobs: kernel.blobs,
+      parquetCache,
+      sandboxOutputs,
+      spaceDir,
+      dataDir,
       emitEvent: (event) => {
         kernel.emit("event", event);
       },
@@ -514,6 +525,7 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
     scheduleTrigger,
     memory: memoryStore,
     sshPool,
+    parquetCache,
     sandboxRuntime,
     openSandbox: openSandboxAdapter,
     marketCatalog: MCP_MARKET_CATALOG,
