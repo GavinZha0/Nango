@@ -10,8 +10,10 @@ import type {
   HtmlBlockPayload,
   ImageBlockPayload,
   MarkdownBlockPayload,
+  McpAppBlockPayload,
   OutcomeRenderer,
   OutcomeRendererContext,
+  SlidesBlockPayload,
   TableBlockPayload,
 } from "@nango/shared";
 import { ExternalLink, X } from "lucide-react";
@@ -19,6 +21,8 @@ import { getBlobRawUrl } from "../../lib/api";
 import { MessageResponse } from "../ai-elements/message";
 import { CodeView } from "./CodeView";
 import { DataTable } from "./DataTable";
+import { McpAppView } from "./McpAppView";
+import { SlidesView } from "./SlidesView";
 
 const LazyA2uiView = lazy(() => import("./A2uiView"));
 const LazyEChartsView = lazy(() => import("./EChartsView"));
@@ -268,6 +272,30 @@ const a2uiRenderer: OutcomeRenderer<ReactNode> = {
   },
 };
 
+const slidesRenderer: OutcomeRenderer<ReactNode> = {
+  kind: "slides",
+  render(block, ctx) {
+    const payload = (block.payload ?? {}) as Partial<SlidesBlockPayload>;
+    if (!payload.doc) {
+      return <div className="text-xs text-muted-foreground">Missing slide deck payload.</div>;
+    }
+    return <SlidesView payload={payload as SlidesBlockPayload} surface={ctx.surface} />;
+  },
+};
+
+const mcpAppRenderer: OutcomeRenderer<ReactNode> = {
+  kind: "mcp-app",
+  render(block, ctx) {
+    const payload = (block.payload ?? {}) as Partial<McpAppBlockPayload>;
+    if (!payload.html || !payload.serverId) {
+      return <div className="text-xs text-muted-foreground">Missing MCP App payload.</div>;
+    }
+    return (
+      <McpAppView payload={payload as McpAppBlockPayload} surface={ctx.surface} mode={ctx.mode} />
+    );
+  },
+};
+
 const registry = new Map<CanvasBlockKind, OutcomeRenderer<ReactNode>>([
   [a2uiRenderer.kind, a2uiRenderer],
   [markdownRenderer.kind, markdownRenderer],
@@ -277,6 +305,8 @@ const registry = new Map<CanvasBlockKind, OutcomeRenderer<ReactNode>>([
   [tableRenderer.kind, tableRenderer],
   [imageRenderer.kind, imageRenderer],
   [chartRenderer.kind, chartRenderer],
+  [slidesRenderer.kind, slidesRenderer],
+  [mcpAppRenderer.kind, mcpAppRenderer],
 ]);
 
 export function registerOutcomeRenderer(renderer: OutcomeRenderer<ReactNode>): void {

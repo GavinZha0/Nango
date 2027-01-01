@@ -150,6 +150,7 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
       }),
     }),
   );
+  const canvasToolsRef: { current: CanvasToolProvider | null } = { current: null };
   const mcpHub = new McpHubToolProvider({
     getServers: () => [...workspace.getSnapshot().mcpServers.values()],
     getGroups: () => [...workspace.getSnapshot().toolGroups.values()],
@@ -163,6 +164,9 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
       executionSec: 60,
       keepAliveSec: config.get("mcp.keep_alive_interval_sec"),
     }),
+    onMcpAppResult: (ev) => {
+      canvasToolsRef.current?.emitMcpAppItem(ev);
+    },
   });
   tools.register(mcpHub);
   tools.register(
@@ -278,19 +282,19 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
   );
   const clientTools = new ClientToolProvider();
   tools.register(clientTools);
-  tools.register(
-    new CanvasToolProvider({
-      store: kernel.store,
-      blobs: kernel.blobs,
-      parquetCache,
-      sandboxOutputs,
-      spaceDir,
-      dataDir,
-      emitEvent: (event) => {
-        kernel.emit("event", event);
-      },
-    }),
-  );
+  const canvasTools = new CanvasToolProvider({
+    store: kernel.store,
+    blobs: kernel.blobs,
+    parquetCache,
+    sandboxOutputs,
+    spaceDir,
+    dataDir,
+    emitEvent: (event) => {
+      kernel.emit("event", event);
+    },
+  });
+  canvasToolsRef.current = canvasTools;
+  tools.register(canvasTools);
   registerProviderGuards(kernel.security, tools.listProviders());
 
   const outputRedactor = createOutputRedactor({

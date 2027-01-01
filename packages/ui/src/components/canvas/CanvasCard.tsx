@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { CanvasBlockKind, CanvasItem, SavedCanvasArtifactRef } from "@nango/shared";
 import {
+  AppWindow,
   BarChart3,
   Check,
   ChevronLeft,
@@ -12,6 +13,7 @@ import {
   Layers,
   List,
   Maximize2,
+  Presentation,
   RefreshCw,
   Save,
   Sparkles,
@@ -31,6 +33,8 @@ export function CanvasKindIcon({
   if (kinds.length > 1) return <Layers className={className} />;
   const first = kinds[0];
   if (first === "a2ui") return <Sparkles className={className} />;
+  if (first === "slides") return <Presentation className={className} />;
+  if (first === "mcp-app") return <AppWindow className={className} />;
   if (first === "chart") return <BarChart3 className={className} />;
   if (first === "code") return <Code2 className={className} />;
   if (first === "html") return <FileCode2 className={className} />;

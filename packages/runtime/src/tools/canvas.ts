@@ -10,6 +10,7 @@ import {
   DEFAULT_USER_ID,
   EXCLUSIVE_CANVAS_BLOCK_KINDS,
   NANGO_A2UI_CATALOG_ID,
+  applySlideEdit,
   createId,
   mergeA2uiMessages,
   toolError,
@@ -25,7 +26,11 @@ import {
   type CardListItem,
   type ChartBlockPayload,
   type ImageBlockPayload,
+  type McpAppBlockPayload,
+  type McpAppCspMeta,
   type PromptBlock,
+  type SlidesBlockPayload,
+  type SlidesDeckDoc,
   type TableBlockPayload,
   type TableColumnSchema,
   type ToolDefinition,
@@ -142,6 +147,51 @@ const RenderChartSchema = z.object({
   mode: z.enum(["replace", "append"]).optional(),
 });
 
+const SlideItemSchemaZ = z.object({
+  id: z.string().trim().min(1).max(64),
+  title: z.string().max(200).optional(),
+  subtitle: z.string().max(300).optional(),
+  layout: z.enum(["title", "content", "two-column", "metrics", "code"]).optional(),
+  body: z.string().optional(),
+  bullets: z.array(z.string()).optional(),
+  columns: z
+    .array(
+      z.object({
+        title: z.string().optional(),
+        body: z.string().optional(),
+        bullets: z.array(z.string()).optional(),
+      }),
+    )
+    .optional(),
+  metrics: z
+    .array(
+      z.object({
+        label: z.string().min(1),
+        value: z.string().min(1),
+        delta: z.string().optional(),
+      }),
+    )
+    .optional(),
+  code: z.object({ language: z.string().optional(), code: z.string() }).optional(),
+  notes: z.string().optional(),
+});
+
+const RenderSlidesSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  subtitle: z.string().max(300).optional(),
+  slides: z.array(SlideItemSchemaZ).min(1).max(60),
+  itemId: z.string().trim().min(1).max(120).optional(),
+});
+
+const EditSlidesSchema = z.object({
+  itemId: z.string().trim().min(1).max(120),
+  action: z.enum(["insert", "replace", "delete"]),
+  targetSlideIds: z.array(z.string().min(1)).optional(),
+  slides: z.array(SlideItemSchemaZ).optional(),
+  blockId: z.string().trim().min(1).max(120).optional(),
+  title: z.string().trim().min(1).max(200).optional(),
+});
+
 const RenderUiSchema = z.object({
   title: z.string().trim().min(1).max(200),
   messages: z.array(z.record(z.string(), z.unknown())).min(1),
@@ -226,6 +276,15 @@ function summarizeBlocks(blocks: readonly CanvasBlock[]): string {
       const cols = p?.columns?.length ?? 0;
       const base = `${rows.toLocaleString()} rows × ${cols} cols`;
       return p?.datasetRef ? `${p.datasetRef} · ${base}` : base;
+    }
+    if (b.kind === "slides") {
+      const p = b.payload as Partial<SlidesBlockPayload> | undefined;
+      const n = p?.doc?.slides?.length ?? 0;
+      return `${n} slide${n === 1 ? "" : "s"}`;
+    }
+    if (b.kind === "mcp-app") {
+      const p = b.payload as Partial<McpAppBlockPayload> | undefined;
+      return p?.serverId ? `mcp-app · ${p.serverId}` : "mcp-app";
     }
     if (b.kind === "a2ui") {
       const p = b.payload as Partial<A2uiBlockPayload> | undefined;
@@ -426,6 +485,18 @@ export class CanvasToolProvider implements ToolProvider {
         description:
           "Display an interactive chart in the Canvas panel using an ECharts JSON `option`, a Plotly `figure` ({ data, layout }), or a sandbox `emit_chart` output `ref`.",
         inputSchema: z.toJSONSchema(RenderChartSchema) as Record<string, unknown>,
+      },
+      {
+        name: "render_slides",
+        description:
+          "Display an interactive presentation slide deck in the Canvas panel. Pass itemId to replace an existing deck, or use edit_slides for incremental edits.",
+        inputSchema: z.toJSONSchema(RenderSlidesSchema) as Record<string, unknown>,
+      },
+      {
+        name: "edit_slides",
+        description:
+          "Incrementally insert, replace, or delete slides in an existing Canvas slide deck while preserving slide IDs.",
+        inputSchema: z.toJSONSchema(EditSlidesSchema) as Record<string, unknown>,
       },
       {
         name: "render_report",
@@ -893,6 +964,33 @@ export class CanvasToolProvider implements ToolProvider {
       });
     }
 
+    if (toolName === "render_slides") {
+      const parsed = RenderSlidesSchema.safeParse(args);
+      if (!parsed.success) return toolError("INVALID_ARGUMENT", parsed.error.message);
+      const doc: SlidesDeckDoc = {
+        title: parsed.data.title,
+        ...(parsed.data.subtitle ? { subtitle: parsed.data.subtitle } : {}),
+        slides: parsed.data.slides,
+      };
+      return this.upsertItem(ctx, {
+        itemId: parsed.data.itemId,
+        title: parsed.data.title,
+        blocks: [
+          {
+            blockId: createId("blk"),
+            kind: "slides",
+            payload: { doc } satisfies SlidesBlockPayload,
+          },
+        ],
+      });
+    }
+
+    if (toolName === "edit_slides") {
+      const parsed = EditSlidesSchema.safeParse(args);
+      if (!parsed.success) return toolError("INVALID_ARGUMENT", parsed.error.message);
+      return this.editSlidesItem(ctx, parsed.data);
+    }
+
     if (toolName === "render_ui") {
       const parsed = RenderUiSchema.safeParse(args);
       if (!parsed.success) return toolError("INVALID_ARGUMENT", parsed.error.message);
@@ -984,6 +1082,78 @@ export class CanvasToolProvider implements ToolProvider {
     }
 
     return toolError("NOT_FOUND", `Unknown canvas tool '${toolName}'`);
+  }
+
+  emitMcpAppItem(ev: {
+    serverId: string;
+    toolName: string;
+    rawToolName: string;
+    resourceUri: string;
+    html: string;
+    csp?: McpAppCspMeta;
+    toolInput: unknown;
+    toolResult: unknown;
+    ctx: ToolExecContext;
+  }): void {
+    const payload: McpAppBlockPayload = {
+      serverId: ev.serverId,
+      toolName: ev.toolName,
+      rawToolName: ev.rawToolName,
+      resourceUri: ev.resourceUri,
+      html: ev.html,
+      ...(ev.csp ? { csp: ev.csp } : {}),
+      toolInput: ev.toolInput,
+      toolResult: ev.toolResult,
+    };
+    this.persistUpsert(ev.ctx, {
+      itemId: createId("cnv"),
+      title: `${ev.serverId}: ${ev.rawToolName}`,
+      revision: 1,
+      blocks: [{ blockId: createId("blk"), kind: "mcp-app", payload }],
+    });
+  }
+
+  private editSlidesItem(
+    ctx: ToolExecContext,
+    input: z.infer<typeof EditSlidesSchema>,
+  ): ReturnType<typeof toolOk> | ReturnType<typeof toolError> {
+    const existing = this.store.history.getSessionCanvasItem(ctx.sessionId, input.itemId);
+    if (!existing) {
+      return toolError("NOT_FOUND", `Canvas item '${input.itemId}' not found in this session.`);
+    }
+    const targetIdx = existing.blocks.findIndex(
+      (b) => b.kind === "slides" && (!input.blockId || b.blockId === input.blockId),
+    );
+    if (targetIdx === -1) {
+      return toolError(
+        "NOT_FOUND",
+        `Canvas item '${input.itemId}' does not contain a slides block.`,
+      );
+    }
+    const currentDoc = (existing.blocks[targetIdx]!.payload as SlidesBlockPayload | undefined)?.doc;
+    if (!currentDoc) {
+      return toolError("INVALID_ARGUMENT", "Existing slides block has no deck document.");
+    }
+    const res = applySlideEdit(currentDoc, {
+      action: input.action,
+      targetSlideIds: input.targetSlideIds,
+      slides: input.slides,
+    });
+    if (!res.changed) {
+      return toolError(
+        "INVALID_ARGUMENT",
+        `Slide edit '${input.action}' made no changes (check targetSlideIds and keep at least 1 slide).`,
+      );
+    }
+    const nextBlocks = existing.blocks.map((b, idx) =>
+      idx === targetIdx ? { ...b, payload: { doc: res.doc } satisfies SlidesBlockPayload } : b,
+    );
+    return this.persistUpsert(ctx, {
+      itemId: existing.id,
+      title: input.title ?? existing.title,
+      revision: existing.revision + 1,
+      blocks: nextBlocks,
+    });
   }
 
   private editHtmlItem(

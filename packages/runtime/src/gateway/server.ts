@@ -54,6 +54,7 @@ import { registerScheduleRoutes } from "./routes/schedules.js";
 import { registerSecurityRoutes } from "./routes/security.js";
 import { registerSshRoutes } from "./routes/ssh.js";
 import { registerWorkspaceRoutes } from "./routes/workspace.js";
+import { SandboxOriginServer } from "./sandbox-origin.js";
 import { handleGatewayWsMessage } from "./ws-handler.js";
 
 const SESSION_COOKIE = "nango_session";
@@ -84,6 +85,7 @@ export interface GatewayRouteContext {
   getClientMeta(c: Context): { ipAddress: string | null; userAgent: string | null };
   recordAuditLog(entry: Parameters<NangoKernel["store"]["recordAuditLog"]>[0]): void;
   authRateLimiter: AuthRateLimiter;
+  getSandboxOrigin(): string | null;
   redactExternal(value: unknown): unknown;
 }
 
@@ -133,6 +135,7 @@ export class RuntimeGateway {
   private readonly memory?: MemoryStore;
   private readonly artifacts?: LocalArtifactStore;
   private readonly sshPool?: SshConnectionPool;
+  private readonly sandboxOrigin = new SandboxOriginServer();
   private readonly parquetCache?: ParquetSlotCache;
   private readonly sandboxRuntime?: PyodideRuntimeManager;
   private readonly openSandbox?: OpenSandboxAdapter;
@@ -289,14 +292,21 @@ export class RuntimeGateway {
     port = 0,
     hostname = "127.0.0.1",
   ): Promise<{ port: number; url: string; wsUrl: string }> {
-    return new Promise((resolve) => {
-      this.server = serve({ fetch: this.app.fetch, port, hostname }, (info: AddressInfo) => {
-        const url = `http://${hostname}:${info.port}`;
-        const wsUrl = `ws://${hostname}:${info.port}/ws`;
-        resolve({ port: info.port, url, wsUrl });
+    const info = await new Promise<{ port: number; url: string; wsUrl: string }>((resolve) => {
+      this.server = serve({ fetch: this.app.fetch, port, hostname }, (addr: AddressInfo) => {
+        const url = `http://${hostname}:${addr.port}`;
+        const wsUrl = `ws://${hostname}:${addr.port}/ws`;
+        resolve({ port: addr.port, url, wsUrl });
       });
       this.injectWebSocket(this.server);
     });
+    const desiredSandboxPort = port > 0 ? info.port + 1 : 0;
+    try {
+      await this.sandboxOrigin.start(desiredSandboxPort, hostname);
+    } catch {
+      await this.sandboxOrigin.start(0, hostname).catch(() => {});
+    }
+    return info;
   }
 
   async close(): Promise<void> {
@@ -324,6 +334,7 @@ export class RuntimeGateway {
     this.socketUsers.clear();
     this.socketSessions.clear();
     this.sessionOwners.clear();
+    await this.sandboxOrigin.close();
     if (this.server) {
       const srv = this.server;
       this.server = null;
@@ -703,6 +714,7 @@ export class RuntimeGateway {
       getClientMeta,
       recordAuditLog: safeRecordAuditLog,
       authRateLimiter: this.authRateLimiter,
+      getSandboxOrigin: () => this.sandboxOrigin.origin,
       redactExternal: (v) => this.redactExternal(v),
     };
     registerWorkspaceRoutes(this.app, routeCtx);

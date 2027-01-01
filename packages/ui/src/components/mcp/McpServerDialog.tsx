@@ -41,6 +41,7 @@ export function McpServerDialog({
   const [baseUrl, setBaseUrl] = useState(existing?.baseUrl ?? "");
   const [credentialRef, setCredentialRef] = useState(existing?.credentialRef ?? "");
   const [toolFilterText, setToolFilterText] = useState((existing?.toolFilter ?? []).join(", "));
+  const [interactiveUi, setInteractiveUi] = useState(existing?.interactiveUi !== false);
   const [headerRows, setHeaderRows] = useState<Array<{ key: string; value: string }>>(() =>
     Object.entries(existing?.headers ?? {}).map(([key, value]) => ({ key, value })),
   );
@@ -116,7 +117,10 @@ export function McpServerDialog({
         else if (trimmedSpec) payload.specPath = trimmedSpec;
         if (baseUrl.trim()) payload.baseUrl = baseUrl.trim();
       }
-      const { item } = await api.saveMcpServer(serverId, payload);
+      const { item } = await api.saveMcpServer(serverId, {
+        ...payload,
+        ...(transport !== "openapi" ? { interactiveUi } : {}),
+      });
       onSaved(item);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save server");
@@ -317,6 +321,18 @@ export function McpServerDialog({
           className="w-full rounded-md border border-border bg-card px-2.5 py-1.5 font-mono text-xs"
         />
       </label>
+
+      {transport !== "openapi" && (
+        <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-foreground">
+          <input
+            type="checkbox"
+            checked={interactiveUi}
+            onChange={(e) => setInteractiveUi(e.target.checked)}
+            className="h-3.5 w-3.5 rounded border-input accent-indigo-600"
+          />
+          <span>Interactive UI (MCP Apps)</span>
+        </label>
+      )}
 
       {transport !== "stdio" && (
         <div className="space-y-1.5">

@@ -560,6 +560,17 @@ export const api = {
   },
   deleteArtifact: (id: string) =>
     request<{ ok: boolean }>(`/api/artifacts/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  getMcpAppsConfig: () => request<{ sandboxOrigin: string | null }>("/api/mcp/apps/config"),
+  callMcpAppTool: (body: {
+    serverId: string;
+    toolName: string;
+    args?: unknown;
+    sessionId?: string;
+  }) =>
+    request<{ ok: boolean; result?: unknown; error?: string }>("/api/mcp/apps/call", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   updateSession: (
     sessionId: string,
     patch: { title?: string | null; pinned?: boolean; activeAgentId?: string },

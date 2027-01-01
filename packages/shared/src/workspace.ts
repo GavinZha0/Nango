@@ -202,6 +202,8 @@ export const McpServerConfigSchema = z.object({
   maxResponseChars: z.number().int().positive().optional(),
   // SECURITY: Opt-in admin flag; third-party MCP server instructions are NOT injected into system prompt by default.
   trustInstructions: z.boolean().default(false).optional(),
+  // Per-server MCP Apps (io.modelcontextprotocol/ui) capability negotiation toggle (default true).
+  interactiveUi: z.boolean().default(true).optional(),
 });
 export type McpServerConfig = z.infer<typeof McpServerConfigSchema>;
 

@@ -12,6 +12,7 @@ import {
   toolError,
   toolOk,
   type CapabilityGrant,
+  type McpAppCspMeta,
   type McpServerConfig,
   type McpServerHealthDto,
   type PromptBlock,
@@ -62,6 +63,20 @@ export interface DiscoveredServerSnapshot {
   tools: Array<ToolDefinition & { rawName: string }>;
 }
 
+export const MCP_APPS_EXTENSION_ID = "io.modelcontextprotocol/ui" as const;
+
+export interface McpAppResultEvent {
+  serverId: string;
+  toolName: string;
+  rawToolName: string;
+  resourceUri: string;
+  html: string;
+  csp?: McpAppCspMeta;
+  toolInput: unknown;
+  toolResult: unknown;
+  ctx: ToolExecContext;
+}
+
 export interface McpHubOptions {
   getServers: () => readonly McpServerConfig[];
   getGroups?: () => readonly ToolGroupConfig[];
@@ -71,6 +86,7 @@ export interface McpHubOptions {
   ) => Promise<ResolvedMcpAuth | null> | ResolvedMcpAuth | null;
   getTimeouts?: () => { discoverySec: number; executionSec: number; keepAliveSec?: number };
   fetchImpl?: typeof fetch;
+  onMcpAppResult?: (ev: McpAppResultEvent) => void | Promise<void>;
 }
 
 interface RegisteredToolMeta {
@@ -78,6 +94,8 @@ interface RegisteredToolMeta {
   rawName: string;
   def: ToolDefinition;
   openApi?: CompiledOpenApiTool;
+  uiResourceUri?: string;
+  uiVisibility?: readonly ("model" | "app")[];
 }
 
 const MAX_PREFIX_LEN = 24;
@@ -376,6 +394,10 @@ export class McpHubToolProvider implements ToolProvider {
         const allowedFromGroup = groupToolFilter.get(server.id);
 
         for (const entry of serverTools) {
+          // Tools whose _meta.ui.visibility excludes "model" are app-only and hidden from agents.
+          if (entry.uiVisibility && !entry.uiVisibility.includes("model")) {
+            continue;
+          }
           const permitted =
             directServerGrant ||
             allowedFromGroup === null ||
@@ -501,7 +523,60 @@ export class McpHubToolProvider implements ToolProvider {
       },
       { timeout: ctx.timeoutMs ?? timeouts.executionSec * 1000, signal: ctx.signal },
     );
-    return normalizeMcpToolResult(raw);
+    const normalized = normalizeMcpToolResult(raw);
+
+    if (
+      server.interactiveUi !== false &&
+      mapping.uiResourceUri &&
+      this.opts.onMcpAppResult &&
+      ctx.sessionId
+    ) {
+      try {
+        const res = (await pooled.client.readResource(
+          { uri: mapping.uiResourceUri },
+          { timeout: timeouts.executionSec * 1000 },
+        )) as {
+          contents?: Array<{
+            text?: string;
+            mimeType?: string;
+            [key: string]: unknown;
+          }>;
+        };
+        const content = res?.contents?.find((c) => typeof c.text === "string");
+        if (content?.text) {
+          const meta = content["_meta"] as { ui?: { csp?: McpAppCspMeta } } | undefined;
+          await this.opts.onMcpAppResult({
+            serverId: server.id,
+            toolName: mapping.def.name,
+            rawToolName: mapping.rawName,
+            resourceUri: mapping.uiResourceUri,
+            html: content.text,
+            csp: meta?.ui?.csp,
+            toolInput: args,
+            toolResult: normalized,
+            ctx,
+          });
+        }
+      } catch {
+        // Non-fatal: fall back to the text/structured tool result if ui:// resource fetch fails.
+      }
+    }
+
+    return normalized;
+  }
+
+  // SECURITY: View-originated MCP Apps tools/call is restricted to same-server tools with "app" visibility.
+  getAppTool(
+    serverId: string,
+    rawToolName: string,
+  ): { namespacedName: string; rawName: string; def: ToolDefinition } | null {
+    for (const entry of this.toolMap.values()) {
+      if (entry.serverId !== serverId) continue;
+      if (entry.rawName !== rawToolName && entry.def.name !== rawToolName) continue;
+      if (entry.uiVisibility && !entry.uiVisibility.includes("app")) return null;
+      return { namespacedName: entry.def.name, rawName: entry.rawName, def: entry.def };
+    }
+    return null;
   }
 
   private async invokeOpenApiMapping(
@@ -924,10 +999,30 @@ export class McpHubToolProvider implements ToolProvider {
       const taskSupport = (
         t as { execution?: { taskSupport?: "optional" | "required" | "forbidden" } }
       ).execution?.taskSupport;
+      const toolRecord = t as Record<string, unknown>;
+      const uiMeta = (
+        toolRecord["_meta"] as
+          | {
+              ui?: {
+                resourceUri?: unknown;
+                visibility?: unknown;
+              };
+            }
+          | undefined
+      )?.ui;
+      const uiResourceUri =
+        typeof uiMeta?.resourceUri === "string" && uiMeta.resourceUri.startsWith("ui://")
+          ? uiMeta.resourceUri
+          : undefined;
+      const uiVisibility = Array.isArray(uiMeta?.visibility)
+        ? uiMeta.visibility.filter((v): v is "model" | "app" => v === "model" || v === "app")
+        : undefined;
 
       out.push({
         serverId: server.id,
         rawName: t.name,
+        ...(uiResourceUri ? { uiResourceUri } : {}),
+        ...(uiVisibility ? { uiVisibility } : {}),
         def: {
           name: namespaced,
           description: t.description ?? `MCP tool ${t.name} from ${server.id}`,

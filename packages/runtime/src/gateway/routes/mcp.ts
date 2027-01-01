@@ -350,4 +350,69 @@ export function registerMcpRoutes(app: Hono, ctx: GatewayRouteContext): void {
     ctx.kernel.store.mcpHistory.deleteMcpToolHistory(c.req.param("id"), userId);
     return c.json({ ok: true });
   });
+
+  app.get("/api/mcp/apps/config", (c) => {
+    return c.json({ sandboxOrigin: ctx.getSandboxOrigin() });
+  });
+
+  // SECURITY: Proxy view-originated MCP Apps tools/call to the same server, app-visible tools only, via ToolInvoker.
+  app.post("/api/mcp/apps/call", async (c) => {
+    if (!ctx.mcpHub) {
+      throw new NangoError("INVALID_STATE", "MCP hub is not configured.");
+    }
+    const userId = ctx.getRequestUserId(c);
+    const body = (await c.req.json().catch(() => null)) as {
+      serverId?: unknown;
+      toolName?: unknown;
+      args?: unknown;
+      sessionId?: unknown;
+    } | null;
+    if (!body || typeof body.serverId !== "string" || typeof body.toolName !== "string") {
+      throw new NangoError("INVALID_STATE", "serverId and toolName are required.");
+    }
+    const appTool = ctx.mcpHub.getAppTool(body.serverId, body.toolName);
+    if (!appTool) {
+      throw new NangoError(
+        "POLICY_DENIED",
+        `Tool '${body.toolName}' is not an app-visible tool on server '${body.serverId}'.`,
+      );
+    }
+
+    const controller = new AbortController();
+    const outcome = await ctx.invoker.invoke(
+      {
+        toolCallId: `mcpapp_${Date.now()}`,
+        name: appTool.namespacedName,
+        args: body.args ?? {},
+        isWrite: appTool.def.isWrite,
+        riskLevel: appTool.def.riskLevel,
+      },
+      {
+        origin: "agent",
+        userId,
+        agentId: "mcp-app",
+        sessionId: typeof body.sessionId === "string" ? body.sessionId : undefined,
+        workingDir: null,
+        unattended: false,
+        suspendPolicy: "deny",
+        signal: controller.signal,
+      },
+      async (toolArgs, signal) =>
+        await ctx.mcpHub!.invokeDirect(appTool.namespacedName, toolArgs, {
+          sessionId: typeof body.sessionId === "string" ? body.sessionId : "",
+          userId,
+          taskId: "",
+          runId: "",
+          agentId: "mcp-app",
+          workingDir: null,
+          unattended: false,
+          signal,
+        }),
+    );
+
+    if (outcome.kind === "denied" || outcome.kind === "needs_approval") {
+      return c.json({ ok: false, error: outcome.reason }, 403);
+    }
+    return c.json({ ok: !outcome.isError, result: outcome.output });
+  });
 }

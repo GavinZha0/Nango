@@ -2,6 +2,7 @@ export * from "./ids.js";
 export * from "./errors.js";
 export * from "./tool-outcome.js";
 export * from "./a2ui.js";
+export * from "./slides.js";
 export * from "./canvas.js";
 export * from "./artifacts.js";
 export * from "./events.js";

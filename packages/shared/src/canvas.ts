@@ -89,6 +89,22 @@ export interface ChartBlockPayload {
   };
 }
 
+export interface McpAppCspMeta {
+  connectDomains?: string[];
+  resourceDomains?: string[];
+}
+
+export interface McpAppBlockPayload {
+  serverId: string;
+  toolName: string;
+  rawToolName: string;
+  resourceUri: string;
+  html: string;
+  csp?: McpAppCspMeta;
+  toolInput?: unknown;
+  toolResult?: unknown;
+}
+
 export type SandboxOutputKind = "image" | "plotly" | "echarts" | "table";
 
 export interface SandboxOutputRef {

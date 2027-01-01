@@ -5,17 +5,21 @@ import { ParquetSlotCache } from "@nango/domain-datasource";
 import { NangoKernel } from "@nango/kernel";
 import {
   A2UI_CHAT_FORM_SET,
+  applySlideEdit,
   validateA2uiMessages,
   type A2uiBlockPayload,
   type CanonicalEvent,
   type CapabilityGrant,
   type ChartBlockPayload,
   type ImageBlockPayload,
+  type McpAppBlockPayload,
+  type SlidesBlockPayload,
   type TableBlockPayload,
   type ToolExecContext,
   type ToolOutcome,
 } from "@nango/shared";
 import { afterEach, describe, expect, it } from "vitest";
+import { SandboxOriginServer } from "../../src/gateway/sandbox-origin.js";
 import {
   CanvasToolProvider,
   applyHtmlEdits,
@@ -83,6 +87,8 @@ describe("CanvasToolProvider", () => {
       "render_table",
       "render_image",
       "render_chart",
+      "render_slides",
+      "edit_slides",
       "render_report",
     ]);
 
@@ -564,6 +570,118 @@ describe("CanvasToolProvider", () => {
       A2UI_CHAT_FORM_SET,
     );
     expect(formCheck.ok).toBe(true);
+
+    await kernel.shutdown();
+  });
+
+  it("renders slides, applies incremental insert/replace/delete edits, and preserves slide IDs", async () => {
+    const { kernel, session, ctx } = createTestKernel();
+    const provider = new CanvasToolProvider({
+      store: kernel.store,
+      blobs: kernel.blobs,
+      emitEvent: () => {},
+    });
+
+    const created = (await provider.invoke(
+      "render_slides",
+      {
+        title: "Architecture Deck",
+        slides: [
+          { id: "s1", layout: "title", title: "Nango V2" },
+          { id: "s2", layout: "content", title: "Goals", bullets: ["Fast", "Local"] },
+        ],
+      },
+      ctx,
+    )) as ToolOutcome;
+    expect(created.ok).toBe(true);
+    const itemId = (created as { ok: true; data: { itemId: string } }).data.itemId;
+
+    // Replace keeps target slide ID immutable
+    const replaced = (await provider.invoke(
+      "edit_slides",
+      {
+        itemId,
+        action: "replace",
+        targetSlideIds: ["s2"],
+        slides: [{ id: "ignored_id", title: "Updated Goals", bullets: ["Secure"] }],
+      },
+      ctx,
+    )) as ToolOutcome;
+    expect(replaced.ok).toBe(true);
+
+    // Insert after s1
+    const inserted = (await provider.invoke(
+      "edit_slides",
+      {
+        itemId,
+        action: "insert",
+        targetSlideIds: ["s1"],
+        slides: [{ id: "s1b", title: "Agenda" }],
+      },
+      ctx,
+    )) as ToolOutcome;
+    expect(inserted.ok).toBe(true);
+
+    // Deleting all slides is rejected by applySlideEdit contract
+    const slidesPayload = kernel.store.history.getSessionCanvasItem(session.id, itemId)?.blocks[0]
+      ?.payload as SlidesBlockPayload | undefined;
+    const doc = slidesPayload!.doc;
+    expect(doc.slides.map((s) => s.id)).toEqual(["s1", "s1b", "s2"]);
+    expect(doc.slides[2]?.title).toBe("Updated Goals");
+    expect(
+      applySlideEdit(doc, { action: "delete", targetSlideIds: ["s1", "s1b", "s2"] }).changed,
+    ).toBe(false);
+
+    await kernel.shutdown();
+  });
+
+  it("serves static-only MCP Apps sandbox proxy and enforces exclusive mcp-app cards", async () => {
+    const { kernel, session, ctx } = createTestKernel();
+    const provider = new CanvasToolProvider({
+      store: kernel.store,
+      blobs: kernel.blobs,
+      emitEvent: () => {},
+    });
+
+    provider.emitMcpAppItem({
+      serverId: "demo-mcp",
+      toolName: "demo-mcp_board",
+      rawToolName: "board",
+      resourceUri: "ui://board",
+      html: "<h1>MCP App</h1>",
+      toolInput: { view: "sprint" },
+      toolResult: { ok: true },
+      ctx,
+    });
+
+    const items = kernel.store.history.listSessionCanvasItems(session.id);
+    expect(items).toHaveLength(1);
+    const appItem = items[0]!;
+    const appPayload = appItem.blocks[0]?.payload as McpAppBlockPayload;
+    expect(appPayload.serverId).toBe("demo-mcp");
+    expect(appPayload.html).toBe("<h1>MCP App</h1>");
+
+    // Appending another block onto an exclusive mcp-app card is rejected
+    const appendErr = (await provider.invoke(
+      "render_markdown",
+      { itemId: appItem.id, title: "Nope", mode: "append", markdown: "extra" },
+      ctx,
+    )) as ToolOutcome;
+    expect(appendErr.ok).toBe(false);
+
+    // SandboxOriginServer serves ONLY /sandbox-proxy.html and 404s /api/*
+    const sandboxServer = new SandboxOriginServer();
+    try {
+      const origin = await sandboxServer.start(0);
+      const proxyRes = await fetch(`${origin}/sandbox-proxy.html`);
+      expect(proxyRes.status).toBe(200);
+      expect(await proxyRes.text()).toContain('sandbox="allow-scripts"');
+
+      const apiRes = await fetch(`${origin}/api/health`);
+      expect(apiRes.status).toBe(404);
+    } finally {
+      await sandboxServer.close();
+    }
 
     await kernel.shutdown();
   });

@@ -69,11 +69,23 @@ export class McpConnectionPool {
     }
 
     const tasksExt = new TasksClientExtension();
+    const interactiveUiEnabled = server.interactiveUi !== false;
     const client = new Client(
       { name: "nango", version: "0.2.0" },
       {
         versionNegotiation: { mode: "auto" },
         extensions: [tasksExt],
+        ...(interactiveUiEnabled
+          ? {
+              capabilities: {
+                extensions: {
+                  "io.modelcontextprotocol/ui": {
+                    mimeTypes: ["text/html;profile=mcp-app"],
+                  },
+                },
+              } as Record<string, unknown>,
+            }
+          : {}),
       },
     );
 
