@@ -40,6 +40,7 @@ const AGENT_FIELDS = [
   "toolTimeoutSec",
   "approvalMode",
   "allowWrites",
+  "a2ui",
   "allowedTools",
   "toolDiscoveryMode",
   "mcpServers",
@@ -629,6 +630,22 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
                   <option value="smart">Smart</option>
                 </select>
               </div>
+            </div>
+
+            <div className="flex items-center gap-2 text-xs">
+              <label htmlFor="agent-a2ui" className="w-24 shrink-0 text-muted-foreground">
+                A2UI
+              </label>
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-foreground">
+                <input
+                  id="agent-a2ui"
+                  type="checkbox"
+                  checked={Boolean(draft.a2ui)}
+                  onChange={(e) => setDraft({ ...draft, a2ui: e.target.checked })}
+                  className="h-3.5 w-3.5 rounded border-input accent-indigo-600"
+                />
+                <span>Enable A2UI v1.0 declarative surfaces (`render_ui`)</span>
+              </label>
             </div>
 
             <div className="grid grid-cols-2 gap-3 text-xs">

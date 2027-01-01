@@ -9,6 +9,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@a2ui/react": "0.17.3",
+    "@a2ui/web_core": "0.19.1",
     "@nango/shared": "workspace:*",
     "@streamdown/mermaid": "^2.0.0",
     "clsx": "^2.1.1",

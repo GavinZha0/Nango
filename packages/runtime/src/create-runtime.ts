@@ -341,6 +341,7 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
       sshHosts: agent?.sshHosts,
       dataSources: agent?.dataSources,
       allowWrites: agent?.allowWrites ?? false,
+      a2ui: agent?.a2ui ?? false,
     };
   };
 

@@ -1,6 +1,13 @@
 // Strategy tool-name resolution and human-interaction tools (ask / suggest_replies).
 import type { KernelStore } from "@nango/kernel";
-import { toolError, type RunContext } from "@nango/shared";
+import {
+  A2UI_CHAT_FORM_SET,
+  A2UI_SPEC_VERSION,
+  NANGO_A2UI_CATALOG_ID,
+  toolError,
+  validateA2uiMessages,
+  type RunContext,
+} from "@nango/shared";
 import { tool, type ToolSet } from "ai";
 import { z } from "zod";
 
@@ -124,9 +131,9 @@ export function buildHumanInteractionTools(
   if (allowed.has("ask")) {
     tools.ask = tool({
       description:
-        "Suspend the current task and wait for the user's answer when the task genuinely cannot continue without it. Use kind='choice' to present structured options or kind='question' for free-text input. For optional next-step suggestions at the end of a reply, use suggest_replies instead.",
+        "Suspend the current task and wait for the user's answer when the task genuinely cannot continue without it. Use kind='choice' for options, kind='question' for free-text input, or kind='form' with an A2UI v1.0 surface payload for structured multi-field forms. For optional next-step suggestions at the end of a reply, use suggest_replies instead.",
       inputSchema: z.object({
-        kind: z.enum(["choice", "question"]),
+        kind: z.enum(["choice", "question", "form"]),
         question: z.string().min(1).describe("The question or prompt to show the user"),
         title: z.string().optional().describe("Short card title (defaults to the question)"),
         options: z
@@ -145,6 +152,12 @@ export function buildHumanInteractionTools(
           .optional()
           .describe("Allow a custom free-text 'Other' option (choice only)"),
         placeholder: z.string().optional().describe("Input placeholder text (question only)"),
+        a2ui: z
+          .object({
+            messages: z.array(z.record(z.string(), z.unknown())).min(1),
+          })
+          .optional()
+          .describe("A2UI v1.0 messages for kind='form'"),
       }),
       execute: async (input, opts) => {
         if (input.kind === "choice" && (!input.options || input.options.length === 0)) {
@@ -153,18 +166,42 @@ export function buildHumanInteractionTools(
           });
         }
         const title = input.title?.trim() || input.question.trim().slice(0, 60);
-        const payload =
-          input.kind === "choice"
-            ? {
-                question: input.question,
-                options: input.options!,
-                ...(input.multiple !== undefined ? { multiple: input.multiple } : {}),
-                ...(input.allowOther !== undefined ? { allowOther: input.allowOther } : {}),
-              }
-            : {
-                question: input.question,
-                ...(input.placeholder ? { placeholder: input.placeholder } : {}),
-              };
+        let payload: Record<string, unknown>;
+        if (input.kind === "form") {
+          if (!input.a2ui?.messages?.length) {
+            return toolError(
+              "INVALID_ARGUMENT",
+              "ask(kind='form') requires a2ui.messages with A2UI v1.0 form components.",
+            );
+          }
+          const checked = validateA2uiMessages(input.a2ui.messages, A2UI_CHAT_FORM_SET, {
+            fallbackSurfaceId: "form",
+          });
+          if (!checked.ok) {
+            return toolError("INVALID_ARGUMENT", checked.errors.join("\n"));
+          }
+          payload = {
+            question: input.question,
+            a2ui: {
+              specVersion: A2UI_SPEC_VERSION,
+              surfaceId: checked.surfaceId,
+              catalogId: NANGO_A2UI_CATALOG_ID,
+              messages: checked.messages,
+            },
+          };
+        } else if (input.kind === "choice") {
+          payload = {
+            question: input.question,
+            options: input.options!,
+            ...(input.multiple !== undefined ? { multiple: input.multiple } : {}),
+            ...(input.allowOther !== undefined ? { allowOther: input.allowOther } : {}),
+          };
+        } else {
+          payload = {
+            question: input.question,
+            ...(input.placeholder ? { placeholder: input.placeholder } : {}),
+          };
+        }
         return ctx.primitives.ask({
           kind: input.kind,
           title,

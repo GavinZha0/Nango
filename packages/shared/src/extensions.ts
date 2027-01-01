@@ -154,6 +154,7 @@ export interface CapabilityGrant {
   dataSources?: string[];
   allowWrites: boolean;
   approvalMode?: ApprovalMode;
+  a2ui?: boolean;
 }
 
 export interface ToolDefinition {

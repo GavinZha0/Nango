@@ -11,6 +11,7 @@ import {
   Layers,
   List,
   Maximize2,
+  Sparkles,
   Table2,
   X,
 } from "lucide-react";
@@ -26,6 +27,7 @@ export function CanvasKindIcon({
 }) {
   if (kinds.length > 1) return <Layers className={className} />;
   const first = kinds[0];
+  if (first === "a2ui") return <Sparkles className={className} />;
   if (first === "chart") return <BarChart3 className={className} />;
   if (first === "code") return <Code2 className={className} />;
   if (first === "html") return <FileCode2 className={className} />;

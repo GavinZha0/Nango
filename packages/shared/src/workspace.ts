@@ -40,6 +40,7 @@ export const AgentDefinitionSchema = z.object({
   deniedTools: z.array(z.string()).optional(),
   allowWrites: z.boolean().default(false),
   approvalMode: z.enum(["auto", "never"]).default("auto"),
+  a2ui: z.boolean().optional(),
   memoryScope: z.enum(["shared", "per_agent"]).optional(),
   mcpServers: z
     .array(

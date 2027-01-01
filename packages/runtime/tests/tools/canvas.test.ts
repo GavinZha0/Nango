@@ -3,14 +3,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ParquetSlotCache } from "@nango/domain-datasource";
 import { NangoKernel } from "@nango/kernel";
-import type {
-  CanonicalEvent,
-  CapabilityGrant,
-  ChartBlockPayload,
-  ImageBlockPayload,
-  TableBlockPayload,
-  ToolExecContext,
-  ToolOutcome,
+import {
+  A2UI_CHAT_FORM_SET,
+  validateA2uiMessages,
+  type A2uiBlockPayload,
+  type CanonicalEvent,
+  type CapabilityGrant,
+  type ChartBlockPayload,
+  type ImageBlockPayload,
+  type TableBlockPayload,
+  type ToolExecContext,
+  type ToolOutcome,
 } from "@nango/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -449,6 +452,118 @@ describe("CanvasToolProvider", () => {
     const plPayload = plItem?.blocks[0]?.payload as ChartBlockPayload;
     expect(plPayload.engine).toBe("plotly");
     expect(plPayload.figure?.data).toHaveLength(1);
+
+    await kernel.shutdown();
+  });
+
+  it("gates render_ui behind caps.a2ui, normalizes/validates v1.0 surfaces, and folds updates", async () => {
+    const { kernel, session, ctx } = createTestKernel();
+    const provider = new CanvasToolProvider({
+      store: kernel.store,
+      blobs: kernel.blobs,
+      emitEvent: () => {},
+    });
+
+    const offTools = await provider.listTools({ agentId: "general", allowWrites: false });
+    expect(offTools.some((t) => t.name === "render_ui")).toBe(false);
+
+    const onTools = await provider.listTools({
+      agentId: "analyst",
+      allowWrites: false,
+      a2ui: true,
+    });
+    expect(onTools.some((t) => t.name === "render_ui")).toBe(true);
+    const promptBlocks = provider.promptBlocks(
+      { agentId: "analyst", allowWrites: false, a2ui: true },
+      new Set(onTools.map((t) => t.name)),
+    );
+    expect(promptBlocks.some((b) => b.id === "a2ui-catalog")).toBe(true);
+
+    // Rejects legacy v0.8 keys and input controls on Canvas display profile
+    const v08Err = (await provider.invoke(
+      "render_ui",
+      { title: "Legacy", messages: [{ surfaceUpdate: { surfaceId: "s1", components: [] } }] },
+      ctx,
+    )) as ToolOutcome;
+    expect(v08Err.ok).toBe(false);
+
+    const formOnCanvasErr = (await provider.invoke(
+      "render_ui",
+      {
+        title: "Form",
+        messages: [
+          {
+            createSurface: {
+              surfaceId: "s_form",
+              components: [{ id: "root", component: "TextField", label: "Name" }],
+            },
+          },
+        ],
+      },
+      ctx,
+    )) as ToolOutcome;
+    expect(formOnCanvasErr.ok).toBe(false);
+
+    // Accepts valid v1.0 surface, normalizes misplaced outer components, and folds dataModel update
+    const created = (await provider.invoke(
+      "render_ui",
+      {
+        title: "KPI Overview",
+        messages: [
+          {
+            createSurface: {
+              surfaceId: "kpi_main",
+              components: [
+                { id: "root", component: "Column", children: ["k1"] },
+                { id: "k1", component: "KpiCard", label: "Revenue", value: { "@path": "/rev" } },
+              ],
+              dataModel: { rev: 1200 },
+            },
+          },
+        ],
+      },
+      ctx,
+    )) as ToolOutcome;
+    expect(created.ok).toBe(true);
+
+    const updated = (await provider.invoke(
+      "render_ui",
+      {
+        title: "KPI Overview",
+        messages: [
+          {
+            surfaceId: "kpi_main",
+            updateDataModel: { path: "/rev", value: 1850 },
+          },
+        ],
+      },
+      ctx,
+    )) as ToolOutcome;
+    expect(updated.ok).toBe(true);
+
+    const hydrated = kernel.store.history.getSessionCanvasItem(session.id, "kpi_main");
+    expect(hydrated?.revision).toBe(2);
+    const a2uiPayload = hydrated?.blocks[0]?.payload as A2uiBlockPayload;
+    expect(a2uiPayload.messages).toHaveLength(2);
+    expect(a2uiPayload.catalogId).toBe("nango/workspace@1");
+
+    // Chat form profile allows input controls like TextField and Button
+    const formCheck = validateA2uiMessages(
+      [
+        {
+          createSurface: {
+            surfaceId: "deploy_form",
+            components: [
+              { id: "root", component: "Column", children: ["env", "btn"] },
+              { id: "env", component: "TextField", label: "Environment" },
+              { id: "btn", component: "Button", label: "Deploy" },
+            ],
+          },
+        },
+      ],
+      A2UI_CHAT_FORM_SET,
+    );
+    expect(formCheck.ok).toBe(true);
 
     await kernel.shutdown();
   });

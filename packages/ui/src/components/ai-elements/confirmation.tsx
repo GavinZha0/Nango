@@ -1,8 +1,11 @@
-import { useState, type ComponentProps, type FormEvent } from "react";
+import { Suspense, lazy, useState, type ComponentProps, type FormEvent } from "react";
+import type { A2uiBlockPayload } from "@nango/shared";
 import { Check, HelpCircle, Send, ShieldAlert, X } from "lucide-react";
 import type { InteractionDecisionPayload } from "../../hooks/useNangoChat";
 import { cn } from "../../lib/cn";
 import { ChoiceCard } from "../chat/ChoiceCard";
+
+const LazyA2uiView = lazy(() => import("../canvas/A2uiView"));
 
 export interface ConfirmationProps extends ComponentProps<"div"> {
   title: string;
@@ -51,6 +54,49 @@ export function Confirmation({
         onResolve={onResolve}
         className={className}
       />
+    );
+  }
+  const a2uiForm =
+    kind === "form" && payload && typeof payload === "object"
+      ? ((payload as { a2ui?: A2uiBlockPayload }).a2ui ?? null)
+      : null;
+  if (a2uiForm) {
+    const promptText = extractQuestionPrompt(payload);
+    return (
+      <div
+        className={cn(
+          "w-full max-w-[92%] rounded-lg border border-sky-500/40 bg-sky-500/5 p-3 text-xs",
+          className,
+        )}
+        {...props}
+      >
+        <div className="mb-2 flex items-center gap-1.5 font-medium text-sky-600 dark:text-sky-400">
+          <HelpCircle className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">{title}</span>
+          <span className="ml-auto rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px]">
+            {resolved ? "submitted" : "form"}
+          </span>
+        </div>
+        {promptText && (
+          <p className="mb-2 whitespace-pre-wrap text-xs text-foreground/90">{promptText}</p>
+        )}
+        <Suspense
+          fallback={<div className="py-3 text-xs text-muted-foreground">Loading form…</div>}
+        >
+          <LazyA2uiView
+            payload={a2uiForm}
+            surface="card"
+            mode={resolved ? "snapshot" : "live"}
+            onAction={(act) => {
+              if (resolved) return;
+              onResolve({
+                approved: true,
+                answer: JSON.stringify(act.context ?? { action: act.name }),
+              });
+            }}
+          />
+        </Suspense>
+      </div>
     );
   }
   const isQuestion = kind === "question";

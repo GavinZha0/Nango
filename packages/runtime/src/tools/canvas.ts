@@ -4,11 +4,18 @@ import { extname, isAbsolute, relative, resolve } from "node:path";
 import type { ParquetSlotCache } from "@nango/domain-datasource";
 import type { BlobStore, KernelStore } from "@nango/kernel";
 import {
+  A2UI_CANVAS_DISPLAY_COMPONENTS,
+  A2UI_CANVAS_DISPLAY_SET,
+  A2UI_SPEC_VERSION,
   DEFAULT_USER_ID,
   EXCLUSIVE_CANVAS_BLOCK_KINDS,
+  NANGO_A2UI_CATALOG_ID,
   createId,
+  mergeA2uiMessages,
   toolError,
   toolOk,
+  validateA2uiMessages,
+  type A2uiBlockPayload,
   type CanonicalEvent,
   type CanvasBlock,
   type CanvasBlockKind,
@@ -135,6 +142,12 @@ const RenderChartSchema = z.object({
   mode: z.enum(["replace", "append"]).optional(),
 });
 
+const RenderUiSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  messages: z.array(z.record(z.string(), z.unknown())).min(1),
+  itemId: z.string().trim().min(1).max(120).optional(),
+});
+
 const ReportBlockInputSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("markdown"),
@@ -213,6 +226,10 @@ function summarizeBlocks(blocks: readonly CanvasBlock[]): string {
       const cols = p?.columns?.length ?? 0;
       const base = `${rows.toLocaleString()} rows × ${cols} cols`;
       return p?.datasetRef ? `${p.datasetRef} · ${base}` : base;
+    }
+    if (b.kind === "a2ui") {
+      const p = b.payload as Partial<A2uiBlockPayload> | undefined;
+      return p?.surfaceId ? `a2ui · ${p.surfaceId}` : "a2ui";
     }
     if (b.kind === "chart") {
       const p = b.payload as Partial<ChartBlockPayload> | undefined;
@@ -366,8 +383,8 @@ export class CanvasToolProvider implements ToolProvider {
     this.dataDir = opts.dataDir;
   }
 
-  async listTools(_caps: CapabilityGrant): Promise<ToolDefinition[]> {
-    return [
+  async listTools(caps: CapabilityGrant): Promise<ToolDefinition[]> {
+    const tools: ToolDefinition[] = [
       {
         name: "render_markdown",
         description:
@@ -417,6 +434,16 @@ export class CanvasToolProvider implements ToolProvider {
         inputSchema: z.toJSONSchema(RenderReportSchema) as Record<string, unknown>,
       },
     ];
+
+    if (caps.a2ui) {
+      tools.push({
+        name: "render_ui",
+        description:
+          "Display or incrementally update an A2UI v1.0 declarative UI surface in Canvas using createSurface, updateComponents, updateDataModel, or deleteSurface messages.",
+        inputSchema: z.toJSONSchema(RenderUiSchema) as Record<string, unknown>,
+      });
+    }
+    return tools;
   }
 
   promptBlocks(_caps: CapabilityGrant, mountedTools: ReadonlySet<string>): PromptBlock[] {
@@ -431,7 +458,7 @@ export class CanvasToolProvider implements ToolProvider {
     ) {
       return [];
     }
-    return [
+    const blocks: PromptBlock[] = [
       {
         id: "canvas-placement",
         slot: "outcomes",
@@ -451,6 +478,23 @@ export class CanvasToolProvider implements ToolProvider {
         ].join("\n"),
       },
     ];
+
+    if (mountedTools.has("render_ui")) {
+      blocks.push({
+        id: "a2ui-catalog",
+        slot: "outcomes",
+        placement: "system",
+        title: "A2UI v1.0 Surface Catalog",
+        text: [
+          `Use \`render_ui\` with A2UI ${A2UI_SPEC_VERSION} messages (\`createSurface\`, \`updateComponents\`, \`updateDataModel\`, \`deleteSurface\`) and JSON Pointer bindings (\`{"@path": "/..."}\`).`,
+          `Allowed Canvas components (${A2UI_CANVAS_DISPLAY_COMPONENTS.length}): ${A2UI_CANVAS_DISPLAY_COMPONENTS.join(", ")}.`,
+          "Custom components: `Chart` ({ option }), `PlotlyChart` ({ figure }), `DataTable` ({ columns, rows, totalRows }), `KpiCard` ({ label, value, delta?, trend? }).",
+          "For interactive user input forms, use `ask(kind='form', a2ui={ messages })` in chat rather than `render_ui`.",
+        ].join("\n"),
+      });
+    }
+
+    return blocks;
   }
 
   private async resolveTablePayload(
@@ -846,6 +890,38 @@ export class CanvasToolProvider implements ToolProvider {
         title: parsed.data.title,
         mode: parsed.data.mode,
         blocks: [{ blockId: createId("blk"), kind: "chart", payload: resolved.payload }],
+      });
+    }
+
+    if (toolName === "render_ui") {
+      const parsed = RenderUiSchema.safeParse(args);
+      if (!parsed.success) return toolError("INVALID_ARGUMENT", parsed.error.message);
+      const checked = validateA2uiMessages(parsed.data.messages, A2UI_CANVAS_DISPLAY_SET, {
+        fallbackSurfaceId: parsed.data.itemId,
+      });
+      if (!checked.ok) {
+        return toolError("INVALID_ARGUMENT", checked.errors.join("\n"));
+      }
+      const itemId = parsed.data.itemId ?? checked.surfaceId;
+      const existing = this.store.history.getSessionCanvasItem(ctx.sessionId, itemId);
+      const priorA2ui = existing?.blocks.find((b) => b.kind === "a2ui")?.payload as
+        | Partial<A2uiBlockPayload>
+        | undefined;
+      const mergedMessages = mergeA2uiMessages(
+        Array.isArray(priorA2ui?.messages) ? priorA2ui.messages : [],
+        checked.messages,
+      );
+      const payload: A2uiBlockPayload = {
+        specVersion: A2UI_SPEC_VERSION,
+        surfaceId: checked.surfaceId,
+        catalogId: NANGO_A2UI_CATALOG_ID,
+        messages: mergedMessages,
+      };
+      return this.persistUpsert(ctx, {
+        itemId,
+        title: parsed.data.title,
+        revision: existing ? existing.revision + 1 : 1,
+        blocks: [{ blockId: checked.surfaceId, kind: "a2ui", payload }],
       });
     }
 

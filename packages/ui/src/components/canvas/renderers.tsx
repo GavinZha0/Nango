@@ -1,6 +1,7 @@
 // Unified Canvas & Artifact block renderer registry (Phase 1: markdown, code, html, card_list).
 import { Suspense, lazy, useState, type ReactNode } from "react";
 import type {
+  A2uiBlockPayload,
   CanvasBlock,
   CanvasBlockKind,
   CardListBlockPayload,
@@ -19,6 +20,7 @@ import { MessageResponse } from "../ai-elements/message";
 import { CodeView } from "./CodeView";
 import { DataTable } from "./DataTable";
 
+const LazyA2uiView = lazy(() => import("./A2uiView"));
 const LazyEChartsView = lazy(() => import("./EChartsView"));
 const LazyPlotlyView = lazy(() => import("./PlotlyView"));
 
@@ -243,7 +245,27 @@ const chartRenderer: OutcomeRenderer<ReactNode> = {
   },
 };
 
+const a2uiRenderer: OutcomeRenderer<ReactNode> = {
+  kind: "a2ui",
+  render(block, ctx) {
+    const payload = (block.payload ?? {}) as Partial<A2uiBlockPayload>;
+    if (!payload.surfaceId || !Array.isArray(payload.messages)) {
+      return <div className="text-xs text-muted-foreground">Missing A2UI payload.</div>;
+    }
+    return (
+      <Suspense
+        fallback={
+          <div className="py-6 text-center text-xs text-muted-foreground">Loading surface…</div>
+        }
+      >
+        <LazyA2uiView payload={payload as A2uiBlockPayload} surface={ctx.surface} mode={ctx.mode} />
+      </Suspense>
+    );
+  },
+};
+
 const registry = new Map<CanvasBlockKind, OutcomeRenderer<ReactNode>>([
+  [a2uiRenderer.kind, a2uiRenderer],
   [markdownRenderer.kind, markdownRenderer],
   [codeRenderer.kind, codeRenderer],
   [htmlRenderer.kind, htmlRenderer],
