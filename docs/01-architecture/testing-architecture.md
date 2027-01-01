@@ -20,10 +20,16 @@ This document describes Nango's **effective testing architecture** across unit (
 | **L3 E2E** | `tests/e2e/**/*.spec.ts` | Critical end-to-end user journeys in Chromium | `dev-server.ts`, Vite UI, Chromium | `fake-llm-server` CLI | `pnpm test:e2e` |
 | **L4 Live Smoke** | `tests/smoke/**` & `live`-tagged suites | Live provider, public MCP, and remote DB/SSH compatibility | Everything | Nothing | `pnpm test:live`, `pnpm smoke:llm` |
 
-**Placement rules**:
-- Needs HTTP/WS, multiple users, or daemon restart → **L2**.
-- Needs a browser for a user journey → **L3** (never duplicate permission matrices or edge cases from L2).
-- Pure module/adapter logic → **L1**.
+**Placement & organization rules**:
+- Needs HTTP/WS, multiple users, or daemon restart → **L2** (`tests/integration/{security,runtime,domains,kernel,recovery}/`).
+- Needs a browser for a user journey → **L3** (`tests/e2e/{auth,workbench}/`; keep concise and never duplicate permission matrices or edge cases from L2).
+- Pure module/adapter logic → **L1**, strictly mirroring each package's `src/` tree:
+  - `packages/shared/tests/` — shared Zod contracts and security lexers (`shell-guard.test.ts`, `schemas.test.ts`).
+  - `packages/kernel/tests/` — split by kernel concern (`db-store`, `primitives`, `security`, `recovery`, `scheduler-inbox`, `net-guard`).
+  - `packages/domains/<domain>/tests/` — each domain package owns its own unit tests (zero `@nango/runtime` imports).
+  - `packages/runtime/tests/{config,gateway,guardrails,harness,tools,triggers,workspace}/` — mirrored to `runtime/src/`.
+  - `packages/ui/tests/` — pure TS helpers and Zustand stores (runs in Node without jsdom).
+- Name test files after **feature modules**, never historical milestones or phases (`p13a`, `3a`, `t5`). Keep each `it(...)` focused on one clear behavior and stay restrained on ultra-rare error branches.
 
 ## 3. Shared Testkit (`@nango/testkit`)
 
@@ -70,40 +76,34 @@ This document describes Nango's **effective testing architecture** across unit (
 
 ## 5. Current Coverage Snapshot
 
-- **L1 Unit** (31 files / 132 tests): kernel primitives, security, path jail, net guard, recovery, scheduler/inbox, SQLite extensions; runtime agent loop, strategies, compaction, HITL, prompt composer, guardrails/privacy, redactor, skills, KB, memory, schedules, async poller, workspace, datasource/sandbox/SSH guards; domain `local-fs` and `executors`.
-- **L2 Integration** (8 files / 13 tests):
-  - `security/auth-gate.test.ts` — auto-enumerated `/api/*` 401 gate, admin-only 403, temp-password gate, WS `?ticket=` / `?token=` / `Bearer`.
-  - `security/user-isolation.test.ts` — admin vs member isolation across board, sessions, WS events, credential unlock, and `USER.md`.
+- **L1 Unit** (39 files / 141 tests):
+  - `packages/shared/tests/` (2 files): shell guardrails matrix, Zod contracts (`WsClientMessage`, `MessageAttachment`, `CreateCredentialRequest`, `AgentDefinition`, `ScheduleConfig`).
+  - `packages/kernel/tests/` (6 files): `db-store`, `primitives`, `security`, `recovery`, `scheduler-inbox`, `net-guard`.
+  - `packages/domains/*/tests/` (5 files): `datasource`, `executors`, `local-fs`, `sandbox`, `ssh`.
+  - `packages/runtime/tests/` (24 files across `config/`, `gateway/`, `guardrails/`, `harness/`, `tools/`, `triggers/`, `workspace/`): config/vault, auth resolver, gateway RPC, auth rate limiter, guardrails catalog/privacy/stream-redactor, agent loop, orchestration delegation & strategies, interactions, prompt composer, transcript compaction, runtime defaults, invoker security, tool outcomes, MCP Hub, schedules, async poller, proactive rule engine, workspace, skills, KB, memory.
+  - `packages/ui/tests/` (2 files): pure `lib/` helpers (`router`, `task-meta`, `provider-catalog`) and `store/coediting` (Editor Registration Stack, draft sanitization, `client_tool` dispatch).
+- **L2 Integration** (11 files / 19 tests):
+  - `security/auth-gate.test.ts` — auto-enumerated `/api/*` 401 gate, admin-only 403, temp-password gate, WS `?ticket=` / `?token=` / `Bearer`, login & credential unlock 429 rate limiting.
+  - `security/user-isolation.test.ts` — admin vs member isolation across board, sessions, WS events, credentials unlock, `USER.md`, and background task notifications.
   - `security/secret-isolation.test.ts` — end-to-end vault secret non-leakage across outbound LLM requests, WS frames, and SQLite `run_event`.
+  - `security/proactive-injection.test.ts` — proactive rule trigger → untrusted `read_inbox` tool framing → `inbox.injected` ledger → reload safety across daemon restart.
   - `recovery/hitl-restart.test.ts` — write-tool approval suspension, full daemon restart, approve & deny paths.
   - `kernel/orchestration-recovery.test.ts` — real child-process `SIGKILL` crash recovery, `plan_execute`, `join_all`, steering, handoff.
   - `domains/mcp-hub.test.ts` — Streamable HTTP + vault bearer auth + Inspector + agent chat tool call + stdio MCP.
   - `domains/datasource-sqlite.test.ts` — SQLite connection test, table discovery, schema cache, `dataDir` path jail.
   - `runtime/chat-smoke.test.ts` — WS streaming text and streaming tool-call round-trip via `@ai-sdk/openai-compatible`.
-- **L3 E2E** (6 spec files / 9 tests): first-run admin setup, auth login/logout, WS streaming chat + reload history, HITL approve/reject journey, guardrails map/audit + blocked input recovery + prompt preview, credentials create/unlock + settings + agent editor, users CRUD + profile memory + audit log.
+  - `runtime/workspace-crud.test.ts` — table-driven CRUD ↔ disk reload across all 8 workspace asset families + Skills/KB file operations.
+  - `runtime/ws-lifecycle.test.ts` — `run.start` `clientRequestId` dedupe, reconnect `afterEventId` catch-up, mid-flight `task.cancel`, and `task.retry`.
+- **L3 E2E** (7 spec files / 11 tests): first-run admin setup, auth login/logout, WS streaming chat + reload + background notification bell + Tasks `Background`/`All` filter, HITL approve/reject journey, guardrails map/audit + blocked input recovery + prompt preview, credentials create/unlock + settings + agent editor, users CRUD + profile memory + audit log, and team member forced password change + isolated workbench.
 
 ## 6. Roadmap: Next Test Improvements & Coverage Expansion
 
-### Priority 1 — High-Value Gaps in Existing Features
-1. **Shared contract & UI pure-logic L1 tests** (currently zero test files in `packages/shared` and `packages/ui`):
-   - `packages/shared/tests/shell-guard.test.ts` — table-driven shell lexer & read-only/mutating classification matrix (security-critical because it drives approval downgrade).
-   - `packages/shared/tests/schemas.test.ts` — Zod contract round-trips for workspace, credentials, WS protocol, and `CanonicalEvent`.
-   - `packages/ui/tests/` — pure logic tests for `lib/router.ts` (`parseRoute`/`formatRoute`), `lib/provider-catalog.ts` (preset validity against shared schemas), and `store/coediting.ts`.
-2. **Gateway asset CRUD & WS RPC L2 suites**:
-   - Table-driven CRUD round-trip over workspace asset families (agents, skills + files, KB + files, MCP servers/groups, schedules, SSH hosts, external endpoints) verifying REST ↔ disk persistence.
-   - WS RPC edge cases: `run.start` `clientRequestId` deduplication, `task.cancel` mid-stream, `task.retry`, cursor catch-up on reconnect, and `workspace.updated` broadcast on external file edit.
-3. **Domain protocol L2 expansion**:
-   - `executors` L2 against in-process HTTP fakes (A2A two-stage discovery + streaming + HITL resume + cancel, AG-UI stream, REST job poll).
-   - `mcp-hub` reconnect after server restart and OpenAPI SSRF guard on server URLs.
-   - `sandbox` Pyodide WASM execution with read-only mounts and timeout (tagged `slow`).
+### Priority 1 — Domain & Nightly Expansion
+- `executors` L2 against in-process HTTP fakes (A2A two-stage discovery + streaming + HITL resume + cancel, AG-UI stream, REST job poll).
+- `mcp-hub` reconnect after server restart and OpenAPI SSRF guard on server URLs.
+- `sandbox` Pyodide WASM execution with read-only mounts and timeout (tagged `slow`).
+- Scheduled `nightly` CI workflow running `pnpm test:slow` and opt-in `pnpm test:live` (non-blocking, credentials from CI secrets).
 
-### Priority 2 — Additional E2E User Journeys
-- **Team isolation UX**: add a `member` context helper in `tests/e2e/fixtures.ts` to verify admin creates member → member forced password change → member sees an empty board (isolated from admin's tasks).
-- **Run cancellation & interactive choice/ask cards**: cancel a `[[slow]]` run from the task board; answer `ask` / `suggest_replies` cards in chat.
-- **MCP & DataSource UI journeys**: configure stdio `fake-mcp-server` in UI → discover → invoke in Inspector → call in chat; add SQLite data source → test connection → list tables.
-- **Skills/KB local import & Schedule run-now journeys**.
-
-### Priority 3 — CI & Planned Features
-- Add a scheduled `nightly` workflow running `pnpm test:slow` and opt-in `pnpm test:live` (non-blocking, credentials from CI secrets).
-- Add E2E backend log capture (`server.log` uploaded on `if: failure()`) once the E2E suite grows and warrants deeper CI forensics.
+### Priority 2 — Planned Features (Ship Tests in Same PR)
+- Keep L3 E2E lean while UI evolves; add targeted journeys once feature UIs stabilize (MCP/DataSource config, Schedules Run Now, run cancellation & interactive choice cards).
 - As planned features land (**Codeflow**, **Canvas/Artifacts**, **3-tier Testing Platform**, **Desktop Electron shell / OS Keychain**, **Heartbeat/Webhook triggers**, **ACP executor**, **Server Switcher**), ship matching L1/L2 contract tests and one L3 journey per feature in the same PR.
