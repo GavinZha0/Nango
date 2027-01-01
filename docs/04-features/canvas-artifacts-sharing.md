@@ -125,8 +125,12 @@ Other sources: MCP tools with `_meta.ui.resourceUri` (§7.2), and the codeflow t
   - `edit_slides(itemId, action, targetSlideIds, slides, blockId?)`: V1's pure `applySlideEdit` reducer (`insert` / `replace` / `delete`) and slide-ID immutability contract.
 - Naming rule: `render_*` creates, replaces, or appends; `edit_*` patches incrementally. Both materialize the updated full item state through `BlobStore.maybeExternalize()` and emit a new `canvas.upsert` revision event.
 
-### 4.3 Agent toggle
-Agent frontmatter `a2ui: true` (default `false`) mounts `render_ui`, the A2UI form variant of `ask`, and the A2UI catalog prompt block (omitted when disabled to save system-prompt tokens). `render_chart`, `render_table`, `render_image`, `render_html`, `render_code`, `render_report`, and `edit_html` are lightweight and mounted by default; `render_chart` still renders through the shared ECharts/Plotly components internally.
+### 4.3 Agent toggles
+Optional higher-overhead Canvas capabilities are opt-in per agent (configured under the agent editor's **Tool** tab):
+- `a2ui: true` (default `false`): mounts `render_ui`, the A2UI form variant of `ask`, and the A2UI catalog prompt block (omitted when disabled to save system-prompt tokens).
+- `slides: true` (default `false`): mounts `render_slides` and `edit_slides` (both embed the full nested slide schema, so keeping them opt-in avoids ~600 tokens/turn on agents that do not produce decks).
+
+Core lightweight tools (`render_chart`, `render_table`, `render_image`, `render_html`, `render_code`, `render_report`, `edit_html`) are mounted by default; `render_chart` still renders through the shared ECharts/Plotly components internally.
 
 ---
 

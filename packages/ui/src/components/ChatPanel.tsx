@@ -15,12 +15,15 @@ import {
   ChevronDown,
   Copy,
   History,
+  LayoutGrid,
   Loader2,
   Plus,
   RotateCcw,
 } from "lucide-react";
 import type { ChatItem, InteractionDecisionPayload } from "../hooks/useNangoChat";
 import { api, getBlobRawUrl } from "../lib/api";
+import { useCanvasStore } from "../store/canvas";
+import { useWorkbenchStore } from "../store/workbench";
 import { CanvasRefCard } from "./canvas/CanvasRefCard";
 import { SuggestionChips } from "./chat/SuggestionChips";
 import {
@@ -77,14 +80,48 @@ interface ChatPanelProps {
   onDeleteSession: (id: string) => Promise<void>;
 }
 
+type CanvasRefItem = Extract<ChatItem, { kind: "canvas_ref" }>;
+
+const CANVAS_RENDER_TOOLS: ReadonlySet<string> = new Set([
+  "render_markdown",
+  "render_code",
+  "render_html",
+  "edit_html",
+  "render_table",
+  "render_image",
+  "render_chart",
+  "render_slides",
+  "edit_slides",
+  "render_report",
+  "render_ui",
+]);
+
 type RenderBlock =
   | { kind: "item"; item: Exclude<ChatItem, { kind: "tool" }> }
   | { kind: "tool_group"; key: string; items: ToolCallEntry[] };
 
 function groupConsecutiveTools(items: readonly ChatItem[]): RenderBlock[] {
+  const canvasByCallId = new Map<string, CanvasRefItem>();
+  for (const item of items) {
+    if (item.kind === "canvas_ref" && item.toolCallId) {
+      canvasByCallId.set(item.toolCallId, item);
+    }
+  }
+
+  const consumedCanvasIds = new Set<string>();
   const blocks: RenderBlock[] = [];
   for (const item of items) {
     if (item.kind === "tool") {
+      const mergedRef =
+        item.ok !== false && CANVAS_RENDER_TOOLS.has(item.toolName)
+          ? canvasByCallId.get(item.toolCallId)
+          : undefined;
+      if (mergedRef) {
+        consumedCanvasIds.add(mergedRef.id);
+        blocks.push({ kind: "item", item: mergedRef });
+        continue;
+      }
+
       const entry: ToolCallEntry = {
         id: item.id,
         name: item.toolName,
@@ -100,6 +137,8 @@ function groupConsecutiveTools(items: readonly ChatItem[]): RenderBlock[] {
       } else {
         blocks.push({ kind: "tool_group", key: item.id, items: [entry] });
       }
+    } else if (item.kind === "canvas_ref" && consumedCanvasIds.has(item.id)) {
+      continue;
     } else {
       blocks.push({ kind: "item", item });
     }
@@ -248,6 +287,11 @@ export function ChatPanel({
 
   const renderBlocks = useMemo(() => groupConsecutiveTools(items), [items]);
 
+  const canvasCount = useCanvasStore((s) => s.items.length);
+  const activeSection = useWorkbenchStore((s) => s.activeSection);
+  const setSection = useWorkbenchStore((s) => s.setSection);
+  const navigate = useWorkbenchStore((s) => s.navigate);
+
   const lastAssistantId = useMemo(() => {
     for (let i = items.length - 1; i >= 0; i--) {
       const it = items[i];
@@ -392,6 +436,22 @@ export function ChatPanel({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          {canvasCount > 0 && (
+            <button
+              type="button"
+              onClick={() => (activeSection === "canvas" ? navigate("/") : setSection("canvas"))}
+              title={activeSection === "canvas" ? "Close Canvas" : "Open Canvas"}
+              aria-label="Open Canvas"
+              className={`flex h-7 items-center gap-1 rounded-md px-2 text-xs transition ${
+                activeSection === "canvas"
+                  ? "bg-accent text-foreground"
+                  : "text-muted-foreground hover:bg-accent hover:text-foreground"
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+              <span className="font-mono text-[10px] tabular-nums">{canvasCount}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {

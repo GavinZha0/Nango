@@ -1,69 +1,24 @@
-import { useState } from "react";
-import { Check, Copy, Download } from "lucide-react";
 import { cn } from "../../lib/cn";
-import { CODE_EXT_MAP, downloadTextFile } from "../../lib/file-utils";
 
 export interface CodeViewProps {
   code: string;
-  language?: string;
-  filename?: string;
   maxHeightClass?: string;
   className?: string;
 }
 
-export function CodeView({
-  code,
-  language = "text",
-  filename,
-  maxHeightClass = "max-h-96",
-  className,
-}: CodeViewProps) {
-  const [copied, setCopied] = useState(false);
+export function CodeView({ code, maxHeightClass = "max-h-96", className }: CodeViewProps) {
   const lines = code.split("\n");
 
-  async function handleCopy() {
-    if (!code) return;
-    await navigator.clipboard.writeText(code).catch(() => {});
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  }
-
-  function handleDownload() {
-    const ext = CODE_EXT_MAP[language.toLowerCase()] ?? (language || "txt");
-    downloadTextFile(code, filename ?? `snippet.${ext}`);
-  }
-
   return (
-    <div className={cn("overflow-hidden rounded-lg border border-border bg-background", className)}>
-      <div className="flex h-7 items-center justify-between border-b border-border/70 bg-muted/40 px-2.5">
-        <div className="flex min-w-0 items-center gap-2 font-mono text-[11px] text-muted-foreground">
-          {filename && <span className="truncate font-medium text-foreground">{filename}</span>}
-          <span className="shrink-0">{language}</span>
-        </div>
-        <div className="flex items-center gap-0.5">
-          <button
-            type="button"
-            onClick={() => void handleCopy()}
-            title="Copy code"
-            aria-label="Copy code"
-            className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition hover:bg-accent hover:text-foreground"
-          >
-            {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
-          </button>
-          <button
-            type="button"
-            onClick={handleDownload}
-            title="Download code"
-            aria-label="Download code"
-            className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition hover:bg-accent hover:text-foreground"
-          >
-            <Download className="h-3 w-3" />
-          </button>
-        </div>
-      </div>
+    <div
+      className={cn(
+        "flex flex-col overflow-hidden rounded-lg border border-border bg-background",
+        className,
+      )}
+    >
       <div
         className={cn(
-          "overflow-auto bg-background/80 p-2.5 font-mono text-xs leading-relaxed",
+          "min-h-0 flex-1 overflow-auto bg-background/80 p-2.5 font-mono text-xs leading-relaxed",
           maxHeightClass,
         )}
       >

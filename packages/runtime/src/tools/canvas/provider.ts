@@ -143,24 +143,29 @@ export class CanvasToolProvider implements ToolProvider {
         inputSchema: z.toJSONSchema(RenderChartSchema) as Record<string, unknown>,
       },
       {
-        name: "render_slides",
-        description:
-          "Display an interactive slide deck in Canvas. Use edit_slides for incremental edits.",
-        inputSchema: z.toJSONSchema(RenderSlidesSchema) as Record<string, unknown>,
-      },
-      {
-        name: "edit_slides",
-        description:
-          "Incrementally insert, replace, or delete slides in an existing Canvas slide deck.",
-        inputSchema: z.toJSONSchema(EditSlidesSchema) as Record<string, unknown>,
-      },
-      {
         name: "render_report",
         description:
           "Display a composite multi-block report (markdown, chart, table, image, code, html, card_list) in one Canvas card.",
         inputSchema: z.toJSONSchema(RenderReportSchema) as Record<string, unknown>,
       },
     ];
+
+    if (caps.slides) {
+      tools.push(
+        {
+          name: "render_slides",
+          description:
+            "Display an interactive slide deck in Canvas. Use edit_slides for incremental edits.",
+          inputSchema: z.toJSONSchema(RenderSlidesSchema) as Record<string, unknown>,
+        },
+        {
+          name: "edit_slides",
+          description:
+            "Incrementally insert, replace, or delete slides in an existing Canvas slide deck.",
+          inputSchema: z.toJSONSchema(EditSlidesSchema) as Record<string, unknown>,
+        },
+      );
+    }
 
     if (caps.a2ui) {
       tools.push({
@@ -197,7 +202,7 @@ export class CanvasToolProvider implements ToolProvider {
           "- `render_chart`: ECharts business/topology charts (`option`) or Plotly scientific charts (`figure` or sandbox `ref`).",
           "- `render_table`: larger tabular answers (> 10 rows or > 6 cols) from `datasetRef`, sandbox `ref`, or inline rows.",
           "- `render_image`: plots/images from a sandbox `ref` or workspace file path (never remote URLs).",
-          "- `render_code`, `render_html` (+ `edit_html`), `render_markdown`, `render_slides` (+ `edit_slides`), `render_report`.",
+          `- \`render_code\`, \`render_html\` (+ \`edit_html\`), \`render_markdown\`${mountedTools.has("render_slides") ? ", `render_slides` (+ `edit_slides`)" : ""}, \`render_report\`.`,
           'Pass `itemId` to update an existing card in place (or `mode: "append"` to append blocks).',
         ].join("\n"),
       },
@@ -212,7 +217,9 @@ export class CanvasToolProvider implements ToolProvider {
         text: [
           `Use \`render_ui\` with A2UI ${A2UI_SPEC_VERSION} messages (\`createSurface\`, \`updateComponents\`, \`updateDataModel\`, \`deleteSurface\`) and \`{"@path": "/..."}\` bindings.`,
           `Allowed Canvas components (${A2UI_CANVAS_DISPLAY_COMPONENTS.length}): ${A2UI_CANVAS_DISPLAY_COMPONENTS.join(", ")}.`,
-          "Custom components: `Chart` ({ option }), `PlotlyChart` ({ figure }), `DataTable` ({ columns, rows, totalRows }), `KpiCard` ({ label, value, delta?, trend? }).",
+          "Component props are flat (no `props` wrapper); layout containers (`Row`/`Column`/`Card`) reference child IDs via `children` / `child`, with root id `root`.",
+          "Custom components: `Chart` (`option`), `PlotlyChart` (`figure`), `DataTable` (`columns`, `rows`, `totalRows?`), `KpiCard` (`label`, `value`, `delta?`, `trend?`).",
+          'Minimal example: `messages: [{"version":"v1.0","createSurface":{"surfaceId":"s1","catalogId":"nango/workspace@1"}},{"version":"v1.0","updateComponents":{"surfaceId":"s1","components":[{"id":"root","component":"Column","children":["k1"]},{"id":"k1","component":"KpiCard","label":"CPU","value":"45%"}]}}]`',
           "For interactive user input forms, use `ask(kind='form', a2ui={ messages })` in chat rather than `render_ui`.",
         ].join("\n"),
       });
@@ -844,7 +851,12 @@ export class CanvasToolProvider implements ToolProvider {
   ) {
     const blockKinds: CanvasBlockKind[] = input.blocks.map((b) => b.kind);
     const summary = summarizeBlocks(input.blocks);
-    const provenance = { sessionId: ctx.sessionId, taskId: ctx.taskId, runId: ctx.runId };
+    const provenance = {
+      sessionId: ctx.sessionId,
+      taskId: ctx.taskId,
+      runId: ctx.runId,
+      ...(ctx.toolCallId ? { toolCallId: ctx.toolCallId } : {}),
+    };
     const assetBlobPaths = input.blocks
       .filter((b) => b.kind === "image")
       .map((b) => (b.payload as Partial<ImageBlockPayload> | undefined)?.blobPath)

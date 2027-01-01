@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { ParquetSlotCache } from "@nango/domain-datasource";
 import { NangoKernel } from "@nango/kernel";
 import {
+  A2UI_CANVAS_DISPLAY_SET,
   A2UI_CHAT_FORM_SET,
   applySlideEdit,
   validateA2uiMessages,
@@ -26,6 +27,8 @@ import {
   validateEChartsOption,
 } from "../../src/tools/canvas.js";
 import { SandboxOutputRegistry } from "../../src/tools/sandbox-outputs.js";
+import { WorkspaceManager } from "../../src/workspace/watcher.js";
+import { saveAgentFile } from "../../src/workspace/writer.js";
 
 const tempDirs: string[] = [];
 
@@ -87,10 +90,16 @@ describe("CanvasToolProvider", () => {
       "render_table",
       "render_image",
       "render_chart",
-      "render_slides",
-      "edit_slides",
       "render_report",
     ]);
+
+    const slidesTools = await provider.listTools({
+      agentId: "a1",
+      allowWrites: false,
+      slides: true,
+    });
+    expect(slidesTools.map((t) => t.name)).toContain("render_slides");
+    expect(slidesTools.map((t) => t.name)).toContain("edit_slides");
 
     const r1 = (await provider.invoke(
       "render_report",
@@ -681,6 +690,66 @@ describe("CanvasToolProvider", () => {
       expect(apiRes.status).toBe(404);
     } finally {
       await sandboxServer.close();
+    }
+
+    await kernel.shutdown();
+  });
+
+  it("allows canvas tools through SecurityGateway when agent has explicit allowedTools and flattens A2UI props wrapper", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "nango-canvas-sec-"));
+    tempDirs.push(dir);
+    const spaceDir = join(dir, "space");
+    const dataDir = join(dir, "data");
+    const kernel = new NangoKernel({ dataDir });
+    const ws = new WorkspaceManager(spaceDir);
+
+    saveAgentFile(spaceDir, "analyst", {
+      name: "Analyst",
+      allowedTools: ["read_file"],
+      a2ui: true,
+      slides: false,
+    });
+    ws.reload();
+    ws.syncSecurity(kernel.security);
+
+    const check = (toolName: string) =>
+      kernel.security.evaluateToolCall({
+        agentId: "analyst",
+        toolName,
+        args: {},
+        isWrite: false,
+        unattended: false,
+        workingDir: spaceDir,
+      });
+
+    expect(check("render_report").action).toBe("allow");
+    expect(check("render_ui").action).toBe("allow");
+    expect(check("suggest_replies").action).toBe("allow");
+    expect(check("ask").action).toBe("allow");
+    expect(check("render_slides").action).toBe("deny");
+
+    // Verify normalizeA2uiMessages flattens accidental `props: { ... }` wrappers.
+    const res = validateA2uiMessages(
+      [
+        {
+          version: "v1.0",
+          updateComponents: {
+            surfaceId: "s1",
+            components: [{ id: "k1", component: "KpiCard", props: { label: "CPU", value: "45%" } }],
+          },
+        },
+      ],
+      A2UI_CANVAS_DISPLAY_SET,
+    );
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      const msg = res.messages[0];
+      expect(msg && "updateComponents" in msg ? msg.updateComponents.components[0] : null).toEqual({
+        id: "k1",
+        component: "KpiCard",
+        label: "CPU",
+        value: "45%",
+      });
     }
 
     await kernel.shutdown();

@@ -59,12 +59,43 @@ export class WorkspaceManager extends EventEmitter {
 
   // Sync loaded agent capabilities, policy rules, and global authorized directories into SecurityGateway.
   syncSecurity(security: SecurityGateway, authorizedPaths?: readonly AuthorizedPath[]): void {
-    const CORE_MEMORY_TOOLS = ["memory", "search_sessions", "read_session_context"] as const;
+    // Keep in sync with ToolRegistry's BYPASS_ALLOWLIST_NAMESPACES so mounted core/canvas tools are not denied.
+    const ALWAYS_ALLOWED_CORE_TOOLS = [
+      "ask",
+      "suggest_replies",
+      "delegate",
+      "delegate_parallel",
+      "handoff",
+      "update_plan",
+      "submit_plan",
+      "memory",
+      "search_sessions",
+      "read_session_context",
+      "read_tool_output",
+      "get_current_datetime",
+      "propose_page_edit",
+      "discard_page_edit",
+      "render_markdown",
+      "render_code",
+      "render_html",
+      "edit_html",
+      "render_table",
+      "render_image",
+      "render_chart",
+      "render_report",
+    ] as const;
     security.replaceGrants(
       [...this.snapshot.agents.values()].map((agent) => ({
         agentId: agent.id,
         allowedTools: agent.allowedTools
-          ? [...new Set([...agent.allowedTools, ...CORE_MEMORY_TOOLS])]
+          ? [
+              ...new Set([
+                ...agent.allowedTools,
+                ...ALWAYS_ALLOWED_CORE_TOOLS,
+                ...(agent.a2ui ? ["render_ui"] : []),
+                ...(agent.slides ? ["render_slides", "edit_slides"] : []),
+              ]),
+            ]
           : undefined,
         deniedTools: agent.deniedTools,
         sshHosts: agent.sshHosts,

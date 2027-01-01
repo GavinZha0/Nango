@@ -41,6 +41,7 @@ const AGENT_FIELDS = [
   "approvalMode",
   "allowWrites",
   "a2ui",
+  "slides",
   "allowedTools",
   "toolDiscoveryMode",
   "mcpServers",
@@ -258,6 +259,14 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
   }
 
   function toggleBuiltinTool(item: BuiltinCapabilityItem) {
+    if (item.id === "a2ui") {
+      setDraft({ ...draft, a2ui: !draft.a2ui });
+      return;
+    }
+    if (item.id === "slides") {
+      setDraft({ ...draft, slides: !draft.slides });
+      return;
+    }
     const current = new Set(selectedAllowedTools);
     const enabled =
       item.id === "write_file"
@@ -632,22 +641,6 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
               </div>
             </div>
 
-            <div className="flex items-center gap-2 text-xs">
-              <label htmlFor="agent-a2ui" className="w-24 shrink-0 text-muted-foreground">
-                A2UI
-              </label>
-              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-foreground">
-                <input
-                  id="agent-a2ui"
-                  type="checkbox"
-                  checked={Boolean(draft.a2ui)}
-                  onChange={(e) => setDraft({ ...draft, a2ui: e.target.checked })}
-                  className="h-3.5 w-3.5 rounded border-input accent-indigo-600"
-                />
-                <span>Enable A2UI v1.0 declarative surfaces (`render_ui`)</span>
-              </label>
-            </div>
-
             <div className="grid grid-cols-2 gap-3 text-xs">
               <div className="flex min-w-0 items-center gap-2">
                 <label htmlFor="agent-tool-timeout" className="w-24 shrink-0 text-muted-foreground">
@@ -696,6 +689,8 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
           <AgentToolTabs
             allowedTools={selectedAllowedTools}
             allowWrites={Boolean(draft.allowWrites)}
+            a2ui={Boolean(draft.a2ui)}
+            slides={Boolean(draft.slides)}
             mcpServers={mcpList}
             selectedMcp={selectedMcp}
             toolGroups={toolGroupList}

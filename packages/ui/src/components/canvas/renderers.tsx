@@ -59,10 +59,11 @@ const codeRenderer: OutcomeRenderer<ReactNode> = {
     return (
       <CodeView
         code={String(payload.code ?? "")}
-        language={payload.language ?? "text"}
-        filename={payload.filename}
+        className={
+          ctx.surface === "card" || ctx.surface === "maximized" ? "min-h-0 flex-1" : undefined
+        }
         maxHeightClass={
-          ctx.surface === "maximized" || ctx.surface === "viewer" ? "max-h-none" : "max-h-80"
+          ctx.surface === "maximized" || ctx.surface === "viewer" ? "max-h-none" : "max-h-full"
         }
       />
     );
@@ -201,7 +202,17 @@ const tableRenderer: OutcomeRenderer<ReactNode> = {
   kind: "table",
   render(block, ctx) {
     const payload = (block.payload ?? {}) as TableBlockPayload;
-    return <DataTable payload={payload} surface={ctx.surface} mode={ctx.mode} title={ctx.title} />;
+    return (
+      <DataTable
+        payload={payload}
+        surface={ctx.surface}
+        mode={ctx.mode}
+        title={ctx.title}
+        className={
+          ctx.surface === "card" || ctx.surface === "maximized" ? "min-h-0 flex-1" : undefined
+        }
+      />
+    );
   },
 };
 

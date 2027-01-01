@@ -83,5 +83,5 @@ export default function PlotlyView({ figure, surface }: PlotlyViewProps) {
 
   const heightClass = surface === "maximized" || surface === "viewer" ? "h-[520px]" : "h-[280px]";
 
-  return <div ref={containerRef} className={`w-full ${heightClass}`} />;
+  return <div ref={containerRef} data-plotly-host="" className={`w-full ${heightClass}`} />;
 }

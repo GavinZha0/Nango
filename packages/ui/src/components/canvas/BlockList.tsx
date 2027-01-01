@@ -38,17 +38,18 @@ export function BlockList({ blocks, surface, mode, itemId, title }: BlockListPro
     return <div className="py-6 text-center text-xs text-muted-foreground">Loading content…</div>;
   }
 
+  const singleKind = blocks.length === 1 ? blocks[0]?.kind : undefined;
   const singleFullHeight =
-    blocks.length === 1 &&
-    (blocks[0]?.kind === "html" || blocks[0]?.kind === "mcp-app") &&
-    surface === "maximized";
+    ((singleKind === "code" || singleKind === "table") &&
+      (surface === "card" || surface === "maximized")) ||
+    ((singleKind === "html" || singleKind === "mcp-app") && surface === "maximized");
 
   return (
     <div className={singleFullHeight ? "flex h-full flex-col" : "space-y-3"}>
       {blocks.map((block, idx) => (
         <div
           key={block.blockId ?? `${block.kind}_${idx}`}
-          className={singleFullHeight ? "min-h-0 flex-1" : undefined}
+          className={singleFullHeight ? "flex min-h-0 flex-1 flex-col" : undefined}
         >
           <BlockErrorBoundary kind={block.kind}>
             {renderCanvasBlock(block, { surface, mode, itemId, title })}

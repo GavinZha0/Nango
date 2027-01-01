@@ -360,6 +360,7 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
       dataSources: agent?.dataSources,
       allowWrites: agent?.allowWrites ?? false,
       a2ui: agent?.a2ui ?? false,
+      slides: agent?.slides ?? false,
     };
   };
 

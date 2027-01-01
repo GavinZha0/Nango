@@ -100,6 +100,18 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+function normalizeComponentList(comps: unknown): unknown {
+  if (!Array.isArray(comps)) return comps;
+  return comps.map((entry) => {
+    const obj = asRecord(entry);
+    if (!obj) return entry;
+    const props = asRecord(obj.props);
+    if (!props) return entry;
+    const { props: _ignored, ...rest } = obj;
+    return { ...props, ...rest };
+  });
+}
+
 // Repair common LLM outer-level nesting mistakes before strict v1.0 validation.
 export function normalizeA2uiMessages(
   raw: unknown,
@@ -147,6 +159,9 @@ export function normalizeA2uiMessages(
       ) {
         inner.components = obj.components;
       }
+      if (Array.isArray(inner.components)) {
+        inner.components = normalizeComponentList(inner.components);
+      }
       normalized.updateComponents = inner;
       delete normalized.components;
       delete normalized.surfaceId;
@@ -156,6 +171,9 @@ export function normalizeA2uiMessages(
       inner.catalogId = NANGO_A2UI_CATALOG_ID;
       if (!Array.isArray(inner.components) && Array.isArray(obj.components)) {
         inner.components = obj.components;
+      }
+      if (Array.isArray(inner.components)) {
+        inner.components = normalizeComponentList(inner.components);
       }
       normalized.createSurface = inner;
       delete normalized.components;

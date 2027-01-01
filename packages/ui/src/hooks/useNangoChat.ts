@@ -91,6 +91,7 @@ export type ChatItem =
       id: string;
       kind: "canvas_ref";
       itemId: string;
+      toolCallId?: string;
       title: string;
       revision: number;
       blockKinds: CanvasBlockKind[];
@@ -240,6 +241,9 @@ function eventsToChatItems(
           id: `hist_cnv_${ev.id}`,
           kind: "canvas_ref",
           itemId: cp.itemId,
+          ...(typeof cp.provenance?.toolCallId === "string"
+            ? { toolCallId: cp.provenance.toolCallId }
+            : {}),
           title: cp.title,
           revision: typeof cp.revision === "number" ? cp.revision : 1,
           blockKinds: Array.isArray(cp.blockKinds) ? cp.blockKinds : [],
@@ -596,6 +600,9 @@ export function useNangoChat(opts: UseNangoChatOptions) {
           id: `cnv_${ev.runId}_${ev.seq}`,
           kind: "canvas_ref",
           itemId: cp.itemId,
+          ...(typeof cp.provenance?.toolCallId === "string"
+            ? { toolCallId: cp.provenance.toolCallId }
+            : {}),
           title: cp.title,
           revision: cp.revision,
           blockKinds: cp.blockKinds,

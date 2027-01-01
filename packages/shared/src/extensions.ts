@@ -156,6 +156,7 @@ export interface CapabilityGrant {
   allowWrites: boolean;
   approvalMode?: ApprovalMode;
   a2ui?: boolean;
+  slides?: boolean;
 }
 
 export interface ToolDefinition {
@@ -173,6 +174,7 @@ export interface ToolExecContext {
   userId?: string;
   taskId: string;
   runId: string;
+  toolCallId?: string;
   agentId: string;
   workingDir: string | null;
   unattended: boolean;

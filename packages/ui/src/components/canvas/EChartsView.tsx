@@ -73,5 +73,5 @@ export default function EChartsView({ option, surface }: EChartsViewProps) {
 
   const heightClass = surface === "maximized" || surface === "viewer" ? "h-[520px]" : "h-[280px]";
 
-  return <div ref={containerRef} className={`w-full ${heightClass}`} />;
+  return <div ref={containerRef} data-echarts-host="" className={`w-full ${heightClass}`} />;
 }

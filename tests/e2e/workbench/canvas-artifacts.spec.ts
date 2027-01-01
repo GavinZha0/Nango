@@ -30,12 +30,16 @@ test.describe("canvas and artifacts lifecycle", () => {
     await page.getByRole("button", { name: "Send" }).click();
 
     await expect(page.getByText("Here is the SQL query in Canvas.")).toBeVisible();
+    await expect(page.getByText("render_code")).not.toBeVisible();
     await expect(page.locator(`[data-canvas-item-id="${itemId}"]`)).toBeVisible();
     await expect(page.getByText("SELECT count(*) FROM orders;")).toBeVisible();
 
-    // 2. Reload hydrates Canvas identically from run_event
+    // 2. Reload hydrates Canvas identically from run_event, and Canvas opens from chat (no LeftRail entry)
     await page.reload();
-    await page.getByRole("button", { name: "Canvas" }).click();
+    await expect(page.locator(`[data-canvas-item-id="${itemId}"]`)).toBeVisible();
+    await page.getByRole("button", { name: "Artifacts" }).click();
+    await expect(page.locator(`[data-canvas-item-id="${itemId}"]`)).not.toBeVisible();
+    await page.getByRole("button", { name: new RegExp(title) }).click();
     await expect(page.locator(`[data-canvas-item-id="${itemId}"]`)).toBeVisible();
 
     // 3. Save as Artifact v1

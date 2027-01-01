@@ -107,7 +107,6 @@ function SlideStage({ slide, fullscreen }: { slide: SlideItem; fullscreen: boole
           <div className="mt-3">
             <CodeView
               code={slide.code.code}
-              language={slide.code.language ?? "text"}
               maxHeightClass={fullscreen ? "max-h-96" : "max-h-40"}
             />
           </div>

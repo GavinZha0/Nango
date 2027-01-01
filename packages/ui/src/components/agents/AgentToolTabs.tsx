@@ -19,8 +19,9 @@ export interface BuiltinCapabilityItem {
   readonly tools: readonly string[];
 }
 
-// Only implemented local-fs capabilities; sorted alphabetically by display label.
+// Built-in capabilities shown under the Tool tab; sorted alphabetically by display label.
 const IMPLEMENTED_BUILTIN_TOOLS: readonly BuiltinCapabilityItem[] = [
+  { id: "a2ui", label: "A2UI", tools: ["render_ui"] },
   { id: "run_code", label: "Code Sandbox", tools: ["run_code"] },
   { id: "run_cmd", label: "Command line", tools: ["run_cmd"] },
   { id: "read_file", label: "Read file", tools: ["read_file", "list_dir"] },
@@ -29,12 +30,15 @@ const IMPLEMENTED_BUILTIN_TOOLS: readonly BuiltinCapabilityItem[] = [
     label: "Schedules",
     tools: ["schedule", "list_schedules", "create_schedule", "update_schedule", "delete_schedule"],
   },
+  { id: "slides", label: "Slides", tools: ["render_slides", "edit_slides"] },
   { id: "write_file", label: "Write file", tools: ["write_file"] },
 ].sort((a, b) => alphabeticCompare(a.label, b.label));
 
 interface AgentToolTabsProps {
   allowedTools: string[];
   allowWrites: boolean;
+  a2ui: boolean;
+  slides: boolean;
   mcpServers: McpServerConfig[];
   selectedMcp: string[];
   toolGroups: ToolGroupConfig[];
@@ -59,6 +63,8 @@ interface AgentToolTabsProps {
 export function AgentToolTabs({
   allowedTools,
   allowWrites,
+  a2ui,
+  slides,
   mcpServers,
   selectedMcp,
   toolGroups,
@@ -135,6 +141,8 @@ export function AgentToolTabs({
   );
 
   const isBuiltinChecked = (item: BuiltinCapabilityItem): boolean => {
+    if (item.id === "a2ui") return a2ui;
+    if (item.id === "slides") return slides;
     if (item.id === "write_file") return allowWrites || allowedTools.includes("write_file");
     return allowedTools.includes(item.id);
   };

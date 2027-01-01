@@ -71,9 +71,10 @@ export class ToolRegistry {
           inputSchema: jsonSchema(def.inputSchema),
           toModelOutput: ({ output }) => toToolModelOutput(output),
           // CONTRACT: Never throw out of tool execute; normalize into unified ToolOutcome.
-          execute: async (input: unknown) => {
+          execute: async (input: unknown, opts?: { toolCallId?: string }) => {
             try {
-              const raw = await provider.invoke(def.name, input, ctx);
+              const execCtx = opts?.toolCallId ? { ...ctx, toolCallId: opts.toolCallId } : ctx;
+              const raw = await provider.invoke(def.name, input, execCtx);
               return isToolOutcome(raw) ? raw : toolOk(raw);
             } catch (err) {
               return { ok: false as const, error: toToolError(err) };

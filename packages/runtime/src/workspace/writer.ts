@@ -68,6 +68,7 @@ export function saveAgentFile(
   };
   if (parsed.icon) frontmatter.icon = parsed.icon;
   if (parsed.a2ui) frontmatter.a2ui = true;
+  if (parsed.slides) frontmatter.slides = true;
   if (parsed.group) frontmatter.group = parsed.group;
   if (parsed.description) frontmatter.description = parsed.description;
   if (parsed.model) frontmatter.model = parsed.model;

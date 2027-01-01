@@ -36,28 +36,36 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   focusedId: null,
   maximizedId: null,
 
-  hydrate: (sessionId, items, savedByItemId = {}) =>
+  hydrate: (sessionId, items, savedByItemId = {}) => {
     set({
       sessionId,
       items,
       savedByItemId,
       focusedId: null,
       maximizedId: null,
-    }),
+    });
+    if (items.length === 0) {
+      const wb = useWorkbenchStore.getState();
+      if (wb.activeSection === "canvas") wb.navigate("/");
+    }
+  },
 
   markSaved: (itemId, ref) =>
     set((state) => ({
       savedByItemId: { ...state.savedByItemId, [itemId]: ref },
     })),
 
-  clear: () =>
+  clear: () => {
     set({
       sessionId: null,
       items: [],
       savedByItemId: {},
       focusedId: null,
       maximizedId: null,
-    }),
+    });
+    const wb = useWorkbenchStore.getState();
+    if (wb.activeSection === "canvas") wb.navigate("/");
+  },
 
   applyUpsertEvent: (sessionId, payload, timestamp) => {
     const prev = get();
