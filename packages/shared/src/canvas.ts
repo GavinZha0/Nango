@@ -71,7 +71,8 @@ export interface TableBlockPayload {
 }
 
 export interface ImageBlockPayload {
-  blobPath: string;
+  blobPath?: string;
+  assetUrl?: string;
   mimeType: string;
   alt?: string;
   caption?: string;

@@ -3,6 +3,7 @@ export * from "./errors.js";
 export * from "./tool-outcome.js";
 export * from "./a2ui.js";
 export * from "./canvas.js";
+export * from "./artifacts.js";
 export * from "./events.js";
 export * from "./contracts.js";
 export * from "./extensions.js";

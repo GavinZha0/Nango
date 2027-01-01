@@ -350,6 +350,8 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
     const canvasItems = afterEventId
       ? undefined
       : ctx.kernel.store.history.listSessionCanvasItems(session.id);
+    const savedArtifacts =
+      !afterEventId && ctx.artifacts ? ctx.artifacts.listSavedForSession(session.id) : undefined;
     return c.json({
       session,
       events,
@@ -357,6 +359,7 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
       activeTaskId: activeTask?.id ?? null,
       pendingInteractions,
       ...(canvasItems !== undefined ? { canvasItems } : {}),
+      ...(savedArtifacts !== undefined ? { savedArtifacts } : {}),
     });
   });
 
@@ -365,6 +368,7 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
     const session = ctx.kernel.store.assertSessionOwner(c.req.param("id"), userId);
     return c.json({
       items: ctx.kernel.store.history.listSessionCanvasItems(session.id),
+      savedArtifacts: ctx.artifacts ? ctx.artifacts.listSavedForSession(session.id) : {},
     });
   });
 

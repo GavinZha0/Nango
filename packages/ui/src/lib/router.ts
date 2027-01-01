@@ -3,6 +3,7 @@ import type { NavSection } from "../store/workbench";
 
 const VALID_SECTIONS: ReadonlySet<string> = new Set<NavSection>([
   "canvas",
+  "artifacts",
   "tasks",
   "agents",
   "teams",
@@ -23,6 +24,7 @@ const VALID_SECTIONS: ReadonlySet<string> = new Set<NavSection>([
 
 export const FULLSCREEN_SECTIONS: ReadonlySet<NavSection> = new Set<NavSection>([
   "canvas",
+  "artifacts",
   "credentials",
   "users",
   "audit",
@@ -46,13 +48,16 @@ export function parseRoute(pathname: string): ParsedRoute {
   }
   const section = head as NavSection;
   const rawId = parts[1];
-  const selectedId = rawId && !FULLSCREEN_SECTIONS.has(section) ? decodeURIComponent(rawId) : null;
+  const selectedId =
+    rawId && (section === "artifacts" || !FULLSCREEN_SECTIONS.has(section))
+      ? decodeURIComponent(rawId)
+      : null;
   return { section, selectedId };
 }
 
 export function formatRoute(section: NavSection, selectedId: string | null): string {
   if (section === "tasks" && !selectedId) return "/";
-  if (selectedId && !FULLSCREEN_SECTIONS.has(section)) {
+  if (selectedId && (section === "artifacts" || !FULLSCREEN_SECTIONS.has(section))) {
     return `/${section}/${encodeURIComponent(selectedId)}`;
   }
   return `/${section}`;

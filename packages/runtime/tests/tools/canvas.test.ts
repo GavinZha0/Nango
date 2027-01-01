@@ -339,8 +339,8 @@ describe("CanvasToolProvider", () => {
     const okItem = kernel.store.history.listSessionCanvasItems(session.id)[0];
     const imgPayload = okItem?.blocks[0]?.payload as ImageBlockPayload;
     expect(imgPayload.blobPath).toBe(imgRef!.blobPath);
-    expect(kernel.store.history.hasUserBlobRef("u_alice", imgPayload.blobPath)).toBe(true);
-    expect(kernel.store.history.hasUserBlobRef("u_bob", imgPayload.blobPath)).toBe(false);
+    expect(kernel.store.history.hasUserBlobRef("u_alice", imgPayload.blobPath!)).toBe(true);
+    expect(kernel.store.history.hasUserBlobRef("u_bob", imgPayload.blobPath!)).toBe(false);
 
     // Cross-session or cross-user ref is rejected
     const crossUser = (await provider.invoke(

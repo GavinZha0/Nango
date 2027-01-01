@@ -1,4 +1,5 @@
 // Eight first-class extension points. See docs/01-architecture/overview.md.
+import type { ArtifactDetailDto, ArtifactKind, ArtifactSummaryDto } from "./artifacts.js";
 import type {
   CanvasBlock,
   CanvasBlockKind,
@@ -274,4 +275,29 @@ export interface OutcomeRendererContext {
 export interface OutcomeRenderer<TView = unknown> {
   readonly kind: CanvasBlockKind;
   render(block: CanvasBlock, ctx: OutcomeRendererContext): TView;
+}
+
+// 6. ArtifactStorage (local-fs default; S3-compatible later)
+export interface ArtifactMeta {
+  id: string;
+  folder: string;
+  slug: string;
+  title: string;
+  kind: ArtifactKind;
+  latestVersion: number;
+  createdBy: string;
+  updatedAt: string;
+}
+
+export interface ArtifactStorage {
+  readonly id: string;
+  list(filter?: {
+    folder?: string;
+    query?: string;
+    kind?: ArtifactKind;
+    sessionId?: string;
+  }): ArtifactSummaryDto[];
+  get(id: string, version?: number): ArtifactDetailDto | null;
+  delete(id: string): boolean;
+  reconcileIndex(): number;
 }

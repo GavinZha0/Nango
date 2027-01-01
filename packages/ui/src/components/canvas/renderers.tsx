@@ -147,10 +147,14 @@ function ImageBlockView({
   surface: OutcomeRendererContext["surface"];
 }) {
   const [enlarged, setEnlarged] = useState(false);
-  if (!payload.blobPath) {
+  const src = payload.assetUrl
+    ? payload.assetUrl
+    : payload.blobPath
+      ? getBlobRawUrl(payload.blobPath, payload.mimeType ?? "image/webp")
+      : null;
+  if (!src) {
     return <div className="text-xs text-muted-foreground">Missing image payload.</div>;
   }
-  const src = getBlobRawUrl(payload.blobPath, payload.mimeType ?? "image/webp");
   // SECURITY: Always render images (including SVG) through <img>, never inline SVG.
   return (
     <>

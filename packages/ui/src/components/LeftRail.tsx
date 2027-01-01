@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
 import {
+  Archive,
   BicepsFlexed,
   BookOpen,
   Bot,
@@ -24,6 +25,7 @@ type NavIcon = ComponentType<{ className?: string }>;
 
 const TOP_ITEMS: Array<{ id: NavSection; label: string; icon: NavIcon }> = [
   { id: "canvas", label: "Canvas", icon: LayoutGrid },
+  { id: "artifacts", label: "Artifacts", icon: Archive },
   { id: "tasks", label: "Tasks & Approvals", icon: ListTodo },
   { id: "schedules", label: "Schedules", icon: CalendarClock },
   { id: "agents", label: "Agents", icon: Bot },

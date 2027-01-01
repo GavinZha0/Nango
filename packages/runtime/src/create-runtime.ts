@@ -13,6 +13,7 @@ import {
 import { SshConnectionPool, SshToolProvider } from "@nango/domain-ssh";
 import { NangoKernel } from "@nango/kernel";
 import { DEFAULT_DATA_SUBDIR, DEFAULT_SPACE_SUBDIR, type CapabilityGrant } from "@nango/shared";
+import { LocalArtifactStore } from "./artifacts/store.js";
 import { ConfigStore } from "./config/store.js";
 import { AuthResolver } from "./credentials/auth-resolver.js";
 import {
@@ -256,6 +257,12 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
   );
 
   const memoryStore = new MemoryStore(spaceDir, () => vault.getActiveSecrets());
+  const artifactStore = new LocalArtifactStore({
+    spaceDir,
+    store: kernel.store,
+    blobs: kernel.blobs,
+  });
+  artifactStore.reconcileIndex();
   tools.register(
     new MemoryToolProvider({
       store: memoryStore,
@@ -525,6 +532,7 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
     externalHub,
     scheduleTrigger,
     memory: memoryStore,
+    artifacts: artifactStore,
     sshPool,
     parquetCache,
     sandboxRuntime,

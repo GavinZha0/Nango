@@ -704,7 +704,9 @@ export function useNangoChat(opts: UseNangoChatOptions) {
             lastEventIdRef.current = hist.lastEventId ?? null;
             setActiveAgentId(hist.session.activeAgentId);
             setItems(eventsToChatItems(hist.events, hist.pendingInteractions ?? []));
-            useCanvasStore.getState().hydrate(hist.session.id, hist.canvasItems ?? []);
+            useCanvasStore
+              .getState()
+              .hydrate(hist.session.id, hist.canvasItems ?? [], hist.savedArtifacts ?? {});
             setActiveTaskId(hist.activeTaskId ?? null);
             setRunning(Boolean(hist.activeTaskId));
             optsRef.current.onBoardChange?.();
@@ -1000,7 +1002,9 @@ export function useNangoChat(opts: UseNangoChatOptions) {
       setSessionId(hist.session.id);
       setActiveAgentId(hist.session.activeAgentId);
       setItems(eventsToChatItems(hist.events, hist.pendingInteractions ?? []));
-      useCanvasStore.getState().hydrate(hist.session.id, hist.canvasItems ?? []);
+      useCanvasStore
+        .getState()
+        .hydrate(hist.session.id, hist.canvasItems ?? [], hist.savedArtifacts ?? {});
       setActiveTaskId(hist.activeTaskId ?? null);
       setRunning(Boolean(hist.activeTaskId));
     },

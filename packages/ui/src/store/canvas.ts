@@ -1,5 +1,10 @@
 // Session-scoped Canvas state: hydrated from session history and updated live via canvas.upsert.
-import type { CanvasBlock, CanvasItem, CanvasUpsertPayload } from "@nango/shared";
+import type {
+  CanvasBlock,
+  CanvasItem,
+  CanvasUpsertPayload,
+  SavedCanvasArtifactRef,
+} from "@nango/shared";
 import { create } from "zustand";
 import { api } from "../lib/api";
 import { useWorkbenchStore } from "./workbench";
@@ -7,10 +12,16 @@ import { useWorkbenchStore } from "./workbench";
 interface CanvasState {
   sessionId: string | null;
   items: CanvasItem[];
+  savedByItemId: Record<string, SavedCanvasArtifactRef>;
   focusedId: string | null;
   maximizedId: string | null;
 
-  hydrate: (sessionId: string, items: CanvasItem[]) => void;
+  hydrate: (
+    sessionId: string,
+    items: CanvasItem[],
+    savedByItemId?: Record<string, SavedCanvasArtifactRef>,
+  ) => void;
+  markSaved: (itemId: string, ref: SavedCanvasArtifactRef) => void;
   clear: () => void;
   applyUpsertEvent: (sessionId: string, payload: CanvasUpsertPayload, timestamp: string) => void;
   focusItem: (itemId: string) => void;
@@ -21,21 +32,29 @@ interface CanvasState {
 export const useCanvasStore = create<CanvasState>((set, get) => ({
   sessionId: null,
   items: [],
+  savedByItemId: {},
   focusedId: null,
   maximizedId: null,
 
-  hydrate: (sessionId, items) =>
+  hydrate: (sessionId, items, savedByItemId = {}) =>
     set({
       sessionId,
       items,
+      savedByItemId,
       focusedId: null,
       maximizedId: null,
     }),
+
+  markSaved: (itemId, ref) =>
+    set((state) => ({
+      savedByItemId: { ...state.savedByItemId, [itemId]: ref },
+    })),
 
   clear: () =>
     set({
       sessionId: null,
       items: [],
+      savedByItemId: {},
       focusedId: null,
       maximizedId: null,
     }),

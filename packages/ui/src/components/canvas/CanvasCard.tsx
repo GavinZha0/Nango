@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
-import type { CanvasBlockKind, CanvasItem } from "@nango/shared";
+import type { CanvasBlockKind, CanvasItem, SavedCanvasArtifactRef } from "@nango/shared";
 import {
   BarChart3,
+  Check,
   ChevronLeft,
   ChevronRight,
   Code2,
@@ -11,6 +12,8 @@ import {
   Layers,
   List,
   Maximize2,
+  RefreshCw,
+  Save,
   Sparkles,
   Table2,
   X,
@@ -41,8 +44,13 @@ export interface CanvasCardProps {
   item: CanvasItem;
   surface: "card" | "maximized";
   highlighted?: boolean;
+  saved?: SavedCanvasArtifactRef;
+  resaving?: boolean;
   index?: number;
   total?: number;
+  onSave?: () => void;
+  onResave?: () => void;
+  onOpenArtifact?: (artifactId: string) => void;
   onMaximize?: () => void;
   onCloseMaximize?: () => void;
   onPrev?: () => void;
@@ -53,8 +61,13 @@ export function CanvasCard({
   item,
   surface,
   highlighted = false,
+  saved,
+  resaving = false,
   index = 0,
   total = 1,
+  onSave,
+  onResave,
+  onOpenArtifact,
   onMaximize,
   onCloseMaximize,
   onPrev,
@@ -63,6 +76,7 @@ export function CanvasCard({
   const cardRef = useRef<HTMLDivElement>(null);
   const kinds = item.blocks.map((b) => b.kind);
   const isMax = surface === "maximized";
+  const isStale = Boolean(saved && item.revision > saved.sourceRevision);
 
   useEffect(() => {
     if (highlighted && !isMax) {
@@ -92,6 +106,42 @@ export function CanvasCard({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          {saved && !isStale ? (
+            <button
+              type="button"
+              onClick={() => onOpenArtifact?.(saved.artifactId)}
+              title="Open saved artifact"
+              className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] font-medium text-emerald-600 transition hover:bg-emerald-500/10 dark:text-emerald-400"
+            >
+              <Check className="h-3 w-3" />
+              <span>Saved</span>
+            </button>
+          ) : saved && isStale ? (
+            <button
+              type="button"
+              disabled={resaving}
+              onClick={onResave}
+              title="Save updated revision as a new version"
+              className="inline-flex h-6 items-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-1.5 text-[11px] font-medium text-amber-700 transition hover:bg-amber-500/20 disabled:opacity-50 dark:text-amber-300"
+            >
+              <RefreshCw className={cn("h-3 w-3", resaving && "animate-spin")} />
+              <span>Re-save</span>
+            </button>
+          ) : (
+            onSave && (
+              <button
+                type="button"
+                onClick={onSave}
+                title="Save as Artifact"
+                aria-label={`Save ${item.title}`}
+                className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] text-muted-foreground transition hover:bg-accent hover:text-foreground"
+              >
+                <Save className="h-3 w-3" />
+                <span>Save</span>
+              </button>
+            )
+          )}
+
           {isMax ? (
             <>
               {total > 1 && (

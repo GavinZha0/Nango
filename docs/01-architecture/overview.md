@@ -32,4 +32,4 @@ packages/shared         CanonicalEvent, WS protocol, record contracts, config de
 7. `UIAutomationDriver` (planned) — Playwright library worker pool (default), Midscene, Stagehand
 8. `ArtifactStorage` & `SharePublisher` (planned) — `local-fs`, `s3`/MinIO, `lan-http`, `s3-link`
 
-Interfaces 6–8 are planned and will be added to `packages/shared/src/extensions.ts` when their slices land.
+`OutcomeRenderer` (#6) and `ArtifactStorage` (#8, `local-fs`) are defined in `packages/shared/src/extensions.ts` and implemented for Canvas & Artifacts; `UIAutomationDriver` (#7) and `SharePublisher` (#8) remain planned.

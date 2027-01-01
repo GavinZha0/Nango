@@ -41,6 +41,8 @@ describe("node:sqlite kernel db & BlobStore", () => {
       .prepare(`SELECT name FROM sqlite_master WHERE type='table' ORDER BY name`)
       .all() as Array<{ name: string }>;
     expect(tables.map((t) => t.name).filter((n) => !n.startsWith("session_message_fts_"))).toEqual([
+      "artifact",
+      "artifact_version",
       "audit_log",
       "inbox",
       "interaction",
@@ -71,7 +73,7 @@ describe("node:sqlite kernel db & BlobStore", () => {
     const dbPath = join(dir, "baseline.db");
     const db = openKernelDb(dbPath);
     const store = new KernelStore(db, new BlobStore(join(dir, "blobs")));
-    expect(CURRENT_SCHEMA_VERSION).toBe(5);
+    expect(CURRENT_SCHEMA_VERSION).toBe(6);
     const localSes = store.createSession({ activeAgentId: "supervisor" });
     expect(localSes.userId).toBe("local");
     store.updateSession(localSes.id, { timezone: "Asia/Shanghai" });

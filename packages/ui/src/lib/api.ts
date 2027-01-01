@@ -1,6 +1,8 @@
 import type {
   AgentDefinition,
   AgentPromptPreviewDto,
+  ArtifactDetailDto,
+  ArtifactSummaryDto,
   AuditLogCategory,
   AuditLogListDto,
   AuthSessionResponseDto,
@@ -29,6 +31,9 @@ import type {
   McpTaskDto,
   McpToolHistoryDto,
   MemoryFileDto,
+  SaveArtifactRequest,
+  SaveArtifactResponse,
+  SavedCanvasArtifactRef,
   MessageAttachment,
   OutboxRecord,
   PrivacyRuleConfig,
@@ -527,10 +532,34 @@ export const api = {
       activeTaskId?: string | null;
       pendingInteractions?: InteractionRecord[];
       canvasItems?: CanvasItem[];
+      savedArtifacts?: Record<string, SavedCanvasArtifactRef>;
     }>(`/api/sessions/${encodeURIComponent(sessionId)}/events${qs}`);
   },
   getSessionCanvas: (sessionId: string) =>
-    request<{ items: CanvasItem[] }>(`/api/sessions/${encodeURIComponent(sessionId)}/canvas`),
+    request<{
+      items: CanvasItem[];
+      savedArtifacts: Record<string, SavedCanvasArtifactRef>;
+    }>(`/api/sessions/${encodeURIComponent(sessionId)}/canvas`),
+  listArtifacts: (opts?: { folder?: string; q?: string; sessionId?: string }) => {
+    const params = new URLSearchParams();
+    if (opts?.folder) params.set("folder", opts.folder);
+    if (opts?.q) params.set("q", opts.q);
+    if (opts?.sessionId) params.set("sessionId", opts.sessionId);
+    const qs = params.toString();
+    return request<{ items: ArtifactSummaryDto[] }>(`/api/artifacts${qs ? `?${qs}` : ""}`);
+  },
+  listArtifactFolders: () => request<{ folders: string[] }>("/api/artifacts/folders"),
+  saveArtifact: (body: SaveArtifactRequest) =>
+    request<SaveArtifactResponse>("/api/artifacts/save", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  getArtifact: (id: string, version?: number) => {
+    const qs = version !== undefined ? `?version=${version}` : "";
+    return request<ArtifactDetailDto>(`/api/artifacts/${encodeURIComponent(id)}${qs}`);
+  },
+  deleteArtifact: (id: string) =>
+    request<{ ok: boolean }>(`/api/artifacts/${encodeURIComponent(id)}`, { method: "DELETE" }),
   updateSession: (
     sessionId: string,
     patch: { title?: string | null; pinned?: boolean; activeAgentId?: string },

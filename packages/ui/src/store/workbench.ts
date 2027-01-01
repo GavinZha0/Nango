@@ -14,6 +14,7 @@ import { formatRoute, parseRoute, pushRoute } from "../lib/router";
 
 export type NavSection =
   | "canvas"
+  | "artifacts"
   | "tasks"
   | "agents"
   | "teams"

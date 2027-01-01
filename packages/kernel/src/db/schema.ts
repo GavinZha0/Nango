@@ -248,6 +248,39 @@ CREATE INDEX IF NOT EXISTS idx_audit_log_created ON audit_log(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_log_category ON audit_log(category, created_at DESC);
 `,
   },
+  {
+    version: 6,
+    sql: `
+CREATE TABLE IF NOT EXISTS artifact (
+  id TEXT PRIMARY KEY,
+  folder TEXT NOT NULL,
+  slug TEXT NOT NULL,
+  title TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  latest_version INTEGER NOT NULL DEFAULT 1,
+  created_by TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  source_session_id TEXT,
+  source_item_id TEXT,
+  source_revision INTEGER,
+  content_hash TEXT NOT NULL,
+  UNIQUE(folder, slug)
+);
+CREATE INDEX IF NOT EXISTS idx_artifact_folder ON artifact(folder, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_artifact_source ON artifact(source_session_id, source_item_id)
+  WHERE source_session_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS artifact_version (
+  artifact_id TEXT NOT NULL REFERENCES artifact(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  provenance_json TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  PRIMARY KEY(artifact_id, version)
+);
+`,
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;

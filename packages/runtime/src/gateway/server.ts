@@ -38,12 +38,14 @@ import {
 } from "../guardrails/sanitize.js";
 import type { CredentialVault } from "../credentials/vault.js";
 import type { MemoryStore } from "../memory/store.js";
+import type { LocalArtifactStore } from "../artifacts/store.js";
 import { resolveSubmissionTarget, type ExternalAgentRef } from "../harness/target-resolver.js";
 import { ToolInvoker } from "../tools/invoker.js";
 import type { ScheduleTrigger } from "../triggers/schedule-trigger.js";
 import type { WorkspaceManager } from "../workspace/watcher.js";
 import type { AuthIdentity, LocalAuthManager } from "./auth.js";
 import { AuthRateLimiter } from "./rate-limit.js";
+import { registerArtifactRoutes } from "./routes/artifacts.js";
 import { registerCredentialRoutes } from "./routes/credentials.js";
 import { registerDataSourceRoutes } from "./routes/datasources.js";
 import { registerKbRoutes } from "./routes/kb.js";
@@ -68,6 +70,7 @@ export interface GatewayRouteContext {
   externalHub?: ExternalAgentHub;
   scheduleTrigger?: ScheduleTrigger;
   memory?: MemoryStore;
+  artifacts?: LocalArtifactStore;
   parquetCache?: ParquetSlotCache;
   marketCatalog: readonly unknown[];
   previewAgentPrompt?: (
@@ -95,6 +98,7 @@ export interface RuntimeGatewayOptions {
   externalHub?: ExternalAgentHub;
   scheduleTrigger?: ScheduleTrigger;
   memory?: MemoryStore;
+  artifacts?: LocalArtifactStore;
   sshPool?: SshConnectionPool;
   parquetCache?: ParquetSlotCache;
   sandboxRuntime?: PyodideRuntimeManager;
@@ -127,6 +131,7 @@ export class RuntimeGateway {
   private readonly externalHub?: ExternalAgentHub;
   private readonly scheduleTrigger?: ScheduleTrigger;
   private readonly memory?: MemoryStore;
+  private readonly artifacts?: LocalArtifactStore;
   private readonly sshPool?: SshConnectionPool;
   private readonly parquetCache?: ParquetSlotCache;
   private readonly sandboxRuntime?: PyodideRuntimeManager;
@@ -181,6 +186,7 @@ export class RuntimeGateway {
     this.externalHub = opts.externalHub;
     this.scheduleTrigger = opts.scheduleTrigger;
     this.memory = opts.memory;
+    this.artifacts = opts.artifacts;
     this.sshPool = opts.sshPool;
     this.parquetCache = opts.parquetCache;
     this.sandboxRuntime = opts.sandboxRuntime;
@@ -688,6 +694,7 @@ export class RuntimeGateway {
       externalHub: this.externalHub,
       scheduleTrigger: this.scheduleTrigger,
       memory: this.memory,
+      artifacts: this.artifacts,
       parquetCache: this.parquetCache,
       marketCatalog: this.marketCatalog,
       previewAgentPrompt: this.previewAgentPrompt,
@@ -699,6 +706,7 @@ export class RuntimeGateway {
       redactExternal: (v) => this.redactExternal(v),
     };
     registerWorkspaceRoutes(this.app, routeCtx);
+    registerArtifactRoutes(this.app, routeCtx);
     registerKbRoutes(this.app, routeCtx);
     registerScheduleRoutes(this.app, routeCtx);
     registerSshRoutes(this.app, routeCtx, this.sshPool);
