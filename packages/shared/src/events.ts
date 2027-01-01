@@ -1,4 +1,5 @@
 // Canonical event union. See docs/01-architecture/protocol-and-gateway.md.
+import type { CanvasUpsertPayload } from "./canvas.js";
 import type { SuggestedReplyOption } from "./contracts.js";
 
 export interface EventEnvelope<T extends string = string, P = unknown> {
@@ -89,6 +90,7 @@ export type CanonicalEvent =
       }
     >
   | EventEnvelope<"ui.suggestions", { options: SuggestedReplyOption[]; multiple?: boolean }>
+  | EventEnvelope<"canvas.upsert", CanvasUpsertPayload>
   | EventEnvelope<"custom", { name: string; data: unknown }>;
 
 export interface MessageAttachment {

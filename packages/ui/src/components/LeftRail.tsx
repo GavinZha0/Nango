@@ -6,6 +6,7 @@ import {
   CalendarClock,
   Database,
   KeyRound,
+  LayoutGrid,
   ListTodo,
   ScrollText,
   Settings,
@@ -15,12 +16,14 @@ import {
   Users,
 } from "lucide-react";
 import { FULLSCREEN_SECTIONS } from "../lib/router";
+import { useCanvasStore } from "../store/canvas";
 import { useWorkbenchStore, type NavSection } from "../store/workbench";
 import { McpIcon } from "./icons/McpIcon";
 
 type NavIcon = ComponentType<{ className?: string }>;
 
 const TOP_ITEMS: Array<{ id: NavSection; label: string; icon: NavIcon }> = [
+  { id: "canvas", label: "Canvas", icon: LayoutGrid },
   { id: "tasks", label: "Tasks & Approvals", icon: ListTodo },
   { id: "schedules", label: "Schedules", icon: CalendarClock },
   { id: "agents", label: "Agents", icon: Bot },
@@ -42,6 +45,7 @@ const BOTTOM_ITEMS: Array<{ id: NavSection; label: string; icon: NavIcon; adminO
 
 export function LeftRail({ pendingApprovals }: { pendingApprovals: number }) {
   const { activeSection, leftOpen, setSection, currentUser } = useWorkbenchStore();
+  const canvasCount = useCanvasStore((s) => s.items.length);
   const isAdmin = currentUser?.role === "admin";
   const bottomItems = BOTTOM_ITEMS.filter((item) => !item.adminOnly || isAdmin);
 
@@ -61,6 +65,11 @@ export function LeftRail({ pendingApprovals }: { pendingApprovals: number }) {
         }`}
       >
         <Icon className="h-5 w-5" />
+        {id === "canvas" && canvasCount > 0 && (
+          <span className="absolute top-0.5 right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-indigo-500 px-1 font-mono text-[9px] font-semibold text-white">
+            {canvasCount}
+          </span>
+        )}
         {id === "tasks" && pendingApprovals > 0 && (
           <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-amber-500" />
         )}

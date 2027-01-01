@@ -3,6 +3,7 @@ import { useWorkbenchStore } from "../store/workbench";
 import { AuditView } from "./AuditView";
 import { BuiltinAgentEditor } from "./agents/BuiltinAgentEditor";
 import { ExternalAgentInspector } from "./agents/ExternalAgentInspector";
+import { CanvasPanel } from "./canvas/CanvasPanel";
 import { CredentialsView } from "./CredentialsView";
 import { DataSourceEditor } from "./datasource/DataSourceEditor";
 import { GuardrailsView } from "./guardrails/GuardrailsView";
@@ -34,6 +35,7 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
     setMcpServerHealth,
   } = useWorkbenchStore();
 
+  if (activeSection === "canvas") return <CanvasPanel />;
   if (activeSection === "credentials") return <CredentialsView />;
   if (activeSection === "users") return <UsersView />;
   if (activeSection === "audit") return <AuditView />;

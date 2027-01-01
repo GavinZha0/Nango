@@ -2,6 +2,7 @@
 import type { NavSection } from "../store/workbench";
 
 const VALID_SECTIONS: ReadonlySet<string> = new Set<NavSection>([
+  "canvas",
   "tasks",
   "agents",
   "teams",
@@ -21,6 +22,7 @@ const VALID_SECTIONS: ReadonlySet<string> = new Set<NavSection>([
 ]);
 
 export const FULLSCREEN_SECTIONS: ReadonlySet<NavSection> = new Set<NavSection>([
+  "canvas",
   "credentials",
   "users",
   "audit",

@@ -1,7 +1,7 @@
 # Canvas, A2UI v1.0, MCP Apps & Artifacts
 
 > **Scope**: Session-scoped **Canvas** panel (replacing V1's Outcomes), chat-vs-Canvas placement rules, one shared renderer registry for Canvas and Artifacts, the official A2UI v1.0 React renderer with a Nango custom catalog (`Chart` = ECharts, `PlotlyChart` = Plotly), sandboxed HTML and **MCP Apps** hosting, file-first snapshot **Artifacts** with a SQLite index, and later read-only export/sharing.  
-> **Status**: Planned. Only the extension-point interfaces `OutcomeRenderer`, `ArtifactStorage`, `ArtifactMeta`, and `SharePublisher` exist (`packages/shared/src/extensions.ts`). There is no Canvas panel, A2UI renderer, chart component, sandbox origin, artifacts domain, `/api/artifacts/*` route, or MCP Apps host yet. Chat already renders Markdown (Streamdown) with compact tables and follow-up `SuggestionChips`; Mermaid is not wired yet.  
+> **Status**: Phase 1 (S1.1) implemented — `CanvasItem` / `CanvasBlock` / `canvas.upsert` / `OutcomeRenderer` contracts (`packages/shared/src/canvas.ts`, `events.ts`, `extensions.ts`), kernel `canvas.upsert` + `BlobStore` hydration (`packages/kernel/src/store/history.ts`), `CanvasToolProvider` (`render_markdown`, `render_code`, `render_html`, `edit_html`, `render_report`) + `/api/sessions/:id/canvas`, and `CanvasPanel` / `BlockList` / `RendererRegistry` (`markdown`, `code`, `html` via opaque-origin `srcdoc`, `card_list`) + `CanvasRefCard`. Planned — Phase 2 (`render_table`, `render_image`, sandbox output refs), Phase 3 (ECharts/Plotly, Chat Mermaid), Phase 4 (`@a2ui/react` v1.0, agent `a2ui` toggle, A2UI forms), Phase 5 (Artifacts), Phase 6 (Slides, MCP Apps).  
 > **Related Specs**: [Data Sources & Codeflow](./datasources-and-codeflow.md) · [Shared State & Co-Editing](./shared-state-coediting.md) · [MCP Hub](../03-protocols/mcp-hub.md) · [Local Tools & Sandbox](./local-tools-ssh-sandbox.md)
 
 ---
@@ -13,12 +13,13 @@
 | Naming | V1 "Outcomes" becomes **Canvas**: a second output panel next to Chat. |
 | Layout | 2×2 equal cards; maximize fills the panel with **no side list** (prev/next instead). |
 | Persistence | **Snapshots only.** Saving never reconstructs a workflow from chat history. Refreshable data views are **codeflows** authored by chatting with an agent ([datasources-and-codeflow.md](./datasources-and-codeflow.md)). |
-| Content kinds | `a2ui` (primary), `html`, `image`, `table`, `code`, `slides`, `mcp-app`, and `codeflow` (a codeflow draft with Result / Code / Steps tabs). |
-| A2UI renderer | Official **`@a2ui/react`** (pinned exact version, spec v1.0) + Nango custom catalog. No self-owned protocol renderer, no CopilotKit. |
+| Content model | A `CanvasItem` card holds `blocks: CanvasBlock[]` (`a2ui`, `chart`, `table`, `image`, `code`, `markdown`, `card_list`, `html`, `slides`, `mcp-app`, `codeflow`), supporting both single-block deliverables and multi-block composite reports. `codeflow` and `mcp-app` are always single-block exclusive cards. |
+| A2UI renderer | Official **`@a2ui/react`** + `@a2ui/web_core` (A2UI **v1.0** stable spec; renderer package pinned to exact `0.x` version) + Nango custom catalog. No self-owned protocol renderer, no CopilotKit. |
+| A2UI catalog | No admin group-selection UI: two built-in profiles over the 22-component set (18 official v1.0 basic + 4 Nango custom). Canvas `render_ui` mounts the 13 display/data components by default (interactive inputs added in Phase 2); chat `ask(kind: "form")` mounts layout/text + the 6 input controls. |
 | Charts | **ECharts** (`Chart`) for business charts, topology, and geo maps; **Plotly** (`PlotlyChart`) for scientific/ML charts produced in the sandbox. Both are A2UI custom components. |
-| Engine sharing | Canvas, the Artifact viewer, chat preview cards, and exports use **one renderer registry** and one payload format. |
+| Engine sharing | Canvas, the Artifact viewer, chat preview cards, and exports use **one `BlockList` + renderer registry** and one `{ blocks }` payload format. |
 | Placement | Only explicit `render_*` calls create Canvas items (MCP Apps excepted); raw tool outputs stay in chat tool cards. Mermaid and follow-ups stay in chat (see §3). |
-| Tools | `render_*` creates or replaces (optional `itemId`); `edit_html` / `edit_slides` patch large text incrementally (see §4). |
+| Tools | `render_*` creates, replaces, or appends blocks (optional `itemId`); `edit_html` / `edit_slides` patch large text incrementally (see §4). |
 | Sandbox output | One contract for Pyodide and OpenSandbox: typed output refs (`image`, `plotly`, `table`) shown via `render_*`; Pyodide is a fixed standard kit incl. vendored `plotly`/`seaborn` (see §6.3–6.4). |
 | Dashboards | No separate dashboard subsystem. |
 | Table threshold | LLM-written Markdown tables are limited to **≤ 10 rows and ≤ 6 columns**; larger tabular output goes to Canvas. |
@@ -31,10 +32,11 @@
 
 ## 2. Canvas Panel
 
-- **Scope**: Canvas items belong to the session (`session.user_id`); they are private views, hydrated by folding the session's `run_event` rows on load (no separate store or table).
+- **Scope**: Canvas items belong to the session (`session.user_id`); they are private views, hydrated from dedicated `canvas.upsert` rows in `run_event` on load (no separate store or table). Canvas items are part of conversation history and cannot be manually dismissed/deleted.
+- **Event & BlobStore persistence**: On every `render_*`, `edit_*`, MCP App result, or `codeflow` update, the daemon materializes the item's full `{ title, revision, blocks }` state and runs it through the existing kernel `BlobStore.maybeExternalize()` (8 KB threshold, lossless content-addressed storage under `~/Nango/data/blobs/`), recording a single `canvas.upsert` event. Hydration takes the latest `canvas.upsert` per `itemId` and reads any `blobRef` from `BlobStore`—avoiding diff-chain replay and immune to `tool.result` preview truncation.
 - **Grid**: 2×2 equal cards, ordered by creation; more than four items scroll vertically. A new item auto-scrolls into view and briefly highlights. The panel opens automatically on the first item of a session.
 - **In-place updates**: An item updated later (same `itemId`, e.g. the same A2UI `surfaceId` or slide deck) re-renders in its existing card and bumps `revision`; it never adds a duplicate card.
-- **Maximize**: Fills the panel; header shows title, `‹ n/N ›` navigation, Save/Re-save, and close. Keyboard: `←`/`→` switch items, `Esc` returns to the grid.
+- **Maximize**: Fills the panel; header shows title, `‹ n/N ›` carousel arrows, Save/Re-save, and close (no side list or dropdown switcher). Keyboard: `←`/`→` switch items, `Esc` returns to the grid.
 - **Chat reference cards**: At the producing tool call, chat shows a compact card (kind icon, title, short summary such as `orders_q3 · 12,430 rows × 8 cols`) that focuses the item in Canvas.
 
 ---
@@ -68,63 +70,85 @@ Principle: Markdown written by the model stays in chat; raw tool outputs (includ
 ## 4. Canvas Item Model & Tools
 
 ```ts
+type CanvasBlockKind =
+  | "a2ui"
+  | "chart"
+  | "table"
+  | "image"
+  | "code"
+  | "markdown"
+  | "card_list"
+  | "html"
+  | "slides"
+  | "mcp-app"
+  | "codeflow";
+
+interface CanvasBlock {
+  blockId?: string;           // optional stable id for targeted edits within a multi-block item
+  kind: CanvasBlockKind;
+  payload?: unknown;          // kind-specific, identical to the Artifact snapshot block payload
+  blobRef?: string;           // large payloads (BlobStore) or datasetRef for tables
+}
+
 interface CanvasItem {
   id: string;                 // stable: A2UI surfaceId, deck id, or toolCallId
-  kind: "a2ui" | "html" | "image" | "table" | "code" | "slides" | "mcp-app" | "codeflow";
   title: string;
   revision: number;           // increments on each in-place update
-  payload?: unknown;          // kind-specific, identical to the Artifact snapshot payload
-  blobRef?: string;           // large payloads (BlobStore) or datasetRef for tables
+  blocks: CanvasBlock[];      // 1 block for single deliverables; N blocks for composite reports
   provenance: { sessionId: string; taskId: string; runId: string; toolCallId?: string };
 }
 ```
 
+- **Exclusive cards**: `codeflow` and `mcp-app` always occupy a single-block `CanvasItem` (`blocks.length === 1`) and cannot be mixed with other blocks. All other block kinds can be freely composed in a multi-block report card.
+
 ### 4.1 Canvas tools
-| Tool | Creates | Input |
+| Tool | Creates block(s) | Input |
 |---|---|---|
 | `render_ui` | `a2ui` | A2UI v1.0 messages (`createSurface`, `updateComponents`, `updateDataModel`, `deleteSurface`) |
-| `render_chart` | `a2ui` (single `Chart` or `PlotlyChart` surface) | An ECharts `option`, a Plotly `figure`, or a sandbox output `ref` |
+| `render_chart` | `chart` (rendered via A2UI `Chart` / `PlotlyChart`) | An ECharts `option`, a Plotly `figure`, or a sandbox output `ref` |
 | `render_table` | `table` | Inline rows, a `datasetRef`, or a sandbox output `ref` (≤ 300 rows / 1 MB) |
 | `render_image` | `image` | A BlobStore/sandbox output `ref` or workspace file path (no remote URLs) |
 | `render_html` | `html` | A full HTML document |
 | `render_code` | `code` | `{ language, code, filename? }` |
+| `render_report` | multi-block (`markdown`, `chart`, `table`, `image`, `code`, `card_list`) | `{ title, blocks[] }` for composite deliverables in one card |
 | `render_slides` | `slides` | Slide deck document (later slice) |
 
 Other sources: MCP tools with `_meta.ui.resourceUri` (§7.2), and the codeflow tools, which create and update `codeflow` items (§5.4).
 
 ### 4.2 Updating items
-- **Replace**: every `render_*` accepts an optional `itemId`. Passing an existing id replaces that item's content in place (same card, `revision + 1`); omitting it creates a new item. This covers charts, tables, and images, whose payloads are small or ref-based.
+- **Replace or append**: every `render_*` accepts an optional `itemId`. Passing an existing id replaces that item's content in place (same card, `revision + 1`); omitting it creates a new item. Multi-block cards can also be extended via `mode: "append"` (rejecting appends onto exclusive `codeflow` / `mcp-app` cards).
 - **Tables have no `edit_table`**: deliverable tables are derived data, so row/column changes are recomputed at the source (SQL, pandas) and re-shown with `render_table(itemId, datasetRef)`; the model never resends rows. Column hide/reorder, sort, and filter are viewer-local state in `DataTable`, not data edits. A patch tool (`edit_table` with add/delete rows and columns on inline tables) is reconsidered only if a hand-curated table use case appears.
 - **Incremental A2UI**: `render_ui` updates natively by sending `updateComponents` / `updateDataModel` for an existing `surfaceId`.
 - **Code** items are replaced with `render_code(itemId, …)`; code that evolves through many edits belongs in a file or a codeflow draft, so there is no `edit_code`.
-- **Incremental text edits**: large text payloads get an `edit_*` tool so the model does not resend the whole document:
-  - `edit_html(itemId, edits[])`: each edit is `{ find, replace }`, where `find` must match exactly once (the Vercel `editDocument` pattern). Failed matches return a structured error and leave the item unchanged.
-  - `edit_slides(itemId, action, targetSlideIds, slides)`: V1's pure `applySlideEdit` reducer (`insert` / `replace` / `delete`) and slide-ID immutability contract.
-- Naming rule: `render_*` creates or replaces; `edit_*` patches incrementally. Both always produce a new revision through the same `run_event` fold.
+- **Incremental text edits**: large text payloads get an `edit_*` tool (accepting an optional `blockId`, defaulting to the unique matching block in the item) so the model does not resend the whole document:
+  - `edit_html(itemId, edits[], blockId?)`: each edit is `{ find, replace }`, where `find` must match exactly once (the Vercel `editDocument` pattern). Failed matches return a structured error and leave the item unchanged.
+  - `edit_slides(itemId, action, targetSlideIds, slides, blockId?)`: V1's pure `applySlideEdit` reducer (`insert` / `replace` / `delete`) and slide-ID immutability contract.
+- Naming rule: `render_*` creates, replaces, or appends; `edit_*` patches incrementally. Both materialize the updated full item state through `BlobStore.maybeExternalize()` and emit a new `canvas.upsert` revision event.
 
 ### 4.3 Agent toggle
-Agent frontmatter `a2ui: true` mounts `render_ui`, the A2UI form variant of `ask`, and the A2UI catalog prompt block (only when enabled, to save tokens). `render_chart`, `render_table`, `render_image`, `render_html`, `render_code`, and `edit_html` are lightweight and mounted by default; `render_chart` still renders through the A2UI renderer internally.
+Agent frontmatter `a2ui: true` (default `false`) mounts `render_ui`, the A2UI form variant of `ask`, and the A2UI catalog prompt block (omitted when disabled to save system-prompt tokens). `render_chart`, `render_table`, `render_image`, `render_html`, `render_code`, `render_report`, and `edit_html` are lightweight and mounted by default; `render_chart` still renders through the shared ECharts/Plotly components internally.
 
 ---
 
 ## 5. Unified Renderer Registry
 
-One registry in `packages/ui` implements `OutcomeRenderer` per `kind` and is used by Canvas cards, maximized view, the Artifact viewer, chat preview thumbnails, and offline export.
+One registry in `packages/ui` implements `OutcomeRenderer` per `CanvasBlockKind` and is rendered via a shared `BlockList` across Canvas cards, maximized view, the Artifact viewer, chat preview thumbnails, and offline export.
 
 - **Surfaces**: `card` (compact), `maximized`, `viewer`, `thumbnail`.
 - **Modes**: `live` (active session; updates stream in) and `snapshot` (saved Artifacts, history, exports; agent-bound actions disabled, local controls such as tabs/sort/copy/slide navigation still work).
 - **Lazy loading**: ECharts, Plotly, and the A2UI renderer load on first use.
 
 ### 5.1 A2UI v1.0
-- **Renderer**: `@a2ui/react`, pinned to an exact version (pre-1.0 package; breaking changes expected). Wrapped in a thin `A2uiView`; upgrades are guarded by contract tests over recorded v1.0 message fixtures.
-- **Spec terms**: Use v1.0 names only (`createSurface`, `updateComponents`, `updateDataModel`, `deleteSurface`, `action`; JSON Pointer bindings `{"@path": "/..."}`). Do not use v0.8 names (`surfaceUpdate`, `dataModelUpdate`, `beginRendering`, `userAction`).
-- **Catalogs**: The official basic catalog (Row, Column, List, Card, Tabs, Modal, Divider, Text, Image, Icon, Video, AudioPlayer, Button, TextField, CheckBox, ChoicePicker, Slider, DateTimeInput) has **no chart or table**. Nango registers a custom catalog: `Chart` (ECharts), `PlotlyChart`, `DataTable`, `KpiCard`, `Markdown`. Components are styled with Nango theme tokens.
-- **Validation**: Messages are validated server-side (Zod) before persisting; unknown components, oversize payloads (default 1 MB per surface), and excessive depth/count are rejected with a structured tool error so the model can correct itself.
+- **Spec & Renderer**: A2UI **v1.0** is a stable specification (`createSurface`, `updateComponents`, `updateDataModel`, `deleteSurface`, `action`; JSON Pointer bindings `{"@path": "/..."}`; never use v0.8 names). The React renderer (`@a2ui/react` + `@a2ui/web_core` + `@a2ui/markdown-it`, importing `basicCatalog` from `@a2ui/web_core/catalogs/basic/v1`) is still on `0.x` releases (`0.17.x`), so pin exact versions, wrap in a thin `A2uiView`, and guard upgrades with contract tests over recorded v1.0 message fixtures.
+- **Catalog (22 components, no admin group-selection UI)**: The official v1.0 Basic Catalog has 18 components (7 layout: `Row`, `Column`, `List`, `Card`, `Tabs`, `Modal`, `Divider`; 5 display/media: `Text` with built-in Markdown, `Image`, `Icon`, `Video`, `AudioPlayer`; 6 input: `Button`, `TextField`, `CheckBox`, `ChoicePicker`, `Slider`, `DateTimeInput`) plus 14 built-in functions. Nango adds 4 custom components: `Chart` (ECharts), `PlotlyChart`, `DataTable`, `KpiCard` (styled with Nango theme tokens). Rather than exposing an admin component-group picker, Nango mounts two built-in profiles:
+  - **Canvas display profile (13 components, default for `render_ui`)**: `Row`, `Column`, `List`, `Card`, `Tabs`, `Divider`, `Text`, `Image`, `Icon`, `Chart`, `PlotlyChart`, `DataTable`, `KpiCard`. Interactive input controls stay off in Phase 1 (preventing dead buttons/forms on a display-only Canvas; enabled in Phase 2), and `Video` / `AudioPlayer` / `Modal` stay off by default to save prompt tokens.
+  - **Chat form profile (for `ask(kind: "form")`)**: basic layout/text (`Row`, `Column`, `Card`, `Divider`, `Text`, `Icon`) + the 6 input controls (`Button`, `TextField`, `CheckBox`, `ChoicePicker`, `Slider`, `DateTimeInput`).
+- **Validation & Normalization**: Server-side Zod validation runs before persisting, preceded by lightweight structural normalization for known LLM nesting quirks (V1's `normalizeRenderUiArgsJson` pattern). Unknown components, oversize payloads (default 1 MB per surface), and excessive depth/count are rejected with a structured tool error so the model can correct itself; `A2uiView` surfaces any rejected operations in an expandable warning banner.
 
 ### 5.2 DataTable
 Canvas tables are typically **small aggregated results** (summaries, top-N, grouped metrics), not raw data dumps, so `DataTable` is deliberately simple. One component renders both the `table` kind (`render_table`) and the A2UI `DataTable` catalog component, in Canvas, the Artifact viewer, and snapshots.
 - **No table library, no duplicate**: the chat `CompactMarkdownTable` (`packages/ui/src/components/ai-elements/message.tsx`) is extracted into one shared table shell (styles, sticky header, toolbar with copy/CSV/fullscreen). The chat Markdown table and `DataTable` both use that shell; `DataTable` only adds typed column formatting, click-to-sort, and the `truncated` badge. No virtualization, no server-side paging, no cell editing. If column filtering, grouping, or resizing is ever needed, adopt TanStack Table inside the shell without changing the item payload.
-- **Size cap**: at most **300 rows / 1 MB** per table, whether inline rows or a `datasetRef`. For a `datasetRef` the daemon reads the first 300 rows once when the item is created and records `truncated: true` with the total row count when capped. Raw data exploration belongs in the data tools and SQL, not in Canvas.
+- **Size cap & export**: at most **300 rows / 1 MB** are rendered in the table (whether inline rows or a `datasetRef`). For a `datasetRef`, the daemon reads the first 300 rows for display and records `truncated: true` with the total row count; exporting CSV from a live Canvas table backed by a `datasetRef` downloads the **full dataset** from the daemon (whereas saved Artifact snapshots export the saved ≤ 300-row copy). Raw data exploration belongs in the data tools and SQL, not in Canvas.
 - **Features**: typed column formatting (number, date, percent), sticky header, click-to-sort, copy and CSV export, row count with an explicit `truncated` badge.
 
 ### 5.3 Code
@@ -201,12 +225,9 @@ The two backends share the output contract above but are deliberately **not** id
 
 ## 7. HTML & MCP Apps
 
-### 7.1 Sandbox origin
-MCP Apps requires the sandbox proxy to run on a **different origin** from the host page. The daemon therefore serves a static-only sandbox origin (default: a second port next to the runtime, e.g. `127.0.0.1:9311`; configurable for team servers). It serves only the sandbox proxy page, never `/api/*`, and the API rejects that origin (CORS, cookies, WS).
-
-Both `html` and `mcp-app` render through this proxy:
-- Outer proxy iframe: `sandbox="allow-scripts allow-same-origin"` on the sandbox origin.
-- Inner content iframe: CSP from defaults or declared domains; `html` items get `connect-src 'none'` and no external resources by default.
+### 7.1 Isolation Model
+- **Plain `html` blocks (`render_html`)**: rendered directly in an `<iframe srcdoc={...} sandbox="allow-scripts">` (**without** `allow-same-origin`). This gives the iframe an opaque origin (`null`) with zero access to host cookies, storage, DOM, or `/api/*`, plus an embedded CSP (`connect-src 'none'`, no external resources by default). No second port or reverse-proxy setup is needed.
+- **MCP Apps (`mcp-app`) — Sandbox Origin (S3)**: MCP Apps (SEP-1865) requires a double-iframe sandbox proxy on a **different origin** from the host page. Only when MCP Apps is used does the daemon serve a static-only sandbox origin (default: a second port next to the runtime, e.g. `127.0.0.1:9311`; configurable for team servers). It serves only the sandbox proxy page (`sandbox="allow-scripts allow-same-origin"` on the outer proxy iframe, CSP-enforced inner content iframe), never `/api/*`, and the API rejects that origin (CORS, cookies, WS).
 
 ### 7.2 MCP Apps (`io.modelcontextprotocol/ui`, SEP-1865)
 - **Relationship to A2UI**: both are Canvas kinds, with different trust models. A2UI is model-authored declarative JSON rendered by native trusted components; MCP Apps are server-authored HTML (`ui://` resources, `text/html;profile=mcp-app`) executed in the sandbox.
@@ -220,7 +241,7 @@ Both `html` and `mcp-app` render through this proxy:
 ## 8. Artifacts
 
 ### 8.1 Save
-- **Save** calls `POST /api/artifacts/save` with `{ sessionId, itemId, revision, folder, title }`. The daemon enforces session ownership, folds the item at that revision from `run_event`, and writes the snapshot. Client-posted payloads are never trusted.
+- **Save** calls `POST /api/artifacts/save` with `{ sessionId, itemId, revision, folder, title }`. The daemon enforces session ownership, reads that exact `revision` from `canvas.upsert` (dereferencing `BlobStore` as needed), and writes the `{ blocks }` snapshot. Client-posted payloads are never trusted.
 - Showing is not saving. A Canvas card shows **Saved** once saved; if the item's revision later advances, the button becomes **Re-save**, which appends a new version.
 - **Tables** are saved as the same ≤ 300-row / 1 MB copy the item renders, keeping the explicit `truncated` flag.
 - Artifacts are equal-rights shared team assets; `created_by` is attribution only.
@@ -254,9 +275,9 @@ All sharing is a self-contained read-only snapshot; viewers never reach `/api/*`
 
 ## 10. Delivery Slices & Verification
 
-1. **S1 — Canvas**: panel (grid, maximize, navigation), `CanvasItem` fold from `run_event`, renderer registry, `@a2ui/react` + custom catalog (`Chart`, `PlotlyChart`, `DataTable`, `KpiCard`, `Markdown`), `html`/`image`/`table` renderers, sandbox origin, `render_ui` / `render_chart` / `render_table` / `render_image` / `render_html` / `render_code` / `edit_html` with `itemId` replace semantics, shared code view, sandbox output contract (`emit_chart` / `emit_image` / `emit_table` + figure auto-capture) and vendored `plotly`/`seaborn` wheels, `DataTable` (self-owned, no table library), chat reference cards, Mermaid in chat, placement prompt rules, agent `a2ui` toggle, A2UI forms via `ask(kind: "form")`.
+1. **S1 — Canvas**: panel (grid, maximize with `‹ n/N ›` header carousel arrows, keyboard navigation), `CanvasItem` (`blocks: CanvasBlock[]`) persisted via `canvas.upsert` + kernel `BlobStore` (8 KB threshold), `BlockList` + renderer registry, `@a2ui/react` + `@a2ui/web_core` (v1.0 display & form profiles + 4 Nango custom components `Chart`, `PlotlyChart`, `DataTable`, `KpiCard` + server-side arg normalizer & rejected diagnostics), `html` (`srcdoc` + `sandbox="allow-scripts"` opaque origin) / `image` / `table` / `markdown` / `card_list` renderers, `render_ui` / `render_chart` / `render_table` / `render_image` / `render_html` / `render_code` / `render_report` / `edit_html` with `itemId` replace/append semantics, shared code view, sandbox output contract (`emit_chart` / `emit_image` / `emit_table` + figure auto-capture) and vendored `plotly`/`seaborn` wheels, `DataTable` (self-owned, no table library), chat reference cards, Mermaid in chat, placement prompt rules, agent `a2ui` toggle, A2UI forms via `ask(kind: "form")`.
 2. **S2 — Artifacts**: save/re-save, file bundles + index tables, folders, viewer, versions, delete.
-3. **S3**: slides, Pin to Canvas for Markdown tables and Mermaid, AI-assisted artifact edits, offline HTML export, MCP Apps host + `interactiveUi`.
+3. **S3**: slides, Pin to Canvas for Markdown tables and Mermaid, AI-assisted artifact edits, offline HTML export, dedicated sandbox origin + MCP Apps host + `interactiveUi`.
 4. **With Codeflow (roadmap 3.4)**: `codeflow` item kind and card, sharing the A2UI renderer, code view, and Artifact save path.
 5. **Later**: Canvas `action` → agent (phase 2), `lan-http` / `s3-link` sharing.
 

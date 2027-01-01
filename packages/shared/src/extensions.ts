@@ -1,5 +1,11 @@
 // Eight first-class extension points. See docs/01-architecture/overview.md.
 import type {
+  CanvasBlock,
+  CanvasBlockKind,
+  OutcomeRendererMode,
+  OutcomeRendererSurface,
+} from "./canvas.js";
+import type {
   ApprovalMode,
   ApprovalModeSource,
   DeliveryMode,
@@ -254,4 +260,17 @@ export interface NewInboxEvent {
 export interface DeliveryChannel {
   readonly id: string;
   send(item: OutboxRecord): Promise<void>;
+}
+
+// 5. OutcomeRenderer (shared by Canvas and Artifacts)
+export interface OutcomeRendererContext {
+  surface: OutcomeRendererSurface;
+  mode: OutcomeRendererMode;
+  itemId?: string;
+  title?: string;
+}
+
+export interface OutcomeRenderer<TView = unknown> {
+  readonly kind: CanvasBlockKind;
+  render(block: CanvasBlock, ctx: OutcomeRendererContext): TView;
 }

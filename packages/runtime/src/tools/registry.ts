@@ -17,6 +17,7 @@ const BYPASS_ALLOWLIST_NAMESPACES: ReadonlySet<string> = new Set([
   "output",
   "time",
   "client",
+  "canvas",
 ]);
 
 export class ToolRegistry {

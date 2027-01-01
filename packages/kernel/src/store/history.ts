@@ -1,11 +1,15 @@
 import {
   createId,
   type BlobRef,
+  type CanvasBlock,
+  type CanvasItem,
+  type CanvasUpsertPayload,
   type RunEventRecord,
   type SecurityCheckpointId,
   type SessionRecord,
   type TaskRecord,
 } from "@nango/shared";
+import type { BlobStore } from "../db/blobs.js";
 import type { KernelDb } from "../db/client.js";
 import { mapRunEvent } from "../db/schema.js";
 
@@ -34,6 +38,7 @@ export interface ListSecurityEventsFilter {
 }
 
 export interface SessionHistoryHost {
+  blobs: BlobStore;
   assertSessionOwner(sessionId: string, userId: string): SessionRecord;
   getSessionOrThrow(sessionId: string): SessionRecord;
   listTasks(filter?: { sessionId?: string }): TaskRecord[];
@@ -50,7 +55,7 @@ export class SessionHistoryStore {
     this.host = host;
   }
 
-  // SECURITY: Verify that a BlobStore path was produced by a tool.result owned by this userId.
+  // SECURITY: Verify that a BlobStore path was produced by a tool.result or canvas.upsert owned by this userId.
   hasUserBlobRef(userId: string, blobPath: string): boolean {
     const row = this.db.sqlite
       .prepare(
@@ -59,7 +64,7 @@ export class SessionHistoryStore {
          JOIN task t ON t.id = r.task_id
          JOIN session s ON s.id = t.session_id
          WHERE s.user_id = ?
-           AND re.event_type = 'tool.result'
+           AND re.event_type IN ('tool.result', 'canvas.upsert')
            AND (
              json_extract(re.payload_json, '$.result.blobRef') = ?
              OR json_extract(re.payload_json, '$.result.__blobRef.path') = ?
@@ -69,6 +74,94 @@ export class SessionHistoryStore {
       )
       .get(userId, blobPath, blobPath, blobPath);
     return Boolean(row);
+  }
+
+  private resolveCanvasBlocks(payload: CanvasUpsertPayload): CanvasBlock[] {
+    if (Array.isArray(payload.blocks)) return payload.blocks;
+    if (payload.blobRef) {
+      const parsed = JSON.parse(this.host.blobs.readText(payload.blobRef)) as unknown;
+      if (Array.isArray(parsed)) return parsed as CanvasBlock[];
+    }
+    return [];
+  }
+
+  // CONTRACT: Hydrate Canvas items from the latest canvas.upsert per itemId (preserving creation order).
+  listSessionCanvasItems(sessionId: string): CanvasItem[] {
+    const rows = this.db.sqlite
+      .prepare(
+        `SELECT re.payload_json, re.created_at FROM run_event re
+         JOIN run r ON r.id = re.run_id
+         JOIN task t ON t.id = r.task_id
+         WHERE t.session_id = ? AND re.event_type = 'canvas.upsert'
+         ORDER BY re.rowid ASC`,
+      )
+      .all(sessionId) as Array<{ payload_json: string; created_at: string }>;
+
+    const byId = new Map<
+      string,
+      { payload: CanvasUpsertPayload; createdAt: string; updatedAt: string }
+    >();
+    for (const row of rows) {
+      const payload = JSON.parse(row.payload_json) as CanvasUpsertPayload;
+      if (!payload || typeof payload.itemId !== "string") continue;
+      const existing = byId.get(payload.itemId);
+      byId.set(payload.itemId, {
+        payload,
+        createdAt: existing?.createdAt ?? row.created_at,
+        updatedAt: row.created_at,
+      });
+    }
+
+    const items: CanvasItem[] = [];
+    for (const entry of byId.values()) {
+      const { payload, createdAt, updatedAt } = entry;
+      items.push({
+        id: payload.itemId,
+        title: payload.title,
+        revision: payload.revision,
+        blocks: this.resolveCanvasBlocks(payload),
+        ...(payload.summary !== undefined ? { summary: payload.summary } : {}),
+        createdAt,
+        updatedAt,
+        provenance: payload.provenance,
+      });
+    }
+    return items;
+  }
+
+  getSessionCanvasItem(sessionId: string, itemId: string, revision?: number): CanvasItem | null {
+    const rows = this.db.sqlite
+      .prepare(
+        `SELECT re.payload_json, re.created_at FROM run_event re
+         JOIN run r ON r.id = re.run_id
+         JOIN task t ON t.id = r.task_id
+         WHERE t.session_id = ?
+           AND re.event_type = 'canvas.upsert'
+           AND json_extract(re.payload_json, '$.itemId') = ?
+         ORDER BY re.rowid ASC`,
+      )
+      .all(sessionId, itemId) as Array<{ payload_json: string; created_at: string }>;
+
+    if (rows.length === 0) return null;
+    const firstCreatedAt = rows[0]!.created_at;
+    let matched: { payload: CanvasUpsertPayload; createdAt: string } | null = null;
+    for (const row of rows) {
+      const payload = JSON.parse(row.payload_json) as CanvasUpsertPayload;
+      if (revision === undefined || payload.revision === revision) {
+        matched = { payload, createdAt: row.created_at };
+      }
+    }
+    if (!matched) return null;
+    return {
+      id: matched.payload.itemId,
+      title: matched.payload.title,
+      revision: matched.payload.revision,
+      blocks: this.resolveCanvasBlocks(matched.payload),
+      ...(matched.payload.summary !== undefined ? { summary: matched.payload.summary } : {}),
+      createdAt: firstCreatedAt,
+      updatedAt: matched.createdAt,
+      provenance: matched.payload.provenance,
+    };
   }
 
   listSessionEventsForReplay(

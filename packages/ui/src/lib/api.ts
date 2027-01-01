@@ -5,6 +5,7 @@ import type {
   AuditLogListDto,
   AuthSessionResponseDto,
   AuthStatusResponse,
+  CanvasItem,
   ConfigEntrySpec,
   ConfigKey,
   ConfigValues,
@@ -521,8 +522,11 @@ export const api = {
       lastEventId?: string | null;
       activeTaskId?: string | null;
       pendingInteractions?: InteractionRecord[];
+      canvasItems?: CanvasItem[];
     }>(`/api/sessions/${encodeURIComponent(sessionId)}/events${qs}`);
   },
+  getSessionCanvas: (sessionId: string) =>
+    request<{ items: CanvasItem[] }>(`/api/sessions/${encodeURIComponent(sessionId)}/canvas`),
   updateSession: (
     sessionId: string,
     patch: { title?: string | null; pinned?: boolean; activeAgentId?: string },

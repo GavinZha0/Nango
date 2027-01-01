@@ -40,6 +40,7 @@ import { resolveContextWindowTokens, resolveLanguageModel } from "./llm/provider
 import { MemoryToolProvider } from "./memory/provider.js";
 import { MemoryStore } from "./memory/store.js";
 import { SkillToolProvider } from "./skills/provider.js";
+import { CanvasToolProvider } from "./tools/canvas.js";
 import { ClientToolProvider } from "./tools/client-tools.js";
 import { ToolInvoker } from "./tools/invoker.js";
 import { ToolRegistry } from "./tools/registry.js";
@@ -263,6 +264,15 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
   );
   const clientTools = new ClientToolProvider();
   tools.register(clientTools);
+  tools.register(
+    new CanvasToolProvider({
+      store: kernel.store,
+      blobs: kernel.blobs,
+      emitEvent: (event) => {
+        kernel.emit("event", event);
+      },
+    }),
+  );
   registerProviderGuards(kernel.security, tools.listProviders());
 
   const outputRedactor = createOutputRedactor({

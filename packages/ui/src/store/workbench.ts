@@ -13,6 +13,7 @@ import { api } from "../lib/api";
 import { formatRoute, parseRoute, pushRoute } from "../lib/router";
 
 export type NavSection =
+  | "canvas"
   | "tasks"
   | "agents"
   | "teams"

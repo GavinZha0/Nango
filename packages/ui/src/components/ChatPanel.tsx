@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import type { ChatItem, InteractionDecisionPayload } from "../hooks/useNangoChat";
 import { api, getBlobRawUrl } from "../lib/api";
+import { CanvasRefCard } from "./canvas/CanvasRefCard";
 import { SuggestionChips } from "./chat/SuggestionChips";
 import {
   CollapsibleUserMessage,
@@ -534,6 +535,18 @@ export function ChatPanel({
                             />
                           )}
                       </Message>
+                    );
+                  }
+                  if (item.kind === "canvas_ref") {
+                    return (
+                      <CanvasRefCard
+                        key={item.id}
+                        itemId={item.itemId}
+                        title={item.title}
+                        revision={item.revision}
+                        blockKinds={item.blockKinds}
+                        summary={item.summary}
+                      />
                     );
                   }
                   if (item.kind === "interaction") {

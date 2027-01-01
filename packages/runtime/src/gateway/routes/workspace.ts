@@ -347,12 +347,24 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
           b.task.status === "running" || b.task.status === "queued" || b.task.status === "sleeping",
       )?.task ?? null;
     const pendingInteractions = boardItems.flatMap((b) => b.pendingInteractions);
+    const canvasItems = afterEventId
+      ? undefined
+      : ctx.kernel.store.history.listSessionCanvasItems(session.id);
     return c.json({
       session,
       events,
       lastEventId,
       activeTaskId: activeTask?.id ?? null,
       pendingInteractions,
+      ...(canvasItems !== undefined ? { canvasItems } : {}),
+    });
+  });
+
+  app.get("/api/sessions/:id/canvas", (c) => {
+    const userId = ctx.getRequestUserId(c);
+    const session = ctx.kernel.store.assertSessionOwner(c.req.param("id"), userId);
+    return c.json({
+      items: ctx.kernel.store.history.listSessionCanvasItems(session.id),
     });
   });
 

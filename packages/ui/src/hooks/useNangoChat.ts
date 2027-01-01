@@ -4,6 +4,8 @@ import type {
   ApprovalMode,
   BlobRef,
   CanonicalEvent,
+  CanvasBlockKind,
+  CanvasUpsertPayload,
   InteractionRecord,
   MessageAttachment,
   RunEventRecord,
@@ -18,6 +20,7 @@ import type {
   McpServerHealthDto,
 } from "@nango/shared";
 import { api } from "../lib/api";
+import { useCanvasStore } from "../store/canvas";
 import { useWorkbenchStore } from "../store/workbench";
 
 export interface InteractionDecisionPayload {
@@ -83,6 +86,15 @@ export type ChatItem =
       retryable?: boolean;
       details?: string;
       taskId?: string;
+    }
+  | {
+      id: string;
+      kind: "canvas_ref";
+      itemId: string;
+      title: string;
+      revision: number;
+      blockKinds: CanvasBlockKind[];
+      summary?: string;
     }
   | { id: string; kind: "notice"; text: string };
 
@@ -221,6 +233,19 @@ function eventsToChatItems(
         ...(typeof p.details === "string" ? { details: p.details } : {}),
         taskId: ev.taskId,
       });
+    } else if (ev.eventType === "canvas.upsert") {
+      const cp = p as unknown as CanvasUpsertPayload;
+      if (typeof cp.itemId === "string" && typeof cp.title === "string") {
+        out.push({
+          id: `hist_cnv_${ev.id}`,
+          kind: "canvas_ref",
+          itemId: cp.itemId,
+          title: cp.title,
+          revision: typeof cp.revision === "number" ? cp.revision : 1,
+          blockKinds: Array.isArray(cp.blockKinds) ? cp.blockKinds : [],
+          ...(typeof cp.summary === "string" ? { summary: cp.summary } : {}),
+        });
+      }
     } else if (ev.eventType === "handoff.completed") {
       out.push({
         id: `hist_ho_${ev.id}`,
@@ -562,6 +587,21 @@ export function useNangoChat(opts: UseNangoChatOptions) {
           text: `Handed off to ${ev.payload.toAgentId}: ${ev.payload.summary}`,
         },
       ]);
+    } else if (ev.type === "canvas.upsert") {
+      const cp = ev.payload;
+      useCanvasStore.getState().applyUpsertEvent(ev.sessionId, cp, ev.timestamp);
+      setItems((prev) => [
+        ...finalizeStreamingReasoning(prev),
+        {
+          id: `cnv_${ev.runId}_${ev.seq}`,
+          kind: "canvas_ref",
+          itemId: cp.itemId,
+          title: cp.title,
+          revision: cp.revision,
+          blockKinds: cp.blockKinds,
+          ...(cp.summary !== undefined ? { summary: cp.summary } : {}),
+        },
+      ]);
     } else if (ev.type === "run.finished") {
       if (ev.payload.status === "sleeping") {
         setRunning(true);
@@ -664,6 +704,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
             lastEventIdRef.current = hist.lastEventId ?? null;
             setActiveAgentId(hist.session.activeAgentId);
             setItems(eventsToChatItems(hist.events, hist.pendingInteractions ?? []));
+            useCanvasStore.getState().hydrate(hist.session.id, hist.canvasItems ?? []);
             setActiveTaskId(hist.activeTaskId ?? null);
             setRunning(Boolean(hist.activeTaskId));
             optsRef.current.onBoardChange?.();
@@ -672,6 +713,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
             lastEventIdRef.current = null;
             setSessionId(null);
             setItems([]);
+            useCanvasStore.getState().clear();
             setRunning(false);
             setActiveTaskId(null);
           }
@@ -958,6 +1000,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
       setSessionId(hist.session.id);
       setActiveAgentId(hist.session.activeAgentId);
       setItems(eventsToChatItems(hist.events, hist.pendingInteractions ?? []));
+      useCanvasStore.getState().hydrate(hist.session.id, hist.canvasItems ?? []);
       setActiveTaskId(hist.activeTaskId ?? null);
       setRunning(Boolean(hist.activeTaskId));
     },
@@ -970,6 +1013,7 @@ export function useNangoChat(opts: UseNangoChatOptions) {
     setSessionId(null);
     if (agentId) setActiveAgentId(agentId);
     setItems([]);
+    useCanvasStore.getState().clear();
     setRunning(false);
     setActiveTaskId(null);
   }, []);
