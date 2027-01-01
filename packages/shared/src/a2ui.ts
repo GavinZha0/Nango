@@ -1,6 +1,6 @@
 // Shared A2UI v1.0 catalog profiles, message normalization, and validation.
 
-export const A2UI_SPEC_VERSION = "v1.0" as const;
+export const A2UI_SPEC_VERSION = "1.0" as const;
 export const NANGO_A2UI_CATALOG_ID = "nango/workspace@1" as const;
 
 export const A2UI_CANVAS_DISPLAY_COMPONENTS = [
@@ -41,6 +41,20 @@ const V08_KEYS = ["surfaceUpdate", "dataModelUpdate", "beginRendering", "userAct
 const MAX_A2UI_BYTES = 1024 * 1024;
 const MAX_A2UI_COMPONENTS = 200;
 const MAX_A2UI_DEPTH = 20;
+
+const ALLOWED_OP_BODY_KEYS: Readonly<Record<string, ReadonlySet<string>>> = {
+  createSurface: new Set([
+    "surfaceId",
+    "catalogId",
+    "sendDataModel",
+    "components",
+    "dataModel",
+    "metadata",
+  ]),
+  updateComponents: new Set(["surfaceId", "components"]),
+  updateDataModel: new Set(["surfaceId", "path", "value"]),
+  deleteSurface: new Set(["surfaceId"]),
+};
 
 export interface A2uiComponentEntry {
   id: string;
@@ -181,6 +195,10 @@ export function normalizeA2uiMessages(
     } else if (asRecord(normalized.updateDataModel)) {
       const inner = { ...(normalized.updateDataModel as Record<string, unknown>) };
       if (!inner.surfaceId && outerSurfaceId) inner.surfaceId = outerSurfaceId;
+      if ("data" in inner && !("value" in inner)) {
+        inner.value = inner.data;
+        delete inner.data;
+      }
       normalized.updateDataModel = inner;
       delete normalized.surfaceId;
     } else if (asRecord(normalized.deleteSurface)) {
@@ -256,7 +274,26 @@ export function validateA2uiMessages(
       continue;
     }
     const opKey = opKeys[0]!;
+    const extraTopKeys = Object.keys(msg).filter((k) => k !== "version" && k !== opKey);
+    if (extraTopKeys.length > 0) {
+      errors.push(
+        `Message #${i}: unrecognized top-level key(s): ${extraTopKeys.join(", ")} (only 'version' and '${opKey}' are allowed).`,
+      );
+      continue;
+    }
+
     const body = msg[opKey] as Record<string, unknown>;
+    const allowedBodyKeys = ALLOWED_OP_BODY_KEYS[opKey];
+    if (allowedBodyKeys) {
+      const extraBodyKeys = Object.keys(body).filter((k) => !allowedBodyKeys.has(k));
+      if (extraBodyKeys.length > 0) {
+        errors.push(
+          `Message #${i} (${opKey}): unrecognized key(s): ${extraBodyKeys.join(", ")} (allowed: ${[...allowedBodyKeys].join(", ")}).`,
+        );
+        continue;
+      }
+    }
+
     const sid = typeof body.surfaceId === "string" ? body.surfaceId.trim() : "";
     if (!sid) {
       errors.push(`Message #${i} (${opKey}): missing non-empty surfaceId.`);

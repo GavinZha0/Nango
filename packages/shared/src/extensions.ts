@@ -156,6 +156,7 @@ export interface CapabilityGrant {
   allowWrites: boolean;
   approvalMode?: ApprovalMode;
   a2ui?: boolean;
+  html?: boolean;
   slides?: boolean;
 }
 

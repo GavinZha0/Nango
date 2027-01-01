@@ -1,4 +1,4 @@
-// Canvas deliverable ToolProvider: render_*, edit_html, edit_slides, render_ui, and MCP App emission.
+// Canvas deliverable ToolProvider: render_*, edit_html, edit_slides, render_a2ui, and MCP App emission.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, isAbsolute, resolve } from "node:path";
 import type { ParquetSlotCache } from "@nango/domain-datasource";
@@ -113,18 +113,6 @@ export class CanvasToolProvider implements ToolProvider {
         inputSchema: z.toJSONSchema(RenderCodeSchema) as Record<string, unknown>,
       },
       {
-        name: "render_html",
-        description:
-          "Display a standalone sandboxed HTML document (max 1 MB) in Canvas. Use edit_html for incremental edits.",
-        inputSchema: z.toJSONSchema(RenderHtmlSchema) as Record<string, unknown>,
-      },
-      {
-        name: "edit_html",
-        description:
-          "Patch an existing Canvas HTML block incrementally with exact single-match { find, replace } edits.",
-        inputSchema: z.toJSONSchema(EditHtmlSchema) as Record<string, unknown>,
-      },
-      {
         name: "render_table",
         description:
           "Display a table in Canvas from inline rows, a datasetRef, or a sandbox ref (displays up to 300 rows / 1 MB).",
@@ -145,10 +133,27 @@ export class CanvasToolProvider implements ToolProvider {
       {
         name: "render_report",
         description:
-          "Display a composite multi-block report (markdown, chart, table, image, code, html, card_list) in one Canvas card.",
+          "Display a composite multi-block report (markdown, chart, table, image, code, card_list) in one Canvas card.",
         inputSchema: z.toJSONSchema(RenderReportSchema) as Record<string, unknown>,
       },
     ];
+
+    if (caps.html) {
+      tools.push(
+        {
+          name: "render_html",
+          description:
+            "Display a standalone sandboxed HTML document (max 1 MB) in Canvas. Use edit_html for incremental edits.",
+          inputSchema: z.toJSONSchema(RenderHtmlSchema) as Record<string, unknown>,
+        },
+        {
+          name: "edit_html",
+          description:
+            "Patch an existing Canvas HTML block incrementally with exact single-match { find, replace } edits.",
+          inputSchema: z.toJSONSchema(EditHtmlSchema) as Record<string, unknown>,
+        },
+      );
+    }
 
     if (caps.slides) {
       tools.push(
@@ -169,7 +174,7 @@ export class CanvasToolProvider implements ToolProvider {
 
     if (caps.a2ui) {
       tools.push({
-        name: "render_ui",
+        name: "render_a2ui",
         description:
           "Display or incrementally update an A2UI v1.0 surface in Canvas (createSurface, updateComponents, updateDataModel, deleteSurface).",
         inputSchema: z.toJSONSchema(RenderUiSchema) as Record<string, unknown>,
@@ -202,25 +207,26 @@ export class CanvasToolProvider implements ToolProvider {
           "- `render_chart`: ECharts business/topology charts (`option`) or Plotly scientific charts (`figure` or sandbox `ref`).",
           "- `render_table`: larger tabular answers (> 10 rows or > 6 cols) from `datasetRef`, sandbox `ref`, or inline rows.",
           "- `render_image`: plots/images from a sandbox `ref` or workspace file path (never remote URLs).",
-          `- \`render_code\`, \`render_html\` (+ \`edit_html\`), \`render_markdown\`${mountedTools.has("render_slides") ? ", `render_slides` (+ `edit_slides`)" : ""}, \`render_report\`.`,
+          `- \`render_code\`, \`render_markdown\`${mountedTools.has("render_html") ? ", `render_html` (+ `edit_html`)" : ""}${mountedTools.has("render_slides") ? ", `render_slides` (+ `edit_slides`)" : ""}, \`render_report\`.`,
           'Pass `itemId` to update an existing card in place (or `mode: "append"` to append blocks).',
         ].join("\n"),
       },
     ];
 
-    if (mountedTools.has("render_ui")) {
+    if (mountedTools.has("render_a2ui")) {
       blocks.push({
         id: "a2ui-catalog",
         slot: "outcomes",
         placement: "system",
         title: "A2UI v1.0 Surface Catalog",
         text: [
-          `Use \`render_ui\` with A2UI ${A2UI_SPEC_VERSION} messages (\`createSurface\`, \`updateComponents\`, \`updateDataModel\`, \`deleteSurface\`) and \`{"@path": "/..."}\` bindings.`,
+          `Use \`render_a2ui\` with A2UI ${A2UI_SPEC_VERSION} messages (\`createSurface\`, \`updateComponents\`, \`updateDataModel\`, \`deleteSurface\`) and \`{"@path": "/..."}\` bindings.`,
           `Allowed Canvas components (${A2UI_CANVAS_DISPLAY_COMPONENTS.length}): ${A2UI_CANVAS_DISPLAY_COMPONENTS.join(", ")}.`,
           "Component props are flat (no `props` wrapper); layout containers (`Row`/`Column`/`Card`) reference child IDs via `children` / `child`, with root id `root`.",
           "Custom components: `Chart` (`option`), `PlotlyChart` (`figure`), `DataTable` (`columns`, `rows`, `totalRows?`), `KpiCard` (`label`, `value`, `delta?`, `trend?`).",
-          'Minimal example: `messages: [{"version":"v1.0","createSurface":{"surfaceId":"s1","catalogId":"nango/workspace@1"}},{"version":"v1.0","updateComponents":{"surfaceId":"s1","components":[{"id":"root","component":"Column","children":["k1"]},{"id":"k1","component":"KpiCard","label":"CPU","value":"45%"}]}}]`',
-          "For interactive user input forms, use `ask(kind='form', a2ui={ messages })` in chat rather than `render_ui`.",
+          'Native `Image`: `{ url }` only (no `ref`/`alt` keys) — pass a sandbox `outputs[].ref` (e.g. `"out_..."`) directly as `url` for full-res plots; avoid base64 data URIs.',
+          'Minimal example: `messages: [{"version":"1.0","createSurface":{"surfaceId":"s1","catalogId":"nango/workspace@1"}},{"version":"1.0","updateComponents":{"surfaceId":"s1","components":[{"id":"root","component":"Column","children":["k1"]},{"id":"k1","component":"KpiCard","label":"CPU","value":"45%"}]}}]`',
+          "For interactive user input forms, use `ask(kind='form', a2ui={ messages })` in chat rather than `render_a2ui`.",
         ].join("\n"),
       });
     }
@@ -636,13 +642,15 @@ export class CanvasToolProvider implements ToolProvider {
       return this.editSlidesItem(ctx, p.data);
     }
 
-    if (toolName === "render_ui") {
+    if (toolName === "render_a2ui") {
       const p = RenderUiSchema.safeParse(args);
       if (!p.success) return toolError("INVALID_ARGUMENT", p.error.message);
       const checked = validateA2uiMessages(p.data.messages, A2UI_CANVAS_DISPLAY_SET, {
         fallbackSurfaceId: p.data.itemId,
       });
       if (!checked.ok) return toolError("INVALID_ARGUMENT", checked.errors.join("\n"));
+      const resolved = this.resolveA2uiImageRefs(ctx, checked.messages);
+      if (!resolved.ok) return resolved.error;
       const itemId = p.data.itemId ?? checked.surfaceId;
       const existing = this.store.history.getSessionCanvasItem(ctx.sessionId, itemId);
       const priorA2ui = existing?.blocks.find((b) => b.kind === "a2ui")?.payload as
@@ -654,7 +662,7 @@ export class CanvasToolProvider implements ToolProvider {
         catalogId: NANGO_A2UI_CATALOG_ID,
         messages: mergeA2uiMessages(
           Array.isArray(priorA2ui?.messages) ? priorA2ui.messages : [],
-          checked.messages,
+          resolved.messages,
         ),
       };
       return this.persistUpsert(ctx, {
@@ -689,11 +697,6 @@ export class CanvasToolProvider implements ToolProvider {
               ...(b.filename ? { filename: b.filename } : {}),
             },
           });
-        } else if (b.kind === "html") {
-          if (Buffer.byteLength(b.html, "utf8") > MAX_HTML_BYTES) {
-            return toolError("INVALID_ARGUMENT", `HTML block exceeds ${MAX_HTML_BYTES} B.`);
-          }
-          blocks.push({ blockId, kind: "html", payload: { html: b.html } });
         } else if (b.kind === "card_list") {
           blocks.push({ blockId, kind: "card_list", payload: { cards: b.cards } });
         } else if (b.kind === "table") {
@@ -818,6 +821,95 @@ export class CanvasToolProvider implements ToolProvider {
       revision: existing.revision + 1,
       blocks: nextBlocks,
     });
+  }
+
+  private resolveA2uiImageRefs(
+    ctx: ToolExecContext,
+    messages: readonly A2uiBlockPayload["messages"][number][],
+  ):
+    | { ok: true; messages: A2uiBlockPayload["messages"] }
+    | { ok: false; error: ReturnType<typeof toolError> } {
+    const userId = ctx.userId ?? DEFAULT_USER_ID;
+    const resolveComponents = (
+      comps: Array<Record<string, unknown>>,
+    ):
+      | { ok: true; comps: Array<Record<string, unknown>> }
+      | { ok: false; error: ReturnType<typeof toolError> } => {
+      const next: Array<Record<string, unknown>> = [];
+      for (const comp of comps) {
+        if (comp.component !== "Image") {
+          next.push(comp);
+          continue;
+        }
+        const clone: Record<string, unknown> = { ...comp };
+        const rawRef =
+          typeof clone.ref === "string" && clone.ref.trim()
+            ? clone.ref.trim()
+            : typeof clone.url === "string" && clone.url.trim().startsWith("out_")
+              ? clone.url.trim()
+              : null;
+        delete clone.ref;
+        delete clone.alt;
+        if (rawRef) {
+          const outRef = this.sandboxOutputs?.resolveRef(ctx.sessionId, userId, rawRef) ?? null;
+          if (!outRef) {
+            return {
+              ok: false,
+              error: toolError(
+                "NOT_FOUND",
+                `Sandbox image ref '${rawRef}' not found in this session.`,
+              ),
+            };
+          }
+          if (outRef.kind !== "image" || !outRef.blobPath) {
+            return {
+              ok: false,
+              error: toolError("INVALID_ARGUMENT", `Sandbox ref '${rawRef}' is not an image.`),
+            };
+          }
+          clone.url = `/api/blobs/raw?path=${encodeURIComponent(outRef.blobPath)}&mime=${encodeURIComponent(outRef.mimeType ?? "image/webp")}`;
+        }
+        next.push(clone);
+      }
+      return { ok: true, comps: next };
+    };
+
+    const out: A2uiBlockPayload["messages"] = [];
+    for (const msg of messages) {
+      if ("updateComponents" in msg) {
+        const res = resolveComponents(msg.updateComponents.components);
+        if (!res.ok) return res;
+        out.push({
+          ...msg,
+          updateComponents: {
+            ...msg.updateComponents,
+            components: res.comps as A2uiBlockPayload["messages"][number] extends {
+              updateComponents: { components: infer C };
+            }
+              ? C
+              : never,
+          },
+        });
+      } else if ("createSurface" in msg && Array.isArray(msg.createSurface.components)) {
+        const res = resolveComponents(msg.createSurface.components);
+        if (!res.ok) return res;
+        out.push({
+          ...msg,
+          createSurface: {
+            ...msg.createSurface,
+            components: res.comps as NonNullable<
+              Extract<
+                A2uiBlockPayload["messages"][number],
+                { createSurface: unknown }
+              >["createSurface"]["components"]
+            >,
+          },
+        });
+      } else {
+        out.push(msg);
+      }
+    }
+    return { ok: true, messages: out };
   }
 
   private upsertItem(

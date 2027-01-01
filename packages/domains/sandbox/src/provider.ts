@@ -80,7 +80,8 @@ export class SandboxToolProvider implements ToolProvider {
             packages: {
               type: "array",
               items: { type: "string" },
-              description: "Optional Python packages to pip-install dynamically",
+              description:
+                "Python packages to install before running (use this instead of `pip install` in code; the container enforces PEP 668)",
             },
           }
         : {}),
@@ -102,8 +103,8 @@ export class SandboxToolProvider implements ToolProvider {
       {
         name: "run_code",
         description: isOpenSandbox
-          ? "Execute Python or JavaScript code in an isolated OpenSandbox container (no host files, per-session stateful reuse, network enabled). Call nango.emit(values) to return structured JSON."
-          : "Execute Python code in an offline, isolated WASM sandbox (no host files, no network; includes numpy, pandas, pyarrow, duckdb, matplotlib, scipy, scikit-learn). Call nango.emit(values) to return structured JSON.",
+          ? "Execute Python or JavaScript code in an isolated OpenSandbox container (no host mount, per-session stateful reuse, network enabled). Install Python packages via the `packages` parameter (do NOT run bare `pip install` inside code due to PEP 668). For Canvas deliverables, use pre-injected `nango` (also importable via `import nango` / `from nango import emit_image`): `nango.emit(values)` for JSON, `nango.emit_image(fig_or_path, title?)` / `nango.emit_chart(fig, title?)` / `nango.emit_table(df, name?, title?)` (or `plt.show()`), then pass the returned `outputs[].ref` to `render_image(ref)` / `render_chart(ref)` / `render_table(ref)` (never pass sandbox `/work/...` paths to `render_image(path)`)."
+          : "Execute Python code in an offline, isolated WASM sandbox (no host files, no network; includes numpy, pandas, pyarrow, duckdb, matplotlib, scipy, scikit-learn). Use pre-injected `nango` (or `from nango import emit_image`): `nango.emit(values)` for JSON, `nango.emit_image(fig_or_path, title?)` / `nango.emit_chart(fig, title?)` / `nango.emit_table(df, name?, title?)` (or `plt.show()`), then pass the returned `outputs[].ref` to `render_image(ref)` / `render_chart(ref)` / `render_table(ref)`.",
         inputSchema: {
           type: "object",
           properties: runCodeProps,

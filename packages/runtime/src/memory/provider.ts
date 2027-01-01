@@ -1,4 +1,4 @@
-// Built-in Memory ToolProvider: single `memory` tool (add / replace / remove / read) with hard budgets.
+// Built-in Memory ToolProvider: single `manage_memory` tool (add / replace / remove / read) with hard budgets.
 import type { KernelStore } from "@nango/kernel";
 import {
   DEFAULT_USER_ID,
@@ -66,7 +66,7 @@ function resolveSessionTimeWindow(
 }
 
 function isSharedMemoryWrite(req: ToolPolicyRequest): boolean {
-  if (req.toolName !== "memory") return false;
+  if (req.toolName !== "manage_memory") return false;
   const args = (req.args && typeof req.args === "object" ? req.args : {}) as Record<
     string,
     unknown
@@ -125,9 +125,9 @@ export class MemoryToolProvider implements ToolProvider {
     const tools: ToolDefinition[] = [];
     const allowTool = (name: string): boolean => !caps.deniedTools?.includes(name);
 
-    if (allowTool("memory")) {
+    if (allowTool("manage_memory")) {
       tools.push({
-        name: "memory",
+        name: "manage_memory",
         description:
           "Read or update persistent cross-session Markdown memory: target='user' for personal preferences/profile (USER.md, max 2000 chars) or target='memory' for durable workspace/agent lessons and patterns (MEMORY.md, max 4000 chars). Writes persist immediately for future sessions without mutating the current session's frozen system prompt. Never store secrets or transient tool errors.",
         inputSchema: {
@@ -282,7 +282,7 @@ export class MemoryToolProvider implements ToolProvider {
       });
     }
 
-    if (toolName !== "memory") {
+    if (toolName !== "manage_memory") {
       throw new NangoError("NOT_FOUND", `Unknown memory tool: '${toolName}'`);
     }
     const action = String(input.action ?? "");

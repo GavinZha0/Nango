@@ -21,16 +21,17 @@ export interface BuiltinCapabilityItem {
 
 // Built-in capabilities shown under the Tool tab; sorted alphabetically by display label.
 const IMPLEMENTED_BUILTIN_TOOLS: readonly BuiltinCapabilityItem[] = [
-  { id: "a2ui", label: "A2UI", tools: ["render_ui"] },
+  { id: "a2ui", label: "Generate A2UI", tools: ["render_a2ui"] },
   { id: "run_code", label: "Code Sandbox", tools: ["run_code"] },
   { id: "run_cmd", label: "Command line", tools: ["run_cmd"] },
+  { id: "html", label: "Generate HTML", tools: ["render_html", "edit_html"] },
   { id: "read_file", label: "Read file", tools: ["read_file", "list_dir"] },
   {
     id: "schedule",
     label: "Schedules",
     tools: ["schedule", "list_schedules", "create_schedule", "update_schedule", "delete_schedule"],
   },
-  { id: "slides", label: "Slides", tools: ["render_slides", "edit_slides"] },
+  { id: "slides", label: "Generate Slides", tools: ["render_slides", "edit_slides"] },
   { id: "write_file", label: "Write file", tools: ["write_file"] },
 ].sort((a, b) => alphabeticCompare(a.label, b.label));
 
@@ -38,6 +39,7 @@ interface AgentToolTabsProps {
   allowedTools: string[];
   allowWrites: boolean;
   a2ui: boolean;
+  html: boolean;
   slides: boolean;
   mcpServers: McpServerConfig[];
   selectedMcp: string[];
@@ -64,6 +66,7 @@ export function AgentToolTabs({
   allowedTools,
   allowWrites,
   a2ui,
+  html,
   slides,
   mcpServers,
   selectedMcp,
@@ -142,6 +145,7 @@ export function AgentToolTabs({
 
   const isBuiltinChecked = (item: BuiltinCapabilityItem): boolean => {
     if (item.id === "a2ui") return a2ui;
+    if (item.id === "html") return html;
     if (item.id === "slides") return slides;
     if (item.id === "write_file") return allowWrites || allowedTools.includes("write_file");
     return allowedTools.includes(item.id);

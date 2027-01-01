@@ -93,7 +93,7 @@ const CANVAS_RENDER_TOOLS: ReadonlySet<string> = new Set([
   "render_slides",
   "edit_slides",
   "render_report",
-  "render_ui",
+  "render_a2ui",
 ]);
 
 type RenderBlock =

@@ -19,19 +19,19 @@ import {
   ChevronLeft,
   ChevronRight,
   Code2,
+  CodeXml,
   Download,
-  FileCode2,
   FileText,
   Image,
-  Layers,
+  LayoutDashboard,
   List,
   Maximize2,
   Minimize2,
   Presentation,
   RefreshCw,
   Save,
-  Sparkles,
   Table2,
+  Workflow,
 } from "lucide-react";
 import { getBlobRawUrl, getDatasetCsvUrl } from "../../lib/api";
 import { cn } from "../../lib/cn";
@@ -40,6 +40,7 @@ import { useWorkbenchStore } from "../../store/workbench";
 import { BlockList } from "./BlockList";
 
 const EXPORTABLE_KINDS: ReadonlySet<CanvasBlockKind> = new Set([
+  "a2ui",
   "code",
   "table",
   "chart",
@@ -62,17 +63,10 @@ function triggerDownloadUrl(url: string, filename: string): void {
   a.remove();
 }
 
-function getExportTitle(item: CanvasItem): string | null {
-  if (item.blocks.length !== 1) return null;
+function canExportCanvasItem(item: CanvasItem): boolean {
+  if (item.blocks.length !== 1) return false;
   const block = item.blocks[0];
-  if (!block || !EXPORTABLE_KINDS.has(block.kind)) return null;
-  if (block.kind === "chart") return "Export PNG";
-  if (block.kind === "table") {
-    const p = block.payload as Partial<TableBlockPayload> | undefined;
-    return p?.datasetRef ? "Download full CSV" : "Download CSV";
-  }
-  if (block.kind === "image") return "Download image";
-  return "Download file";
+  return Boolean(block && EXPORTABLE_KINDS.has(block.kind));
 }
 
 async function exportCanvasItem(
@@ -84,6 +78,15 @@ async function exportCanvasItem(
   const block = item.blocks[0];
   if (!block) return;
   const baseName = sanitizeFilename(item.title, block.kind);
+
+  if (block.kind === "a2ui") {
+    downloadTextFile(
+      JSON.stringify(block.payload ?? {}, null, 2),
+      `${baseName}.a2ui.json`,
+      "application/json;charset=utf-8;",
+    );
+    return;
+  }
 
   if (block.kind === "code") {
     const p = (block.payload ?? {}) as Partial<CodeBlockPayload>;
@@ -173,11 +176,16 @@ export function CanvasKindIcon({
   codeLanguage?: string;
   className?: string;
 }) {
-  if (kinds.length > 1) return <Layers className={className} />;
+  if (kinds.length > 1) return <LayoutDashboard className={className} />;
   const first = kinds[0];
-  if (first === "a2ui") return <Sparkles className={className} />;
+  if (first === "a2ui") {
+    return (
+      <span className="font-mono text-[10px] font-semibold leading-none tracking-tight">A2</span>
+    );
+  }
   if (first === "slides") return <Presentation className={className} />;
   if (first === "mcp-app") return <AppWindow className={className} />;
+  if (first === "codeflow") return <Workflow className={className} />;
   if (first === "chart") return <BarChart3 className={className} />;
   if (first === "code") {
     const badge = formatCodeLangBadge(codeLanguage);
@@ -190,7 +198,7 @@ export function CanvasKindIcon({
     }
     return <Code2 className={className} />;
   }
-  if (first === "html") return <FileCode2 className={className} />;
+  if (first === "html") return <CodeXml className={className} />;
   if (first === "table") return <Table2 className={className} />;
   if (first === "image") return <Image className={className} />;
   if (first === "card_list") return <List className={className} />;
@@ -234,8 +242,7 @@ export function CanvasCard({
   const theme = useWorkbenchStore((s) => s.theme);
   const [exporting, setExporting] = useState(false);
   const kinds = item.blocks.map((b) => b.kind);
-  const exportTitle = getExportTitle(item);
-  const canExport = exportTitle !== null;
+  const canExport = canExportCanvasItem(item);
   const codeLanguage =
     item.blocks.length === 1 && item.blocks[0]?.kind === "code"
       ? (item.blocks[0].payload as Partial<CodeBlockPayload> | undefined)?.language
@@ -312,8 +319,8 @@ export function CanvasCard({
                 setExporting(false),
               );
             }}
-            title={exportTitle ?? "Export not available for this card"}
-            aria-label={exportTitle ?? "Export unavailable"}
+            title="Download"
+            aria-label="Download"
             className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
           >
             <Download className="h-3.5 w-3.5" />

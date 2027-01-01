@@ -41,6 +41,7 @@ const AGENT_FIELDS = [
   "approvalMode",
   "allowWrites",
   "a2ui",
+  "html",
   "slides",
   "allowedTools",
   "toolDiscoveryMode",
@@ -260,11 +261,15 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
 
   function toggleBuiltinTool(item: BuiltinCapabilityItem) {
     if (item.id === "a2ui") {
-      setDraft({ ...draft, a2ui: !draft.a2ui });
+      setDraft({ ...draft, a2ui: draft.a2ui ? undefined : true });
+      return;
+    }
+    if (item.id === "html") {
+      setDraft({ ...draft, html: draft.html ? undefined : true });
       return;
     }
     if (item.id === "slides") {
-      setDraft({ ...draft, slides: !draft.slides });
+      setDraft({ ...draft, slides: draft.slides ? undefined : true });
       return;
     }
     const current = new Set(selectedAllowedTools);
@@ -690,6 +695,7 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
             allowedTools={selectedAllowedTools}
             allowWrites={Boolean(draft.allowWrites)}
             a2ui={Boolean(draft.a2ui)}
+            html={Boolean(draft.html)}
             slides={Boolean(draft.slides)}
             mcpServers={mcpList}
             selectedMcp={selectedMcp}

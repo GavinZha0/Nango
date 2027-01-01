@@ -250,10 +250,26 @@ nango.emit(total=float(df["amount"].sum()))
               return { id: `ctx_${id}_${lang}`, language: lang };
             },
             runCode: async (code, { context }) => {
-              if (
-                code.includes("__nango_json.dumps") ||
-                code.includes("JSON.stringify(globalThis.__nango_emitted")
-              ) {
+              if (code === "import sys; sys.executable") {
+                return {
+                  logs: { stdout: [], stderr: [] },
+                  result: [{ text: "'/opt/python/3.14/bin/python'", timestamp: 1 }],
+                  exitCode: 0,
+                };
+              }
+              if (code.includes("_nango_json.dumps")) {
+                return {
+                  logs: { stdout: [], stderr: [] },
+                  result: [
+                    {
+                      text: `'{"emitted":{"lang":"${context.language}","ok":true},"outputs":[{"kind":"image","title":"Plot","mimeType":"image/png","base64":"iVBORw0KGgo="}]}'`,
+                      timestamp: 1,
+                    },
+                  ],
+                  exitCode: 0,
+                };
+              }
+              if (code.includes("JSON.stringify(globalThis.__nango_emitted")) {
                 return {
                   logs: { stdout: [], stderr: [] },
                   result: [{ text: `'{"lang":"${context.language}","ok":true}'`, timestamp: 1 }],
@@ -297,10 +313,13 @@ nango.emit(total=float(df["amount"].sum()))
       expect(pyRes.exitCode).toBe(0);
       expect(pyRes.stdout).toContain("[python] ran");
       expect(pyRes.emittedValues).toEqual({ lang: "python", ok: true });
+      expect(pyRes.rawOutputs).toEqual([
+        { kind: "image", title: "Plot", mimeType: "image/png", base64: "iVBORw0KGgo=" },
+      ]);
       expect(createdCount).toBe(1);
       expect(pipCalls).toHaveLength(1);
       expect(pipCalls[0]).toContain(
-        "uv pip install --system --break-system-packages -q 'pandas' 'openpyxl'",
+        "uv pip install --python '/opt/python/3.14/bin/python' --break-system-packages -q 'pandas' 'openpyxl'",
       );
       expect(uploadedPaths).toContain("/work/tmp/data/orders/part-001.parquet");
 
@@ -318,6 +337,18 @@ nango.emit(total=float(df["amount"].sum()))
       expect(createdCount).toBe(1);
       expect(contextsCreated).toEqual(["sbx_1:python", "sbx_1:javascript"]);
       expect(pipCalls).toHaveLength(1);
+
+      // Same user in a new chat session reuses container & installed packages, but gets a fresh context
+      await adapter.run({
+        code: "print('new chat')",
+        language: "python",
+        packages: ["pandas"],
+        sessionId: "ses_1b",
+        userId: "alice",
+      });
+      expect(createdCount).toBe(1);
+      expect(pipCalls).toHaveLength(1);
+      expect(contextsCreated).toEqual(["sbx_1:python", "sbx_1:javascript", "sbx_1:python"]);
 
       await adapter.run({
         code: "print(2)",

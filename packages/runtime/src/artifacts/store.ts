@@ -101,6 +101,49 @@ export class LocalArtifactStore implements ArtifactStorage {
     return `${base}-${createId("a").slice(-6).toLowerCase()}`;
   }
 
+  private copyBlobToAsset(
+    artifactId: string,
+    assetsDir: string,
+    blobPath: string,
+    mimeType: string,
+  ): string {
+    const ext = IMAGE_EXT_BY_MIME[mimeType] ?? "png";
+    const bytes = this.blobs.readBytes({
+      blobId: "",
+      path: blobPath,
+      sha256: "",
+      sizeBytes: 0,
+      preview: "",
+      contentType: mimeType,
+    });
+    const sha = createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+    const filename = `${sha}.${ext}`;
+    mkdirSync(assetsDir, { recursive: true });
+    const dest = join(assetsDir, filename);
+    if (!existsSync(dest)) writeAtomicFile(dest, bytes);
+    return `/api/artifacts/${encodeURIComponent(artifactId)}/assets/${encodeURIComponent(filename)}`;
+  }
+
+  private materializeA2uiComponents(
+    artifactId: string,
+    assetsDir: string,
+    comps: Array<Record<string, unknown>>,
+  ): Array<Record<string, unknown>> {
+    return comps.map((comp) => {
+      if (comp.component !== "Image" || typeof comp.url !== "string") return comp;
+      if (!comp.url.startsWith("/api/blobs/raw?")) return comp;
+      try {
+        const parsed = new URL(comp.url, "http://localhost");
+        const blobPath = parsed.searchParams.get("path");
+        const mimeType = parsed.searchParams.get("mime") ?? "image/webp";
+        if (!blobPath) return comp;
+        return { ...comp, url: this.copyBlobToAsset(artifactId, assetsDir, blobPath, mimeType) };
+      } catch {
+        return comp;
+      }
+    });
+  }
+
   // Copy BlobStore images into the artifact bundle so snapshots remain self-contained after session deletion.
   private materializeBlocks(
     artifactId: string,
@@ -109,31 +152,51 @@ export class LocalArtifactStore implements ArtifactStorage {
   ): CanvasBlock[] {
     const assetsDir = join(bundleDir, "assets");
     return blocks.map((block) => {
-      if (block.kind !== "image") return block;
-      const payload = (block.payload ?? {}) as Partial<ImageBlockPayload>;
-      if (!payload.blobPath) return block;
-      const mimeType = payload.mimeType ?? "image/webp";
-      const ext = IMAGE_EXT_BY_MIME[mimeType] ?? "png";
-      const bytes = this.blobs.readBytes({
-        blobId: "",
-        path: payload.blobPath,
-        sha256: "",
-        sizeBytes: 0,
-        preview: "",
-        contentType: mimeType,
-      });
-      const sha = createHash("sha256").update(bytes).digest("hex").slice(0, 16);
-      const filename = `${sha}.${ext}`;
-      mkdirSync(assetsDir, { recursive: true });
-      const dest = join(assetsDir, filename);
-      if (!existsSync(dest)) writeAtomicFile(dest, bytes);
-      const nextPayload: ImageBlockPayload = {
-        assetUrl: `/api/artifacts/${encodeURIComponent(artifactId)}/assets/${encodeURIComponent(filename)}`,
-        mimeType,
-        ...(payload.alt ? { alt: payload.alt } : {}),
-        ...(payload.caption ? { caption: payload.caption } : {}),
-      };
-      return { ...block, payload: nextPayload };
+      if (block.kind === "image") {
+        const payload = (block.payload ?? {}) as Partial<ImageBlockPayload>;
+        if (!payload.blobPath) return block;
+        const mimeType = payload.mimeType ?? "image/webp";
+        const nextPayload: ImageBlockPayload = {
+          assetUrl: this.copyBlobToAsset(artifactId, assetsDir, payload.blobPath, mimeType),
+          mimeType,
+          ...(payload.alt ? { alt: payload.alt } : {}),
+          ...(payload.caption ? { caption: payload.caption } : {}),
+        };
+        return { ...block, payload: nextPayload };
+      }
+      if (block.kind === "a2ui") {
+        const payload = block.payload as { messages?: Array<Record<string, unknown>> } | undefined;
+        if (!payload || !Array.isArray(payload.messages)) return block;
+        const messages = payload.messages.map((msg) => {
+          const uc = msg.updateComponents as
+            | { components?: Array<Record<string, unknown>> }
+            | undefined;
+          if (uc && Array.isArray(uc.components)) {
+            return {
+              ...msg,
+              updateComponents: {
+                ...uc,
+                components: this.materializeA2uiComponents(artifactId, assetsDir, uc.components),
+              },
+            };
+          }
+          const cs = msg.createSurface as
+            | { components?: Array<Record<string, unknown>> }
+            | undefined;
+          if (cs && Array.isArray(cs.components)) {
+            return {
+              ...msg,
+              createSurface: {
+                ...cs,
+                components: this.materializeA2uiComponents(artifactId, assetsDir, cs.components),
+              },
+            };
+          }
+          return msg;
+        });
+        return { ...block, payload: { ...payload, messages } };
+      }
+      return block;
     });
   }
 

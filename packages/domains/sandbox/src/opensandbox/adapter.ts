@@ -5,12 +5,18 @@ import { ConnectionConfig, Sandbox, type Execution } from "@alibaba-group/opensa
 import { CodeInterpreter, type CodeContext } from "@alibaba-group/opensandbox-code-interpreter";
 import { DEFAULT_USER_ID, NangoError } from "@nango/shared";
 import {
+  buildPythonBridgePreamble,
+  PYTHON_CAPTURE_OPEN_FIGS,
+  PYTHON_READ_BRIDGE_STATE,
+} from "../python-bridge.mjs";
+import {
   maskSandboxOutput,
   truncateSandboxStream,
   type ISandboxAdapter,
   type SandboxInput,
   type SandboxLanguage,
   type SandboxOutput,
+  type SandboxRawOutput,
   type SandboxStatus,
 } from "../types.js";
 
@@ -37,7 +43,7 @@ export interface OpenSandboxAdapterOptions {
   getServerUrl: () => string;
   getImage?: () => string;
   getApiKey?: () => string | undefined;
-  getTtlSec?: () => number;
+  getTtlMin?: () => number;
   defaultTimeoutMs?: () => number;
   createSessionHandle?: (opts: {
     serverUrl: string;
@@ -50,10 +56,11 @@ export interface OpenSandboxAdapterOptions {
 
 interface PooledSession {
   handle: OpenSandboxSessionHandle;
-  contexts: Partial<Record<SandboxLanguage, CodeContext>>;
+  contexts: Map<string, CodeContext>;
   installedPackages: Set<string>;
   uploadedDatasets: Map<string, string>;
   workDirReady: boolean;
+  pythonExecutable?: string;
 }
 
 function collectDatasetFiles(
@@ -189,11 +196,15 @@ export class OpenSandboxAdapter implements ISandboxAdapter {
     await existing.handle.close().catch(() => {});
   }
 
+  private resolveTtlSec(): number {
+    const mins = this.opts.getTtlMin?.() ?? 60;
+    return Math.max(1, Math.min(480, Math.round(mins))) * 60;
+  }
+
   private async acquireSession(key: string, signal?: AbortSignal): Promise<PooledSession> {
     const existing = this.sessions.get(key);
     if (existing) {
-      const ttlSec = Math.max(60, Math.min(7200, this.opts.getTtlSec?.() ?? 900));
-      void existing.handle.renew(ttlSec).catch(() => {});
+      void existing.handle.renew(this.resolveTtlSec()).catch(() => {});
       return existing;
     }
 
@@ -206,14 +217,14 @@ export class OpenSandboxAdapter implements ISandboxAdapter {
     }
     const image = this.opts.getImage?.().trim() || "opensandbox/code-interpreter:latest";
     const apiKey = this.opts.getApiKey?.()?.trim() || undefined;
-    const ttlSec = Math.max(60, Math.min(7200, this.opts.getTtlSec?.() ?? 900));
+    const ttlSec = this.resolveTtlSec();
     const creator = this.opts.createSessionHandle ?? defaultCreateSessionHandle;
 
     const p = creator({ serverUrl, image, apiKey, ttlSec, signal })
       .then((handle): PooledSession => {
         const pooled: PooledSession = {
           handle,
-          contexts: {},
+          contexts: new Map(),
           installedPackages: new Set(),
           uploadedDatasets: new Map(),
           workDirReady: false,
@@ -229,11 +240,16 @@ export class OpenSandboxAdapter implements ISandboxAdapter {
     return p;
   }
 
-  private async ensureContext(session: PooledSession, lang: SandboxLanguage): Promise<CodeContext> {
-    const existing = session.contexts[lang];
+  private async ensureContext(
+    session: PooledSession,
+    sessionKey: string,
+    lang: SandboxLanguage,
+  ): Promise<CodeContext> {
+    const ctxKey = `${sessionKey}:${lang}`;
+    const existing = session.contexts.get(ctxKey);
     if (existing) return existing;
     const created = await session.handle.createContext(lang);
-    session.contexts[lang] = created;
+    session.contexts.set(ctxKey, created);
     return created;
   }
 
@@ -241,6 +257,7 @@ export class OpenSandboxAdapter implements ISandboxAdapter {
     session: PooledSession,
     input: SandboxInput,
     userId: string,
+    sessionWorkDir: string,
   ): Promise<void> {
     const entries: Array<{ path: string; data: Uint8Array | string }> = [];
     const safeUser = userId.replace(/[^a-zA-Z0-9_-]/g, "_") || DEFAULT_USER_ID;
@@ -273,7 +290,7 @@ export class OpenSandboxAdapter implements ISandboxAdapter {
       if (!cleanRel || cleanRel.split("/").some((s) => s === ".." || s === "." || s === "")) {
         throw new NangoError("POLICY_DENIED", `Invalid sandbox input file path: '${relPath}'`);
       }
-      entries.push({ path: `/work/${cleanRel}`, data: buf });
+      entries.push({ path: `${sessionWorkDir}/${cleanRel}`, data: buf });
     }
 
     if (entries.length > 0) {
@@ -283,6 +300,7 @@ export class OpenSandboxAdapter implements ISandboxAdapter {
 
   private async ensurePackages(
     session: PooledSession,
+    context: CodeContext,
     packages: readonly string[] | undefined,
     lang: SandboxLanguage,
     signal?: AbortSignal,
@@ -299,8 +317,23 @@ export class OpenSandboxAdapter implements ISandboxAdapter {
     }
     if (toInstall.length === 0) return;
 
+    if (!session.pythonExecutable) {
+      const probe = await session.handle
+        .runCode("import sys; sys.executable", { context, signal })
+        .catch(() => null);
+      const rawExe = probe?.result[0]?.text?.trim() ?? "";
+      const unquoted =
+        (rawExe.startsWith("'") && rawExe.endsWith("'")) ||
+        (rawExe.startsWith('"') && rawExe.endsWith('"'))
+          ? rawExe.slice(1, -1)
+          : rawExe;
+      session.pythonExecutable = unquoted.replace(/'/g, "") || "python3";
+    }
+
+    const pyExe = session.pythonExecutable;
     const quoted = toInstall.map((p) => `'${p}'`).join(" ");
-    const installCmd = `if command -v uv >/dev/null 2>&1; then uv pip install --system --break-system-packages -q ${quoted}; else pip install --break-system-packages -q ${quoted}; fi`;
+    const pipFallback = `'${pyExe}' -m pip install --break-system-packages -q ${quoted}`;
+    const installCmd = `if command -v uv >/dev/null 2>&1; then uv pip install --python '${pyExe}' --break-system-packages -q ${quoted} || ${pipFallback}; else ${pipFallback}; fi`;
     const res = await session.handle.runCommand(installCmd, signal);
     if (res.exitCode !== 0) {
       throw new NangoError(
@@ -318,7 +351,9 @@ export class OpenSandboxAdapter implements ISandboxAdapter {
     const startedAt = Date.now();
     const lang: SandboxLanguage = input.language === "javascript" ? "javascript" : "python";
     const userId = input.userId ?? DEFAULT_USER_ID;
-    const sessionKey = input.sessionId?.trim() || userId;
+    const safeUser = userId.replace(/[^a-zA-Z0-9_-]/g, "_") || DEFAULT_USER_ID;
+    const sessionKey = input.sessionId?.trim().replace(/[^a-zA-Z0-9_-]/g, "_") || safeUser;
+    const sessionWorkDir = `/work/sessions/${sessionKey}`;
     const timeoutMs = input.timeoutMs ?? this.opts.defaultTimeoutMs?.() ?? 60_000;
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
     const combinedSignal = input.signal
@@ -327,38 +362,33 @@ export class OpenSandboxAdapter implements ISandboxAdapter {
 
     const executeInSession = async (session: PooledSession): Promise<SandboxOutput> => {
       if (!session.workDirReady) {
-        await session.handle.runCommand("mkdir -p /work/tmp/data", combinedSignal);
+        await session.handle.runCommand("mkdir -p /work/tmp/data /work/sessions", combinedSignal);
         session.workDirReady = true;
       }
-      await this.uploadInputs(session, input, userId);
-      await this.ensurePackages(session, input.packages, lang, combinedSignal);
-      const context = await this.ensureContext(session, lang);
+      await this.uploadInputs(session, input, userId, sessionWorkDir);
+      const context = await this.ensureContext(session, sessionKey, lang);
+      await this.ensurePackages(session, context, input.packages, lang, combinedSignal);
 
       const paramsJson = JSON.stringify(input.params ?? {});
       if (lang === "python") {
-        const preamble = [
-          "import json as __nango_json, os as __nango_os",
-          "__nango_os.makedirs('/work/tmp/data', exist_ok=True)",
-          "__nango_os.chdir('/work')",
-          "DATA_DIR = './tmp/data'",
-          `params = __nango_json.loads(${JSON.stringify(paramsJson)})`,
-          "__nango_emitted = {}",
-          "class _NangoBridge:",
-          "    def dataset_path(self, name): return f'./tmp/data/{name}/part-001.parquet'",
-          "    def emit(self, values=None, **kwargs):",
-          "        if isinstance(values, dict): __nango_emitted.update(values)",
-          "        if kwargs: __nango_emitted.update(kwargs)",
-          "nango = _NangoBridge()",
-        ].join("\n");
-        await session.handle.runCode(preamble, { context, signal: combinedSignal });
+        await session.handle.runCode(
+          buildPythonBridgePreamble(paramsJson, {
+            workDir: sessionWorkDir,
+            dataDir: "/work/tmp/data",
+          }),
+          {
+            context,
+            signal: combinedSignal,
+          },
+        );
       } else {
         const preamble = [
-          "try { process.chdir('/work'); } catch {}",
-          "globalThis.DATA_DIR = './tmp/data';",
+          `try { require('node:fs').mkdirSync(${JSON.stringify(sessionWorkDir)}, { recursive: true }); process.chdir(${JSON.stringify(sessionWorkDir)}); } catch {}`,
+          "globalThis.DATA_DIR = '/work/tmp/data';",
           `globalThis.params = JSON.parse(${JSON.stringify(paramsJson)});`,
           "globalThis.__nango_emitted = {};",
           "globalThis.nango = {",
-          "  datasetPath: (name) => `./tmp/data/${name}/part-001.parquet`,",
+          "  datasetPath: (name) => `/work/tmp/data/${name}/part-001.parquet`,",
           "  emit: (values) => { if (values && typeof values === 'object') Object.assign(globalThis.__nango_emitted, values); },",
           "};",
         ].join("\n");
@@ -369,10 +399,11 @@ export class OpenSandboxAdapter implements ISandboxAdapter {
       const formatted = formatExecutionOutput(exec);
 
       let emittedValues: Record<string, unknown> | undefined;
+      let rawOutputs: SandboxRawOutput[] | undefined;
       if (formatted.exitCode === 0) {
         const readEmitCode =
           lang === "python"
-            ? "__nango_json.dumps(__nango_emitted, default=str)"
+            ? `${PYTHON_CAPTURE_OPEN_FIGS}\n${PYTHON_READ_BRIDGE_STATE}`
             : "JSON.stringify(globalThis.__nango_emitted || {})";
         const emitExec = await session.handle
           .runCode(readEmitCode, { context, signal: combinedSignal })
@@ -387,8 +418,22 @@ export class OpenSandboxAdapter implements ISandboxAdapter {
                 : rawText;
             const parsed = JSON.parse(unquoted);
             const obj = typeof parsed === "string" ? JSON.parse(parsed) : parsed;
-            if (obj && typeof obj === "object" && Object.keys(obj).length > 0) {
-              emittedValues = obj as Record<string, unknown>;
+            if (obj && typeof obj === "object") {
+              if (lang === "python" && ("emitted" in obj || "outputs" in obj)) {
+                const state = obj as { emitted?: unknown; outputs?: unknown };
+                if (
+                  state.emitted &&
+                  typeof state.emitted === "object" &&
+                  Object.keys(state.emitted as Record<string, unknown>).length > 0
+                ) {
+                  emittedValues = state.emitted as Record<string, unknown>;
+                }
+                if (Array.isArray(state.outputs) && state.outputs.length > 0) {
+                  rawOutputs = state.outputs as SandboxRawOutput[];
+                }
+              } else if (Object.keys(obj as Record<string, unknown>).length > 0) {
+                emittedValues = obj as Record<string, unknown>;
+              }
             }
           } catch {
             // Ignore non-JSON emit output.
@@ -406,12 +451,13 @@ export class OpenSandboxAdapter implements ISandboxAdapter {
         durationMs: Date.now() - startedAt,
         truncated: out.truncated || err.truncated,
         ...(emittedValues ? { emittedValues } : {}),
+        ...(rawOutputs ? { rawOutputs } : {}),
       };
     };
 
-    const hadCached = this.sessions.has(sessionKey);
+    const hadCached = this.sessions.has(safeUser);
     try {
-      const session = await this.acquireSession(sessionKey, combinedSignal);
+      const session = await this.acquireSession(safeUser, combinedSignal);
       return await executeInSession(session);
     } catch (err) {
       if (input.signal?.aborted) {
@@ -436,8 +482,8 @@ export class OpenSandboxAdapter implements ISandboxAdapter {
       }
       // If a cached session expired or died remotely, evict and retry once with a fresh container.
       if (hadCached) {
-        await this.evictSession(sessionKey);
-        const fresh = await this.acquireSession(sessionKey, combinedSignal);
+        await this.evictSession(safeUser);
+        const fresh = await this.acquireSession(safeUser, combinedSignal);
         return await executeInSession(fresh);
       }
       throw err;

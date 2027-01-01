@@ -68,7 +68,7 @@ export class WorkspaceManager extends EventEmitter {
       "handoff",
       "update_plan",
       "submit_plan",
-      "memory",
+      "manage_memory",
       "search_sessions",
       "read_session_context",
       "read_tool_output",
@@ -77,8 +77,6 @@ export class WorkspaceManager extends EventEmitter {
       "discard_page_edit",
       "render_markdown",
       "render_code",
-      "render_html",
-      "edit_html",
       "render_table",
       "render_image",
       "render_chart",
@@ -92,7 +90,8 @@ export class WorkspaceManager extends EventEmitter {
               ...new Set([
                 ...agent.allowedTools,
                 ...ALWAYS_ALLOWED_CORE_TOOLS,
-                ...(agent.a2ui ? ["render_ui"] : []),
+                ...(agent.a2ui ? ["render_a2ui"] : []),
+                ...(agent.html ? ["render_html", "edit_html"] : []),
                 ...(agent.slides ? ["render_slides", "edit_slides"] : []),
               ]),
             ]

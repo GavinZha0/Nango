@@ -1,7 +1,7 @@
 # Cross-Session Memory & Two-Tier Context Compaction
 
-> **Scope**: File-first cross-session Memory (`~/Nango/space/users/<userId>/USER.md` for per-user preferences + shared `~/Nango/space/memory/MEMORY.md`, frozen session snapshots, character-budgeted `memory` tool, injection/secret defense) and Two-Tier Context Compaction (`BlobStore` externalization + inline truncation + watermark-based rolling summaries decoupled from Handoff summaries).  
-> **Status**: Implemented — file-first memory, `memory` / `search_sessions` / `read_session_context` tools, Memory UI, BlobStore externalization, inline tool-result truncation, non-LLM digest compaction with watermark. Planned — LLM semantic summarization and model-window-aware thresholds.  
+> **Scope**: File-first cross-session Memory (`~/Nango/space/users/<userId>/USER.md` for per-user preferences + shared `~/Nango/space/memory/MEMORY.md`, frozen session snapshots, character-budgeted `manage_memory` tool, injection/secret defense) and Two-Tier Context Compaction (`BlobStore` externalization + inline truncation + watermark-based rolling summaries decoupled from Handoff summaries).  
+> **Status**: Implemented — file-first memory, `manage_memory` / `search_sessions` / `read_session_context` tools, User Profile Memory editor, BlobStore externalization, inline tool-result truncation, non-LLM digest compaction with watermark. Planned — LLM semantic summarization and model-window-aware thresholds.  
 > **Related Specs**: [Agent Loop & Context](../02-kernel/agent-loop-and-context.md) · [Agents, Prompts & Orchestration](./agents-orchestration-teams.md) · [Safety Guardrails](../01-architecture/security-and-guardrails.md)
 
 ---
@@ -34,14 +34,14 @@ Replaces V1's proposed `user_memory_entry` / `user_memory_quota` DB tables with 
 
 ### 2.2 Frozen Session Snapshot (Preserving Prompt Cache)
 - **Session Start**: `MemoryStore.getFrozenSnapshot()` (called from `resolveSystem`) reads `users/<ctx.userId>/USER.md` + shared `memory/MEMORY.md` (or `memory/agents/<id>.md`) once, caches it per session, and injects it right after the agent `systemPrompt` under `## Cross-Session Memory (Frozen Snapshot)`.
-- **Mid-Session Writes**: Calling the `memory` tool writes atomically to disk immediately, **without mutating the active session's system prompt**—keeping LLM Prompt Cache warm. The agent can call `memory(action: "read")` if it needs live state mid-session.
+- **Mid-Session Writes**: Calling the `manage_memory` tool writes atomically to disk immediately, **without mutating the active session's system prompt**—keeping LLM Prompt Cache warm. The agent can call `manage_memory(action: "read")` if it needs live state mid-session.
 - **Next Session**: Fresh snapshot loaded from disk.
 
-### 2.3 Agent-Driven `memory` Tool & Hard Character Budgets
+### 2.3 Agent-Driven `manage_memory` Tool & Hard Character Budgets
 Single tool with 4 actions (modeled on Hermes / V1 `memory.md`):
 
 ```ts
-memory({
+manage_memory({
   action: "add" | "replace" | "remove" | "read",
   target: "user" | "memory",
   content?: string,     // for add
@@ -85,7 +85,7 @@ Fixes two structural gaps from the P0 prototype (overwriting `session.summary` u
 ### Implemented (Phase 1 & Phase 2)
 - `MemoryStore` (`packages/runtime/src/memory/store.ts`) & `MemoryToolProvider` (`packages/runtime/src/memory/provider.ts`): file-first `users/<userId>/USER.md`, shared `memory/MEMORY.md`, and optional `memory/agents/<agentId>.md` (`memoryScope: "per_agent"`), hard char budgets (`2,000` / `4,000`), secret & control-tag rejection, atomic writes, and per-session frozen snapshot caching wired into `resolveSystem`.
 - Cross-session episodic recall (`search_sessions` & `read_session_context` tools): SQLite `FTS5` `trigram` virtual table (`session_message_fts`, Migration v8) indexing only `text.message` (`user`/`assistant`, excluding `tool.result` errors), scoped strictly by `session.user_id`, with short-token fallback and disposable rebuild (`rebuildSessionSearchIndex()`).
-- REST endpoints (`GET /api/memory`, `PUT /api/memory`) and full-height UI `Memory` editor (`packages/ui/src/components/MemoryView.tsx`).
+- REST endpoints (`GET /api/memory`, `PUT /api/memory`) and side-by-side Personal & Shared Memory editor in User Profile (`packages/ui/src/components/ProfileView.tsx`).
 - Watermark-based `handoff_summary`, `compaction_summary`, `compacted_before_event_id` columns and token-budget-first `compactMessages`: each `step.messages` checkpoint persists `{ messages, inputTokens }`, and `reconstructTranscript` initializes `lastInputTokens` from the last post-watermark step. Compaction triggers on `lastInputTokens >= Math.floor(contextWindow * 0.75)` when token usage is present, and falls back to `estimateChars(messages) > Math.floor(contextWindow * 0.75 * 1.5)` only when `lastInputTokens` is absent/0 (conservative `1.5` chars/token for CJK; image parts weighted at `1,000` chars). Tier 1 prunes only older tool outputs while preserving `blobRef` + `read_tool_output` hints; Tier 2 folds older turns into a deterministic 160-char digest without splitting `tool-call` / `tool-result` pairs.
 - Owner-checked `read_tool_output(ref, offset, limit)` (`OutputReaderToolProvider` in `packages/runtime/src/tools/results.ts`) for paging truncated tool outputs externalized to `BlobStore`.
 

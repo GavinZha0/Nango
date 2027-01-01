@@ -123,7 +123,7 @@ Selected explicitly in `settings.yaml` (no silent fallback between backends):
 2. **`opensandbox` (Optional — Containerized Python & JavaScript with Dynamic Packages)**:
    - Connects to an `opensandbox/server` control plane (see `docker/opensandbox/docker-compose.yaml`, configured with `runtime.execd_image` and `docker.host_ip`) running `opensandbox/code-interpreter` (`entrypoint: ["/opt/code-interpreter/code-interpreter.sh"]`).
    - **Config**: `sandbox.opensandbox.url` (default `http://127.0.0.1:8080`), `sandbox.opensandbox.image` (default `opensandbox/code-interpreter:latest`), optional `sandbox.opensandbox.api_key_ref`.
-   - **Per-Session Container Reuse**: Each chat session reuses a warm container with separate Python and JavaScript `CodeContext`s and idle TTL renewal (`sandbox.opensandbox.ttl_sec`, default `900`).
+   - **Per-User Container Reuse & Per-Session Isolation**: Each user reuses a warm container (preserving installed Python packages across chats) with idle TTL renewal (`sandbox.opensandbox.ttl_min`, default `60`, max `480` = 8 hours), while each chat session gets isolated Python/JS `CodeContext`s and its own `/work/sessions/<sessionId>` working directory.
    - **Dynamic Package Installation**: Supports `packages[]` with per-session deduplication, preferring `uv pip install --system --break-system-packages -q` (falling back to `pip install --break-system-packages -q`) over bridge networking; static Python scan (`sandbox-hard`) is bypassed in `opensandbox` mode since container isolation enforces the boundary.
 
 ### 4.2 Uniform Contract (`ISandboxAdapter`) & Path Masking

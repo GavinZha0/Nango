@@ -487,7 +487,7 @@ sequenceDiagram
 不再依赖 `@copilotkit/*/generative-ui`，改用官方 A2UI v1.0 React 渲染器 `@a2ui/react`（锁定精确版本，以 v1.0 消息夹具做契约测试兜底升级）：
 - **组件目录**：官方基础组件库没有图表与表格，因此注册 Nango 自定义组件库：`Chart`（ECharts：业务图表、拓扑、GEO 地图）、`PlotlyChart`（Plotly：误差棒、箱线图、二维直方图等科学/机器学习图表，承接 Sandbox 中 `plotly.express` 产出的配置）、`DataTable`、`KpiCard`、`Markdown`。
 - **双模式运行**：Live 模式（当前活跃会话）与 Snapshot 模式（历史会话、保存的 Artifact、导出均为只读渲染）。一期 Canvas 只做展示 + 本地交互；阻塞式表单经持久化 `interaction` 在聊天区渲染并回传；Canvas `action` 回传 Agent 放到二期。
-- **Agent 开关**：Agent 定义的 `a2ui` 开关控制是否挂载 `render_ui` 与组件库提示词（节省 token）。
+- **Agent 开关**：Agent 定义的 `a2ui` 开关控制是否挂载 `render_a2ui` 与组件库提示词（节省 token）。
 - **收益**：前端零 CopilotKit 依赖，协议跟进交给官方渲染器，自定义组件与主题自主可控。详见 `docs/04-features/canvas-artifacts-sharing.md`。
 
 ---

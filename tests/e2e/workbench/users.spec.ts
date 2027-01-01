@@ -83,17 +83,23 @@ test.describe("users management", () => {
     await expect(page.getByRole("heading", { name: "User Profile" })).toBeVisible();
     await expect(page.getByText("gavin@example.com")).toBeVisible();
 
-    // Edit personal Memory Profile (USER.md) and verify persistence across reload
-    const textarea = page.getByLabel("Memory Profile");
-    await textarea.fill("- Prefers concise Chinese replies");
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+    // Edit personal Memory Profile (USER.md) and Shared Memory (MEMORY.md), then verify persistence
+    const personalSection = page.locator("section", { hasText: "Memory Profile" });
+    await page.getByLabel("Memory Profile").fill("- Prefers concise Chinese replies");
+    await personalSection.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(personalSection.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+
+    const sharedSection = page.locator("section", { hasText: "Shared Memory" });
+    await page.getByLabel("Shared Memory").fill("- Use Node 26 LTS");
+    await sharedSection.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(sharedSection.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
 
     await page.reload();
     await expect(page).toHaveURL(/\/profile$/);
     await expect(page.getByLabel("Memory Profile")).toHaveValue(
       "- Prefers concise Chinese replies\n",
     );
+    await expect(page.getByLabel("Shared Memory")).toHaveValue("- Use Node 26 LTS\n");
 
     // Open admin-only Audit page from bottom left toolbar and verify auth events table
     await page.getByTitle("Audit").click();

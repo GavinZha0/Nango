@@ -25,7 +25,7 @@
 | Evaluation inputs | Single turn and scripted multi-turn first; an LLM simulated user (persona, goal, stop condition, max turns) later. `repeat: k` runs a case k times for pass^k. |
 | Web Auto engine | The Playwright library in a daemon-managed worker pool, headless by default, one BrowserContext per case. No self-healing. Other engines plug in later behind `UIAutomationDriver`. |
 | Web Auto cases | A case has an `intent`, natural-language `steps`, and/or a `script`. Runs only execute cases that have a script; scripts are saved by a human, so they run directly on the host without a separate enable switch. Turning intents or steps into a script is a chat task, not a test-engine feature (§6.2). |
-| Reports | Test pages own run history and case details. Reports and analyses are produced after runs by agents as A2UI in Canvas via `render_ui` and can be saved as Artifacts. |
+| Reports | Test pages own run history and case details. Reports and analyses are produced after runs by agents as A2UI in Canvas via `render_a2ui` and can be saved as Artifacts. |
 | Data-driven cases | With Agent Eval: a suite-level `dataset` (CSV or dataset ref) expands one case template into many inputs. |
 | Debug-to-test | First from the MCP debugger (`mcp_tool_history`); chat-turn → Eval case arrives with Agent Eval. |
 
@@ -255,7 +255,7 @@ Everything in this section happens outside test execution. A user chats with an 
 2. **Generate (Mode B)**: equivalence classes, boundary values, negative cases, multi-turn scenarios; `create_test_suite` / `create_test_cases` (max 20 per call) write YAML with **`enabled: false`** forced by the server.
 3. **Edit (Mode A)**: `propose_page_edit` stages edits on the open case with a diff; the human clicks Save.
 4. **Run**: `run_test_case` / `run_test_suite` start normal test runs (the same engine and records as UI-started runs) and return when they finish.
-5. **Analyse and report**: `get_test_results` → attribution of each failure with evidence (re-run to detect flakiness, compare with the case intent and the target's current schema or behaviour) → proposed fixes for `test_defect` cases → A2UI report in Canvas via `render_ui` (pass rate, trend, failures by attribution, root causes). Attribution labels and case fixes are saved only after human confirmation.
+5. **Analyse and report**: `get_test_results` → attribution of each failure with evidence (re-run to detect flakiness, compare with the case intent and the target's current schema or behaviour) → proposed fixes for `test_defect` cases → A2UI report in Canvas via `render_a2ui` (pass rate, trend, failures by attribution, root causes). Attribution labels and case fixes are saved only after human confirmation.
 6. **Debug-to-test**: MCP debugger history → verification case; chat turn or `/trace/:taskId` → evaluation case (with Agent Eval).
 7. **Safety**: deleting suites or cases is human-only; no delete tool exists.
 

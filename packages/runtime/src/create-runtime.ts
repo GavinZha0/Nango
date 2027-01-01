@@ -243,7 +243,7 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
     getServerUrl: () => config.get("sandbox.opensandbox.url"),
     getImage: () => config.get("sandbox.opensandbox.image"),
     getApiKey: () => resolveSandboxApiKey(vault, config.get("sandbox.opensandbox.api_key_ref")),
-    getTtlSec: () => config.get("sandbox.opensandbox.ttl_sec"),
+    getTtlMin: () => config.get("sandbox.opensandbox.ttl_min"),
   });
   const sandboxOutputs = new SandboxOutputRegistry({
     store: kernel.store,
@@ -360,6 +360,7 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
       dataSources: agent?.dataSources,
       allowWrites: agent?.allowWrites ?? false,
       a2ui: agent?.a2ui ?? false,
+      html: agent?.html ?? false,
       slides: agent?.slides ?? false,
     };
   };

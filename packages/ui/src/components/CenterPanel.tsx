@@ -10,7 +10,6 @@ import { DataSourceEditor } from "./datasource/DataSourceEditor";
 import { GuardrailsView } from "./guardrails/GuardrailsView";
 import { KbEditor } from "./kb/KbEditor";
 import { McpInspector } from "./mcp/McpInspector";
-import { MemoryView } from "./MemoryView";
 import { ProfileView } from "./ProfileView";
 import { ScheduleEditor } from "./schedules/ScheduleEditor";
 import { SettingsView } from "./SettingsView";
@@ -44,7 +43,6 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
   if (activeSection === "profile") return <ProfileView />;
   if (activeSection === "guardrails") return <GuardrailsView />;
   if (activeSection === "settings") return <SettingsView />;
-  if (activeSection === "memory") return <MemoryView />;
 
   // Task detail view
   if (activeSection === "tasks" && selectedId) {

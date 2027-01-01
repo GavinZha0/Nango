@@ -9,7 +9,6 @@ const VALID_SECTIONS: ReadonlySet<string> = new Set<NavSection>([
   "teams",
   "skills",
   "kb",
-  "memory",
   "schedules",
   "ssh",
   "datasources",
@@ -31,7 +30,6 @@ export const FULLSCREEN_SECTIONS: ReadonlySet<NavSection> = new Set<NavSection>(
   "profile",
   "guardrails",
   "settings",
-  "memory",
 ]);
 
 export interface ParsedRoute {

@@ -85,13 +85,19 @@ describe("CanvasToolProvider", () => {
     expect(tools.map((t) => t.name)).toEqual([
       "render_markdown",
       "render_code",
-      "render_html",
-      "edit_html",
       "render_table",
       "render_image",
       "render_chart",
       "render_report",
     ]);
+
+    const htmlTools = await provider.listTools({
+      agentId: "a1",
+      allowWrites: false,
+      html: true,
+    });
+    expect(htmlTools.map((t) => t.name)).toContain("render_html");
+    expect(htmlTools.map((t) => t.name)).toContain("edit_html");
 
     const slidesTools = await provider.listTools({
       agentId: "a1",
@@ -471,7 +477,7 @@ describe("CanvasToolProvider", () => {
     await kernel.shutdown();
   });
 
-  it("gates render_ui behind caps.a2ui, normalizes/validates v1.0 surfaces, and folds updates", async () => {
+  it("gates render_a2ui behind caps.a2ui, normalizes/validates v1.0 surfaces, and folds updates", async () => {
     const { kernel, session, ctx } = createTestKernel();
     const provider = new CanvasToolProvider({
       store: kernel.store,
@@ -480,14 +486,14 @@ describe("CanvasToolProvider", () => {
     });
 
     const offTools = await provider.listTools({ agentId: "general", allowWrites: false });
-    expect(offTools.some((t) => t.name === "render_ui")).toBe(false);
+    expect(offTools.some((t) => t.name === "render_a2ui")).toBe(false);
 
     const onTools = await provider.listTools({
       agentId: "analyst",
       allowWrites: false,
       a2ui: true,
     });
-    expect(onTools.some((t) => t.name === "render_ui")).toBe(true);
+    expect(onTools.some((t) => t.name === "render_a2ui")).toBe(true);
     const promptBlocks = provider.promptBlocks(
       { agentId: "analyst", allowWrites: false, a2ui: true },
       new Set(onTools.map((t) => t.name)),
@@ -496,14 +502,14 @@ describe("CanvasToolProvider", () => {
 
     // Rejects legacy v0.8 keys and input controls on Canvas display profile
     const v08Err = (await provider.invoke(
-      "render_ui",
+      "render_a2ui",
       { title: "Legacy", messages: [{ surfaceUpdate: { surfaceId: "s1", components: [] } }] },
       ctx,
     )) as ToolOutcome;
     expect(v08Err.ok).toBe(false);
 
     const formOnCanvasErr = (await provider.invoke(
-      "render_ui",
+      "render_a2ui",
       {
         title: "Form",
         messages: [
@@ -521,7 +527,7 @@ describe("CanvasToolProvider", () => {
 
     // Accepts valid v1.0 surface, normalizes misplaced outer components, and folds dataModel update
     const created = (await provider.invoke(
-      "render_ui",
+      "render_a2ui",
       {
         title: "KPI Overview",
         messages: [
@@ -542,7 +548,7 @@ describe("CanvasToolProvider", () => {
     expect(created.ok).toBe(true);
 
     const updated = (await provider.invoke(
-      "render_ui",
+      "render_a2ui",
       {
         title: "KPI Overview",
         messages: [
@@ -723,12 +729,13 @@ describe("CanvasToolProvider", () => {
       });
 
     expect(check("render_report").action).toBe("allow");
-    expect(check("render_ui").action).toBe("allow");
+    expect(check("render_a2ui").action).toBe("allow");
     expect(check("suggest_replies").action).toBe("allow");
     expect(check("ask").action).toBe("allow");
+    expect(check("render_html").action).toBe("deny");
     expect(check("render_slides").action).toBe("deny");
 
-    // Verify normalizeA2uiMessages flattens accidental `props: { ... }` wrappers.
+    // Verify normalizeA2uiMessages flattens `props` wrappers and maps updateDataModel.data -> value.
     const res = validateA2uiMessages(
       [
         {
@@ -738,19 +745,136 @@ describe("CanvasToolProvider", () => {
             components: [{ id: "k1", component: "KpiCard", props: { label: "CPU", value: "45%" } }],
           },
         },
+        {
+          version: "1.0",
+          updateDataModel: { surfaceId: "s1", data: { cpu: 45 } },
+        },
       ],
       A2UI_CANVAS_DISPLAY_SET,
     );
     expect(res.ok).toBe(true);
     if (res.ok) {
       const msg = res.messages[0];
+      expect(msg?.version).toBe("1.0");
       expect(msg && "updateComponents" in msg ? msg.updateComponents.components[0] : null).toEqual({
         id: "k1",
         component: "KpiCard",
         label: "CPU",
         value: "45%",
       });
+      const dm = res.messages[1];
+      expect(dm && "updateDataModel" in dm ? dm.updateDataModel : null).toEqual({
+        surfaceId: "s1",
+        value: { cpu: 45 },
+      });
     }
+
+    // Strict v1.0 key validation rejects unknown op-body and top-level keys on the server.
+    const strictErr = validateA2uiMessages(
+      [
+        {
+          version: "1.0",
+          extraTop: true,
+          updateDataModel: { surfaceId: "s1", value: { ok: true } },
+        },
+        {
+          version: "1.0",
+          updateDataModel: { surfaceId: "s1", value: 1, bogusKey: 2 },
+        },
+      ],
+      A2UI_CANVAS_DISPLAY_SET,
+    );
+    expect(strictErr.ok).toBe(false);
+    if (!strictErr.ok) {
+      expect(strictErr.errors.join("\n")).toContain("unrecognized top-level key(s): extraTop");
+      expect(strictErr.errors.join("\n")).toContain("unrecognized key(s): bogusKey");
+    }
+
+    // render_a2ui resolves sandbox out_... image refs into /api/blobs/raw URLs and strips ref/alt.
+    const sbxReg = new SandboxOutputRegistry({ store: kernel.store, blobs: kernel.blobs });
+    const ses = kernel.createSession({ userId: "alice", activeAgentId: "analyst" });
+    const task = kernel.store.createTask({
+      sessionId: ses.id,
+      title: "Plot",
+      goal: "Plot",
+      status: "running",
+    });
+    const run = kernel.store.createRun({
+      taskId: task.id,
+      executorKind: "builtin",
+      agentId: "analyst",
+    });
+    const [imgRef] = await sbxReg.promoteOutputs(
+      [
+        {
+          kind: "image",
+          title: "Pairplot",
+          mimeType: "image/png",
+          base64: Buffer.from("png-bytes").toString("base64"),
+        },
+      ],
+      {
+        sessionId: ses.id,
+        userId: "alice",
+        taskId: task.id,
+        runId: run.id,
+        agentId: "analyst",
+        workingDir: spaceDir,
+        unattended: false,
+        signal: new AbortController().signal,
+      },
+    );
+    const uiProvider = new CanvasToolProvider({
+      store: kernel.store,
+      blobs: kernel.blobs,
+      emitEvent: () => {},
+      sandboxOutputs: sbxReg,
+    });
+    const uiRes = (await uiProvider.invoke(
+      "render_a2ui",
+      {
+        title: "A2UI with Sandbox Image",
+        messages: [
+          {
+            version: "1.0",
+            createSurface: { surfaceId: "s_img", catalogId: "nango/workspace@1" },
+          },
+          {
+            version: "1.0",
+            updateComponents: {
+              surfaceId: "s_img",
+              components: [
+                { id: "root", component: "Column", children: ["img1"] },
+                { id: "img1", component: "Image", url: imgRef!.ref, alt: "stripped" },
+              ],
+            },
+          },
+        ],
+      },
+      {
+        sessionId: ses.id,
+        userId: "alice",
+        taskId: task.id,
+        runId: run.id,
+        agentId: "analyst",
+        workingDir: spaceDir,
+        unattended: false,
+        signal: new AbortController().signal,
+      },
+    )) as ToolOutcome;
+    expect(uiRes.ok).toBe(true);
+    const savedUi = kernel.store.history.getSessionCanvasItem(ses.id, "s_img");
+    const a2uiPayload = savedUi?.blocks[0]?.payload as A2uiBlockPayload;
+    const uc = a2uiPayload.messages.find((m) => "updateComponents" in m);
+    const imgComp =
+      uc && "updateComponents" in uc
+        ? uc.updateComponents.components.find((c) => c.id === "img1")
+        : undefined;
+    expect(imgComp).toEqual({
+      id: "img1",
+      component: "Image",
+      url: `/api/blobs/raw?path=${encodeURIComponent(imgRef!.blobPath!)}&mime=image%2Fpng`,
+    });
 
     await kernel.shutdown();
   });

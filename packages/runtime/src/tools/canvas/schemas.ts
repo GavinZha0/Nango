@@ -156,11 +156,6 @@ export const ReportBlockInputSchema = z.discriminatedUnion("kind", [
     filename: z.string().trim().min(1).max(200).optional(),
   }),
   z.object({
-    kind: z.literal("html"),
-    blockId: z.string().trim().min(1).max(120).optional(),
-    html: z.string().min(1),
-  }),
-  z.object({
     kind: z.literal("card_list"),
     blockId: z.string().trim().min(1).max(120).optional(),
     cards: z.array(CardListItemSchema).min(1),

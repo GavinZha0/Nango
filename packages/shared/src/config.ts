@@ -83,10 +83,10 @@ export const CONFIG_DEFAULTS = {
     valueType: "string",
     description: "Optional credential name in Vault for OpenSandbox API authentication",
   },
-  "sandbox.opensandbox.ttl_sec": {
-    defaultValue: 900,
+  "sandbox.opensandbox.ttl_min": {
+    defaultValue: 60,
     valueType: "number",
-    description: "Idle TTL in seconds for per-session OpenSandbox containers (60-7200)",
+    description: "Idle TTL in minutes for per-user OpenSandbox containers (1-480, up to 8 hours)",
   },
   "proactive.enabled": {
     defaultValue: false,

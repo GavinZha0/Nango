@@ -35,7 +35,7 @@ skills: ["prod-db-health"]
 kbs: ["project-arch"]
 dataSources: ["prod_pg", "analytics_mysql"]
 sshHosts: []
-a2ui: true                               # planned: mounts render_ui + A2UI catalog prompt (Canvas)
+a2ui: true                               # planned: mounts render_a2ui + A2UI catalog prompt (Canvas)
 ---
 
 You are a pragmatic data analyst. Always inspect table schemas before writing SQL...

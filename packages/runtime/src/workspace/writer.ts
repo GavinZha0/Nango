@@ -54,6 +54,9 @@ export function saveAgentFile(
     ...input,
     id,
     name: input.name ?? id,
+    a2ui: input.a2ui ? true : undefined,
+    html: input.html ? true : undefined,
+    slides: input.slides ? true : undefined,
     sourcePath: filePath,
   });
   const frontmatter: Record<string, unknown> = {
@@ -68,6 +71,7 @@ export function saveAgentFile(
   };
   if (parsed.icon) frontmatter.icon = parsed.icon;
   if (parsed.a2ui) frontmatter.a2ui = true;
+  if (parsed.html) frontmatter.html = true;
   if (parsed.slides) frontmatter.slides = true;
   if (parsed.group) frontmatter.group = parsed.group;
   if (parsed.description) frontmatter.description = parsed.description;
