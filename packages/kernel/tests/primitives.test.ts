@@ -1,0 +1,312 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  BlobStore,
+  InboxManager,
+  KernelStore,
+  NangoKernel,
+  createPrimitives,
+  openKernelDb,
+} from "../src/index.js";
+
+const dirs: string[] = [];
+const makeTemp = () => {
+  const dir = mkdtempSync(join(tmpdir(), "nango-prim-"));
+  dirs.push(dir);
+  return dir;
+};
+
+afterEach(() => {
+  while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
+});
+
+describe("Kernel 7 primitives & external executor persistence", () => {
+  it("supports handoff, updatePlan, spawn, send, join, waitFor, and ask", async () => {
+    const dir = makeTemp();
+    const db = openKernelDb(join(dir, "nango.db"));
+    const store = new KernelStore(db, new BlobStore(join(dir, "blobs")));
+    const inbox = new InboxManager(store);
+
+    const ses = store.createSession({ userId: "alice", activeAgentId: "router" });
+    const task = store.createTask({
+      sessionId: ses.id,
+      title: "Main",
+      goal: "g",
+      status: "running",
+      unattended: true,
+    });
+    const run = store.createRun({ taskId: task.id, executorKind: "builtin", agentId: "router" });
+    const scheduled: string[] = [];
+
+    const prim = createPrimitives({
+      store,
+      inbox,
+      sessionId: ses.id,
+      taskId: task.id,
+      runId: run.id,
+      stepNo: () => 1,
+      scheduleTask: (id) => scheduled.push(id),
+    });
+
+    // handoff mutates session.activeAgentId at runtime
+    const ho = await prim.handoff("analyst", "Routing to data analyst");
+    expect(ho).toEqual({ fromAgentId: "router", toAgentId: "analyst" });
+    expect(store.getSessionOrThrow(ses.id).activeAgentId).toBe("analyst");
+
+    // updatePlan
+    await prim.updatePlan([{ id: "p1", title: "Step 1", status: "pending" }]);
+    expect(store.getTaskOrThrow(task.id).plan).toHaveLength(1);
+
+    // spawnBatch creates internal child sessions (never polluting chat list) & persists agentId/input
+    const batch = await prim.spawnBatch([
+      {
+        title: "Batch 1",
+        goal: "g1",
+        agentId: "analyst",
+        executorKind: "workflow",
+        input: { quarter: "Q4" },
+        joinGroupId: "grp_batch",
+        deliveryMode: "join_all",
+      },
+      {
+        title: "Batch 2",
+        goal: "g2",
+        joinGroupId: "grp_batch",
+        deliveryMode: "join_all",
+      },
+    ]);
+    expect(batch).toHaveLength(2);
+    expect(batch[0]!.agentId).toBe("analyst");
+    expect(batch[0]!.executorKind).toBe("workflow");
+    expect(batch[0]!.input).toEqual({ quarter: "Q4" });
+    expect(store.getSessionOrThrow(batch[0]!.sessionId).userId).toBe("alice");
+    expect(store.listSessions(50, { kind: "chat" }).map((s) => s.id)).toEqual([ses.id]);
+
+    // K-8: notify children also run in their own internal session (never blocking parent lane or polluting chat list)
+    const notifyChild = await prim.spawn({
+      title: "Background notify",
+      goal: "run in background",
+      deliveryMode: "notify",
+    });
+    expect(notifyChild.sessionId).not.toBe(ses.id);
+    expect(notifyChild.parentTaskId).toBe(task.id);
+    expect(store.getSessionOrThrow(notifyChild.sessionId).kind).toBe("internal");
+    expect(store.listSessions(50, { kind: "chat" }).map((s) => s.id)).toEqual([ses.id]);
+
+    // spawn + join
+    const child = await prim.spawn({
+      title: "Sub",
+      goal: "do sub",
+      joinGroupId: "grp1",
+      deliveryMode: "join_all",
+    });
+    expect(scheduled).toContain(child.id);
+    expect((await prim.join("grp1")).completed).toBe(false);
+
+    // send
+    await prim.send(child.id, "focus on Q4");
+    expect(store.listInbox({ sessionId: child.sessionId, status: "unread" })).toHaveLength(1);
+
+    // waitFor marks both task and run sleeping, and respects meta.groupId
+    await prim.waitFor({ eventTypes: ["join_group.completed"], meta: { joinGroupId: "grp1" } });
+    expect(store.getTaskOrThrow(task.id).status).toBe("sleeping");
+    expect(store.getRunOrThrow(run.id).status).toBe("sleeping");
+
+    // Non-matching groupId must NOT wake task; matching groupId wakes it
+    const wrongWake = inbox.enqueue({
+      sessionId: ses.id,
+      source: "task_result",
+      eventType: "join_group.completed",
+      dedupeKey: "wrong_grp",
+      payload: { joinGroupId: "grp_other" },
+    });
+    expect(wrongWake.wokenTasks).toHaveLength(0);
+    expect(store.getTaskOrThrow(task.id).status).toBe("sleeping");
+
+    // Event-arrived-before-waitFor race: waitFor immediately requeues instead of sleeping forever
+    inbox.enqueue({
+      sessionId: ses.id,
+      source: "task_result",
+      eventType: "join_group.completed",
+      dedupeKey: "arrived_early",
+      payload: { joinGroupId: "grp_fast" },
+    });
+    const fastRun = store.createRun({
+      taskId: task.id,
+      executorKind: "builtin",
+      agentId: "analyst",
+    });
+    const fastPrim = createPrimitives({
+      store,
+      inbox,
+      sessionId: ses.id,
+      taskId: task.id,
+      runId: fastRun.id,
+      stepNo: () => 2,
+      scheduleTask: (id) => scheduled.push(id),
+    });
+    await fastPrim.waitFor({
+      eventTypes: ["join_group.completed"],
+      meta: { joinGroupId: "grp_fast" },
+    });
+    expect(store.getTaskOrThrow(task.id).status).toBe("queued");
+    expect(store.getRunOrThrow(fastRun.id).status).toBe("sleeping");
+
+    // ask suspends run and emits outbox notification
+    const { interactionId } = await prim.ask({
+      kind: "plan_confirm",
+      title: "OK?",
+      payload: { steps: 1 },
+    });
+    expect(store.getInteractionOrThrow(interactionId).status).toBe("pending");
+    expect(store.getTaskOrThrow(task.id).status).toBe("waiting_interaction");
+    expect(store.notifications.listOutbox(task.id)).toHaveLength(1);
+
+    db.close();
+  });
+
+  it("persists external executor events, usage, outcomeSummary, and session externalRef", async () => {
+    const dir = makeTemp();
+    const kernel = new NangoKernel({
+      dataDir: dir,
+      resolveExecutorKind: (agentId) => (agentId.startsWith("ext:ep:") ? "a2a" : null),
+    });
+
+    kernel.registerExecutor({
+      kind: "a2a",
+      async *start(ctx) {
+        const make = (type: string, payload: unknown, seq: number) =>
+          ({
+            type,
+            runId: ctx.run.id,
+            taskId: ctx.task.id,
+            sessionId: ctx.sessionId,
+            userId: ctx.userId,
+            stepNo: 1,
+            seq,
+            timestamp: new Date().toISOString(),
+            payload,
+          }) as never;
+        ctx.setExternalRef?.({
+          kind: "a2a",
+          remoteTaskId: "rt_1",
+          endpoint: "http://127.0.0.1:7777/rpc",
+          contextId: "ctx_remote_1",
+        });
+        yield make("text.delta", { delta: "Hi!" }, 1);
+        yield make("tool.call", { toolCallId: "tc_1", toolName: "search", args: { q: "x" } }, 2);
+        yield make("tool.result", { toolCallId: "tc_1", toolName: "search", result: "ok" }, 3);
+        yield make("text.message", { role: "assistant", text: "Hi!" }, 4);
+        yield make(
+          "run.finished",
+          {
+            status: "completed",
+            summary: "Hi!",
+            usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+          },
+          5,
+        );
+      },
+      async cancel() {},
+    });
+
+    kernel.boot();
+    const session = kernel.createSession({ activeAgentId: "ext:ep:bot" });
+    const task = kernel.submitTask({ sessionId: session.id, title: "Greet", goal: "Hello" });
+    await kernel.waitForIdle();
+
+    const finishedTask = kernel.store.getTaskOrThrow(task.id);
+    expect(finishedTask.status).toBe("completed");
+    expect(finishedTask.outcomeSummary).toBe("Hi!");
+
+    const events = kernel.store.listSessionEvents(session.id);
+    expect(events.map((e) => e.eventType)).toEqual([
+      "text.message",
+      "tool.call",
+      "tool.result",
+      "text.message",
+      "run.finished",
+    ]);
+    expect((events[0]!.payload as { role: string; text: string }).role).toBe("user");
+    expect(kernel.store.listRuns({ taskId: task.id })[0]?.usage?.totalTokens).toBe(15);
+    expect(kernel.store.getLastSessionExternalRef(session.id, "ext:ep:bot")?.contextId).toBe(
+      "ctx_remote_1",
+    );
+
+    await kernel.shutdown();
+  });
+
+  it("commits spawnBatch children and plan step bindings atomically (P1-2)", async () => {
+    const dir = makeTemp();
+    const db = openKernelDb(join(dir, "nango.db"));
+    const store = new KernelStore(db, new BlobStore(join(dir, "blobs")));
+    const inbox = new InboxManager(store);
+
+    const ses = store.createSession({ userId: "alice", activeAgentId: "planner" });
+    const initialPlan = [
+      { id: "s1", title: "Step 1", status: "pending" as const },
+      { id: "s2", title: "Step 2", status: "pending" as const, dependsOn: ["s1"] },
+    ];
+    const parent = store.createTask({
+      sessionId: ses.id,
+      title: "Plan Task",
+      goal: "run plan",
+      status: "running",
+    });
+    store.updateTask(parent.id, { plan: initialPlan });
+    const run = store.createRun({ taskId: parent.id, executorKind: "builtin", agentId: "planner" });
+    const emitted: Array<{ type: string; seq?: number }> = [];
+    const scheduled: string[] = [];
+
+    try {
+      const prim = createPrimitives({
+        store,
+        inbox,
+        sessionId: ses.id,
+        taskId: parent.id,
+        runId: run.id,
+        stepNo: () => 1,
+        scheduleTask: (id) => scheduled.push(id),
+        onEvent: (type, _payload, seq) => emitted.push({ type, seq }),
+      });
+
+      // Inject failure inside commitStepCheckpoint -> neither child task nor plan update is persisted.
+      const origCommit = store.commitStepCheckpoint.bind(store);
+      store.commitStepCheckpoint = (() => {
+        throw new Error("injected_checkpoint_failure");
+      }) as typeof store.commitStepCheckpoint;
+
+      await expect(
+        prim.spawnBatch([{ title: "Step 1", goal: "do s1" }], {
+          waitForJoin: true,
+          plan: { steps: initialPlan, stepIds: ["s1"] },
+        }),
+      ).rejects.toThrow(/injected_checkpoint_failure/);
+
+      expect(store.listTasks({ parentTaskId: parent.id })).toHaveLength(0);
+      expect(store.getTaskOrThrow(parent.id).status).toBe("running");
+      expect(store.getTaskOrThrow(parent.id).plan).toEqual(initialPlan);
+      expect(scheduled).toHaveLength(0);
+
+      // Restore and commit normally -> child created, plan updated with taskId+running, events in order.
+      store.commitStepCheckpoint = origCommit;
+      const children = await prim.spawnBatch([{ title: "Step 1", goal: "do s1" }], {
+        waitForJoin: true,
+        plan: { steps: initialPlan, stepIds: ["s1"] },
+      });
+      expect(children).toHaveLength(1);
+      const updatedParent = store.getTaskOrThrow(parent.id);
+      expect(updatedParent.status).toBe("sleeping");
+      expect(updatedParent.plan).toEqual([
+        { id: "s1", title: "Step 1", status: "running", taskId: children[0]!.id },
+        { id: "s2", title: "Step 2", status: "pending", dependsOn: ["s1"] },
+      ]);
+      expect(emitted.map((e) => e.type)).toEqual(["plan.updated", "run.finished"]);
+      expect(scheduled).toEqual([children[0]!.id]);
+    } finally {
+      db.close();
+    }
+  });
+});
