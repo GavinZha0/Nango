@@ -9,7 +9,13 @@ import {
 import { CalendarClock, ExternalLink, Play, RefreshCw, RotateCcw } from "lucide-react";
 import { api, isUsableBuiltinAgent } from "../../lib/api";
 import { fieldInputClass, generateUniqueId, useRequiredFields } from "../../lib/form";
-import { formatDurationMs } from "../../lib/format";
+import {
+  TASK_STATUS_DOT,
+  canCancelTask,
+  canRetryTask,
+  formatSpanDuration,
+  getTaskTotalTokens,
+} from "../../lib/task-meta";
 import { useWorkbenchStore } from "../../store/workbench";
 import { RequiredStar } from "../shared/RequiredStar";
 import { ResourceEditorShell } from "../shared/ResourceEditorShell";
@@ -21,16 +27,6 @@ interface ScheduleEditorProps {
   onRetryTask: (taskId: string) => void;
 }
 
-const STATUS_DOT: Record<string, string> = {
-  queued: "bg-sky-400",
-  running: "bg-blue-500 animate-pulse",
-  waiting_interaction: "bg-amber-500",
-  sleeping: "bg-purple-400",
-  completed: "bg-emerald-500",
-  failed: "bg-red-500",
-  cancelled: "bg-zinc-500",
-};
-
 function toLocalDateTimeValue(iso?: string | null): string {
   const d = iso ? new Date(iso) : new Date(Date.now() + 10 * 60_000);
   if (Number.isNaN(d.getTime())) return "";
@@ -41,13 +37,6 @@ function toLocalDateTimeValue(iso?: string | null): string {
 function localDateTimeToIso(localVal: string): string {
   const d = new Date(localVal);
   return Number.isNaN(d.getTime()) ? "" : d.toISOString();
-}
-
-function formatDuration(startIso: string, endIso: string | null): string | null {
-  if (!endIso) return null;
-  const ms = Date.parse(endIso) - Date.parse(startIso);
-  if (Number.isNaN(ms) || ms < 0) return null;
-  return formatDurationMs(ms);
 }
 
 export function ScheduleEditor({
@@ -516,14 +505,10 @@ export function ScheduleEditor({
             </p>
           ) : (
             history.map(({ task, runs, pendingInteractions }) => {
-              const tokens = runs.reduce((s, r) => s + (r.usage?.totalTokens ?? 0), 0);
-              const duration = formatDuration(task.createdAt, task.completedAt);
-              const canRetry = task.status === "failed" || task.status === "cancelled";
-              const canCancel =
-                task.status === "queued" ||
-                task.status === "running" ||
-                task.status === "waiting_interaction" ||
-                task.status === "sleeping";
+              const tokens = getTaskTotalTokens(runs);
+              const duration = formatSpanDuration(task.createdAt, task.completedAt);
+              const canRetry = canRetryTask(task.status);
+              const canCancel = canCancelTask(task.status);
 
               return (
                 <div
@@ -533,7 +518,7 @@ export function ScheduleEditor({
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-2">
                       <span
-                        className={`h-2 w-2 shrink-0 rounded-full ${STATUS_DOT[task.status] ?? "bg-zinc-400"}`}
+                        className={`h-2 w-2 shrink-0 rounded-full ${TASK_STATUS_DOT[task.status] ?? "bg-zinc-400"}`}
                       />
                       <span className="font-medium capitalize">{task.status}</span>
                       <span className="font-mono text-[10px] text-muted-foreground">

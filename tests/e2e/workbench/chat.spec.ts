@@ -16,6 +16,9 @@ test.describe("workbench chat", () => {
     await page.getByRole("button", { name: "Send" }).click();
 
     await expect(page.getByText(/Echo: Hello from shared fake LLM/)).toBeVisible();
+    // Foreground chat does not clutter the default Background tasks tab, but appears under All.
+    await expect(page.getByRole("button", { name: /Hello from shared fake LLM/ })).toHaveCount(0);
+    await page.getByRole("tab", { name: /^All/ }).click();
     await expect(page.getByRole("button", { name: /Hello from shared fake LLM/ })).toBeVisible();
 
     const reqs = await fakeLlm.requests();
@@ -64,6 +67,8 @@ test.describe("workbench chat", () => {
       await item.click();
 
       await expect(page).toHaveURL(new RegExp(`/tasks/${task.id}$`));
+      await expect(page.getByRole("heading", { name: /E2E Notify Check/ })).toBeVisible();
+      await expect(page.getByRole("heading", { name: /Runs \(1\)/ })).toBeVisible();
       await expect(page.getByTestId("notification-unread-badge")).toHaveCount(0);
 
       await page.reload();

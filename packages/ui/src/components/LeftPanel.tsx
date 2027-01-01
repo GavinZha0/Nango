@@ -11,16 +11,7 @@ import { ScheduleList } from "./schedules/ScheduleList";
 import { AssetImportDialog } from "./shared/AssetImportDialog";
 import { SkillList } from "./skills/SkillList";
 import { SshHostList } from "./ssh/SshHostList";
-
-const STATUS_DOT: Record<string, string> = {
-  queued: "bg-sky-400",
-  running: "bg-blue-500 animate-pulse",
-  waiting_interaction: "bg-amber-500",
-  sleeping: "bg-purple-400",
-  completed: "bg-emerald-500",
-  failed: "bg-red-500",
-  cancelled: "bg-zinc-500",
-};
+import { TaskList } from "./tasks/TaskList";
 
 export function LeftPanel({
   width,
@@ -175,38 +166,9 @@ export function LeftPanel({
       </div>
 
       <div className="flex-1 overflow-y-auto p-2 space-y-1">
-        {activeSection === "tasks" &&
-          (board.length === 0 ? (
-            <p className="px-2 py-6 text-center text-xs text-muted-foreground">
-              No tasks yet. Start a chat on the right.
-            </p>
-          ) : (
-            [...board].reverse().map(({ task, pendingInteractions }) => (
-              <button
-                key={task.id}
-                type="button"
-                onClick={() => selectItem(task.id)}
-                className={`flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${
-                  selectedId === task.id
-                    ? "bg-accent text-foreground"
-                    : "hover:bg-accent/50 text-foreground/90"
-                }`}
-              >
-                <span
-                  className={`mt-1 h-2 w-2 flex-shrink-0 rounded-full ${STATUS_DOT[task.status] ?? "bg-zinc-400"}`}
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate font-medium">{task.title}</div>
-                  <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                    <span>{task.status}</span>
-                    {pendingInteractions.length > 0 && (
-                      <span className="rounded bg-amber-500/15 px-1 text-amber-500">approval</span>
-                    )}
-                  </div>
-                </div>
-              </button>
-            ))
-          ))}
+        {activeSection === "tasks" && (
+          <TaskList board={board} selectedId={selectedId} onSelect={(id) => selectItem(id)} />
+        )}
 
         {activeSection === "teams" &&
           (workspace?.teams.length ? (
