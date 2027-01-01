@@ -111,4 +111,66 @@ describe("L2 Domain: MCP Hub over Streamable HTTP and stdio", () => {
     expect(inv.status).toBe(200);
     expect(JSON.stringify(inv.body)).toContain("42");
   });
+
+  it("recovers MCP HTTP connection after server swap and blocks SSRF metadata URLs", async () => {
+    const mcp1 = await startFakeMcpHttp();
+    const rt = await startTestRuntime();
+    const admin = await rt.admin();
+
+    expect(
+      (
+        await admin.put("/api/workspace/mcp/reconn-http", {
+          name: "Reconnect MCP",
+          transport: "streamable-http",
+          url: mcp1.url,
+          enabled: true,
+        })
+      ).status,
+    ).toBe(200);
+
+    const firstDisc = await admin.post<DiscoverSnapshot>("/api/mcp/servers/reconn-http/discover");
+    expect(firstDisc.status).toBe(200);
+    expect(firstDisc.body.health.status).toBe("connected");
+
+    // Shut down server 1 and point config to a fresh server 2 -> rediscover & invoke cleanly.
+    await mcp1.close();
+    const mcp2 = await startFakeMcpHttp();
+    expect(
+      (
+        await admin.put("/api/workspace/mcp/reconn-http", {
+          name: "Reconnect MCP",
+          transport: "streamable-http",
+          url: mcp2.url,
+          enabled: true,
+        })
+      ).status,
+    ).toBe(200);
+
+    const secondDisc = await admin.post<DiscoverSnapshot>("/api/mcp/servers/reconn-http/discover");
+    expect(secondDisc.status).toBe(200);
+    expect(secondDisc.body.health.status).toBe("connected");
+    const echoTool = secondDisc.body.tools.find((t) => t.rawName === "echo");
+    expect(echoTool).toBeDefined();
+    const inv = await admin.post("/api/mcp/invoke", {
+      serverId: "reconn-http",
+      toolName: echoTool!.name,
+      args: { message: "after-reconnect" },
+    });
+    expect(inv.status).toBe(200);
+    expect(JSON.stringify(inv.body)).toContain("mcp-echo:after-reconnect");
+
+    // SSRF: MCP server URL pointing to cloud metadata IP must fail closed on discover.
+    expect(
+      (
+        await admin.put("/api/workspace/mcp/ssrf-meta", {
+          name: "Metadata SSRF",
+          transport: "streamable-http",
+          url: "http://169.254.169.254/latest/meta-data",
+          enabled: true,
+        })
+      ).status,
+    ).toBe(200);
+    const ssrfDisc = await admin.post<DiscoverSnapshot>("/api/mcp/servers/ssrf-meta/discover");
+    expect(ssrfDisc.status === 400 || ssrfDisc.body.health?.status === "error").toBe(true);
+  });
 });

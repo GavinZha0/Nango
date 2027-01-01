@@ -117,4 +117,53 @@ describe("L2 Runtime: WebSocket RPC lifecycle (dedupe, cancel, retry, reconnect 
     expect(finalTask.outcomeSummary).toContain("Recovered on retry");
     await ws.close();
   });
+
+  it("injects steering mid-run and auto-runs queued follow-up after completion over WS", async () => {
+    const llm = await startFakeLlm();
+    const rt = await startTestRuntime({
+      llm,
+      agents: [agentDef({ id: "supervisor", role: "supervisor" })],
+    });
+    const admin = await rt.admin();
+    const ws = await admin.ws();
+
+    const { session } = await ws.rpc<{ session: { id: string } }>({
+      type: "session.create",
+      activeAgentId: "supervisor",
+    });
+    await ws.rpc({ type: "session.subscribe", sessionId: session.id });
+
+    // Step 1 calls get_current_time (slow enough to queue steering + follow-up while active).
+    llm.enqueue(
+      fakeTurn.toolCall("get_current_time", {}),
+      fakeTurn.text("Steered response", { delayMs: 250 }),
+      fakeTurn.text("Follow-up response"),
+    );
+
+    const first = await ws.rpc<{ task: { id: string } }>({
+      type: "run.start",
+      sessionId: session.id,
+      goal: "Initial request",
+    });
+
+    await ws.rpc({
+      type: "steering.send",
+      sessionId: session.id,
+      text: "Focus on UTC timezone",
+    });
+    await ws.rpc({
+      type: "followup.send",
+      sessionId: session.id,
+      text: "Now summarize the time",
+    });
+
+    await ws.waitForEvent("run.finished", (ev) => ev.taskId === first.task.id);
+    // Follow-up triggers a second task on the same session automatically.
+    await ws.waitForEvent("run.finished", (ev) => ev.taskId !== first.task.id);
+
+    const allMsgs = JSON.stringify(llm.requests.map((r) => r.body.messages));
+    expect(allMsgs).toContain("Focus on UTC timezone");
+    expect(allMsgs).toContain("Now summarize the time");
+    await ws.close();
+  });
 });

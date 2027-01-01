@@ -8,6 +8,7 @@ import {
 } from "@nango/shared";
 
 export interface ExternalAgentRef {
+  key?: string;
   id: string;
   executorKind?: string;
 }
@@ -84,17 +85,20 @@ export function resolveSubmissionTarget(input: ResolveTargetInput): ResolvedSubm
     };
   }
 
-  const ext = input.externalAgents?.find((a) => a.id === input.targetId);
+  const ext = input.externalAgents?.find(
+    (a) => (a.key !== undefined && a.key === input.targetId) || a.id === input.targetId,
+  );
   if (ext) {
+    const resolvedId = ext.key ?? ext.id;
     const strategy: TaskStrategy = input.requestedStrategy ?? "external";
     if (strategy !== "external") {
       throw new NangoError(
         "INVALID_STATE",
-        `External agent '${ext.id}' cannot run strategy '${strategy}'`,
+        `External agent '${resolvedId}' cannot run strategy '${strategy}'`,
       );
     }
     return {
-      agentId: ext.id,
+      agentId: resolvedId,
       executorKind: ext.executorKind ?? "a2a",
       strategy: "external",
       approvalMode: null,
