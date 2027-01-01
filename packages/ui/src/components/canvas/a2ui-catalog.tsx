@@ -1,10 +1,20 @@
 // Nango A2UI v1.0 custom catalog extending the official basic catalog with shared Canvas components.
-import { Suspense, lazy } from "react";
+import { Suspense, createContext, lazy, useContext } from "react";
 import { createComponentImplementation, type ReactCatalogComponent } from "@a2ui/react";
 import { Catalog, basicCatalog, injectBasicCatalogStyles } from "@a2ui/web_core/v1_0";
-import { NANGO_A2UI_CATALOG_ID, type TableBlockPayload } from "@nango/shared";
+import {
+  NANGO_A2UI_CATALOG_ID,
+  type OutcomeRendererMode,
+  type OutcomeRendererSurface,
+  type TableBlockPayload,
+} from "@nango/shared";
 import { TrendingDown, TrendingUp } from "lucide-react";
 import { DataTable } from "./DataTable";
+
+export const A2uiDisplayContext = createContext<{
+  surface: OutcomeRendererSurface;
+  mode: OutcomeRendererMode;
+}>({ surface: "card", mode: "live" });
 
 const LazyEChartsView = lazy(() => import("./EChartsView"));
 const LazyPlotlyView = lazy(() => import("./PlotlyView"));
@@ -61,6 +71,7 @@ const dataTableApi = customSchemaCatalog.components.get("DataTable")!;
 const kpiCardApi = customSchemaCatalog.components.get("KpiCard")!;
 
 const ChartImpl = createComponentImplementation(chartApi, ({ props }) => {
+  const { surface } = useContext(A2uiDisplayContext);
   const p = props as { option?: Record<string, unknown>; dataset?: unknown[] };
   if (!p.option || typeof p.option !== "object") return null;
   const mergedOption: Record<string, unknown> = Array.isArray(p.dataset)
@@ -82,12 +93,13 @@ const ChartImpl = createComponentImplementation(chartApi, ({ props }) => {
         </div>
       }
     >
-      <LazyEChartsView option={mergedOption} surface="card" />
+      <LazyEChartsView option={mergedOption} surface={surface} />
     </Suspense>
   );
 });
 
 const PlotlyChartImpl = createComponentImplementation(plotlyChartApi, ({ props }) => {
+  const { surface } = useContext(A2uiDisplayContext);
   const p = props as { figure?: { data: unknown[]; layout?: Record<string, unknown> } };
   if (!p.figure || !Array.isArray(p.figure.data)) return null;
   return (
@@ -98,12 +110,13 @@ const PlotlyChartImpl = createComponentImplementation(plotlyChartApi, ({ props }
         </div>
       }
     >
-      <LazyPlotlyView figure={p.figure} surface="card" />
+      <LazyPlotlyView figure={p.figure} surface={surface} />
     </Suspense>
   );
 });
 
 const DataTableImpl = createComponentImplementation(dataTableApi, ({ props }) => {
+  const { surface, mode } = useContext(A2uiDisplayContext);
   const p = props as Partial<TableBlockPayload> & { title?: string };
   const rows = Array.isArray(p.rows) ? p.rows : [];
   const columns =
@@ -121,8 +134,8 @@ const DataTableImpl = createComponentImplementation(dataTableApi, ({ props }) =>
         truncated: p.truncated,
         datasetRef: p.datasetRef,
       }}
-      surface="card"
-      mode="live"
+      surface={surface}
+      mode={mode}
       title={p.title}
     />
   );

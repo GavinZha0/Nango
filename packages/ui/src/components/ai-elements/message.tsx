@@ -10,6 +10,7 @@ import {
   type LinkSafetyConfig,
 } from "streamdown";
 import { cn } from "../../lib/cn";
+import { CODE_EXT_MAP, downloadTextFile } from "../../lib/file-utils";
 
 export interface MessageProps extends ComponentProps<"div"> {
   from: "user" | "assistant" | "system";
@@ -67,15 +68,7 @@ function CompactMarkdownTable({ children, className, ...props }: ComponentProps<
     if (!tableRef.current) return;
     const csv = tableDataToCSV(extractTableDataFromElement(tableRef.current));
     if (!csv) return;
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "table.csv";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    downloadTextFile(csv, "table.csv", "text/csv;charset=utf-8;");
   }
 
   const actions = (
@@ -147,21 +140,6 @@ function CompactMarkdownTable({ children, className, ...props }: ComponentProps<
   );
 }
 
-const CODE_EXT_MAP: Record<string, string> = {
-  javascript: "js",
-  typescript: "ts",
-  python: "py",
-  bash: "sh",
-  shell: "sh",
-  markdown: "md",
-  yaml: "yaml",
-  yml: "yml",
-  json: "json",
-  sql: "sql",
-  html: "html",
-  css: "css",
-};
-
 function CompactCodeBlock({ children, className, ...props }: ComponentProps<"pre">) {
   const preRef = useRef<HTMLPreElement | null>(null);
   const [copied, setCopied] = useState(false);
@@ -184,15 +162,7 @@ function CompactCodeBlock({ children, className, ...props }: ComponentProps<"pre
     const text = preRef.current?.textContent ?? "";
     if (!text) return;
     const ext = CODE_EXT_MAP[language.toLowerCase()] ?? (language || "txt");
-    const blob = new Blob([text], { type: "text/plain;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `snippet.${ext}`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    downloadTextFile(text, `snippet.${ext}`);
   }
 
   return (

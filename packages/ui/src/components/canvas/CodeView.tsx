@@ -1,27 +1,7 @@
 import { useState } from "react";
 import { Check, Copy, Download } from "lucide-react";
 import { cn } from "../../lib/cn";
-
-const CODE_EXT_MAP: Record<string, string> = {
-  javascript: "js",
-  js: "js",
-  typescript: "ts",
-  ts: "ts",
-  tsx: "tsx",
-  jsx: "jsx",
-  python: "py",
-  py: "py",
-  bash: "sh",
-  shell: "sh",
-  sh: "sh",
-  markdown: "md",
-  yaml: "yaml",
-  yml: "yml",
-  json: "json",
-  sql: "sql",
-  html: "html",
-  css: "css",
-};
+import { CODE_EXT_MAP, downloadTextFile } from "../../lib/file-utils";
 
 export interface CodeViewProps {
   code: string;
@@ -50,15 +30,7 @@ export function CodeView({
 
   function handleDownload() {
     const ext = CODE_EXT_MAP[language.toLowerCase()] ?? (language || "txt");
-    const blob = new Blob([code], { type: "text/plain;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename ?? `snippet.${ext}`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    downloadTextFile(code, filename ?? `snippet.${ext}`);
   }
 
   return (

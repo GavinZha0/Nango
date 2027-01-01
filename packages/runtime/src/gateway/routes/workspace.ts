@@ -1,4 +1,9 @@
-import { NangoError, type WorkspaceDto } from "@nango/shared";
+import {
+  ALLOWED_IMAGE_UPLOAD_MIMES,
+  ALLOWED_RAW_IMAGE_MIMES,
+  NangoError,
+  type WorkspaceDto,
+} from "@nango/shared";
 import type { Context, Hono } from "hono";
 import {
   commitByStagingId,
@@ -410,14 +415,6 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
     return c.json({ ok: true });
   });
 
-  const ALLOWED_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
-  const ALLOWED_RAW_IMAGE_MIMES = new Set([
-    "image/png",
-    "image/jpeg",
-    "image/webp",
-    "image/gif",
-    "image/svg+xml",
-  ]);
   const MAX_IMAGE_UPLOAD_BYTES = 10 * 1024 * 1024;
   const BLOB_PATH_RE = /^\d{4}-\d{2}\/[a-f0-9]{64}$/;
 
@@ -428,7 +425,7 @@ export function registerWorkspaceRoutes(app: Hono, ctx: GatewayRouteContext): vo
       throw new NangoError("INVALID_STATE", "Multipart field 'file' is required");
     }
     const mimeType = (file.type || "").toLowerCase();
-    if (!ALLOWED_IMAGE_MIMES.has(mimeType)) {
+    if (!ALLOWED_IMAGE_UPLOAD_MIMES.has(mimeType)) {
       throw new NangoError(
         "INVALID_STATE",
         `Unsupported image type '${mimeType || "unknown"}'. Allowed: png, jpeg, webp, gif.`,

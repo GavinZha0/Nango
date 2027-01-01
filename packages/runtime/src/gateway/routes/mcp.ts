@@ -352,7 +352,23 @@ export function registerMcpRoutes(app: Hono, ctx: GatewayRouteContext): void {
   });
 
   app.get("/api/mcp/apps/config", (c) => {
-    return c.json({ sandboxOrigin: ctx.getSandboxOrigin() });
+    const rawOrigin = ctx.getSandboxOrigin();
+    if (!rawOrigin) return c.json({ sandboxOrigin: null });
+    try {
+      const parsed = new URL(rawOrigin);
+      const reqHost = (c.req.header("host") ?? "").split(":")[0]?.trim();
+      if (
+        reqHost &&
+        reqHost !== "127.0.0.1" &&
+        reqHost !== "localhost" &&
+        (parsed.hostname === "127.0.0.1" || parsed.hostname === "0.0.0.0")
+      ) {
+        parsed.hostname = reqHost;
+      }
+      return c.json({ sandboxOrigin: parsed.origin });
+    } catch {
+      return c.json({ sandboxOrigin: rawOrigin });
+    }
   });
 
   // SECURITY: Proxy view-originated MCP Apps tools/call to the same server, app-visible tools only, via ToolInvoker.

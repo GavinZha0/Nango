@@ -1,9 +1,10 @@
 import { useState, type ComponentProps } from "react";
 import type { BlobRef, SandboxOutputRef } from "@nango/shared";
-import { Check, CheckCircle2, ChevronDown, Copy, Loader2, Wrench, X, XCircle } from "lucide-react";
+import { Check, CheckCircle2, ChevronDown, Copy, Loader2, Wrench, XCircle } from "lucide-react";
 import { api, getBlobRawUrl } from "../../lib/api";
 import { formatBytes, formatDurationMs } from "../../lib/format";
 import { cn } from "../../lib/cn";
+import { ImageLightbox } from "../shared/ImageLightbox";
 
 export type ToolState = "running" | "completed" | "error";
 
@@ -209,25 +210,11 @@ export function Tool({
       )}
 
       {enlargedImg && (
-        <div
-          onClick={() => setEnlargedImg(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-6"
-        >
-          <button
-            type="button"
-            onClick={() => setEnlargedImg(null)}
-            aria-label="Close image preview"
-            className="absolute right-4 top-4 rounded-full bg-background/90 p-2 text-foreground shadow"
-          >
-            <X className="h-4 w-4" />
-          </button>
-          <img
-            src={enlargedImg.src}
-            alt={enlargedImg.alt}
-            onClick={(e) => e.stopPropagation()}
-            className="max-h-[90vh] max-w-[90vw] rounded-lg bg-white object-contain shadow-2xl"
-          />
-        </div>
+        <ImageLightbox
+          src={enlargedImg.src}
+          alt={enlargedImg.alt}
+          onClose={() => setEnlargedImg(null)}
+        />
       )}
     </div>
   );

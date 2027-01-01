@@ -4,6 +4,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:f
 import { join } from "node:path";
 import { writeAtomicFile, type BlobStore, type KernelStore } from "@nango/kernel";
 import {
+  IMAGE_EXT_BY_MIME,
+  IMAGE_MIME_BY_EXT,
   NangoError,
   createId,
   type ArtifactDetailDto,
@@ -23,23 +25,6 @@ import {
 const DEFAULT_FOLDER = "general";
 const SAFE_SEGMENT_RE = /^[a-z0-9][a-z0-9_-]{0,80}$/;
 const SAFE_ASSET_RE = /^[a-z0-9_-]+\.(png|jpg|jpeg|webp|gif|svg)$/i;
-
-const MIME_TO_EXT: Record<string, string> = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/webp": "webp",
-  "image/gif": "gif",
-  "image/svg+xml": "svg",
-};
-
-const EXT_TO_MIME: Record<string, string> = {
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  webp: "image/webp",
-  gif: "image/gif",
-  svg: "image/svg+xml",
-};
 
 function slugify(raw: string, fallback: string): string {
   const cleaned = raw
@@ -128,7 +113,7 @@ export class LocalArtifactStore implements ArtifactStorage {
       const payload = (block.payload ?? {}) as Partial<ImageBlockPayload>;
       if (!payload.blobPath) return block;
       const mimeType = payload.mimeType ?? "image/webp";
-      const ext = MIME_TO_EXT[mimeType] ?? "png";
+      const ext = IMAGE_EXT_BY_MIME[mimeType] ?? "png";
       const bytes = this.blobs.readBytes({
         blobId: "",
         path: payload.blobPath,
@@ -541,7 +526,10 @@ export class LocalArtifactStore implements ArtifactStorage {
     const abs = join(this.bundleDir(row.folder, row.slug), "assets", filename);
     if (!existsSync(abs)) return null;
     const ext = filename.split(".").pop()?.toLowerCase() ?? "png";
-    return { bytes: readFileSync(abs), mimeType: EXT_TO_MIME[ext] ?? "application/octet-stream" };
+    return {
+      bytes: readFileSync(abs),
+      mimeType: IMAGE_MIME_BY_EXT[`.${ext}`] ?? "application/octet-stream",
+    };
   }
 
   delete(id: string): boolean {

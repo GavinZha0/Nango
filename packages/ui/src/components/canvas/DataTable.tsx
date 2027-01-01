@@ -1,14 +1,16 @@
 // Self-owned lightweight DataTable shared by Canvas `table` blocks, A2UI DataTable, and Artifacts.
 import { useMemo, useState } from "react";
-import type {
-  OutcomeRendererMode,
-  OutcomeRendererSurface,
-  TableBlockPayload,
-  TableColumnSchema,
+import {
+  rowsToCsv,
+  type OutcomeRendererMode,
+  type OutcomeRendererSurface,
+  type TableBlockPayload,
+  type TableColumnSchema,
 } from "@nango/shared";
 import { ArrowDown, ArrowUp, Check, Copy, Download, Maximize2, X } from "lucide-react";
 import { getDatasetCsvUrl } from "../../lib/api";
 import { cn } from "../../lib/cn";
+import { downloadTextFile } from "../../lib/file-utils";
 
 export interface DataTableProps {
   payload: TableBlockPayload;
@@ -60,22 +62,6 @@ function buildMarkdownTable(
     (r) => `| ${columns.map((c) => esc(formatCell(r[c.name], c))).join(" | ")} |`,
   );
   return [header, sep, ...body].join("\n");
-}
-
-function buildCsv(
-  columns: readonly TableColumnSchema[],
-  rows: readonly Record<string, unknown>[],
-): string {
-  const esc = (v: unknown) => {
-    if (v === null || v === undefined) return "";
-    const s = typeof v === "object" ? JSON.stringify(v) : String(v);
-    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  const lines = [columns.map((c) => esc(c.name)).join(",")];
-  for (const r of rows) {
-    lines.push(columns.map((c) => esc(r[c.name])).join(","));
-  }
-  return lines.join("\r\n");
 }
 
 export function DataTable({ payload, surface, mode, title }: DataTableProps) {
@@ -131,16 +117,15 @@ export function DataTable({ payload, surface, mode, title }: DataTableProps) {
       a.remove();
       return;
     }
-    const csv = buildCsv(columns, sortedRows);
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${(title || "table").replace(/[^a-z0-9_-]+/gi, "_")}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    const csv = rowsToCsv(
+      columns.map((c) => c.name),
+      sortedRows,
+    );
+    downloadTextFile(
+      csv,
+      `${(title || "table").replace(/[^a-z0-9_-]+/gi, "_")}.csv`,
+      "text/csv;charset=utf-8;",
+    );
   }
 
   const toolbar = (

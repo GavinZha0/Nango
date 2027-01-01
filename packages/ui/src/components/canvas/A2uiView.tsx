@@ -16,7 +16,7 @@ import {
 import type { A2uiBlockPayload, OutcomeRendererMode, OutcomeRendererSurface } from "@nango/shared";
 import { AlertTriangle, ChevronDown } from "lucide-react";
 import { MessageResponse } from "../ai-elements/message";
-import { getNangoA2uiCatalog } from "./a2ui-catalog";
+import { A2uiDisplayContext, getNangoA2uiCatalog } from "./a2ui-catalog";
 
 export interface A2uiActionEvent {
   name: string;
@@ -34,7 +34,7 @@ function A2uiMarkdown({ markdown }: MarkdownComponentProps) {
   return <MessageResponse>{markdown}</MessageResponse>;
 }
 
-export default function A2uiView({ payload, mode, onAction }: A2uiViewProps) {
+export default function A2uiView({ payload, surface, mode, onAction }: A2uiViewProps) {
   const [diagOpen, setDiagOpen] = useState(false);
   const [viewState, setViewState] = useState<{
     surfaceModel: SurfaceModel<ReactCatalogComponent> | null;
@@ -118,11 +118,13 @@ export default function A2uiView({ payload, mode, onAction }: A2uiViewProps) {
       )}
 
       {viewState.surfaceModel ? (
-        <MarkdownComponentContext.Provider value={A2uiMarkdown}>
-          <div className={mode === "snapshot" ? "a2ui-snapshot" : undefined}>
-            <A2uiSurface surface={viewState.surfaceModel} />
-          </div>
-        </MarkdownComponentContext.Provider>
+        <A2uiDisplayContext.Provider value={{ surface, mode }}>
+          <MarkdownComponentContext.Provider value={A2uiMarkdown}>
+            <div className={mode === "snapshot" ? "a2ui-snapshot" : undefined}>
+              <A2uiSurface surface={viewState.surfaceModel} />
+            </div>
+          </MarkdownComponentContext.Provider>
+        </A2uiDisplayContext.Provider>
       ) : (
         <div className="rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
           Loading A2UI surface <code className="font-mono">{payload.surfaceId}</code>…

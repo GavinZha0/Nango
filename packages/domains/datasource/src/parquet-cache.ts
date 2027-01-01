@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DuckDBInstance } from "@duckdb/node-api";
-import { DEFAULT_USER_ID, NangoError } from "@nango/shared";
+import { DEFAULT_USER_ID, NangoError, rowsToCsv } from "@nango/shared";
 import type { ColumnSchema, RowBatch } from "./drivers.js";
 
 const SAFE_DATASET_NAME = /^[a-z0-9][a-z0-9_-]{0,127}$/;
@@ -319,19 +319,14 @@ export class ParquetSlotCache {
           : rows[0]
             ? Object.keys(rows[0])
             : [];
-      const escapeCell = (val: unknown): string => {
-        const clean = sanitizePreviewValue(val);
-        if (clean === null || clean === undefined) return "";
-        const str = typeof clean === "object" ? JSON.stringify(clean) : String(clean);
-        return /[",\r\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
-      };
-      const lines = [headers.map(escapeCell).join(",")];
-      for (const row of rows) {
-        lines.push(headers.map((h) => escapeCell(row[h])).join(","));
-      }
+      const sanitizedRows = rows.map((row) => {
+        const clean: Record<string, unknown> = {};
+        for (const h of headers) clean[h] = sanitizePreviewValue(row[h]);
+        return clean;
+      });
       return {
         filename: `${datasetName}.csv`,
-        csv: lines.join("\r\n"),
+        csv: rowsToCsv(headers, sanitizedRows),
         totalRows: rows.length,
       };
     } finally {

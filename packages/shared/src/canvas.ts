@@ -160,3 +160,46 @@ export interface CanvasUpsertPayload {
 
 export type OutcomeRendererSurface = "card" | "maximized" | "viewer" | "thumbnail";
 export type OutcomeRendererMode = "live" | "snapshot";
+
+export const IMAGE_MIME_BY_EXT: Readonly<Record<string, string>> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".svg": "image/svg+xml",
+};
+
+export const IMAGE_EXT_BY_MIME: Readonly<Record<string, string>> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+  "image/gif": "gif",
+  "image/svg+xml": "svg",
+};
+
+export const ALLOWED_IMAGE_UPLOAD_MIMES: ReadonlySet<string> = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+]);
+
+export const ALLOWED_RAW_IMAGE_MIMES: ReadonlySet<string> = new Set(Object.keys(IMAGE_EXT_BY_MIME));
+
+// RFC 4180 CSV serialization shared by Parquet export (backend) and DataTable export (UI).
+export function rowsToCsv(
+  columns: ReadonlyArray<string>,
+  rows: ReadonlyArray<Record<string, unknown>>,
+): string {
+  const escapeCell = (val: unknown): string => {
+    if (val === null || val === undefined) return "";
+    const str = typeof val === "object" ? JSON.stringify(val) : String(val);
+    return /[",\r\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+  };
+  const lines = [columns.map(escapeCell).join(",")];
+  for (const row of rows) {
+    lines.push(columns.map((col) => escapeCell(row[col])).join(","));
+  }
+  return lines.join("\r\n");
+}

@@ -267,6 +267,13 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
     blobs: kernel.blobs,
   });
   artifactStore.reconcileIndex();
+  workspace.on("updated", () => {
+    try {
+      artifactStore.reconcileIndex();
+    } catch {
+      // Non-fatal: keep previous index if a transient write is in progress.
+    }
+  });
   tools.register(
     new MemoryToolProvider({
       store: memoryStore,

@@ -1,5 +1,29 @@
+import { Component, type ReactNode } from "react";
 import type { CanvasBlock, OutcomeRendererMode, OutcomeRendererSurface } from "@nango/shared";
 import { renderCanvasBlock } from "./renderers";
+
+class BlockErrorBoundary extends Component<
+  { kind: string; children: ReactNode },
+  { error: string | null }
+> {
+  state: { error: string | null } = { error: null };
+
+  static getDerivedStateFromError(err: unknown): { error: string } {
+    return { error: err instanceof Error ? err.message : String(err) };
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
+          Failed to render <code className="font-mono">{this.props.kind}</code> block:{" "}
+          {this.state.error}
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 export interface BlockListProps {
   blocks: readonly CanvasBlock[];
@@ -14,16 +38,21 @@ export function BlockList({ blocks, surface, mode, itemId, title }: BlockListPro
     return <div className="py-6 text-center text-xs text-muted-foreground">Loading content…</div>;
   }
 
-  const singleHtml = blocks.length === 1 && blocks[0]?.kind === "html" && surface === "maximized";
+  const singleFullHeight =
+    blocks.length === 1 &&
+    (blocks[0]?.kind === "html" || blocks[0]?.kind === "mcp-app") &&
+    surface === "maximized";
 
   return (
-    <div className={singleHtml ? "flex h-full flex-col" : "space-y-3"}>
+    <div className={singleFullHeight ? "flex h-full flex-col" : "space-y-3"}>
       {blocks.map((block, idx) => (
         <div
           key={block.blockId ?? `${block.kind}_${idx}`}
-          className={singleHtml ? "flex-1 min-h-0" : undefined}
+          className={singleFullHeight ? "min-h-0 flex-1" : undefined}
         >
-          {renderCanvasBlock(block, { surface, mode, itemId, title })}
+          <BlockErrorBoundary kind={block.kind}>
+            {renderCanvasBlock(block, { surface, mode, itemId, title })}
+          </BlockErrorBoundary>
         </div>
       ))}
     </div>

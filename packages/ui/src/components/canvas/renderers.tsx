@@ -16,9 +16,10 @@ import type {
   SlidesBlockPayload,
   TableBlockPayload,
 } from "@nango/shared";
-import { ExternalLink, X } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import { getBlobRawUrl } from "../../lib/api";
 import { MessageResponse } from "../ai-elements/message";
+import { ImageLightbox } from "../shared/ImageLightbox";
 import { CodeView } from "./CodeView";
 import { DataTable } from "./DataTable";
 import { McpAppView } from "./McpAppView";
@@ -186,25 +187,11 @@ function ImageBlockView({
       </figure>
 
       {enlarged && (
-        <div
-          onClick={() => setEnlarged(false)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-6"
-        >
-          <button
-            type="button"
-            onClick={() => setEnlarged(false)}
-            aria-label="Close image preview"
-            className="absolute right-4 top-4 rounded-full bg-background/90 p-2 text-foreground shadow"
-          >
-            <X className="h-4 w-4" />
-          </button>
-          <img
-            src={src}
-            alt={payload.alt ?? payload.caption ?? "Canvas image"}
-            onClick={(e) => e.stopPropagation()}
-            className="max-h-[90vh] max-w-[90vw] rounded-lg bg-white object-contain shadow-2xl"
-          />
-        </div>
+        <ImageLightbox
+          src={src}
+          alt={payload.alt ?? payload.caption ?? "Canvas image"}
+          onClose={() => setEnlarged(false)}
+        />
       )}
     </>
   );
