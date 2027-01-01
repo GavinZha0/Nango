@@ -1,6 +1,7 @@
 import { isValidElement, memo, useRef, useState, type ComponentProps } from "react";
 import type { TokenUsage } from "@nango/shared";
 import { Check, Copy, Download, FileText, Maximize2, RotateCcw, X } from "lucide-react";
+import { createMermaidPlugin } from "@streamdown/mermaid";
 import {
   Streamdown,
   extractTableDataFromElement,
@@ -247,6 +248,13 @@ const STREAMDOWN_COMPONENTS = {
   code: CompactCode,
 };
 
+// SECURITY: Strict Mermaid securityLevel blocks embedded HTML/click handlers in diagrams.
+const STREAMDOWN_PLUGINS = {
+  mermaid: createMermaidPlugin({
+    config: { securityLevel: "strict" },
+  }),
+};
+
 export const MessageResponse = memo(function MessageResponse({
   children,
   isStreaming = false,
@@ -269,9 +277,11 @@ export const MessageResponse = memo(function MessageResponse({
         isAnimating={isStreaming}
         linkSafety={linkSafety}
         components={STREAMDOWN_COMPONENTS}
+        plugins={STREAMDOWN_PLUGINS}
         controls={{
           code: false,
           table: false,
+          mermaid: { fullscreen: true, copy: true, download: true, panZoom: true },
         }}
       >
         {children}

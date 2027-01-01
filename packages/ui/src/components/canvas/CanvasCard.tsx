@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { CanvasBlockKind, CanvasItem } from "@nango/shared";
 import {
+  BarChart3,
   ChevronLeft,
   ChevronRight,
   Code2,
@@ -25,6 +26,7 @@ export function CanvasKindIcon({
 }) {
   if (kinds.length > 1) return <Layers className={className} />;
   const first = kinds[0];
+  if (first === "chart") return <BarChart3 className={className} />;
   if (first === "code") return <Code2 className={className} />;
   if (first === "html") return <FileCode2 className={className} />;
   if (first === "table") return <Table2 className={className} />;

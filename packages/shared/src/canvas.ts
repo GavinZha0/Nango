@@ -77,6 +77,17 @@ export interface ImageBlockPayload {
   caption?: string;
 }
 
+export type ChartEngine = "echarts" | "plotly";
+
+export interface ChartBlockPayload {
+  engine: ChartEngine;
+  option?: Record<string, unknown>;
+  figure?: {
+    data: unknown[];
+    layout?: Record<string, unknown>;
+  };
+}
+
 export type SandboxOutputKind = "image" | "plotly" | "echarts" | "table";
 
 export interface SandboxOutputRef {

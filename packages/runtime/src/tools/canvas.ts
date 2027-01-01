@@ -16,6 +16,7 @@ import {
   type CanvasUpsertPayload,
   type CapabilityGrant,
   type CardListItem,
+  type ChartBlockPayload,
   type ImageBlockPayload,
   type PromptBlock,
   type TableBlockPayload,
@@ -33,6 +34,7 @@ const MAX_MARKDOWN_BYTES = 512 * 1024;
 const MAX_REPORT_BLOCKS = 20;
 const MAX_TABLE_ROWS = 300;
 const MAX_TABLE_BYTES = 1024 * 1024;
+const MAX_CHART_BYTES = 1024 * 1024;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
 const IMAGE_EXT_MIME: Record<string, string> = {
@@ -119,6 +121,20 @@ const RenderImageSchema = z.object({
   mode: z.enum(["replace", "append"]).optional(),
 });
 
+const PlotlyFigureSchema = z.object({
+  data: z.array(z.record(z.string(), z.unknown())).min(1),
+  layout: z.record(z.string(), z.unknown()).optional(),
+});
+
+const RenderChartSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  option: z.record(z.string(), z.unknown()).optional(),
+  figure: PlotlyFigureSchema.optional(),
+  ref: z.string().trim().min(1).max(128).optional(),
+  itemId: z.string().trim().min(1).max(120).optional(),
+  mode: z.enum(["replace", "append"]).optional(),
+});
+
 const ReportBlockInputSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("markdown"),
@@ -158,6 +174,13 @@ const ReportBlockInputSchema = z.discriminatedUnion("kind", [
     alt: z.string().max(300).optional(),
     caption: z.string().max(500).optional(),
   }),
+  z.object({
+    kind: z.literal("chart"),
+    blockId: z.string().trim().min(1).max(120).optional(),
+    option: z.record(z.string(), z.unknown()).optional(),
+    figure: PlotlyFigureSchema.optional(),
+    ref: z.string().trim().min(1).max(128).optional(),
+  }),
 ]);
 
 const RenderReportSchema = z.object({
@@ -190,6 +213,16 @@ function summarizeBlocks(blocks: readonly CanvasBlock[]): string {
       const cols = p?.columns?.length ?? 0;
       const base = `${rows.toLocaleString()} rows × ${cols} cols`;
       return p?.datasetRef ? `${p.datasetRef} · ${base}` : base;
+    }
+    if (b.kind === "chart") {
+      const p = b.payload as Partial<ChartBlockPayload> | undefined;
+      if (p?.engine === "plotly") {
+        const n = p.figure?.data?.length ?? 0;
+        return `plotly · ${n} trace${n === 1 ? "" : "s"}`;
+      }
+      const series = (p?.option as { series?: unknown } | undefined)?.series;
+      const n = Array.isArray(series) ? series.length : series ? 1 : 0;
+      return n > 0 ? `echarts · ${n} series` : "echarts";
     }
     if (b.kind === "image") {
       const p = b.payload as Partial<ImageBlockPayload> | undefined;
@@ -245,6 +278,49 @@ function capRowsToByteBudget(
 function isInsideDir(baseDir: string, targetPath: string): boolean {
   const rel = relative(resolve(baseDir), resolve(targetPath));
   return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+}
+
+const JS_FN_STRING_RE = /^\s*(?:async\s+)?(?:function\s*\(|\(?[\w,\s]*\)?\s*=>)/;
+const REMOTE_URL_RE = /(?:^|image:\/\/)\s*(?:https?:)?\/\//i;
+const IMAGE_PROP_KEYS = new Set(["image", "icon", "symbol"]);
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+// SECURITY: ECharts options must be pure JSON with no function strings or remote resource URLs.
+export function validateEChartsOption(
+  option: Record<string, unknown>,
+): { ok: true } | { ok: false; error: string } {
+  const walk = (node: unknown, path: string, depth: number): string | null => {
+    if (depth > 20) return `ECharts option exceeds max nesting depth at '${path}'.`;
+    if (Array.isArray(node)) {
+      for (let i = 0; i < node.length; i++) {
+        const err = walk(node[i], `${path}[${i}]`, depth + 1);
+        if (err) return err;
+      }
+      return null;
+    }
+    if (node && typeof node === "object") {
+      for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+        if (FORBIDDEN_KEYS.has(k)) {
+          return `Forbidden key '${k}' in ECharts option at '${path}'.`;
+        }
+        const nextPath = path ? `${path}.${k}` : k;
+        if (typeof v === "string") {
+          if (JS_FN_STRING_RE.test(v)) {
+            return `Function string not allowed in ECharts option at '${nextPath}'. Use JSON templates instead.`;
+          }
+          if (IMAGE_PROP_KEYS.has(k.toLowerCase()) && REMOTE_URL_RE.test(v)) {
+            return `Remote URL not allowed in ECharts option at '${nextPath}'.`;
+          }
+        } else {
+          const err = walk(v, nextPath, depth + 1);
+          if (err) return err;
+        }
+      }
+    }
+    return null;
+  };
+  const err = walk(option, "option", 0);
+  return err ? { ok: false, error: err } : { ok: true };
 }
 
 export function applyHtmlEdits(
@@ -329,6 +405,12 @@ export class CanvasToolProvider implements ToolProvider {
         inputSchema: z.toJSONSchema(RenderImageSchema) as Record<string, unknown>,
       },
       {
+        name: "render_chart",
+        description:
+          "Display an interactive chart in the Canvas panel using an ECharts JSON `option`, a Plotly `figure` ({ data, layout }), or a sandbox `emit_chart` output `ref`.",
+        inputSchema: z.toJSONSchema(RenderChartSchema) as Record<string, unknown>,
+      },
+      {
         name: "render_report",
         description:
           "Display a composite multi-block report (combining markdown, code, html, table, image, and card_list blocks) in a single Canvas card.",
@@ -344,6 +426,7 @@ export class CanvasToolProvider implements ToolProvider {
       !mountedTools.has("render_markdown") &&
       !mountedTools.has("render_table") &&
       !mountedTools.has("render_image") &&
+      !mountedTools.has("render_chart") &&
       !mountedTools.has("render_report")
     ) {
       return [];
@@ -357,12 +440,13 @@ export class CanvasToolProvider implements ToolProvider {
         text: [
           "Keep prose, explanations, short inline code blocks, and small Markdown tables (<= 10 rows and <= 6 columns) in chat.",
           "Raw tool outputs (SQL extractions, sandbox outputs) stay in chat tool cards; use Canvas tools for deliverables the user wants to inspect or keep:",
+          "- `render_chart`: interactive ECharts business/topology charts (`option`) or Plotly scientific/ML charts (`figure` or sandbox `emit_chart` `ref`).",
           "- `render_table`: tabular answers (> 10 rows or > 6 columns) or aggregated results from `datasetRef`, sandbox `ref`, or inline rows.",
           "- `render_image`: deliverable plots/images from a sandbox output `ref` or workspace file path (never remote URLs).",
           "- `render_code`: standalone scripts, queries, or configs (writing to disk still uses file tools).",
           "- `render_html`: standalone interactive HTML pages; use `edit_html` for subsequent incremental edits instead of resending the full document.",
           "- `render_markdown`: standalone long-form documents.",
-          "- `render_report`: composite deliverables combining multiple blocks (markdown, table, image, code, html, card_list) in one card.",
+          "- `render_report`: composite deliverables combining multiple blocks (markdown, chart, table, image, code, html, card_list) in one card.",
           'Pass `itemId` to update an existing Canvas card in place (or `mode: "append"` to append blocks) instead of creating duplicate cards.',
         ].join("\n"),
       },
@@ -577,6 +661,103 @@ export class CanvasToolProvider implements ToolProvider {
     };
   }
 
+  private resolveChartPayload(
+    ctx: ToolExecContext,
+    input: {
+      option?: Record<string, unknown>;
+      figure?: { data: Record<string, unknown>[]; layout?: Record<string, unknown> };
+      ref?: string;
+    },
+  ): { ok: true; payload: ChartBlockPayload } | { ok: false; error: ReturnType<typeof toolError> } {
+    const userId = ctx.userId ?? DEFAULT_USER_ID;
+
+    if (input.ref) {
+      const outRef = this.sandboxOutputs?.resolveRef(ctx.sessionId, userId, input.ref) ?? null;
+      if (!outRef) {
+        return {
+          ok: false,
+          error: toolError(
+            "NOT_FOUND",
+            `Sandbox output ref '${input.ref}' not found in this session.`,
+          ),
+        };
+      }
+      if ((outRef.kind !== "plotly" && outRef.kind !== "echarts") || !outRef.blobPath) {
+        return {
+          ok: false,
+          error: toolError("INVALID_ARGUMENT", `Sandbox ref '${input.ref}' is not a chart output.`),
+        };
+      }
+      const rawText = this.blobs.readText({
+        blobId: "",
+        path: outRef.blobPath,
+        sha256: "",
+        sizeBytes: 0,
+        preview: "",
+        contentType: "application/json",
+      });
+      if (Buffer.byteLength(rawText, "utf8") > MAX_CHART_BYTES) {
+        return {
+          ok: false,
+          error: toolError(
+            "INVALID_ARGUMENT",
+            `Chart payload exceeds ${MAX_CHART_BYTES} byte limit.`,
+          ),
+        };
+      }
+      const parsed = JSON.parse(rawText) as Record<string, unknown>;
+      if (outRef.kind === "plotly") {
+        const fig = PlotlyFigureSchema.safeParse(parsed);
+        if (!fig.success) {
+          return {
+            ok: false,
+            error: toolError("INVALID_ARGUMENT", `Invalid Plotly figure: ${fig.error.message}`),
+          };
+        }
+        return { ok: true, payload: { engine: "plotly", figure: fig.data } };
+      }
+      const check = validateEChartsOption(parsed);
+      if (!check.ok) return { ok: false, error: toolError("POLICY_DENIED", check.error) };
+      return { ok: true, payload: { engine: "echarts", option: parsed } };
+    }
+
+    if (input.option) {
+      if (Buffer.byteLength(JSON.stringify(input.option), "utf8") > MAX_CHART_BYTES) {
+        return {
+          ok: false,
+          error: toolError(
+            "INVALID_ARGUMENT",
+            `ECharts option exceeds ${MAX_CHART_BYTES} byte limit.`,
+          ),
+        };
+      }
+      const check = validateEChartsOption(input.option);
+      if (!check.ok) return { ok: false, error: toolError("POLICY_DENIED", check.error) };
+      return { ok: true, payload: { engine: "echarts", option: input.option } };
+    }
+
+    if (input.figure) {
+      if (Buffer.byteLength(JSON.stringify(input.figure), "utf8") > MAX_CHART_BYTES) {
+        return {
+          ok: false,
+          error: toolError(
+            "INVALID_ARGUMENT",
+            `Plotly figure exceeds ${MAX_CHART_BYTES} byte limit.`,
+          ),
+        };
+      }
+      return { ok: true, payload: { engine: "plotly", figure: input.figure } };
+    }
+
+    return {
+      ok: false,
+      error: toolError(
+        "INVALID_ARGUMENT",
+        "Provide one of `option` (ECharts), `figure` (Plotly), or sandbox `ref`.",
+      ),
+    };
+  }
+
   async invoke(toolName: string, args: unknown, ctx: ToolExecContext): Promise<unknown> {
     if (toolName === "render_markdown") {
       const parsed = RenderMarkdownSchema.safeParse(args);
@@ -655,6 +836,19 @@ export class CanvasToolProvider implements ToolProvider {
       });
     }
 
+    if (toolName === "render_chart") {
+      const parsed = RenderChartSchema.safeParse(args);
+      if (!parsed.success) return toolError("INVALID_ARGUMENT", parsed.error.message);
+      const resolved = this.resolveChartPayload(ctx, parsed.data);
+      if (!resolved.ok) return resolved.error;
+      return this.upsertItem(ctx, {
+        itemId: parsed.data.itemId,
+        title: parsed.data.title,
+        mode: parsed.data.mode,
+        blocks: [{ blockId: createId("blk"), kind: "chart", payload: resolved.payload }],
+      });
+    }
+
     if (toolName === "render_report") {
       const parsed = RenderReportSchema.safeParse(args);
       if (!parsed.success) return toolError("INVALID_ARGUMENT", parsed.error.message);
@@ -698,6 +892,10 @@ export class CanvasToolProvider implements ToolProvider {
           const resolved = this.resolveImagePayload(ctx, b);
           if (!resolved.ok) return resolved.error;
           blocks.push({ blockId, kind: "image", payload: resolved.payload });
+        } else if (b.kind === "chart") {
+          const resolved = this.resolveChartPayload(ctx, b);
+          if (!resolved.ok) return resolved.error;
+          blocks.push({ blockId, kind: "chart", payload: resolved.payload });
         }
       }
       return this.upsertItem(ctx, { itemId, title, mode, blocks });

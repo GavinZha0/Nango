@@ -1,9 +1,10 @@
 // Unified Canvas & Artifact block renderer registry (Phase 1: markdown, code, html, card_list).
-import { useState, type ReactNode } from "react";
+import { Suspense, lazy, useState, type ReactNode } from "react";
 import type {
   CanvasBlock,
   CanvasBlockKind,
   CardListBlockPayload,
+  ChartBlockPayload,
   CodeBlockPayload,
   HtmlBlockPayload,
   ImageBlockPayload,
@@ -17,6 +18,9 @@ import { getBlobRawUrl } from "../../lib/api";
 import { MessageResponse } from "../ai-elements/message";
 import { CodeView } from "./CodeView";
 import { DataTable } from "./DataTable";
+
+const LazyEChartsView = lazy(() => import("./EChartsView"));
+const LazyPlotlyView = lazy(() => import("./PlotlyView"));
 
 const DEFAULT_HTML_CSP =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none';";
@@ -212,6 +216,33 @@ const imageRenderer: OutcomeRenderer<ReactNode> = {
   },
 };
 
+const chartRenderer: OutcomeRenderer<ReactNode> = {
+  kind: "chart",
+  render(block, ctx) {
+    const payload = (block.payload ?? {}) as Partial<ChartBlockPayload>;
+    const fallback = (
+      <div className="flex h-[280px] items-center justify-center text-xs text-muted-foreground">
+        Loading chart…
+      </div>
+    );
+    if (payload.engine === "plotly" && payload.figure) {
+      return (
+        <Suspense fallback={fallback}>
+          <LazyPlotlyView figure={payload.figure} surface={ctx.surface} />
+        </Suspense>
+      );
+    }
+    if (payload.option) {
+      return (
+        <Suspense fallback={fallback}>
+          <LazyEChartsView option={payload.option} surface={ctx.surface} />
+        </Suspense>
+      );
+    }
+    return <div className="text-xs text-muted-foreground">Missing chart payload.</div>;
+  },
+};
+
 const registry = new Map<CanvasBlockKind, OutcomeRenderer<ReactNode>>([
   [markdownRenderer.kind, markdownRenderer],
   [codeRenderer.kind, codeRenderer],
@@ -219,6 +250,7 @@ const registry = new Map<CanvasBlockKind, OutcomeRenderer<ReactNode>>([
   [cardListRenderer.kind, cardListRenderer],
   [tableRenderer.kind, tableRenderer],
   [imageRenderer.kind, imageRenderer],
+  [chartRenderer.kind, chartRenderer],
 ]);
 
 export function registerOutcomeRenderer(renderer: OutcomeRenderer<ReactNode>): void {

@@ -6,13 +6,18 @@ import { NangoKernel } from "@nango/kernel";
 import type {
   CanonicalEvent,
   CapabilityGrant,
+  ChartBlockPayload,
   ImageBlockPayload,
   TableBlockPayload,
   ToolExecContext,
   ToolOutcome,
 } from "@nango/shared";
 import { afterEach, describe, expect, it } from "vitest";
-import { CanvasToolProvider, applyHtmlEdits } from "../../src/tools/canvas.js";
+import {
+  CanvasToolProvider,
+  applyHtmlEdits,
+  validateEChartsOption,
+} from "../../src/tools/canvas.js";
 import { SandboxOutputRegistry } from "../../src/tools/sandbox-outputs.js";
 
 const tempDirs: string[] = [];
@@ -74,6 +79,7 @@ describe("CanvasToolProvider", () => {
       "edit_html",
       "render_table",
       "render_image",
+      "render_chart",
       "render_report",
     ]);
 
@@ -365,6 +371,84 @@ describe("CanvasToolProvider", () => {
     )) as ToolOutcome;
     expect(escaped.ok).toBe(false);
     if (!escaped.ok) expect(escaped.error.code).toBe("POLICY_DENIED");
+
+    await kernel.shutdown();
+  });
+
+  it("renders ECharts, Plotly, and sandbox emit_chart refs while blocking unsafe ECharts options", async () => {
+    const { kernel, session, ctx } = createTestKernel();
+    const sandboxOutputs = new SandboxOutputRegistry({
+      store: kernel.store,
+      blobs: kernel.blobs,
+    });
+    const provider = new CanvasToolProvider({
+      store: kernel.store,
+      blobs: kernel.blobs,
+      sandboxOutputs,
+      emitEvent: () => {},
+    });
+
+    // Valid ECharts JSON option succeeds
+    const ecOk = (await provider.invoke(
+      "render_chart",
+      {
+        title: "Revenue Trend",
+        option: {
+          xAxis: { type: "category", data: ["Q1", "Q2", "Q3"] },
+          yAxis: { type: "value" },
+          series: [{ type: "bar", data: [120, 200, 150] }],
+        },
+      },
+      ctx,
+    )) as ToolOutcome;
+    expect(ecOk.ok).toBe(true);
+
+    // Function string and remote image URL in ECharts option are blocked
+    expect(
+      validateEChartsOption({ tooltip: { formatter: "function(p) { return p.value; }" } }).ok,
+    ).toBe(false);
+    expect(
+      validateEChartsOption({ series: [{ symbol: "image://https://evil.example/x.png" }] }).ok,
+    ).toBe(false);
+    const unsafeRes = (await provider.invoke(
+      "render_chart",
+      { title: "Unsafe", option: { tooltip: { formatter: "(p) => p.name" } } },
+      ctx,
+    )) as ToolOutcome;
+    expect(unsafeRes.ok).toBe(false);
+    if (!unsafeRes.ok) expect(unsafeRes.error.code).toBe("POLICY_DENIED");
+
+    // Sandbox Plotly figure ref promotes and renders cleanly
+    const plotlyJson = JSON.stringify({
+      data: [{ type: "box", y: [1, 2, 3, 4, 10] }],
+      layout: { title: "Distribution" },
+    });
+    const [chartRef] = await sandboxOutputs.promoteOutputs(
+      [
+        {
+          kind: "plotly",
+          title: "Distribution",
+          mimeType: "application/json",
+          traceTypes: ["box"],
+          base64: Buffer.from(plotlyJson, "utf8").toString("base64"),
+        },
+      ],
+      ctx,
+    );
+    const plOk = (await provider.invoke(
+      "render_chart",
+      { title: "Box Plot", ref: chartRef!.ref },
+      ctx,
+    )) as ToolOutcome;
+    expect(plOk.ok).toBe(true);
+    if (!plOk.ok) throw new Error("unexpected");
+    const plItem = kernel.store.history.getSessionCanvasItem(
+      session.id,
+      (plOk.data as { itemId: string }).itemId,
+    );
+    const plPayload = plItem?.blocks[0]?.payload as ChartBlockPayload;
+    expect(plPayload.engine).toBe("plotly");
+    expect(plPayload.figure?.data).toHaveLength(1);
 
     await kernel.shutdown();
   });
