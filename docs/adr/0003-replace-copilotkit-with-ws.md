@@ -1,6 +1,8 @@
 # ADR-0003: Replace CopilotKit with `useNangoChat` + WebSocket `client_tool` RPC
 
-> **Status note (2026-12-28)**: Implemented — `useNangoChat` and `client_tool` co-editing (`propose_page_edit` / `discard_page_edit`) ship in `packages/ui`; the self-owned A2UI v1.0 renderer is not yet built.
+> **Status note (2026-12-28)**: Implemented — `useNangoChat` and `client_tool` co-editing (`propose_page_edit` / `discard_page_edit`) ship in `packages/ui`; the A2UI renderer is not yet built.
+>
+> **Amendment (2026-12-31)**: The self-owned A2UI renderer is superseded: Nango uses the official `@a2ui/react` renderer (pinned exact version) plus a Nango custom catalog (`Chart` = ECharts, `PlotlyChart` = Plotly, `DataTable`, `KpiCard`, `Markdown`). CopilotKit stays removed. See [canvas-artifacts-sharing.md](../04-features/canvas-artifacts-sharing.md).
 
 - **Status**: Accepted (Implementation scheduled for P1)
 - **Date**: 2026-12-20

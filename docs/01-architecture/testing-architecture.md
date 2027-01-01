@@ -106,4 +106,4 @@ This document describes Nango's **effective testing architecture** across unit (
 ### Priority 3 — CI & Planned Features
 - Add a scheduled `nightly` workflow running `pnpm test:slow` and opt-in `pnpm test:live` (non-blocking, credentials from CI secrets).
 - Add E2E backend log capture (`server.log` uploaded on `if: failure()`) once the E2E suite grows and warrants deeper CI forensics.
-- As planned features land (**Workflow DAG**, **Canvas/Artifacts**, **3-tier Testing Platform**, **Desktop Electron shell / OS Keychain**, **Heartbeat/Webhook triggers**, **ACP executor**, **Server Switcher**), ship matching L1/L2 contract tests and one L3 journey per feature in the same PR.
+- As planned features land (**Codeflow**, **Canvas/Artifacts**, **3-tier Testing Platform**, **Desktop Electron shell / OS Keychain**, **Heartbeat/Webhook triggers**, **ACP executor**, **Server Switcher**), ship matching L1/L2 contract tests and one L3 journey per feature in the same PR.

@@ -30,7 +30,7 @@
 ## Configuration & Secrets Policy
 
 - **Avoid environment variables** in application code. Use sensible hardcoded defaults during bootstrap rather than `process.env.*`.
-- **Sensitive configuration** (LLM API keys, agent/MCP tokens, DB/SSH passwords) belongs exclusively in the `credentials` module backed by OS Keychain — never in env vars, SQLite, `~/NangoSpace/`, logs, or LLM context.
+- **Sensitive configuration** (LLM API keys, agent/MCP tokens, DB/SSH passwords) belongs exclusively in the `credentials` module (AES-256-GCM `CredentialVault` in `~/Nango/data/credentials.enc`; master key currently a `0600` file `~/Nango/data/.master.key`, OS Keychain planned with the desktop shell) — never in env vars, SQLite, `~/Nango/space/`, logs, or LLM context.
 - **General configuration** belongs in the `config` module (`~/Nango/space/config/settings.yaml` with a single-source `CONFIG_DEFAULTS` map).
 - **Minimal user-facing settings**: Keep internal tuning parameters as reasonable code defaults. Expose only a small, meaningful set of user- or runtime-relevant options (e.g., tool/command timeouts, extra authorized directories, default model/provider).
 

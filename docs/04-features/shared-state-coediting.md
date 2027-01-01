@@ -14,10 +14,12 @@ Crucially, AI-assisted resource editing is cleanly divided into **two complement
 
 | Dimension | Mode A: Draft Co-Editing (Human-Confirmed) | Mode B: Autonomous Batch Save (Server-Driven) |
 |---|---|---|
-| **Best For** | Fine-grained single-resource editing: refining an Agent's system prompt, editing `SKILL.md`, tuning a test case assertion, updating DataSource/SSH/Schedule forms | High-volume or structured generation: batch-creating 10 regression test cases for an MCP tool, authoring a Workflow DAG JSON, distilling chat notes into a new KB page |
-| **Execution Path** | Frontend `client_tool` RPC (`propose_page_edit` / `discard_page_edit`) | Server-side domain tools (`write_kb_page`, `create_schedule`; planned: `batch_create_test_cases`, `create_workflow`) |
+| **Best For** | Fine-grained single-resource editing: refining an Agent's system prompt, editing `SKILL.md`, tuning a test case assertion, updating DataSource/SSH/Schedule forms | High-volume or structured generation: batch-creating 10 regression test cases for an MCP tool, distilling chat notes into a new KB page |
+| **Execution Path** | Frontend `client_tool` RPC (`propose_page_edit` / `discard_page_edit`) | Server-side domain tools (`write_kb_page`, `create_schedule`; planned: `batch_create_test_cases`) |
 | **Write Barrier** | **Never writes to disk**: stages in-memory form state → computes real diff → highlights amber **Save** button → human clicks Save to persist (or one-click baseline rollback) | Writes directly to `~/Nango/space/` → `WorkspaceManager` atomically reloads snapshot → broadcasts `workspace.updated` over WS → **left panel refreshes automatically** |
 | **Security & Review** | Active-editor / resource-type / read-only guards today (planned: 6 guards + Zod `.strict()`) | Gated by `SecurityGateway` (`auto` prompts on critical calls and on writes unless `allowWrites`; `never` runs autonomously). Batch-created test cases default to `enabled: false` for human review; destructive deletes remain human-only |
+
+**Codeflows use a server-side variant of Mode A**: the agent iterates on a draft held as a Canvas `codeflow` item (create, patch, run, self-repair without approval), and only the user's **Save to Codeflows** click writes `codeflows/` (see [datasources-and-codeflow.md](./datasources-and-codeflow.md)). The publish triggers the same `workspace.updated` reload as Mode B.
 
 Both modes compose seamlessly (planned example): e.g., the QA Copilot can batch-generate 8 MCP test cases to disk via **Mode B**, wait for `workspace.updated` to refresh the list, call `navigate_to` to focus a specific case, and co-edit its assertions with the user via **Mode A**.
 
@@ -36,7 +38,7 @@ flowchart TD
     subgraph Daemon["Runtime Daemon (packages/runtime)"]
         GW["RuntimeGateway<br/>(WS Targeted Routing)"]
         Loop["agent-loop.ts + ToolRegistry<br/>(SecurityGateway)"]
-        Domain["Server Domain Tools<br/>(Tests / Workflow / KB)"]
+        Domain["Server Domain Tools<br/>(Tests / Codeflow / KB)"]
         WM["WorkspaceManager<br/>(fs.watch Atomic Reload)"]
     end
 
@@ -114,7 +116,7 @@ export interface ClientToolRegistration extends ClientToolDescriptor {
 ```
 
 ### 4.1 Declarative Hook (`useClientTool`)
-Any mounted page, editor, or canvas (Workflow graph, Dashboard, MCP debugger) registers its own client-side actions and cleans them up automatically on unmount:
+Any mounted page, editor, or canvas (Codeflow page, Artifact viewer, MCP debugger) registers its own client-side actions and cleans them up automatically on unmount:
 
 ```ts
 useClientTool({
@@ -125,7 +127,7 @@ useClientTool({
 });
 ```
 
-- **Dynamic Server Binding**: `RuntimeGateway` reads `workspaceContext.clientTools` for the session and dynamically wraps them into `ToolRegistry` for the active turn—adding a new page-specific action (e.g., `focus_workflow_node`) requires **zero backend code changes**.
+- **Dynamic Server Binding**: `RuntimeGateway` reads `workspaceContext.clientTools` for the session and dynamically wraps them into `ToolRegistry` for the active turn—adding a new page-specific action (e.g., `focus_codeflow_node`) requires **zero backend code changes**.
 - **Future WebMCP Interop**: Because the registration shape mirrors `document.modelContext.registerTool`, bridging native browser/Electron WebMCP when stabilized requires only a thin adapter.
 
 ### 4.2 Targeted Single-Socket Routing & Team Concurrency
@@ -136,7 +138,7 @@ useClientTool({
 ### 4.3 Six Guards & Zod `.strict()` Single Source of Truth (Planned)
 Today `handleClientTool` enforces: active editor present, matching `resourceType`, not read-only, `draftData` is an object; `applyDraft` returns `appliedFields` and `highlightSave`.
 
-Planned: all 10 editable resource draft schemas (`agent`, `skill`, `kb`, `mcp`, `datasource`, `ssh`, `schedule`, `workflow`, `test_suite`, `test_case`) live in `packages/shared/src/draft-schemas.ts` as `.strict()` Zod schemas (driving frontend validation, JSON Schema export, and compact prompt contracts).
+Planned: all 10 editable resource draft schemas (`agent`, `skill`, `kb`, `mcp`, `datasource`, `ssh`, `schedule`, `codeflow`, `test_suite`, `test_case`) live in `packages/shared/src/draft-schemas.ts` as `.strict()` Zod schemas (driving frontend validation, JSON Schema export, and compact prompt contracts).
 
 `propose_page_edit` enforces 6 guards before mutating form state:
 1. **Active Editor Guard**: Reject if `activeEditor === null`.
@@ -170,20 +172,20 @@ sequenceDiagram
     alt kind === "approval" | "plan_confirm" (Security-Critical)
         UI->>UI: Render fixed AI Elements Confirmation / PlanCard<br/>(shows frozen toolName, args, reason — non-spoofable)
     else kind === "question" | "form" (General Interactive UI)
-        UI->>UI: Render <A2UISurface mode="live" surface={payload.a2ui} /><br/>(choice chips, multi-select, date/time picker, structured form)
+        UI->>UI: Render <A2uiView mode="live" surface={payload.a2ui} /><br/>(choice chips, multi-select, date/time picker, structured form)
     end
 
     Note over UI: Survives page refresh & daemon restart
-    UI->>Kernel: ws: interaction.resolve { interactionId, decision: userAction.context }
-    UI->>UI: Switch surface to <A2UISurface mode="snapshot" /> (read-only)
+    UI->>Kernel: ws: interaction.resolve { interactionId, decision: action.context }
+    UI->>UI: Switch surface to <A2uiView mode="snapshot" /> (read-only)
     Kernel->>Agent: Schedule resumed Run with ctx.resumeInteractions
 ```
 
 ### Why This Split Works Cleanly
 - **Fixed Security Cards (`approval` / `plan_confirm`)**: Tool approvals and plan confirmations always render with Nango's fixed security UI (`Confirmation` component) displaying the exact frozen tool name, parameters, and policy reason—LLMs cannot alter layout or copy to trick users into approving risky actions.
-- **A2UI Surfaces (`question` / `form`)**: Choice selectors, date/time pickers, and multi-field parameter forms all reuse the exact same **A2UI v1.0 Catalog** built for Outcomes/Dashboards.
+- **A2UI Surfaces (`question` / `form`)**: Choice selectors, date/time pickers, and multi-field parameter forms all reuse the same **A2UI v1.0 renderer and catalog** (official `@a2ui/react` + Nango custom catalog) used by Canvas and Artifacts (see [canvas-artifacts-sharing.md](./canvas-artifacts-sharing.md)). Form surfaces are inputs: they stay in chat and are never saved as Artifacts.
   - Built-in convenience helpers (e.g. `ask_user_choice`, `ask_user_form`) compile concise parameters into a standard A2UI Surface JSON stored in `interaction.payload`.
-  - Submitting the A2UI form fires `userAction` → `useNangoChat` dispatches `interaction.resolve` with `userAction.context`.
+  - Submitting the A2UI form fires the v1.0 `action` message → `useNangoChat` dispatches `interaction.resolve` with `action.context`.
   - Historical chats and resolved prompts render automatically in read-only `snapshot` mode with full keyboard accessibility (`Tab`, `Enter`/`Space`, `disabled`, ARIA `role="group"`).
 
 ---
@@ -204,11 +206,11 @@ sequenceDiagram
    - Add optimistic locking (`etag`/`mtime`) on shared-asset saves and GitOps `isReadOnly` mode for Team Server.
    - Add server-side `get_trace_details` tool for Trace L2 drill-down.
 3. **P3 (A2UI Interactive Prompts & Mode B Integration)**:
-   - Wire A2UI v1.0 `<A2UISurface mode="live" | "snapshot" />` into `ChatPanel` for `question` / `form` interactions, mapping `userAction` → `interaction.resolve`.
-   - Connect Mode B server-side batch tools (Testing / Workflow / KB) to `WorkspaceManager` live reload so the left panel updates seamlessly.
+   - Wire `<A2uiView mode="live" | "snapshot" />` into `ChatPanel` for `question` / `form` interactions, mapping A2UI `action` → `interaction.resolve` (ships with Canvas S1).
+   - Connect Mode B server-side batch tools (Testing / KB) and Codeflow publishing to `WorkspaceManager` live reload so the left panel updates seamlessly.
 
 ### Verification Gate
 - **Mode A Co-Editing test**: Open Agent editor → `propose_page_edit` passes all 6 guards & Zod `.strict()` → amber Save highlights → `discard_page_edit` restores exact `preDraft` baseline; invalid field or wrong `resourceType` returns `{ isError: true }`.
 - **Multi-Tab Isolation test**: Connect 2 WS clients → `client_tool.request` delivers only to the session's originating tab.
 - **Mode B Batch Save test**: Server tool writes new test cases → `workspace.updated` fires → UI list updates automatically without clicking Save.
-- **Persisted A2UI Interaction test**: Agent calls `ask(kind="form")` with A2UI payload → refresh browser / restart daemon → A2UI surface renders from SQLite pending `interaction` → submitting `userAction` resolves interaction, switches surface to read-only `snapshot`, and resumes agent run.
+- **Persisted A2UI Interaction test**: Agent calls `ask(kind="form")` with A2UI payload → refresh browser / restart daemon → A2UI surface renders from SQLite pending `interaction` → submitting the A2UI `action` resolves interaction, switches surface to read-only `snapshot`, and resumes agent run.

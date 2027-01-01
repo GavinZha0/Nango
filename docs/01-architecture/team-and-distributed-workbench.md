@@ -10,7 +10,7 @@
 Nango stays a **single-process Node 26 + `node:sqlite` (WAL, `busy_timeout = 5000`)** daemon for both personal desktop usage and small-team internal deployment:
 
 - **Target scale**: 1–20 high-trust engineers/analysts/QA members on an internal network. An AI workbench spends ~99% of wall time waiting on LLM, MCP, network, and DB I/O—WAL mode handles 20 concurrent users easily with zero PostgreSQL deployment burden.
-- **Equal-rights workspace with minimal `admin` / `member` split**: All authenticated users share identical capabilities over shared workspace assets (`agents/`, `teams/`, `skills/`, `kb/`, `workflows/`, `dashboards/`, `tests/`). There are **no** hierarchical RBAC matrices, **no** `owner_id` columns on shared assets, and **no** `visibility` filters. Only two minimal roles exist in `auth.json` (`admin` / `member`, with the first initialized account defaulting to `admin`): `admin` manages user accounts (pre-add with temporary password, reset password, disable, delete), shared credentials (create/update/delete/plaintext unlock), and server config (`PATCH /api/config`); `member` reads masked shared credentials/config and manages only their own personal credentials (`ownerUserId`).
+- **Equal-rights workspace with minimal `admin` / `member` split**: All authenticated users share identical capabilities over shared workspace assets (`agents/`, `teams/`, `skills/`, `kb/`, `codeflows/`, `tests/`). There are **no** hierarchical RBAC matrices, **no** `owner_id` columns on shared assets, and **no** `visibility` filters. Only two minimal roles exist in `auth.json` (`admin` / `member`, with the first initialized account defaulting to `admin`): `admin` manages user accounts (pre-add with temporary password, reset password, disable, delete), shared credentials (create/update/delete/plaintext unlock), and server config (`PATCH /api/config`); `member` reads masked shared credentials/config and manages only their own personal credentials (`ownerUserId`).
 - **Explicit non-goals**: Multi-tenant SaaS isolation, hierarchical RBAC, Docker-mandatory deployment, PostgreSQL migration, or a bespoke "desktop ↔ central server" asset publishing/versioning protocol.
 
 ```mermaid
@@ -46,7 +46,7 @@ To prevent cross-user transcript leakage, task board flooding, approval hijackin
 
 | Subsystem | Shared (Equal-Rights, No `userId`) | User-Isolated (`userId` Required) |
 |---|---|---|
-| **Workspace (`~/Nango/space/`)** | `agents/`, `teams/`, `skills/`, `kb/`, `workflows/`, `dashboards/`, `tests/`, `config/mcp.json`, `config/policies.yaml`, `config/settings.yaml` | Personal memory `users/<userId>/USER.md`, analytics cache `~/Nango/data/cache/datasource/slots/<userId>/` |
+| **Workspace (`~/Nango/space/`)** | `agents/`, `teams/`, `skills/`, `kb/`, `codeflows/`, `tests/`, `config/mcp.json`, `config/policies.yaml`, `config/settings.yaml` | Personal memory `users/<userId>/USER.md`, analytics cache `~/Nango/data/cache/datasource/slots/<userId>/` |
 | **Auth (`~/Nango/data/auth.json`)** | Public `/api/health` | User credentials (`users[]`), session tokens, `displayName(userId)`, password re-verification on `/api/credentials/unlock` |
 | **Credentials (`credentials.enc`)** | Shared service credentials (`ownerUserId` unset) | Personal credentials (`ownerUserId` set): `list`, `resolveSecret` (fail-closed), `update`, `delete`, and `unlockAll` all enforce `ownerUserId === userId`. Uniqueness is `(name, ownerUserId ?? "")`; logical-name lookup prefers the caller's personal credential and falls back to shared. |
 | **Kernel SQLite (`nango.db`)** | `NangoKernel` singleton, global `maxConcurrentRuns` | `session.user_id` (single ownership anchor for `task`, `run`, `run_event`, `interaction`, `inbox`, `outbox`), `mcp_tool_history.user_id`, and `LaneScheduler.maxConcurrentRunsPerUser` |
@@ -71,7 +71,7 @@ Nango manages `~/Nango/space/` purely as **local files without assuming Git**. A
 
 ### 4.1 What Goes in Git vs. Stays Local
 
-- **Tracked in team Git repo**: `agents/`, `teams/`, `skills/`, `kb/`, `workflows/`, `dashboards/`, `tests/`, `config/mcp.json`, `config/datasources.yaml`, `config/ssh.yaml`, `config/policies.yaml`.
+- **Tracked in team Git repo**: `agents/`, `teams/`, `skills/`, `kb/`, `codeflows/`, `tests/`, `config/mcp.json`, `config/datasources.yaml`, `config/ssh.yaml`, `config/policies.yaml`.
 - **Excluded via `.gitignore`**: `config/settings.yaml` (local shell/path tuning), `users/<userId>/USER.md`, `artifacts/`, `exports/`.
 - **Watcher noise guard**: `WorkspaceManager` already ignores `.git/`, `artifacts/`, `exports/`, and `node_modules/` to prevent reload storms during `git pull`.
 

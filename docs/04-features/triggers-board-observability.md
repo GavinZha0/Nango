@@ -29,7 +29,7 @@ flowchart LR
 
 ### 2.1 File-First Schedule Config (`~/Nango/space/config/schedules.yaml`)
 
-Schedules target built-in/external agents (`workflow` / `test_suite` targets are accepted by the schema but rejected with `INVALID_STATE` when fired, since no executor exists; there is no `team` schedule target yet) using a strictly **cron-free interval model** (`startAt`, optional `intervalValue` + `intervalUnit`, optional `endAt`, and IANA `timezone`):
+Schedules target built-in/external agents (`workflow` / `test_suite` targets are accepted by the schema but rejected with `INVALID_STATE` when fired, since no executor exists; there is no `team` schedule target yet; `workflow` is renamed to `codeflow` when the Codeflow engine lands) using a strictly **cron-free interval model** (`startAt`, optional `intervalValue` + `intervalUnit`, optional `endAt`, and IANA `timezone`):
 
 ```yaml
 schedules:
@@ -47,6 +47,8 @@ schedules:
 ```
 
 On each firing `ScheduleTrigger` resolves the target through `resolveSubmissionTarget` (agent strategy, executor kind, and approval mode come from the target agent, not a hardcoded `react`); the task input records `targetType` / `targetId`.
+
+**Post-run actions (planned, schedule-wide)**: the first version only notifies through the outbox on completion or failure. Later, a schedule may declare post-run actions that apply to any target type (for example save the result as an Artifact into a chosen folder, send it by email, or upload it to S3-compatible storage), so codeflows, agents, and test suites share one mechanism.
 
 Agents can manage this file through the `list_schedules` / `create_schedule` / `update_schedule` / `delete_schedule` tools; the Schedules UI (`packages/ui/src/components/schedules/`) edits the same file.
 
@@ -68,7 +70,7 @@ Agents can manage this file through the `list_schedules` / `create_schedule` / `
 
 Powered directly by `GET /api/board` (`kernel.getTaskBoard({ userId })`) plus live WebSocket `CanonicalEvent` updates—zero separate state table. Scoped to the authenticated user's tasks (optional `sessionId` filter); each item returns `{ task, runs, pendingInteractions }`. Planned: an optional read-only team tab for shared scheduled runs (there is no `team` mode flag; behavior is configuration-driven).
 
-- **Unified Across All Work**: Built-in agents, external agents, and scheduled jobs appear in one consistent board (Workflow refreshes and test suite runs once those land).
+- **Unified Across All Work**: Built-in agents, external agents, and scheduled jobs appear in one consistent board (Codeflow runs and test suite runs once those land).
 - **Card Anatomy**:
   - **Status & Hierarchy**: `queued` / `running` / `waiting_interaction` / `sleeping` / `completed` / `failed` / `cancelled`, with expandable child subtasks (for Supervisor fan-out / Plan-Execute).
   - **Plan Progress**: Renders `task.plan` steps (`pending` / `running` / `done` / `failed`).

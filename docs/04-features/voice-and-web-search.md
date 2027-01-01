@@ -50,7 +50,7 @@ Following V2's **"MCP-first, no redundant built-in tools"** rule, V1's 5 custom 
    - Ships one-click templates for **SearXNG (`searxng-local`, local privacy-first)**, **Jina** (`jina-reader`), **Exa** (`exa-search`), and **Tavily** (`tavily-search`), alongside non-search presets (Playwright, Context7, GitHub). Planned: **Brave** and a pre-configured `web-research` virtual tool group.
 3. **Zero-Process Local SearXNG Option (OpenAPI Ingestion)**:
    - For users running a local SearXNG instance without an extra MCP sidecar, the `searxng-local` preset uses `transport: "openapi"` (`baseUrl` / `specUrl` at `http://127.0.0.1:8080`, `toolFilter: ["read-only"]`), so read-only operations from the instance's OpenAPI spec are exposed as tools with zero custom TypeScript adapter code.
-4. **Canvas Presentation (Planned)**: Final user-facing research results render in **Canvas** via A2UI `CardList` citation cards, while intermediate background lookups stay collapsed inside the chat tool trace.
+4. **Canvas Presentation (Planned)**: Final user-facing research results render in **Canvas** as A2UI citation cards (basic `List` / `Card` components), while intermediate background lookups stay collapsed inside the chat tool trace.
 
 ---
 

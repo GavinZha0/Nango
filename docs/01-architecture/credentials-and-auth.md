@@ -64,6 +64,7 @@ Every credential carries an immutable `serviceType` (code enum: `llm`, `mcp`, `o
 | `storage` *(planned)* | `S3CompatibleArtifactStore` | `aws_sigv4` (`accessKeyId` + `secretAccessKey` + optional `sessionToken`) | AWS SDK v4 request signer | Scoped to bucket/prefix; public share uses static snapshots or presigned URLs |
 | `notification` *(planned consumer)* | `OutboxDispatcher` channels | `bearer_token`, `api_key`, `basic_auth` (SMTP) | Slack / Teams / Webhook / SMTP client | Never readable by agents |
 | `testing` *(planned consumer)* | Web-Auto suite variables | `basic_auth`, `api_key`, `bearer_token` | Closure-scoped browser login steps only | Earliest sanitization on output; blocked in assertions & LLM Judge |
+| `website` *(planned)* | Browser tools for chat agents (`browser_act` with `secretRef`) | `basic_auth`, `api_key` | Daemon fills the element through its own browser connection; never via CLI argv, env, or files | Bound to `metadata.origins`; only filled into an element whose frame origin matches; secret fields only into password inputs |
 
 ---
 
@@ -71,7 +72,7 @@ Every credential carries an immutable `serviceType` (code enum: `llm`, `mcp`, `o
 
 ### 4.1 Selective Field Encryption
 `CredentialVault` splits every credential into:
-- **Public metadata** (plaintext JSON, safe for UI display & routing): `id`, `name`, `serviceType`, `authType`, `provider`, plus `metadata` (`apiProtocol`, `baseUrl`, `headerName`, `queryParamName`, `envName`, `username`, `clientId`, `authUrl`, `tokenUrl`, `scopes`, `tokenField`, `ttlSec`, `expiresAt`, `ownerUserId`, `agentIds`, `description`, `keyPreview`).
+- **Public metadata** (plaintext JSON, safe for UI display & routing): `id`, `name`, `serviceType`, `authType`, `provider`, plus `metadata` (`apiProtocol`, `baseUrl`, `headerName`, `queryParamName`, `envName`, `username`, `clientId`, `authUrl`, `tokenUrl`, `scopes`, `tokenField`, `ttlSec`, `expiresAt`, `ownerUserId`, `agentIds`, `description`, `keyPreview`, `origins` for `website` credentials).
 - **Encrypted secret payload** (`ciphertext: "v1:<ivHex>:<authTagHex>:<dataB64>"` using AES-256-GCM with fresh 96-bit random IV per write): `key`, `token`, `password`, `privateKey`, `passphrase`, `clientSecret`, `accessToken`, `refreshToken`, `clientKeyPem`, `secret`.
 
 ### 4.2 Master Key Abstraction (`MasterKeyProvider`)

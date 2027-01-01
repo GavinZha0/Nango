@@ -13,7 +13,7 @@ The kernel provides **7 orthogonal primitives** (`packages/kernel/src/primitives
 | `ask(spec)` | Atomically persist `interaction` + `outbox`, pause run (`waiting_interaction`), release memory |
 
 ## Built-In Strategies (`packages/runtime/src/harness/strategies.ts`)
-Registered on `BuiltinExecutor` by `createRuntime`: `react`, `supervisor`, `plan_execute`. `TaskStrategy` is `react | plan_execute | supervisor | workflow | external`; there is no `router` strategy. Each strategy has an `id` and `version`; unknown strategies are rejected at submission rather than falling back to `react`.
+Registered on `BuiltinExecutor` by `createRuntime`: `react`, `supervisor`, `plan_execute`. `TaskStrategy` is `react | plan_execute | supervisor | workflow | external`; there is no `router` strategy. `workflow` is renamed to `codeflow` when the Codeflow engine lands. Each strategy has an `id` and `version`; unknown strategies are rejected at submission rather than falling back to `react`.
 
 - **`react`**: single `runAgentLoop`.
 - **`supervisor`**: `runAgentLoop` plus orchestration tools. Delegation uses structured briefs (`goal`, `constraints`, `expectedResult`, `evidenceRefs`, `reason`); children never receive the parent transcript.

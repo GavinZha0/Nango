@@ -7,7 +7,7 @@ All files converge under one parent directory (`~/Nango/` by default, or e.g. `/
 
 ## Three-Tier Context & Isolation Model
 1. **Shared Workspace (`~/Nango/space/`) — Source-Agnostic Local Files**:
-   - Single source of truth for shared assets (`config/`, `agents/`, `teams/`, `skills/`, `kb/`, `workflows/`, `dashboards/`, `tests/`, `artifacts/`, `exports/`, `memory/`, `users/`). Loaded into an immutable `WorkspaceSnapshot` and atomically swapped via debounced `fs.watch` (`WorkspaceManager`).
+   - Single source of truth for shared assets (`config/`, `agents/`, `teams/`, `skills/`, `kb/`, `codeflows/`, `tests/`, `artifacts/`, `exports/`, `memory/`, `users/`). Loaded into an immutable `WorkspaceSnapshot` and atomically swapped via debounced `fs.watch` (`WorkspaceManager`).
    - **No Git Assumption**: Nango manages local files directly regardless of whether `~/Nango/space/` is a Git repo. Assets (such as Skills) may be installed via `npx`, downloaded from a URL, cloned via `git`, copied from a local directory, or authored directly. Optional lightweight source provenance metadata (e.g., `{ type: "local" | "github" | "npx" | "url" | "mcp", origin, ... }`, recorded by Skill/KB importers) allows source-aware update checks; Git is simply one optional sync mechanism for teams.
 2. **Per-User Scope (`userId`)**:
    - `session.user_id` isolates sessions, task boards, and WS events; `~/Nango/space/users/<userId>/USER.md` isolates personal memory/preferences; `CredentialVault` supports `ownerUserId` personal credentials; OLAP uses `slots/<userId>/`. All shared assets remain **equal-rights** (zero RBAC or `visibility` columns).
