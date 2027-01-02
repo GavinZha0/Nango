@@ -2,6 +2,7 @@
 import type { ServerType } from "@hono/node-server";
 import { serve } from "@hono/node-server";
 import { createNodeWebSocket } from "@hono/node-ws";
+import type { LocalCodeflowStore } from "@nango/domain-codeflow";
 import type { ParquetSlotCache } from "@nango/domain-datasource";
 import type { ExternalAgentHub } from "@nango/domain-executors";
 import type { McpHubToolProvider } from "@nango/domain-mcp-hub";
@@ -19,6 +20,7 @@ import {
   createId,
   isNangoError,
   type CanonicalEvent,
+  type CodeflowRunResult,
   type OutboxRecord,
   type WorkspaceContext,
   type WorkspaceSnapshot,
@@ -47,6 +49,7 @@ import type { WorkspaceManager } from "../workspace/watcher.js";
 import type { AuthIdentity, LocalAuthManager } from "./auth.js";
 import { AuthRateLimiter } from "./rate-limit.js";
 import { registerArtifactRoutes, registerPublicArtifactShareRoutes } from "./routes/artifacts.js";
+import { registerCodeflowRoutes } from "./routes/codeflows.js";
 import { registerCredentialRoutes } from "./routes/credentials.js";
 import { registerDataSourceRoutes } from "./routes/datasources.js";
 import { registerKbRoutes } from "./routes/kb.js";
@@ -91,6 +94,14 @@ export interface GatewayRouteContext {
   scheduleTrigger?: ScheduleTrigger;
   memory?: MemoryStore;
   artifacts?: LocalArtifactStore;
+  codeflows?: LocalCodeflowStore;
+  runCodeflowDirect?: (opts: {
+    userId: string;
+    code: string;
+    title?: string;
+    inputs?: Record<string, unknown>;
+    signal?: AbortSignal;
+  }) => Promise<CodeflowRunResult>;
   parquetCache?: ParquetSlotCache;
   marketCatalog: readonly unknown[];
   previewAgentPrompt?: (
@@ -122,6 +133,8 @@ export interface RuntimeGatewayOptions {
   scheduleTrigger?: ScheduleTrigger;
   memory?: MemoryStore;
   artifacts?: LocalArtifactStore;
+  codeflows?: LocalCodeflowStore;
+  runCodeflowDirect?: GatewayRouteContext["runCodeflowDirect"];
   sshPool?: SshConnectionPool;
   parquetCache?: ParquetSlotCache;
   sandboxRuntime?: PyodideRuntimeManager;
@@ -155,6 +168,8 @@ export class RuntimeGateway {
   private readonly scheduleTrigger?: ScheduleTrigger;
   private readonly memory?: MemoryStore;
   private readonly artifacts?: LocalArtifactStore;
+  private readonly codeflows?: LocalCodeflowStore;
+  private readonly runCodeflowDirect?: GatewayRouteContext["runCodeflowDirect"];
   private readonly sshPool?: SshConnectionPool;
   private readonly sandboxOrigin = new SandboxOriginServer();
   private readonly parquetCache?: ParquetSlotCache;
@@ -213,6 +228,8 @@ export class RuntimeGateway {
     this.scheduleTrigger = opts.scheduleTrigger;
     this.memory = opts.memory;
     this.artifacts = opts.artifacts;
+    this.codeflows = opts.codeflows;
+    this.runCodeflowDirect = opts.runCodeflowDirect;
     this.sshPool = opts.sshPool;
     this.parquetCache = opts.parquetCache;
     this.sandboxRuntime = opts.sandboxRuntime;
@@ -653,6 +670,8 @@ export class RuntimeGateway {
       scheduleTrigger: this.scheduleTrigger,
       memory: this.memory,
       artifacts: this.artifacts,
+      codeflows: this.codeflows,
+      runCodeflowDirect: this.runCodeflowDirect,
       parquetCache: this.parquetCache,
       marketCatalog: this.marketCatalog,
       previewAgentPrompt: this.previewAgentPrompt,
@@ -777,6 +796,7 @@ export class RuntimeGateway {
 
     registerWorkspaceRoutes(this.app, routeCtx);
     registerArtifactRoutes(this.app, routeCtx);
+    registerCodeflowRoutes(this.app, routeCtx);
     registerKbRoutes(this.app, routeCtx);
     registerScheduleRoutes(this.app, routeCtx);
     registerSshRoutes(this.app, routeCtx, this.sshPool);

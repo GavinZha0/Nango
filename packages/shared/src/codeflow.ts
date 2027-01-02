@@ -93,3 +93,67 @@ export interface CodeflowTaskInput {
   draftId?: string;
   title?: string;
 }
+
+export interface CodeflowBlockPayload {
+  draftId: string;
+  title: string;
+  code: string;
+  meta: CodeflowMeta;
+  inputs: Record<string, unknown>;
+  status: "draft" | "running" | "completed" | "failed";
+  blocks?: CanvasBlock[];
+  steps?: CodeflowStep[];
+  error?: string;
+  lastRunId?: string;
+  fromGroup?: string;
+  fromSlug?: string;
+  baseHash?: string;
+  publishedGroup?: string;
+  publishedSlug?: string;
+  publishedVersion?: number;
+}
+
+export interface CodeflowSummaryDto {
+  group: string;
+  slug: string;
+  title: string;
+  description: string;
+  version: number;
+  updatedAt: string;
+  contentHash: string;
+}
+
+export interface CodeflowDetailDto extends CodeflowSummaryDto {
+  code: string;
+  meta: CodeflowMeta;
+}
+
+export interface CodeflowVersionDto {
+  version: number;
+  updatedAt: string;
+  sizeBytes: number;
+}
+
+export interface PublishCodeflowRequest {
+  sessionId: string;
+  itemId: string;
+  revision: number;
+  group?: string;
+  slug?: string;
+  title?: string;
+  force?: boolean;
+}
+
+export interface PublishCodeflowResponse {
+  codeflow: CodeflowSummaryDto;
+  created: boolean;
+}
+
+export interface RunCodeflowRequest {
+  sessionId?: string;
+  itemId?: string;
+  revision?: number;
+  group?: string;
+  slug?: string;
+  inputs?: Record<string, unknown>;
+}

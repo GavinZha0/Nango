@@ -8,6 +8,10 @@ import type {
   AuthSessionResponseDto,
   AuthStatusResponse,
   CanvasItem,
+  CodeflowDetailDto,
+  CodeflowRunResult,
+  CodeflowSummaryDto,
+  CodeflowVersionDto,
   ConfigEntrySpec,
   ConfigKey,
   ConfigValues,
@@ -45,6 +49,9 @@ import type {
   PrivacyTestResultDto,
   PublicCredentialRecord,
   PublicUserRecord,
+  PublishCodeflowRequest,
+  PublishCodeflowResponse,
+  RunCodeflowRequest,
   RunEventRecord,
   ScheduleConfig,
   ScheduleDto,
@@ -581,6 +588,37 @@ export const api = {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return (await res.json()) as SharedArtifactDto;
   },
+  listCodeflows: () => request<{ items: CodeflowSummaryDto[] }>("/api/codeflows"),
+  listCodeflowGroups: () => request<{ groups: string[] }>("/api/codeflows/groups"),
+  getCodeflow: (group: string, slug: string) =>
+    request<CodeflowDetailDto>(
+      `/api/codeflows/${encodeURIComponent(group)}/${encodeURIComponent(slug)}`,
+    ),
+  publishCodeflow: (body: PublishCodeflowRequest) =>
+    request<PublishCodeflowResponse>("/api/codeflows/publish", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  runCodeflow: (body: RunCodeflowRequest, signal?: AbortSignal) =>
+    request<CodeflowRunResult>("/api/codeflows/run", {
+      method: "POST",
+      body: JSON.stringify(body),
+      signal,
+    }),
+  listCodeflowVersions: (group: string, slug: string) =>
+    request<{ versions: CodeflowVersionDto[] }>(
+      `/api/codeflows/${encodeURIComponent(group)}/${encodeURIComponent(slug)}/versions`,
+    ),
+  restoreCodeflowVersion: (group: string, slug: string, version: number) =>
+    request<{ codeflow: CodeflowSummaryDto }>(
+      `/api/codeflows/${encodeURIComponent(group)}/${encodeURIComponent(slug)}/restore`,
+      { method: "POST", body: JSON.stringify({ version }) },
+    ),
+  deleteCodeflow: (group: string, slug: string) =>
+    request<{ ok: boolean }>(
+      `/api/codeflows/${encodeURIComponent(group)}/${encodeURIComponent(slug)}`,
+      { method: "DELETE" },
+    ),
   getMcpAppsConfig: () => request<{ sandboxOrigin: string | null }>("/api/mcp/apps/config"),
   callMcpAppTool: (body: {
     serverId: string;

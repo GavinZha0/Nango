@@ -43,6 +43,7 @@ const AGENT_FIELDS = [
   "a2ui",
   "html",
   "slides",
+  "codeflow",
   "allowedTools",
   "toolDiscoveryMode",
   "mcpServers",
@@ -270,6 +271,10 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
     }
     if (item.id === "slides") {
       setDraft({ ...draft, slides: draft.slides ? undefined : true });
+      return;
+    }
+    if (item.id === "codeflow") {
+      setDraft({ ...draft, codeflow: draft.codeflow ? undefined : true });
       return;
     }
     const current = new Set(selectedAllowedTools);
@@ -697,6 +702,7 @@ export function BuiltinAgentEditor({ agentId, baseline, isNew = false }: Builtin
             a2ui={Boolean(draft.a2ui)}
             html={Boolean(draft.html)}
             slides={Boolean(draft.slides)}
+            codeflow={Boolean(draft.codeflow)}
             mcpServers={mcpList}
             selectedMcp={selectedMcp}
             toolGroups={toolGroupList}

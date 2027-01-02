@@ -7,6 +7,7 @@ import type {
   CardListBlockPayload,
   ChartBlockPayload,
   CodeBlockPayload,
+  CodeflowBlockPayload,
   HtmlBlockPayload,
   ImageBlockPayload,
   MarkdownBlockPayload,
@@ -21,6 +22,7 @@ import { getBlobRawUrl } from "../../lib/api";
 import { MessageResponse } from "../ai-elements/message";
 import { ImageLightbox } from "../shared/ImageLightbox";
 import { CodeView } from "./CodeView";
+import { CodeflowView } from "./CodeflowView";
 import { DataTable } from "./DataTable";
 import { McpAppView } from "./McpAppView";
 import { SlidesView } from "./SlidesView";
@@ -294,6 +296,24 @@ const mcpAppRenderer: OutcomeRenderer<ReactNode> = {
   },
 };
 
+const codeflowRenderer: OutcomeRenderer<ReactNode> = {
+  kind: "codeflow",
+  render(block, ctx) {
+    const payload = (block.payload ?? {}) as Partial<CodeflowBlockPayload>;
+    if (!payload.code || !payload.draftId) {
+      return <div className="text-xs text-muted-foreground">Missing codeflow payload.</div>;
+    }
+    return (
+      <CodeflowView
+        payload={payload as CodeflowBlockPayload}
+        surface={ctx.surface}
+        mode={ctx.mode}
+        itemId={ctx.itemId}
+      />
+    );
+  },
+};
+
 const registry = new Map<CanvasBlockKind, OutcomeRenderer<ReactNode>>([
   [a2uiRenderer.kind, a2uiRenderer],
   [markdownRenderer.kind, markdownRenderer],
@@ -305,6 +325,7 @@ const registry = new Map<CanvasBlockKind, OutcomeRenderer<ReactNode>>([
   [chartRenderer.kind, chartRenderer],
   [slidesRenderer.kind, slidesRenderer],
   [mcpAppRenderer.kind, mcpAppRenderer],
+  [codeflowRenderer.kind, codeflowRenderer],
 ]);
 
 export function registerOutcomeRenderer(renderer: OutcomeRenderer<ReactNode>): void {

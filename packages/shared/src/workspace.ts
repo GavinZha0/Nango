@@ -43,6 +43,7 @@ export const AgentDefinitionSchema = z.object({
   a2ui: z.boolean().optional(),
   html: z.boolean().optional(),
   slides: z.boolean().optional(),
+  codeflow: z.boolean().optional(),
   memoryScope: z.enum(["shared", "per_agent"]).optional(),
   mcpServers: z
     .array(

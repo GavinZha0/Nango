@@ -1,6 +1,13 @@
 // Shared composition root for the Nango Runtime Daemon (dev-server, desktop sidecar, and tests).
 import { join } from "node:path";
-import { CodeflowExecutor } from "@nango/domain-codeflow";
+import {
+  CodeflowExecutor,
+  LocalCodeflowStore,
+  assembleCodeflowOutput,
+  executeCodeflowScript,
+  parseCodeflowSource,
+  resolveCodeflowInputs,
+} from "@nango/domain-codeflow";
 import { DataSourceToolProvider, ParquetSlotCache } from "@nango/domain-datasource";
 import { ExternalAgentHub } from "@nango/domain-executors";
 import { LocalFsToolProvider } from "@nango/domain-local-fs";
@@ -13,7 +20,12 @@ import {
 } from "@nango/domain-sandbox";
 import { SshConnectionPool, SshToolProvider } from "@nango/domain-ssh";
 import { NangoKernel } from "@nango/kernel";
-import { DEFAULT_DATA_SUBDIR, DEFAULT_SPACE_SUBDIR, type CapabilityGrant } from "@nango/shared";
+import {
+  DEFAULT_DATA_SUBDIR,
+  DEFAULT_SPACE_SUBDIR,
+  createId,
+  type CapabilityGrant,
+} from "@nango/shared";
 import { LocalArtifactStore } from "./artifacts/store.js";
 import { ConfigStore } from "./config/store.js";
 import { AuthResolver } from "./credentials/auth-resolver.js";
@@ -43,6 +55,7 @@ import { MemoryToolProvider } from "./memory/provider.js";
 import { MemoryStore } from "./memory/store.js";
 import { SkillToolProvider } from "./skills/provider.js";
 import { CanvasToolProvider } from "./tools/canvas.js";
+import { CodeflowToolProvider } from "./tools/codeflow.js";
 import { ClientToolProvider } from "./tools/client-tools.js";
 import { ToolInvoker } from "./tools/invoker.js";
 import { ToolRegistry } from "./tools/registry.js";
@@ -270,6 +283,7 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
     blobs: kernel.blobs,
   });
   artifactStore.reconcileIndex();
+  const codeflowStore = new LocalCodeflowStore(spaceDir);
   workspace.on("updated", () => {
     try {
       artifactStore.reconcileIndex();
@@ -365,6 +379,7 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
       a2ui: agent?.a2ui ?? false,
       html: agent?.html ?? false,
       slides: agent?.slides ?? false,
+      codeflow: agent?.codeflow ?? false,
     };
   };
 
@@ -485,6 +500,63 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
   exec.registerStrategy(createReactStrategy(deps));
   exec.registerStrategy(createSupervisorStrategy(deps));
   exec.registerStrategy(createPlanExecuteStrategy(deps));
+  const callReadOnlyMcpForCodeflow = async (
+    toolName: string,
+    args: Record<string, unknown>,
+    signal: AbortSignal,
+  ) => {
+    const outcome = await invoker.invoke(
+      {
+        toolCallId: `cf_${Date.now()}`,
+        name: toolName,
+        args,
+        isWrite: false,
+        riskLevel: "low",
+      },
+      {
+        origin: "codeflow",
+        agentId: "codeflow",
+        userId: "shared",
+        unattended: true,
+        workingDir: null,
+        suspendPolicy: "deny",
+        signal,
+      },
+      async (effectiveArgs, execSignal) =>
+        mcpHub.invoke(toolName, effectiveArgs as Record<string, unknown>, {
+          sessionId: "codeflow",
+          userId: "shared",
+          taskId: "codeflow",
+          runId: "codeflow",
+          agentId: "codeflow",
+          workingDir: null,
+          unattended: true,
+          signal: execSignal,
+        }),
+    );
+    if (outcome.kind === "denied") return { ok: false, error: outcome.reason };
+    if (outcome.kind === "needs_approval") {
+      return { ok: false, error: `MCP tool '${toolName}' requires approval.` };
+    }
+    return outcome.output.ok
+      ? { ok: true, data: outcome.output.data }
+      : { ok: false, error: outcome.output.error.message };
+  };
+
+  tools.register(
+    new CodeflowToolProvider({
+      store: kernel.store,
+      blobs: kernel.blobs,
+      codeflows: codeflowStore,
+      parquetCache,
+      getDataSources: () => workspace.getSnapshot().dataSources,
+      resolveSharedCredential: (ref) => resolveDataSourceAuth(vault, ref),
+      getSandboxAdapter,
+      callReadOnlyMcp: callReadOnlyMcpForCodeflow,
+      emitEvent: (ev) => kernel.emit("event", ev),
+    }),
+  );
+
   kernel.registerExecutor(exec);
   kernel.registerExecutor(
     new CodeflowExecutor({
@@ -493,46 +565,7 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
       parquetCache,
       blobs: kernel.blobs,
       getSandboxAdapter,
-      callReadOnlyMcp: async (toolName, args, signal) => {
-        const outcome = await invoker.invoke(
-          {
-            toolCallId: `cf_${Date.now()}`,
-            name: toolName,
-            args,
-            isWrite: false,
-            riskLevel: "low",
-          },
-          {
-            origin: "codeflow",
-            agentId: "codeflow",
-            userId: "shared",
-            unattended: true,
-            workingDir: null,
-            suspendPolicy: "deny",
-            signal,
-          },
-          async (effectiveArgs, execSignal) =>
-            mcpHub.invoke(toolName, effectiveArgs as Record<string, unknown>, {
-              sessionId: "codeflow",
-              userId: "shared",
-              taskId: "codeflow",
-              runId: "codeflow",
-              agentId: "codeflow",
-              workingDir: null,
-              unattended: true,
-              signal: execSignal,
-            }),
-        );
-        if (outcome.kind === "denied") {
-          return { ok: false, error: outcome.reason };
-        }
-        if (outcome.kind === "needs_approval") {
-          return { ok: false, error: `MCP tool '${toolName}' requires approval.` };
-        }
-        return outcome.output.ok
-          ? { ok: true, data: outcome.output.data }
-          : { ok: false, error: outcome.output.error.message };
-      },
+      callReadOnlyMcp: callReadOnlyMcpForCodeflow,
     }),
   );
   for (const extExec of externalHub.getExecutors()) {
@@ -598,6 +631,44 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
     scheduleTrigger,
     memory: memoryStore,
     artifacts: artifactStore,
+    codeflows: codeflowStore,
+    runCodeflowDirect: async ({ userId, code, title, inputs, signal }) => {
+      const parsed = await parseCodeflowSource(code);
+      const resolvedInputs = resolveCodeflowInputs(parsed.meta, inputs);
+      const runId = createId("cfrun");
+      const execOut = await executeCodeflowScript(
+        code,
+        resolvedInputs,
+        {
+          runId,
+          userId,
+          dataSources: workspace.getSnapshot().dataSources,
+          resolveSharedCredential: (ref) => resolveDataSourceAuth(vault, ref),
+          parquetCache,
+          blobs: kernel.blobs,
+          getSandboxAdapter,
+          callReadOnlyMcp: callReadOnlyMcpForCodeflow,
+        },
+        { signal },
+      );
+      const { blocks, summary } = await assembleCodeflowOutput({
+        results: execOut.results,
+        view: parsed.view,
+        steps: execOut.steps,
+        durationMs: execOut.durationMs,
+        userId,
+        parquetCache,
+      });
+      return {
+        runId,
+        title: title ?? parsed.meta.title,
+        inputs: resolvedInputs,
+        blocks,
+        steps: execOut.steps,
+        summary,
+        durationMs: execOut.durationMs,
+      };
+    },
     sshPool,
     parquetCache,
     sandboxRuntime,

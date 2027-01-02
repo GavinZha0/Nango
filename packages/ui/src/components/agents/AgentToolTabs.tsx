@@ -32,6 +32,18 @@ const IMPLEMENTED_BUILTIN_TOOLS: readonly BuiltinCapabilityItem[] = [
     tools: ["schedule", "list_schedules", "create_schedule", "update_schedule", "delete_schedule"],
   },
   { id: "slides", label: "Generate Slides", tools: ["render_slides", "edit_slides"] },
+  {
+    id: "codeflow",
+    label: "Author Codeflows",
+    tools: [
+      "list_codeflows",
+      "get_codeflow",
+      "create_codeflow",
+      "patch_codeflow",
+      "validate_codeflow",
+      "run_codeflow",
+    ],
+  },
   { id: "write_file", label: "Write file", tools: ["write_file"] },
 ].sort((a, b) => alphabeticCompare(a.label, b.label));
 
@@ -41,6 +53,7 @@ interface AgentToolTabsProps {
   a2ui: boolean;
   html: boolean;
   slides: boolean;
+  codeflow: boolean;
   mcpServers: McpServerConfig[];
   selectedMcp: string[];
   toolGroups: ToolGroupConfig[];
@@ -68,6 +81,7 @@ export function AgentToolTabs({
   a2ui,
   html,
   slides,
+  codeflow,
   mcpServers,
   selectedMcp,
   toolGroups,
@@ -147,6 +161,7 @@ export function AgentToolTabs({
     if (item.id === "a2ui") return a2ui;
     if (item.id === "html") return html;
     if (item.id === "slides") return slides;
+    if (item.id === "codeflow") return codeflow;
     if (item.id === "write_file") return allowWrites || allowedTools.includes("write_file");
     return allowedTools.includes(item.id);
   };

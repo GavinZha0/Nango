@@ -158,6 +158,7 @@ export interface CapabilityGrant {
   a2ui?: boolean;
   html?: boolean;
   slides?: boolean;
+  codeflow?: boolean;
 }
 
 export interface ToolDefinition {

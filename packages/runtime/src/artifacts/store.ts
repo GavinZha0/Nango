@@ -381,6 +381,20 @@ export class LocalArtifactStore implements ArtifactStorage {
       );
     }
 
+    // For a Canvas codeflow card, snapshot its latest rendered result blocks (not the draft source code).
+    let effectiveBlocks = canvasItem.blocks;
+    if (canvasItem.blocks.length === 1 && canvasItem.blocks[0]?.kind === "codeflow") {
+      const cfPayload = canvasItem.blocks[0].payload as { blocks?: CanvasBlock[] } | undefined;
+      if (!cfPayload?.blocks || cfPayload.blocks.length === 0) {
+        throw new NangoError(
+          "INVALID_STATE",
+          "Run the codeflow first before saving its result as an Artifact.",
+        );
+      }
+      effectiveBlocks = cfPayload.blocks;
+    }
+    const effectiveItem = { ...canvasItem, blocks: effectiveBlocks };
+
     const existingRow = this.store.db.sqlite
       .prepare(`SELECT * FROM artifact WHERE source_session_id = ? AND source_item_id = ? LIMIT 1`)
       .get(req.sessionId, req.itemId) as Record<string, unknown> | undefined;
@@ -390,7 +404,7 @@ export class LocalArtifactStore implements ArtifactStorage {
       if (existing.sourceRevision === req.revision) {
         return { artifact: existing, version: existing.latestVersion, created: false };
       }
-      return this.appendVersion(existing, canvasItem, req.userId, req.title);
+      return this.appendVersion(existing, effectiveItem, req.userId, req.title);
     }
 
     const folder = normalizeFolder(req.folder);
@@ -400,7 +414,7 @@ export class LocalArtifactStore implements ArtifactStorage {
     const dir = this.bundleDir(folder, slug);
     mkdirSync(join(dir, "versions"), { recursive: true });
 
-    const blocks = this.materializeBlocks(id, dir, canvasItem.blocks);
+    const blocks = this.materializeBlocks(id, dir, effectiveBlocks);
     const now = new Date().toISOString();
     const snapshot: ArtifactSnapshot = {
       version: 1,

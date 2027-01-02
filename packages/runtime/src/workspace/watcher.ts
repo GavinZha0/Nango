@@ -93,6 +93,16 @@ export class WorkspaceManager extends EventEmitter {
                 ...(agent.a2ui ? ["render_a2ui"] : []),
                 ...(agent.html ? ["render_html", "edit_html"] : []),
                 ...(agent.slides ? ["render_slides", "edit_slides"] : []),
+                ...(agent.codeflow
+                  ? [
+                      "list_codeflows",
+                      "get_codeflow",
+                      "create_codeflow",
+                      "patch_codeflow",
+                      "validate_codeflow",
+                      "run_codeflow",
+                    ]
+                  : []),
               ]),
             ]
           : undefined,
@@ -111,6 +121,7 @@ export class WorkspaceManager extends EventEmitter {
       join(this.rootDir, "config"),
       join(this.rootDir, "agents"),
       join(this.rootDir, "skills"),
+      join(this.rootDir, "codeflows"),
     ]);
     security.setRules(
       this.snapshot.policies.rules.map((rule) => ({

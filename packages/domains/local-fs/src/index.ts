@@ -1,7 +1,7 @@
 // Path-jailed host file & local CLI ToolProvider sharing @nango/kernel PathJail.
 import { execFile } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
 import {
   DEFAULT_BLOCKED_PATHS,
   buildSafeChildEnv,
@@ -373,6 +373,16 @@ export class LocalFsToolProvider implements ToolProvider {
     });
     if (!access.allowed) {
       throw new NangoError("POLICY_DENIED", access.reason);
+    }
+    if (requiredAccess === "rw") {
+      const codeflowsRoot = resolve(this.opts.defaultRoot, "codeflows");
+      const rel = relative(codeflowsRoot, access.resolvedPath);
+      if (rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))) {
+        throw new NangoError(
+          "POLICY_DENIED",
+          "Direct writes to codeflows/ are blocked; use create_codeflow/patch_codeflow drafts and publish via UI.",
+        );
+      }
     }
     return access.resolvedPath;
   }

@@ -38,6 +38,13 @@ export function summarizeBlocks(blocks: readonly CanvasBlock[]): string {
       const sid = (b.payload as Partial<McpAppBlockPayload> | undefined)?.serverId;
       return sid ? `mcp-app · ${sid}` : "mcp-app";
     }
+    if (b.kind === "codeflow") {
+      const p = b.payload as { status?: string; steps?: unknown[] } | undefined;
+      const n = p?.steps?.length ?? 0;
+      return n > 0
+        ? `codeflow · ${n} step${n === 1 ? "" : "s"}`
+        : `codeflow · ${p?.status ?? "draft"}`;
+    }
     if (b.kind === "a2ui") {
       const sid = (b.payload as Partial<A2uiBlockPayload> | undefined)?.surfaceId;
       return sid ? `a2ui · ${sid}` : "a2ui";
