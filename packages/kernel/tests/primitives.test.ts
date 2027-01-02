@@ -65,7 +65,7 @@ describe("Kernel 7 primitives & external executor persistence", () => {
         title: "Batch 1",
         goal: "g1",
         agentId: "analyst",
-        executorKind: "workflow",
+        executorKind: "codeflow",
         input: { quarter: "Q4" },
         joinGroupId: "grp_batch",
         deliveryMode: "join_all",
@@ -79,7 +79,7 @@ describe("Kernel 7 primitives & external executor persistence", () => {
     ]);
     expect(batch).toHaveLength(2);
     expect(batch[0]!.agentId).toBe("analyst");
-    expect(batch[0]!.executorKind).toBe("workflow");
+    expect(batch[0]!.executorKind).toBe("codeflow");
     expect(batch[0]!.input).toEqual({ quarter: "Q4" });
     expect(store.getSessionOrThrow(batch[0]!.sessionId).userId).toBe("alice");
     expect(store.listSessions(50, { kind: "chat" }).map((s) => s.id)).toEqual([ses.id]);

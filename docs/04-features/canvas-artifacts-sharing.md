@@ -128,6 +128,7 @@ Other sources: MCP tools with `_meta.ui.resourceUri` (§7.2), and the codeflow t
 ### 4.3 Agent toggles
 Optional higher-overhead or stylistic Canvas capabilities are opt-in per agent (configured under the agent editor's **Tool** tab):
 - `a2ui: true` (default `false`): mounts `render_a2ui`, the A2UI form variant of `ask`, and the A2UI catalog prompt block (omitted when disabled to save system-prompt tokens).
+- `canvasInteraction: true` (planned, default `false`, requires `a2ui: true`): separate opt-in toggle for Phase 2 Canvas `action → agent` interactivity; kept off by default to avoid extra prompt tokens and decorative button noise on display-oriented agents.
 - `html: true` (default `false`): mounts `render_html` and `edit_html` for standalone sandboxed HTML documents/prototypes.
 - `slides: true` (default `false`): mounts `render_slides` and `edit_slides` (both embed the full nested slide schema, so keeping them opt-in avoids ~600 tokens/turn on agents that do not produce decks).
 
@@ -169,7 +170,7 @@ A `codeflow` item is a codeflow **draft** (see [datasources-and-codeflow.md](./d
 
 ### 5.5 Interaction Phases
 1. **Phase 1**: Canvas A2UI is display + local interaction. Blocking forms use `ask(kind: "form")` with an A2UI payload, rendered in chat by the same `A2uiView`; submitting maps the A2UI `action` to `interaction.resolve` so the agent resumes in place and the form survives refresh/restart (see [shared-state-coediting.md](./shared-state-coediting.md)).
-2. **Phase 2**: Canvas `action` events start a new agent turn. Payloads are wrapped as untrusted data (same fence as inbox), debounced, and rejected when the session has an active run unless queued.
+2. **Phase 2 (deferred)**: Canvas `action` events start a new agent turn, gated behind a separate per-agent **Canvas interaction** toggle (default `false`) to avoid prompt-token overhead and noisy buttons on ordinary agents. Payloads are wrapped as untrusted data (same fence as inbox), debounced, and rejected when the session has an active run unless queued.
 
 ### 5.6 Form surfaces
 Form-only surfaces are inputs, not outputs: they stay in chat and cannot be saved as Artifacts.
@@ -298,7 +299,7 @@ Nango supports **online LAN read-only sharing only** — offline HTML export, S3
 2. **S2 — Artifacts**: save/re-save, file bundles + index tables, folders, viewer, versions, delete.
 3. **S3**: slides, AI-assisted artifact edits, dedicated sandbox origin + MCP Apps host + `interactiveUi`, LAN read-only online sharing (`/s/<token>`).
 4. **With Codeflow (roadmap 3.4)**: `codeflow` item kind and card, sharing the A2UI renderer, code view, and Artifact save path.
-5. **Later**: Canvas `action` → agent (phase 2).
+5. **Later**: Canvas `action` → agent (phase 2, opt-in per-agent **Canvas interaction** toggle, default `false`).
 
 ### Verification Gate
 - **Hydration**: reload and a second client show identical Canvas items and revisions; an in-place update re-renders one card.

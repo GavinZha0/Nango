@@ -222,7 +222,7 @@ export const ToolGroupConfigSchema = z.object({
 });
 export type ToolGroupConfig = z.infer<typeof ToolGroupConfigSchema>;
 
-export const ScheduleTargetTypeSchema = z.enum(["agent", "workflow", "test_suite"]);
+export const ScheduleTargetTypeSchema = z.enum(["agent", "codeflow", "test_suite"]);
 export type ScheduleTargetType = z.infer<typeof ScheduleTargetTypeSchema>;
 
 export const ScheduleIntervalUnitSchema = z.enum(["minute", "hour", "day", "week", "month"]);

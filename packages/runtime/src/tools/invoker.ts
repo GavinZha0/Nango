@@ -17,7 +17,7 @@ import {
 } from "@nango/shared";
 import { DEFAULT_TOOL_OUTPUT_MAX_CHARS, boundToolOutput } from "./results.js";
 
-export type InvokeOrigin = "agent" | "automation" | "test" | "workflow" | "inspector";
+export type InvokeOrigin = "agent" | "automation" | "test" | "codeflow" | "inspector";
 
 export interface ToolCallSpec {
   toolCallId: string;

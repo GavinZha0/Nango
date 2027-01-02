@@ -420,8 +420,8 @@ export class NangoKernel extends EventEmitter {
       this.resolveExecutorKindFn?.(effectiveAgentId) ??
       (task.strategy === "external"
         ? "external"
-        : task.strategy === "workflow"
-          ? "workflow"
+        : task.strategy === "codeflow"
+          ? "codeflow"
           : "builtin");
     const executor = this.executors.get(executorKind);
     if (!executor) {

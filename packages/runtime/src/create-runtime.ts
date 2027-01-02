@@ -1,5 +1,6 @@
 // Shared composition root for the Nango Runtime Daemon (dev-server, desktop sidecar, and tests).
 import { join } from "node:path";
+import { CodeflowExecutor } from "@nango/domain-codeflow";
 import { DataSourceToolProvider, ParquetSlotCache } from "@nango/domain-datasource";
 import { ExternalAgentHub } from "@nango/domain-executors";
 import { LocalFsToolProvider } from "@nango/domain-local-fs";
@@ -217,6 +218,7 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
     }),
   );
   const parquetCache = new ParquetSlotCache(dataDir);
+  parquetCache.sweepStaleGenerations();
   tools.register(
     new DataSourceToolProvider({
       cache: parquetCache,
@@ -250,10 +252,11 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
     blobs: kernel.blobs,
     parquetCache,
   });
+  const getSandboxAdapter = () =>
+    config.get("sandbox.mode") === "opensandbox" ? openSandboxAdapter : pyodideAdapter;
   tools.register(
     new SandboxToolProvider({
-      getAdapter: () =>
-        config.get("sandbox.mode") === "opensandbox" ? openSandboxAdapter : pyodideAdapter,
+      getAdapter: getSandboxAdapter,
       getSkills: () => workspace.getSnapshot().skills,
       getAgentSkills: (agentId) => workspace.getSnapshot().agents.get(agentId)?.skills,
       promoteOutputs: (rawOutputs, ctx) => sandboxOutputs.promoteOutputs(rawOutputs, ctx),
@@ -483,6 +486,55 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
   exec.registerStrategy(createSupervisorStrategy(deps));
   exec.registerStrategy(createPlanExecuteStrategy(deps));
   kernel.registerExecutor(exec);
+  kernel.registerExecutor(
+    new CodeflowExecutor({
+      getDataSources: () => workspace.getSnapshot().dataSources,
+      resolveSharedCredential: (ref) => resolveDataSourceAuth(vault, ref),
+      parquetCache,
+      blobs: kernel.blobs,
+      getSandboxAdapter,
+      callReadOnlyMcp: async (toolName, args, signal) => {
+        const outcome = await invoker.invoke(
+          {
+            toolCallId: `cf_${Date.now()}`,
+            name: toolName,
+            args,
+            isWrite: false,
+            riskLevel: "low",
+          },
+          {
+            origin: "codeflow",
+            agentId: "codeflow",
+            userId: "shared",
+            unattended: true,
+            workingDir: null,
+            suspendPolicy: "deny",
+            signal,
+          },
+          async (effectiveArgs, execSignal) =>
+            mcpHub.invoke(toolName, effectiveArgs as Record<string, unknown>, {
+              sessionId: "codeflow",
+              userId: "shared",
+              taskId: "codeflow",
+              runId: "codeflow",
+              agentId: "codeflow",
+              workingDir: null,
+              unattended: true,
+              signal: execSignal,
+            }),
+        );
+        if (outcome.kind === "denied") {
+          return { ok: false, error: outcome.reason };
+        }
+        if (outcome.kind === "needs_approval") {
+          return { ok: false, error: `MCP tool '${toolName}' requires approval.` };
+        }
+        return outcome.output.ok
+          ? { ok: true, data: outcome.output.data }
+          : { ok: false, error: outcome.output.error.message };
+      },
+    }),
+  );
   for (const extExec of externalHub.getExecutors()) {
     kernel.registerExecutor(extExec);
   }

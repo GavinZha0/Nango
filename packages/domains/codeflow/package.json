@@ -1,0 +1,20 @@
+{
+  "name": "@nango/domain-codeflow",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@nango/domain-datasource": "workspace:*",
+    "@nango/domain-sandbox": "workspace:*",
+    "@nango/kernel": "workspace:*",
+    "@nango/shared": "workspace:*",
+    "quickjs-emscripten": "^0.32.0",
+    "zod": "catalog:"
+  }
+}

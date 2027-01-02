@@ -21,6 +21,7 @@ export interface SandboxInput {
   language?: SandboxLanguage;
   packages?: string[];
   datasets?: string[];
+  datasetMounts?: Record<string, string>;
   params?: Record<string, unknown>;
   inputFiles?: Record<string, Buffer>;
   timeoutMs?: number;

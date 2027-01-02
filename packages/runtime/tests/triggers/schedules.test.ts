@@ -261,7 +261,7 @@ describe("ScheduleTrigger, DST calendar math, overlap guard, and ScheduleToolPro
       sessionId: ses.id,
       title: "Unregistered workflow",
       goal: "Run",
-      executorKind: "workflow",
+      executorKind: "codeflow",
     });
     await kernel.waitForIdle();
     expect(kernel.store.getTaskOrThrow(badTask.id).status).toBe("failed");

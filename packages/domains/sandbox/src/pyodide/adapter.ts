@@ -69,25 +69,33 @@ export class PyodideSandboxAdapter implements ISandboxAdapter {
 
   private loadDeclaredDatasets(
     names: readonly string[],
+    mounts: Record<string, string> | undefined,
     userId: string,
   ): Array<{ name: string; files: Array<{ relPath: string; base64: string }> }> {
     const safeUser = userId.replace(/[^a-zA-Z0-9_-]/g, "_") || DEFAULT_USER_ID;
     const budget = { remaining: MAX_TOTAL_DATASET_BYTES };
     const result: Array<{ name: string; files: Array<{ relPath: string; base64: string }> }> = [];
 
-    for (const name of names) {
+    const dirs: Array<[string, string]> = names.map((name) => [
+      name,
+      join(this.opts.dataDir, "cache", "datasource", "slots", safeUser, name),
+    ]);
+    for (const [alias, dir] of Object.entries(mounts ?? {})) {
+      dirs.push([alias, dir]);
+    }
+
+    for (const [name, dir] of dirs) {
       if (!SAFE_DATASET_NAME.test(name)) {
         throw new NangoError("INVALID_STATE", `Invalid dataset name '${name}'.`);
       }
-      const slotDir = join(this.opts.dataDir, "cache", "datasource", "slots", safeUser, name);
-      if (!existsSync(slotDir)) {
+      if (!existsSync(dir)) {
         throw new NangoError(
           "NOT_FOUND",
           `Dataset '${name}' not found in cache. Extract it via extract_dataset_by_sql first.`,
         );
       }
       const files: Array<{ relPath: string; base64: string }> = [];
-      collectFilesRecursive(slotDir, slotDir, files, budget);
+      collectFilesRecursive(dir, dir, files, budget);
       result.push({ name, files });
     }
     return result;
@@ -107,10 +115,12 @@ export class PyodideSandboxAdapter implements ISandboxAdapter {
     const maxRssBytes = (input.maxMemoryMb ?? this.opts.defaultMaxRssMb?.() ?? 2048) * 1024 * 1024;
     const userId = input.userId ?? DEFAULT_USER_ID;
 
-    const datasets =
-      input.datasets && input.datasets.length > 0
-        ? this.loadDeclaredDatasets(input.datasets, userId)
-        : [];
+    const hasDatasets =
+      (input.datasets && input.datasets.length > 0) ||
+      (input.datasetMounts && Object.keys(input.datasetMounts).length > 0);
+    const datasets = hasDatasets
+      ? this.loadDeclaredDatasets(input.datasets ?? [], input.datasetMounts, userId)
+      : [];
     const inputFiles = Object.entries(input.inputFiles ?? {}).map(([relPath, buf]) => ({
       relPath,
       base64: buf.toString("base64"),

@@ -36,7 +36,118 @@ export interface StreamQueryOptions {
   maxRows: number;
   batchSize?: number;
   timeoutMs: number;
+  params?: unknown[];
   signal?: AbortSignal;
+}
+
+export interface CompiledSql {
+  sql: string;
+  values: unknown[];
+}
+
+// Compile named :param placeholders (including array expansion for IN (:ids)) into driver-native bindings.
+export function compileNamedSql(
+  sql: string,
+  params: Record<string, unknown> | undefined,
+  provider: DatabaseProvider,
+): CompiledSql {
+  if (!params || Object.keys(params).length === 0) {
+    return { sql, values: [] };
+  }
+  const values: unknown[] = [];
+  let out = "";
+  let i = 0;
+  const len = sql.length;
+
+  const pushValue = (val: unknown): string => {
+    values.push(val);
+    return provider === "postgres" ? `$${values.length}` : "?";
+  };
+
+  while (i < len) {
+    const ch = sql[i]!;
+    const next = sql[i + 1];
+
+    // Single- or double-quoted literal/identifier
+    if (ch === "'" || ch === '"') {
+      out += ch;
+      i++;
+      while (i < len) {
+        const c = sql[i]!;
+        out += c;
+        i++;
+        if (c === ch) {
+          if (sql[i] === ch) {
+            out += sql[i]!;
+            i++;
+          } else {
+            break;
+          }
+        }
+      }
+      continue;
+    }
+
+    // Line comment --
+    if (ch === "-" && next === "-") {
+      while (i < len && sql[i] !== "\n") {
+        out += sql[i]!;
+        i++;
+      }
+      continue;
+    }
+
+    // Block comment /* ... */
+    if (ch === "/" && next === "*") {
+      out += "/*";
+      i += 2;
+      while (i < len && !(sql[i] === "*" && sql[i + 1] === "/")) {
+        out += sql[i]!;
+        i++;
+      }
+      if (i < len) {
+        out += "*/";
+        i += 2;
+      }
+      continue;
+    }
+
+    // Postgres cast operator ::
+    if (ch === ":" && next === ":") {
+      out += "::";
+      i += 2;
+      continue;
+    }
+
+    // Named parameter :name
+    if (ch === ":" && next && /[A-Za-z_]/.test(next)) {
+      let j = i + 1;
+      while (j < len && /[A-Za-z0-9_]/.test(sql[j]!)) j++;
+      const name = sql.slice(i + 1, j);
+      if (!(name in params)) {
+        throw new NangoError("INVALID_STATE", `Missing SQL parameter ':${name}'.`);
+      }
+      const val = params[name];
+      if (Array.isArray(val)) {
+        if (val.length === 0) {
+          throw new NangoError(
+            "INVALID_STATE",
+            `SQL parameter ':${name}' cannot be an empty array (check length before querying).`,
+          );
+        }
+        out += val.map((item) => pushValue(item)).join(", ");
+      } else {
+        out += pushValue(val ?? null);
+      }
+      i = j;
+      continue;
+    }
+
+    out += ch;
+    i++;
+  }
+
+  return { sql: out, values };
 }
 
 export type DataSourceTestResult = DataSourceTestResultDto;
@@ -189,7 +300,7 @@ const postgresDriver: IDataSourceDriver = {
       if (source.readOnly) {
         await client.query("BEGIN TRANSACTION READ ONLY");
       }
-      cursor = client.query(new Cursor(sql));
+      cursor = client.query(new Cursor(sql, opts.params));
       let total = 0;
       let columns: ColumnSchema[] = [];
 
@@ -322,7 +433,9 @@ function createMysqlDriver(provider: "mysql" | "mariadb"): IDataSourceDriver {
         if (source.readOnly) {
           conn.query("START TRANSACTION READ ONLY");
         }
-        const stream = conn.query({ sql, timeout: opts.timeoutMs }).stream({ highWaterMark: 1000 });
+        const stream = conn
+          .query({ sql, values: opts.params, timeout: opts.timeoutMs })
+          .stream({ highWaterMark: 1000 });
         let batch: Record<string, unknown>[] = [];
         let columns: ColumnSchema[] = [];
         let total = 0;
@@ -431,11 +544,19 @@ const sqliteDriver: IDataSourceDriver = {
     const db = new DatabaseSync(source.database, { readOnly: source.readOnly });
     try {
       const stmt = db.prepare(sql);
+      const sqliteParams = (opts.params ?? []).map((v) => {
+        if (v === null || v === undefined) return null;
+        if (typeof v === "boolean") return v ? 1 : 0;
+        if (typeof v === "string" || typeof v === "number" || typeof v === "bigint") return v;
+        if (v instanceof Uint8Array) return v;
+        if (v instanceof Date) return v.toISOString();
+        return JSON.stringify(v);
+      });
       let batch: Record<string, unknown>[] = [];
       let columns: ColumnSchema[] = [];
       let total = 0;
 
-      for (const rawRow of stmt.iterate()) {
+      for (const rawRow of stmt.iterate(...sqliteParams)) {
         if (opts.signal?.aborted) {
           throw new NangoError("ABORTED", "SQL query aborted.");
         }

@@ -262,11 +262,18 @@ export class OpenSandboxAdapter implements ISandboxAdapter {
     const entries: Array<{ path: string; data: Uint8Array | string }> = [];
     const safeUser = userId.replace(/[^a-zA-Z0-9_-]/g, "_") || DEFAULT_USER_ID;
 
-    for (const name of input.datasets ?? []) {
+    const datasetDirs: Array<[string, string]> = (input.datasets ?? []).map((name) => [
+      name,
+      join(this.opts.dataDir, "cache", "datasource", "slots", safeUser, name),
+    ]);
+    for (const [alias, dir] of Object.entries(input.datasetMounts ?? {})) {
+      datasetDirs.push([alias, dir]);
+    }
+
+    for (const [name, slotDir] of datasetDirs) {
       if (!SAFE_DATASET_NAME.test(name)) {
         throw new NangoError("INVALID_STATE", `Invalid dataset name '${name}'.`);
       }
-      const slotDir = join(this.opts.dataDir, "cache", "datasource", "slots", safeUser, name);
       if (!existsSync(slotDir)) {
         throw new NangoError(
           "NOT_FOUND",

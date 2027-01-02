@@ -16,7 +16,7 @@ export interface ExternalAgentRef {
 export interface ResolveTargetInput {
   workspace: WorkspaceSnapshot;
   externalAgents?: readonly ExternalAgentRef[];
-  targetType?: "agent" | "team" | "workflow" | "test_suite";
+  targetType?: "agent" | "team" | "codeflow" | "test_suite";
   targetId: string;
   requestedStrategy?: TaskStrategy;
   registeredStrategies?: ReadonlySet<string>;
@@ -37,7 +37,7 @@ export function resolveSubmissionTarget(input: ResolveTargetInput): ResolvedSubm
   const targetType = input.targetType ?? "agent";
   const allowedBuiltin = input.registeredStrategies ?? BUILTIN_STRATEGIES;
 
-  if (targetType === "workflow" || targetType === "test_suite") {
+  if (targetType === "codeflow" || targetType === "test_suite") {
     throw new NangoError(
       "INVALID_STATE",
       `Unsupported target type '${targetType}' for '${input.targetId}'`,

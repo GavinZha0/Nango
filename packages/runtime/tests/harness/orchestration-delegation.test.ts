@@ -138,7 +138,7 @@ describe("Phase 3A: Target/Strategy Resolution (O-1a), Nango Delegation (O-2a), 
       expect(() =>
         resolveSubmissionTarget({
           workspace: workspace.getSnapshot(),
-          targetType: "workflow",
+          targetType: "codeflow",
           targetId: "wf1",
         }),
       ).toThrow(/Unsupported target type/);

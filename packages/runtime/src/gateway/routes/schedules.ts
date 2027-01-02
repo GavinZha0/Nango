@@ -37,7 +37,7 @@ export function registerScheduleRoutes(app: Hono, ctx: GatewayRouteContext): voi
     const isExisting = prev !== undefined;
     const effectiveTargetType = body.targetType ?? prev?.targetType ?? "agent";
     if (
-      (effectiveTargetType === "workflow" || effectiveTargetType === "test_suite") &&
+      (effectiveTargetType === "codeflow" || effectiveTargetType === "test_suite") &&
       !ctx.kernel.hasExecutor(effectiveTargetType)
     ) {
       return c.json(
