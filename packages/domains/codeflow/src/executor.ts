@@ -28,6 +28,9 @@ export interface CodeflowExecutorOptions {
     args: Record<string, unknown>,
     signal: AbortSignal,
   ) => Promise<CodeflowMcpCallResult>;
+  resolvePublishedCode?: (
+    ref: string,
+  ) => Promise<{ code: string; title: string; slug: string } | null>;
   timeoutMs?: number;
 }
 
@@ -71,13 +74,27 @@ export class CodeflowExecutor implements Executor {
   }
 
   private async execute(ctx: RunContext, signal: AbortSignal): Promise<RunOutcome> {
-    const input = (ctx.task.input ?? {}) as Partial<CodeflowTaskInput>;
-    if (typeof input.code !== "string" || !input.code.trim()) {
+    const rawInput = (ctx.task.input ?? {}) as Partial<CodeflowTaskInput> & { targetId?: string };
+    let code = typeof rawInput.code === "string" ? rawInput.code : "";
+    let title = rawInput.title;
+    let slug = rawInput.slug;
+
+    if (!code.trim() && rawInput.targetId && this.opts.resolvePublishedCode) {
+      const pub = await this.opts.resolvePublishedCode(rawInput.targetId);
+      if (!pub) {
+        return { status: "failed", error: `Published codeflow '${rawInput.targetId}' not found.` };
+      }
+      code = pub.code;
+      title = title ?? pub.title;
+      slug = slug ?? pub.slug;
+    }
+
+    if (!code.trim()) {
       return { status: "failed", error: "Codeflow task input requires non-empty `code`." };
     }
 
     // Single-flight: cancel any prior active run of the same codeflow/draft by this user.
-    const flightKey = `${ctx.userId}:${input.slug ?? input.draftId ?? ctx.task.id}`;
+    const flightKey = `${ctx.userId}:${slug ?? rawInput.draftId ?? ctx.task.id}`;
     const prior = this.activeByKey.get(flightKey);
     if (prior) prior.abort("superseded");
 
@@ -90,11 +107,11 @@ export class CodeflowExecutor implements Executor {
     this.activeByRunId.set(ctx.run.id, localCtrl);
 
     try {
-      const parsed = await parseCodeflowSource(input.code);
-      const resolvedInputs = resolveCodeflowInputs(parsed.meta, input.inputs);
+      const parsed = await parseCodeflowSource(code);
+      const resolvedInputs = resolveCodeflowInputs(parsed.meta, rawInput.inputs);
 
       const execOut = await executeCodeflowScript(
-        input.code,
+        code,
         resolvedInputs,
         {
           runId: ctx.run.id,
@@ -123,7 +140,7 @@ export class CodeflowExecutor implements Executor {
 
       const runResult: CodeflowRunResult = {
         runId: ctx.run.id,
-        title: input.title ?? parsed.meta.title,
+        title: title ?? parsed.meta.title,
         inputs: resolvedInputs,
         blocks,
         steps: execOut.steps,

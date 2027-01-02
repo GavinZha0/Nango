@@ -619,6 +619,15 @@ export const api = {
       `/api/codeflows/${encodeURIComponent(group)}/${encodeURIComponent(slug)}`,
       { method: "DELETE" },
     ),
+  saveCodeflowArtifact: (
+    group: string,
+    slug: string,
+    body: { runId: string; title?: string; folder?: string },
+  ) =>
+    request<SaveArtifactResponse>(
+      `/api/codeflows/${encodeURIComponent(group)}/${encodeURIComponent(slug)}/save-artifact`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
   getMcpAppsConfig: () => request<{ sandboxOrigin: string | null }>("/api/mcp/apps/config"),
   callMcpAppTool: (body: {
     serverId: string;

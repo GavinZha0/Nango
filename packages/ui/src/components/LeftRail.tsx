@@ -14,6 +14,7 @@ import {
   Terminal,
   UserCog,
   Users,
+  Workflow,
 } from "lucide-react";
 import { FULLSCREEN_SECTIONS } from "../lib/router";
 import { useWorkbenchStore, type NavSection } from "../store/workbench";
@@ -23,6 +24,7 @@ type NavIcon = ComponentType<{ className?: string }>;
 
 const TOP_ITEMS: Array<{ id: NavSection; label: string; icon: NavIcon }> = [
   { id: "artifacts", label: "Artifacts", icon: Fan },
+  { id: "codeflows", label: "Codeflows", icon: Workflow },
   { id: "tasks", label: "Tasks & Approvals", icon: ListTodo },
   { id: "schedules", label: "Schedules", icon: CalendarClock },
   { id: "agents", label: "Agents", icon: Bot },

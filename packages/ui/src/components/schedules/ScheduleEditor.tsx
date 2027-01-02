@@ -2,8 +2,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   alphabeticCompare,
-  type ScheduleIntervalUnit,
+  type CodeflowSummaryDto,
   type ScheduleDto,
+  type ScheduleIntervalUnit,
+  type ScheduleTargetType,
   type TaskBoardItem,
 } from "@nango/shared";
 import { CalendarClock, ExternalLink, Play, RefreshCw, RotateCcw } from "lucide-react";
@@ -64,7 +66,11 @@ export function ScheduleEditor({
   );
 
   const [name, setName] = useState(schedule?.name ?? "");
+  const [targetType, setTargetType] = useState<ScheduleTargetType>(
+    schedule?.targetType === "codeflow" ? "codeflow" : "agent",
+  );
   const [targetId, setTargetId] = useState(schedule?.targetId ?? "");
+  const [codeflows, setCodeflows] = useState<CodeflowSummaryDto[]>([]);
   const [goal, setGoal] = useState(schedule?.goal ?? "");
   const [startLocal, setStartLocal] = useState(() => toLocalDateTimeValue(schedule?.startAt));
   const [repeatMode, setRepeatMode] = useState<"once" | "interval">(
@@ -113,12 +119,21 @@ export function ScheduleEditor({
       .sort((a, b) => alphabeticCompare(a.name, b.name));
   }, [workspace?.externalEndpoints, externalAgents, externalHealth]);
 
+  useEffect(() => {
+    void api
+      .listCodeflows()
+      .then((res) => setCodeflows(res.items))
+      .catch(() => {});
+  }, []);
+
   const isKnownTarget = useMemo(
     () =>
       !targetId ||
-      builtinAgents.some((a) => a.id === targetId) ||
-      connectedExternal.some((a) => a.key === targetId),
-    [targetId, builtinAgents, connectedExternal],
+      (targetType === "codeflow"
+        ? codeflows.some((c) => `${c.group}/${c.slug}` === targetId)
+        : builtinAgents.some((a) => a.id === targetId) ||
+          connectedExternal.some((a) => a.key === targetId)),
+    [targetId, targetType, codeflows, builtinAgents, connectedExternal],
   );
 
   const selectedBuiltinAgent = useMemo(
@@ -170,7 +185,7 @@ export function ScheduleEditor({
     const missing = new Set<string>();
     if (!cleanName) missing.add("name");
     if (!targetId) missing.add("targetId");
-    if (!cleanGoal) missing.add("goal");
+    if (targetType === "agent" && !cleanGoal) missing.add("goal");
     if (!startIso) missing.add("startAt");
     if (missing.size > 0) {
       setMissingFields(missing);
@@ -197,9 +212,9 @@ export function ScheduleEditor({
       await api.saveSchedule(targetScheduleId, {
         name: cleanName,
         enabled,
-        targetType: schedule?.targetType ?? "agent",
+        targetType,
         targetId,
-        goal: cleanGoal,
+        goal: cleanGoal || (targetType === "codeflow" ? `Run codeflow ${targetId}` : ""),
         startAt: startIso,
         endAt: endIso,
         intervalValue: repeatMode === "interval" ? Math.max(1, Number(intervalValue) || 1) : null,
@@ -307,55 +322,96 @@ export function ScheduleEditor({
           />
         </label>
 
-        <label className="block space-y-1">
-          <span className="text-muted-foreground">
-            Agent
-            <RequiredStar />
-          </span>
-          <select
-            ref={agentRef}
-            value={targetId}
-            onChange={(e) => {
-              setTargetId(e.target.value);
-              clearMissing("targetId");
-            }}
-            className={inputClass("targetId", "h-8")}
-          >
-            <option value="" disabled>
-              {builtinAgents.length === 0 && connectedExternal.length === 0
-                ? "No usable agents available"
-                : "Select an agent…"}
-            </option>
-            {!isKnownTarget && <option value={targetId}>{targetId} (unavailable)</option>}
-            {builtinAgents.length > 0 && (
-              <optgroup label="Built-in">
-                {builtinAgents.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <label className="block space-y-1">
+            <span className="text-muted-foreground">Target Type</span>
+            <select
+              value={targetType}
+              onChange={(e) => {
+                setTargetType(e.target.value as ScheduleTargetType);
+                setTargetId("");
+                clearMissing("targetId");
+              }}
+              className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none focus:border-ring"
+            >
+              <option value="agent">Agent</option>
+              <option value="codeflow">Codeflow</option>
+            </select>
+          </label>
+
+          <label className="block space-y-1 sm:col-span-2">
+            <span className="text-muted-foreground">
+              {targetType === "codeflow" ? "Codeflow" : "Agent"}
+              <RequiredStar />
+            </span>
+            <select
+              ref={agentRef}
+              value={targetId}
+              onChange={(e) => {
+                setTargetId(e.target.value);
+                clearMissing("targetId");
+              }}
+              className={inputClass("targetId", "h-8")}
+            >
+              {targetType === "codeflow" ? (
+                <>
+                  <option value="" disabled>
+                    {codeflows.length === 0
+                      ? "No published codeflows available"
+                      : "Select a codeflow…"}
                   </option>
-                ))}
-              </optgroup>
-            )}
-            {connectedExternal.length > 0 && (
-              <optgroup label="External">
-                {connectedExternal.map((ext) => (
-                  <option key={ext.key} value={ext.key}>
-                    {ext.name} ({ext.executorKind.toUpperCase()})
+                  {!isKnownTarget && <option value={targetId}>{targetId} (unavailable)</option>}
+                  {codeflows.map((cf) => {
+                    const key = `${cf.group}/${cf.slug}`;
+                    return (
+                      <option key={key} value={key}>
+                        {cf.title} ({key} · v{cf.version})
+                      </option>
+                    );
+                  })}
+                </>
+              ) : (
+                <>
+                  <option value="" disabled>
+                    {builtinAgents.length === 0 && connectedExternal.length === 0
+                      ? "No usable agents available"
+                      : "Select an agent…"}
                   </option>
-                ))}
-              </optgroup>
+                  {!isKnownTarget && <option value={targetId}>{targetId} (unavailable)</option>}
+                  {builtinAgents.length > 0 && (
+                    <optgroup label="Built-in">
+                      {builtinAgents.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {connectedExternal.length > 0 && (
+                    <optgroup label="External">
+                      {connectedExternal.map((ext) => (
+                        <option key={ext.key} value={ext.key}>
+                          {ext.name} ({ext.executorKind.toUpperCase()})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </>
+              )}
+            </select>
+            {targetType === "agent" && selectedBuiltinAgent && (
+              <p className="text-[11px] text-muted-foreground">
+                Approval policy:{" "}
+                <span className="font-mono text-foreground">
+                  {selectedBuiltinAgent.approvalMode}
+                </span>
+                {selectedBuiltinAgent.approvalMode === "auto"
+                  ? " (high-risk write tools will pause for human approval)"
+                  : " (autonomous execution within Layer 1 path jail)"}
+              </p>
             )}
-          </select>
-          {selectedBuiltinAgent && (
-            <p className="text-[11px] text-muted-foreground">
-              Approval policy:{" "}
-              <span className="font-mono text-foreground">{selectedBuiltinAgent.approvalMode}</span>
-              {selectedBuiltinAgent.approvalMode === "auto"
-                ? " (high-risk write tools will pause for human approval)"
-                : " (autonomous execution within Layer 1 path jail)"}
-            </p>
-          )}
-        </label>
+          </label>
+        </div>
 
         <label className="block space-y-1">
           <span className="text-muted-foreground">

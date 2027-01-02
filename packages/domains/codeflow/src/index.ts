@@ -3,3 +3,4 @@ export * from "./runtime.js";
 export * from "./assembler.js";
 export * from "./executor.js";
 export * from "./store.js";
+export * from "./template.js";

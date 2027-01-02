@@ -8,7 +8,10 @@ import {
 import type { Hono } from "hono";
 import type { GatewayRouteContext } from "../server.js";
 
+const MAX_CACHED_RUNS = 100;
+
 export function registerCodeflowRoutes(app: Hono, ctx: GatewayRouteContext): void {
+  const recentRuns = new Map<string, { userId: string; result: CodeflowRunResult }>();
   const requireStore = () => {
     if (!ctx.codeflows) {
       throw new NangoError("INVALID_STATE", "Codeflow store is not configured.");
@@ -110,7 +113,43 @@ export function registerCodeflowRoutes(app: Hono, ctx: GatewayRouteContext): voi
       inputs: body.inputs,
       signal: c.req.raw.signal,
     });
+    if (recentRuns.size >= MAX_CACHED_RUNS) {
+      const oldest = recentRuns.keys().next().value;
+      if (oldest) recentRuns.delete(oldest);
+    }
+    recentRuns.set(result.runId, { userId, result });
     return c.json(result);
+  });
+
+  // SECURITY: Reads the server-cached run result by runId; never trusts client-posted blocks.
+  app.post("/api/codeflows/:group/:slug/save-artifact", async (c) => {
+    if (!ctx.artifacts) {
+      throw new NangoError("INVALID_STATE", "Artifact store is not configured.");
+    }
+    const userId = ctx.getRequestUserId(c);
+    const body = (await c.req.json().catch(() => null)) as {
+      runId?: unknown;
+      title?: unknown;
+      folder?: unknown;
+    } | null;
+    if (!body || typeof body.runId !== "string" || !body.runId.trim()) {
+      throw new NangoError("INVALID_STATE", "runId is required.");
+    }
+    const cached = recentRuns.get(body.runId);
+    if (!cached || cached.userId !== userId) {
+      throw new NangoError(
+        "NOT_FOUND",
+        "Codeflow run result not found. Run it again before saving.",
+      );
+    }
+    const saved = ctx.artifacts.saveFromBlocks({
+      userId,
+      title: typeof body.title === "string" && body.title.trim() ? body.title : cached.result.title,
+      folder: typeof body.folder === "string" ? body.folder : c.req.param("group"),
+      blocks: cached.result.blocks,
+      runId: cached.result.runId,
+    });
+    return c.json(saved, 201);
   });
 
   app.get("/api/codeflows/:group/:slug", async (c) => {

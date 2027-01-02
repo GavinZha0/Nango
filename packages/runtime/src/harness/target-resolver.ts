@@ -37,7 +37,17 @@ export function resolveSubmissionTarget(input: ResolveTargetInput): ResolvedSubm
   const targetType = input.targetType ?? "agent";
   const allowedBuiltin = input.registeredStrategies ?? BUILTIN_STRATEGIES;
 
-  if (targetType === "codeflow" || targetType === "test_suite") {
+  if (targetType === "codeflow") {
+    return {
+      agentId: "codeflow",
+      executorKind: "codeflow",
+      strategy: "codeflow",
+      approvalMode: null,
+      approvalModeSource: null,
+    };
+  }
+
+  if (targetType === "test_suite") {
     throw new NangoError(
       "INVALID_STATE",
       `Unsupported target type '${targetType}' for '${input.targetId}'`,

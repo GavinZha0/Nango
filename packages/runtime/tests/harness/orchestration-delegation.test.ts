@@ -135,11 +135,18 @@ describe("Phase 3A: Target/Strategy Resolution (O-1a), Nango Delegation (O-2a), 
       expect(() =>
         resolveSubmissionTarget({ workspace: workspace.getSnapshot(), targetId: "missing-agent" }),
       ).toThrow(/Agent not found/);
-      expect(() =>
+      expect(
         resolveSubmissionTarget({
           workspace: workspace.getSnapshot(),
           targetType: "codeflow",
-          targetId: "wf1",
+          targetId: "finance/rev",
+        }).executorKind,
+      ).toBe("codeflow");
+      expect(() =>
+        resolveSubmissionTarget({
+          workspace: workspace.getSnapshot(),
+          targetType: "test_suite",
+          targetId: "ts1",
         }),
       ).toThrow(/Unsupported target type/);
       expect(() =>

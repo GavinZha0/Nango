@@ -5,6 +5,7 @@ import { BuiltinAgentEditor } from "./agents/BuiltinAgentEditor";
 import { ExternalAgentInspector } from "./agents/ExternalAgentInspector";
 import { ArtifactsView } from "./artifacts/ArtifactsView";
 import { CanvasPanel } from "./canvas/CanvasPanel";
+import { CodeflowsView } from "./codeflows/CodeflowsView";
 import { CredentialsView } from "./CredentialsView";
 import { DataSourceEditor } from "./datasource/DataSourceEditor";
 import { GuardrailsView } from "./guardrails/GuardrailsView";
@@ -37,6 +38,7 @@ export function CenterPanel({ onApprove, onCancelTask, onRetryTask }: CenterPane
 
   if (activeSection === "canvas") return <CanvasPanel />;
   if (activeSection === "artifacts") return <ArtifactsView />;
+  if (activeSection === "codeflows") return <CodeflowsView />;
   if (activeSection === "credentials") return <CredentialsView />;
   if (activeSection === "users") return <UsersView />;
   if (activeSection === "audit") return <AuditView />;

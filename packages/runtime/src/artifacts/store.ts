@@ -409,20 +409,65 @@ export class LocalArtifactStore implements ArtifactStorage {
 
     const folder = normalizeFolder(req.folder);
     const title = (req.title?.trim() || canvasItem.title || "Untitled").slice(0, 200);
-    const slug = this.pickUniqueSlug(folder, title);
+    return this.createNewArtifact({
+      folder,
+      title,
+      userId: req.userId,
+      blocks: effectiveBlocks,
+      provenance: canvasItem.provenance,
+      sourceSessionId: req.sessionId,
+      sourceItemId: req.itemId,
+      sourceRevision: canvasItem.revision,
+    });
+  }
+
+  saveFromBlocks(opts: {
+    userId: string;
+    title: string;
+    folder?: string;
+    blocks: readonly CanvasBlock[];
+    runId: string;
+  }): SaveArtifactResponse {
+    if (opts.blocks.length === 0) {
+      throw new NangoError("INVALID_STATE", "Cannot save an empty snapshot as an Artifact.");
+    }
+    return this.createNewArtifact({
+      folder: normalizeFolder(opts.folder),
+      title: (opts.title.trim() || "Untitled").slice(0, 200),
+      userId: opts.userId,
+      blocks: opts.blocks,
+      provenance: {
+        sessionId: "codeflow",
+        taskId: "codeflow",
+        runId: opts.runId,
+      },
+    });
+  }
+
+  private createNewArtifact(opts: {
+    folder: string;
+    title: string;
+    userId: string;
+    blocks: readonly CanvasBlock[];
+    provenance: ArtifactSnapshot["provenance"];
+    sourceSessionId?: string;
+    sourceItemId?: string;
+    sourceRevision?: number;
+  }): SaveArtifactResponse {
+    const slug = this.pickUniqueSlug(opts.folder, opts.title);
     const id = createId("art");
-    const dir = this.bundleDir(folder, slug);
+    const dir = this.bundleDir(opts.folder, slug);
     mkdirSync(join(dir, "versions"), { recursive: true });
 
-    const blocks = this.materializeBlocks(id, dir, effectiveBlocks);
+    const blocks = this.materializeBlocks(id, dir, opts.blocks);
     const now = new Date().toISOString();
     const snapshot: ArtifactSnapshot = {
       version: 1,
-      title,
+      title: opts.title,
       blocks,
       createdAt: now,
-      createdBy: req.userId,
-      provenance: canvasItem.provenance,
+      createdBy: opts.userId,
+      provenance: opts.provenance,
     };
     const snapshotJson = JSON.stringify(snapshot, null, 2);
     const sizeBytes = Buffer.byteLength(snapshotJson, "utf8");
@@ -431,25 +476,25 @@ export class LocalArtifactStore implements ArtifactStorage {
     const versionMeta: ArtifactVersionMeta = {
       version: 1,
       createdAt: now,
-      createdBy: req.userId,
-      sourceRevision: canvasItem.revision,
-      provenance: canvasItem.provenance,
+      createdBy: opts.userId,
+      ...(opts.sourceRevision !== undefined ? { sourceRevision: opts.sourceRevision } : {}),
+      provenance: opts.provenance,
       sizeBytes,
       contentHash,
     };
     const manifest: ArtifactManifest = {
       id,
-      folder,
+      folder: opts.folder,
       slug,
-      title,
+      title: opts.title,
       kind: deriveArtifactKind(blocks),
       blockKinds: blocks.map((b) => b.kind),
       latestVersion: 1,
-      createdBy: req.userId,
+      createdBy: opts.userId,
       createdAt: now,
       updatedAt: now,
-      sourceSessionId: req.sessionId,
-      sourceItemId: req.itemId,
+      ...(opts.sourceSessionId ? { sourceSessionId: opts.sourceSessionId } : {}),
+      ...(opts.sourceItemId ? { sourceItemId: opts.sourceItemId } : {}),
       versions: [versionMeta],
     };
 
@@ -460,16 +505,16 @@ export class LocalArtifactStore implements ArtifactStorage {
     return {
       artifact: {
         id,
-        folder,
+        folder: opts.folder,
         slug,
-        title,
+        title: opts.title,
         kind: manifest.kind,
         latestVersion: 1,
-        createdBy: req.userId,
+        createdBy: opts.userId,
         updatedAt: now,
-        sourceSessionId: req.sessionId,
-        sourceItemId: req.itemId,
-        sourceRevision: canvasItem.revision,
+        sourceSessionId: opts.sourceSessionId ?? null,
+        sourceItemId: opts.sourceItemId ?? null,
+        sourceRevision: opts.sourceRevision ?? null,
         contentHash,
       },
       version: 1,

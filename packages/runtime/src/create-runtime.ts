@@ -566,6 +566,10 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
       blobs: kernel.blobs,
       getSandboxAdapter,
       callReadOnlyMcp: callReadOnlyMcpForCodeflow,
+      resolvePublishedCode: async (ref) => {
+        const detail = await codeflowStore.findBySlug(ref);
+        return detail ? { code: detail.code, title: detail.title, slug: detail.slug } : null;
+      },
     }),
   );
   for (const extExec of externalHub.getExecutors()) {

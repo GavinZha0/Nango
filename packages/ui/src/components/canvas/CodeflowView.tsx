@@ -3,6 +3,7 @@ import type {
   CanvasBlock,
   CodeflowBlockPayload,
   CodeflowInputSpec,
+  CodeflowRunResult,
   CodeflowStep,
   CodeflowSummaryDto,
   OutcomeRendererMode,
@@ -31,6 +32,8 @@ export interface CodeflowViewProps {
   surface: OutcomeRendererSurface;
   mode: OutcomeRendererMode;
   itemId?: string;
+  publishedRef?: { group: string; slug: string };
+  onRunComplete?: (result: CodeflowRunResult) => void;
 }
 
 type TabId = "result" | "code" | "steps";
@@ -41,7 +44,14 @@ function StepIcon({ kind }: { kind: CodeflowStep["kind"] }) {
   return <Wrench className="h-3.5 w-3.5 text-violet-500" />;
 }
 
-export function CodeflowView({ payload, surface, mode, itemId }: CodeflowViewProps) {
+export function CodeflowView({
+  payload,
+  surface,
+  mode,
+  itemId,
+  publishedRef,
+  onRunComplete,
+}: CodeflowViewProps) {
   const sessionId = useCanvasStore((s) => s.sessionId);
   const revision = useCanvasStore(
     (s) => s.items.find((it) => it.id === (itemId ?? payload.draftId))?.revision ?? 1,
@@ -63,20 +73,22 @@ export function CodeflowView({ payload, surface, mode, itemId }: CodeflowViewPro
   const isLive = mode === "live";
 
   async function handleRun() {
-    if (!isLive || !sessionId) return;
+    if (!isLive) return;
+    if (!publishedRef && !sessionId) return;
     abortRef.current?.abort();
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     setRunning(true);
     setRunError(null);
     try {
-      const res = await api.runCodeflow(
-        { sessionId, itemId: itemId ?? payload.draftId, revision, inputs },
-        ctrl.signal,
-      );
+      const reqBody = publishedRef
+        ? { group: publishedRef.group, slug: publishedRef.slug, inputs }
+        : { sessionId: sessionId!, itemId: itemId ?? payload.draftId, revision, inputs };
+      const res = await api.runCodeflow(reqBody, ctrl.signal);
       setLiveBlocks(res.blocks);
       setLiveSteps(res.steps);
       setTab("result");
+      onRunComplete?.(res);
     } catch (err) {
       if (!ctrl.signal.aborted) {
         setRunError(err instanceof Error ? err.message : "Codeflow run failed.");
@@ -218,7 +230,7 @@ export function CodeflowView({ payload, surface, mode, itemId }: CodeflowViewPro
                 <span>Run</span>
               </button>
             )}
-            {sessionId && (
+            {!publishedRef && sessionId && (
               <button
                 type="button"
                 onClick={() => setPublishOpen(true)}

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { LocalCodeflowStore } from "@nango/domain-codeflow";
+import { CodeflowExecutor, LocalCodeflowStore } from "@nango/domain-codeflow";
 import { ParquetSlotCache } from "@nango/domain-datasource";
 import { LocalFsToolProvider } from "@nango/domain-local-fs";
 import type { ISandboxAdapter } from "@nango/domain-sandbox";
@@ -107,7 +107,19 @@ function makeFixture() {
     }
   });
 
-  return { kernel, spaceDir, codeflows, artifacts, localFs, provider, session, ctx };
+  return {
+    kernel,
+    spaceDir,
+    codeflows,
+    artifacts,
+    localFs,
+    provider,
+    session,
+    ctx,
+    parquetCache,
+    dataSources,
+    noopSandbox,
+  };
 }
 
 afterEach(async () => {
@@ -223,5 +235,61 @@ export async function run(inputs, nango) {
     const artDetail = artifacts.get(savedArt.artifact.id);
     expect(artDetail?.snapshot.blocks.some((b) => b.kind === "table")).toBe(true);
     expect(artDetail?.snapshot.blocks.some((b) => b.kind === "codeflow")).toBe(false);
+  });
+
+  it("executes a scheduled codeflow by targetId via CodeflowExecutor and saves blocks as an Artifact", async () => {
+    const { kernel, codeflows, artifacts, parquetCache, dataSources, noopSandbox, session } =
+      makeFixture();
+    await codeflows.publish({
+      group: "daily",
+      slug: "sales-total",
+      code: `export const meta = { title: "Daily Sales" };
+export async function run(_, nango) {
+  const rows = await nango.sql("metrics_db", "SELECT SUM(amount) AS total FROM sales");
+  return { total: rows.rows[0].total, rows };
+}`,
+    });
+
+    kernel.registerExecutor(
+      new CodeflowExecutor({
+        getDataSources: () => dataSources,
+        resolveSharedCredential: () => null,
+        parquetCache,
+        blobs: kernel.blobs,
+        getSandboxAdapter: () => noopSandbox,
+        resolvePublishedCode: async (ref) => {
+          const d = await codeflows.findBySlug(ref);
+          return d ? { code: d.code, title: d.title, slug: d.slug } : null;
+        },
+      }),
+    );
+    kernel.boot();
+
+    const task = kernel.submitTask({
+      sessionId: session.id,
+      agentId: "codeflow",
+      strategy: "codeflow",
+      title: "[Schedule] Daily Sales",
+      goal: "Run codeflow daily/sales-total",
+      input: { targetType: "codeflow", targetId: "daily/sales-total" },
+      unattended: true,
+    });
+
+    for (let i = 0; i < 60; i++) {
+      const st = kernel.store.getTask(task.id)?.status;
+      if (st && ["completed", "failed", "cancelled"].includes(st)) break;
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    expect(kernel.store.getTask(task.id)?.status).toBe("completed");
+
+    const saved = artifacts.saveFromBlocks({
+      userId: "u_alice",
+      title: "Daily Sales Snapshot",
+      folder: "daily",
+      blocks: [{ kind: "markdown", payload: { markdown: "Total: 350" } }],
+      runId: "cfrun_1",
+    });
+    expect(saved.created).toBe(true);
+    expect(artifacts.get(saved.artifact.id)?.snapshot.title).toBe("Daily Sales Snapshot");
   });
 });
