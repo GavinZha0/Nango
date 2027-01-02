@@ -7,6 +7,8 @@ const PUBLIC_API_ROUTES = new Set([
   "POST /api/auth/setup",
   "POST /api/auth/login",
   "POST /api/auth/logout",
+  "GET /api/share/:token",
+  "GET /api/share/:token/assets/:filename",
 ]);
 
 describe("L2 Security: Auth gate, admin-only routes, and WS auth", () => {

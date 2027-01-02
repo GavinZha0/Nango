@@ -1,5 +1,5 @@
 // File-first snapshot Artifact storage (~/Nango/space/artifacts) with rebuildable SQLite index.
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { writeAtomicFile, type BlobStore, type KernelStore } from "@nango/kernel";
@@ -11,6 +11,8 @@ import {
   type ArtifactDetailDto,
   type ArtifactKind,
   type ArtifactManifest,
+  type ArtifactShareDto,
+  type ArtifactShareTtlSec,
   type ArtifactSnapshot,
   type ArtifactStorage,
   type ArtifactSummaryDto,
@@ -20,11 +22,78 @@ import {
   type SaveArtifactRequest,
   type SaveArtifactResponse,
   type SavedCanvasArtifactRef,
+  type SharedArtifactDto,
 } from "@nango/shared";
 
 const DEFAULT_FOLDER = "general";
 const SAFE_SEGMENT_RE = /^[a-z0-9][a-z0-9_-]{0,80}$/;
 const SAFE_ASSET_RE = /^[a-z0-9_-]+\.(png|jpg|jpeg|webp|gif|svg)$/i;
+const SAFE_SHARE_TOKEN_RE = /^[A-Za-z0-9_-]{16,128}$/;
+
+function hashShareToken(rawToken: string): string {
+  return createHash("sha256").update(rawToken).digest("hex");
+}
+
+function mapShareRow(r: Record<string, unknown>): ArtifactShareDto {
+  return {
+    id: String(r.id),
+    artifactId: String(r.artifact_id),
+    version: Number(r.version),
+    tokenPrefix: String(r.token_prefix),
+    createdBy: String(r.created_by),
+    createdAt: String(r.created_at),
+    expiresAt: String(r.expires_at),
+    viewCount: Number(r.view_count ?? 0),
+    lastViewedAt: (r.last_viewed_at as string | null) ?? null,
+  };
+}
+
+function mapA2uiMessageComponents(
+  block: CanvasBlock,
+  transform: (comp: Record<string, unknown>) => Record<string, unknown>,
+): CanvasBlock {
+  const payload = block.payload as { messages?: Array<Record<string, unknown>> } | undefined;
+  if (!payload || !Array.isArray(payload.messages)) return block;
+  const messages = payload.messages.map((msg) => {
+    const uc = msg.updateComponents as { components?: Array<Record<string, unknown>> } | undefined;
+    if (uc && Array.isArray(uc.components)) {
+      return { ...msg, updateComponents: { ...uc, components: uc.components.map(transform) } };
+    }
+    const cs = msg.createSurface as { components?: Array<Record<string, unknown>> } | undefined;
+    if (cs && Array.isArray(cs.components)) {
+      return { ...msg, createSurface: { ...cs, components: cs.components.map(transform) } };
+    }
+    return msg;
+  });
+  return { ...block, payload: { ...payload, messages } };
+}
+
+function rewriteShareAssetUrls(
+  blocks: readonly CanvasBlock[],
+  artifactId: string,
+  rawToken: string,
+): CanvasBlock[] {
+  const sourcePrefix = `/api/artifacts/${encodeURIComponent(artifactId)}/assets/`;
+  const targetPrefix = `/api/share/${encodeURIComponent(rawToken)}/assets/`;
+  const rewrite = (url: string) =>
+    url.startsWith(sourcePrefix) ? `${targetPrefix}${url.slice(sourcePrefix.length)}` : url;
+
+  return blocks.map((block) => {
+    if (block.kind === "image") {
+      const payload = (block.payload ?? {}) as Partial<ImageBlockPayload>;
+      if (typeof payload.assetUrl !== "string") return block;
+      return { ...block, payload: { ...payload, assetUrl: rewrite(payload.assetUrl) } };
+    }
+    if (block.kind === "a2ui") {
+      return mapA2uiMessageComponents(block, (comp) =>
+        comp.component === "Image" && typeof comp.url === "string"
+          ? { ...comp, url: rewrite(comp.url) }
+          : comp,
+      );
+    }
+    return block;
+  });
+}
 
 function slugify(raw: string, fallback: string): string {
   const cleaned = raw
@@ -124,26 +193,6 @@ export class LocalArtifactStore implements ArtifactStorage {
     return `/api/artifacts/${encodeURIComponent(artifactId)}/assets/${encodeURIComponent(filename)}`;
   }
 
-  private materializeA2uiComponents(
-    artifactId: string,
-    assetsDir: string,
-    comps: Array<Record<string, unknown>>,
-  ): Array<Record<string, unknown>> {
-    return comps.map((comp) => {
-      if (comp.component !== "Image" || typeof comp.url !== "string") return comp;
-      if (!comp.url.startsWith("/api/blobs/raw?")) return comp;
-      try {
-        const parsed = new URL(comp.url, "http://localhost");
-        const blobPath = parsed.searchParams.get("path");
-        const mimeType = parsed.searchParams.get("mime") ?? "image/webp";
-        if (!blobPath) return comp;
-        return { ...comp, url: this.copyBlobToAsset(artifactId, assetsDir, blobPath, mimeType) };
-      } catch {
-        return comp;
-      }
-    });
-  }
-
   // Copy BlobStore images into the artifact bundle so snapshots remain self-contained after session deletion.
   private materializeBlocks(
     artifactId: string,
@@ -165,36 +214,22 @@ export class LocalArtifactStore implements ArtifactStorage {
         return { ...block, payload: nextPayload };
       }
       if (block.kind === "a2ui") {
-        const payload = block.payload as { messages?: Array<Record<string, unknown>> } | undefined;
-        if (!payload || !Array.isArray(payload.messages)) return block;
-        const messages = payload.messages.map((msg) => {
-          const uc = msg.updateComponents as
-            | { components?: Array<Record<string, unknown>> }
-            | undefined;
-          if (uc && Array.isArray(uc.components)) {
+        return mapA2uiMessageComponents(block, (comp) => {
+          if (comp.component !== "Image" || typeof comp.url !== "string") return comp;
+          if (!comp.url.startsWith("/api/blobs/raw?")) return comp;
+          try {
+            const parsed = new URL(comp.url, "http://localhost");
+            const blobPath = parsed.searchParams.get("path");
+            const mimeType = parsed.searchParams.get("mime") ?? "image/webp";
+            if (!blobPath) return comp;
             return {
-              ...msg,
-              updateComponents: {
-                ...uc,
-                components: this.materializeA2uiComponents(artifactId, assetsDir, uc.components),
-              },
+              ...comp,
+              url: this.copyBlobToAsset(artifactId, assetsDir, blobPath, mimeType),
             };
+          } catch {
+            return comp;
           }
-          const cs = msg.createSurface as
-            | { components?: Array<Record<string, unknown>> }
-            | undefined;
-          if (cs && Array.isArray(cs.components)) {
-            return {
-              ...msg,
-              createSurface: {
-                ...cs,
-                components: this.materializeA2uiComponents(artifactId, assetsDir, cs.components),
-              },
-            };
-          }
-          return msg;
         });
-        return { ...block, payload: { ...payload, messages } };
       }
       return block;
     });
@@ -604,7 +639,133 @@ export class LocalArtifactStore implements ArtifactStorage {
     if (existsSync(dir)) {
       rmSync(dir, { recursive: true, force: true });
     }
-    this.store.db.sqlite.prepare("DELETE FROM artifact WHERE id = ?").run(id);
+    this.store.db.tx(() => {
+      this.store.db.sqlite.prepare("DELETE FROM artifact_share WHERE artifact_id = ?").run(id);
+      this.store.db.sqlite.prepare("DELETE FROM artifact WHERE id = ?").run(id);
+    });
     return true;
+  }
+
+  createShare(opts: {
+    artifactId: string;
+    version: number;
+    ttlSec: ArtifactShareTtlSec;
+    userId: string;
+    now?: Date;
+  }): { share: ArtifactShareDto; token: string } {
+    const detail = this.get(opts.artifactId, opts.version);
+    if (!detail) {
+      throw new NangoError(
+        "NOT_FOUND",
+        `Artifact '${opts.artifactId}' v${opts.version} not found.`,
+      );
+    }
+    const now = opts.now ?? new Date();
+    const createdAt = now.toISOString();
+    const expiresAt = new Date(now.getTime() + opts.ttlSec * 1000).toISOString();
+    const id = createId("shr");
+    // SECURITY: 192-bit CSPRNG capability token; only SHA-256 hash is stored in SQLite.
+    const token = randomBytes(24).toString("base64url");
+    const tokenHash = hashShareToken(token);
+    const tokenPrefix = token.slice(0, 6);
+
+    this.store.db.sqlite
+      .prepare(
+        `INSERT INTO artifact_share (
+           id, token_hash, token_prefix, artifact_id, version, created_by, created_at, expires_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        tokenHash,
+        tokenPrefix,
+        opts.artifactId,
+        opts.version,
+        opts.userId,
+        createdAt,
+        expiresAt,
+      );
+
+    return {
+      token,
+      share: {
+        id,
+        artifactId: opts.artifactId,
+        version: opts.version,
+        tokenPrefix,
+        createdBy: opts.userId,
+        createdAt,
+        expiresAt,
+        viewCount: 0,
+        lastViewedAt: null,
+      },
+    };
+  }
+
+  listShares(artifactId: string, now = new Date()): ArtifactShareDto[] {
+    const rows = this.store.db.sqlite
+      .prepare(
+        `SELECT * FROM artifact_share
+         WHERE artifact_id = ? AND revoked_at IS NULL AND expires_at > ?
+         ORDER BY created_at DESC`,
+      )
+      .all(artifactId, now.toISOString()) as Array<Record<string, unknown>>;
+    return rows.map(mapShareRow);
+  }
+
+  revokeShare(shareId: string, now = new Date()): boolean {
+    const res = this.store.db.sqlite
+      .prepare("UPDATE artifact_share SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
+      .run(now.toISOString(), shareId);
+    return Number(res.changes) > 0;
+  }
+
+  private findActiveShare(rawToken: string, now = new Date()): ArtifactShareDto | null {
+    if (!SAFE_SHARE_TOKEN_RE.test(rawToken)) return null;
+    const row = this.store.db.sqlite
+      .prepare(
+        `SELECT * FROM artifact_share
+         WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?
+         LIMIT 1`,
+      )
+      .get(hashShareToken(rawToken), now.toISOString()) as Record<string, unknown> | undefined;
+    return row ? mapShareRow(row) : null;
+  }
+
+  resolveShare(
+    rawToken: string,
+    opts?: { countView?: boolean; now?: Date },
+  ): SharedArtifactDto | null {
+    const now = opts?.now ?? new Date();
+    const share = this.findActiveShare(rawToken, now);
+    if (!share) return null;
+    const detail = this.get(share.artifactId, share.version);
+    if (!detail) return null;
+
+    if (opts?.countView !== false) {
+      this.store.db.sqlite
+        .prepare(
+          "UPDATE artifact_share SET view_count = view_count + 1, last_viewed_at = ? WHERE id = ?",
+        )
+        .run(now.toISOString(), share.id);
+    }
+
+    return {
+      title: detail.snapshot.title,
+      version: detail.snapshot.version,
+      createdAt: detail.snapshot.createdAt,
+      expiresAt: share.expiresAt,
+      blocks: rewriteShareAssetUrls(detail.snapshot.blocks, share.artifactId, rawToken),
+    };
+  }
+
+  readSharedAsset(
+    rawToken: string,
+    filename: string,
+    now = new Date(),
+  ): { bytes: Buffer; mimeType: string } | null {
+    const share = this.findActiveShare(rawToken, now);
+    if (!share) return null;
+    return this.readAsset(share.artifactId, filename);
   }
 }

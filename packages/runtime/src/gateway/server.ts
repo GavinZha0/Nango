@@ -28,6 +28,7 @@ import { Hono, type Context } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import type { WSContext } from "hono/ws";
 import type { AddressInfo } from "node:net";
+import { networkInterfaces } from "node:os";
 import { ZodError } from "zod";
 import type { ConfigStore } from "../config/store.js";
 import { applySensitiveRules } from "../guardrails/privacy.js";
@@ -45,7 +46,7 @@ import type { ScheduleTrigger } from "../triggers/schedule-trigger.js";
 import type { WorkspaceManager } from "../workspace/watcher.js";
 import type { AuthIdentity, LocalAuthManager } from "./auth.js";
 import { AuthRateLimiter } from "./rate-limit.js";
-import { registerArtifactRoutes } from "./routes/artifacts.js";
+import { registerArtifactRoutes, registerPublicArtifactShareRoutes } from "./routes/artifacts.js";
 import { registerCredentialRoutes } from "./routes/credentials.js";
 import { registerDataSourceRoutes } from "./routes/datasources.js";
 import { registerKbRoutes } from "./routes/kb.js";
@@ -59,6 +60,24 @@ import { handleGatewayWsMessage } from "./ws-handler.js";
 
 const SESSION_COOKIE = "nango_session";
 const MAX_SESSION_CONTEXTS = 200;
+
+export function isLoopbackHost(hostname: string): boolean {
+  const host = hostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "");
+  return host === "localhost" || host === "::1" || host === "127.0.0.1" || host.startsWith("127.");
+}
+
+function detectLanIpv4(): string | null {
+  const nets = networkInterfaces();
+  for (const entries of Object.values(nets)) {
+    for (const net of entries ?? []) {
+      if (net.family === "IPv4" && !net.internal) return net.address;
+    }
+  }
+  return null;
+}
 
 export interface GatewayRouteContext {
   kernel: NangoKernel;
@@ -86,6 +105,8 @@ export interface GatewayRouteContext {
   recordAuditLog(entry: Parameters<NangoKernel["store"]["recordAuditLog"]>[0]): void;
   authRateLimiter: AuthRateLimiter;
   getSandboxOrigin(): string | null;
+  isLanSharingEnabled(): boolean;
+  buildShareUrl(c: Context, path: string): string;
   redactExternal(value: unknown): unknown;
 }
 
@@ -151,6 +172,8 @@ export class RuntimeGateway {
   private readonly sessionContexts = new Map<string, WorkspaceContext>();
   private readonly injectWebSocket: ReturnType<typeof createNodeWebSocket>["injectWebSocket"];
   private server: ServerType | null = null;
+  private boundHostname = "127.0.0.1";
+  private boundPort = 0;
   private onKernelEvent: ((event: CanonicalEvent) => void) | null = null;
   private onFollowUpReady:
     | ((payload: {
@@ -292,8 +315,10 @@ export class RuntimeGateway {
     port = 0,
     hostname = "127.0.0.1",
   ): Promise<{ port: number; url: string; wsUrl: string }> {
+    this.boundHostname = hostname;
     const info = await new Promise<{ port: number; url: string; wsUrl: string }>((resolve) => {
       this.server = serve({ fetch: this.app.fetch, port, hostname }, (addr: AddressInfo) => {
+        this.boundPort = addr.port;
         const url = `http://${hostname}:${addr.port}`;
         const wsUrl = `ws://${hostname}:${addr.port}/ws`;
         resolve({ port: addr.port, url, wsUrl });
@@ -367,6 +392,34 @@ export class RuntimeGateway {
       path: "/",
       maxAge: this.auth.getTokenTtlSec(),
     });
+  }
+
+  private isLanSharingEnabled(): boolean {
+    return !isLoopbackHost(this.boundHostname);
+  }
+
+  private buildShareUrl(c: Context, path: string): string {
+    const originHeader = c.req.header("origin");
+    if (originHeader) {
+      try {
+        const parsed = new URL(originHeader);
+        if (!isLoopbackHost(parsed.hostname)) return `${parsed.origin}${path}`;
+      } catch {
+        // Ignore malformed Origin header.
+      }
+    }
+    const reqHost = c.req.header("x-forwarded-host") ?? c.req.header("host");
+    if (reqHost) {
+      const hostOnly = reqHost.replace(/:\d+$/, "");
+      if (!isLoopbackHost(hostOnly)) {
+        const proto = c.req.header("x-forwarded-proto") ?? "http";
+        return `${proto}://${reqHost}${path}`;
+      }
+    }
+    const isWildcard = this.boundHostname === "0.0.0.0" || this.boundHostname === "::";
+    const host = isWildcard ? (detectLanIpv4() ?? this.boundHostname) : this.boundHostname;
+    const portSuffix = this.boundPort > 0 && this.boundPort !== 80 ? `:${this.boundPort}` : "";
+    return `http://${host}${portSuffix}${path}`;
   }
 
   private redactExternal(value: unknown): unknown {
@@ -588,6 +641,34 @@ export class RuntimeGateway {
       return c.json({ ok: true, token, user });
     });
 
+    const routeCtx: GatewayRouteContext = {
+      kernel: this.kernel,
+      workspace: this.workspace,
+      auth: this.auth,
+      invoker: this.invoker,
+      config: this.config,
+      vault: this.vault,
+      mcpHub: this.mcpHub,
+      externalHub: this.externalHub,
+      scheduleTrigger: this.scheduleTrigger,
+      memory: this.memory,
+      artifacts: this.artifacts,
+      parquetCache: this.parquetCache,
+      marketCatalog: this.marketCatalog,
+      previewAgentPrompt: this.previewAgentPrompt,
+      getRequestUserId: (c) => this.getRequestUserId(c),
+      getRequestIdentity: (c) => this.getRequestIdentity(c),
+      getClientMeta,
+      recordAuditLog: safeRecordAuditLog,
+      authRateLimiter: this.authRateLimiter,
+      getSandboxOrigin: () => this.sandboxOrigin.origin,
+      isLanSharingEnabled: () => this.isLanSharingEnabled(),
+      buildShareUrl: (c, path) => this.buildShareUrl(c, path),
+      redactExternal: (v) => this.redactExternal(v),
+    };
+
+    registerPublicArtifactShareRoutes(this.app, routeCtx);
+
     // Auth & mandatory password-change gate for all remaining /api/* routes
     this.app.use("/api/*", async (c, next) => {
       const identity = this.getRequestIdentity(c);
@@ -694,29 +775,6 @@ export class RuntimeGateway {
       }
     });
 
-    const routeCtx: GatewayRouteContext = {
-      kernel: this.kernel,
-      workspace: this.workspace,
-      auth: this.auth,
-      invoker: this.invoker,
-      config: this.config,
-      vault: this.vault,
-      mcpHub: this.mcpHub,
-      externalHub: this.externalHub,
-      scheduleTrigger: this.scheduleTrigger,
-      memory: this.memory,
-      artifacts: this.artifacts,
-      parquetCache: this.parquetCache,
-      marketCatalog: this.marketCatalog,
-      previewAgentPrompt: this.previewAgentPrompt,
-      getRequestUserId: (c) => this.getRequestUserId(c),
-      getRequestIdentity: (c) => this.getRequestIdentity(c),
-      getClientMeta,
-      recordAuditLog: safeRecordAuditLog,
-      authRateLimiter: this.authRateLimiter,
-      getSandboxOrigin: () => this.sandboxOrigin.origin,
-      redactExternal: (v) => this.redactExternal(v),
-    };
     registerWorkspaceRoutes(this.app, routeCtx);
     registerArtifactRoutes(this.app, routeCtx);
     registerKbRoutes(this.app, routeCtx);

@@ -11,6 +11,8 @@ import type {
   ConfigEntrySpec,
   ConfigKey,
   ConfigValues,
+  CreateArtifactShareRequest,
+  CreateArtifactShareResponse,
   CreateCredentialRequest,
   DataSourceConfig,
   DataSourceTestResultDto,
@@ -22,6 +24,7 @@ import type {
   KbDefinition,
   KbFileDto,
   KbImportResultDto,
+  ListArtifactSharesResponse,
   LlmApiProtocol,
   McpDiscoveredToolDto,
   McpServerConfig,
@@ -34,6 +37,7 @@ import type {
   SaveArtifactRequest,
   SaveArtifactResponse,
   SavedCanvasArtifactRef,
+  SharedArtifactDto,
   MessageAttachment,
   OutboxRecord,
   PrivacyRuleConfig,
@@ -560,6 +564,23 @@ export const api = {
   },
   deleteArtifact: (id: string) =>
     request<{ ok: boolean }>(`/api/artifacts/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  listArtifactShares: (artifactId: string) =>
+    request<ListArtifactSharesResponse>(`/api/artifacts/${encodeURIComponent(artifactId)}/shares`),
+  createArtifactShare: (artifactId: string, body: CreateArtifactShareRequest) =>
+    request<CreateArtifactShareResponse>(
+      `/api/artifacts/${encodeURIComponent(artifactId)}/shares`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  revokeArtifactShare: (shareId: string) =>
+    request<{ ok: boolean }>(`/api/shares/${encodeURIComponent(shareId)}`, { method: "DELETE" }),
+  getSharedArtifact: async (token: string): Promise<SharedArtifactDto | null> => {
+    const res = await fetch(`/api/share/${encodeURIComponent(token)}`, {
+      credentials: "omit",
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json()) as SharedArtifactDto;
+  },
   getMcpAppsConfig: () => request<{ sandboxOrigin: string | null }>("/api/mcp/apps/config"),
   callMcpAppTool: (body: {
     serverId: string;

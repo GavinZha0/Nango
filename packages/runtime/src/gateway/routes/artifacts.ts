@@ -1,6 +1,90 @@
-import { NangoError, type ArtifactKind } from "@nango/shared";
-import type { Hono } from "hono";
+import { isAllowedArtifactShareTtl, NangoError, type ArtifactKind } from "@nango/shared";
+import type { Context, Hono } from "hono";
 import type { GatewayRouteContext } from "../server.js";
+
+// SECURITY: Capability URL landing & asset responses must never leak tokens via Referer, cache, or framing.
+const SHARE_SECURITY_HEADERS: Record<string, string> = {
+  "Referrer-Policy": "no-referrer",
+  "X-Robots-Tag": "noindex, nofollow",
+  "Cache-Control": "private, no-store",
+  "X-Content-Type-Options": "nosniff",
+  "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+};
+
+function applyHeaders(c: Context, headers: Record<string, string>): void {
+  for (const [k, v] of Object.entries(headers)) c.header(k, v);
+}
+
+function buildAssetResponse(
+  asset: { bytes: Buffer; mimeType: string },
+  extraHeaders?: Record<string, string>,
+): Response {
+  return new Response(new Uint8Array(asset.bytes), {
+    status: 200,
+    headers: {
+      "Content-Type": asset.mimeType,
+      "Cache-Control": "private, max-age=31536000, immutable",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+      ...extraHeaders,
+    },
+  });
+}
+
+// Public, unauthenticated read-only routes for LAN capability share links (registered before auth gate).
+export function registerPublicArtifactShareRoutes(app: Hono, ctx: GatewayRouteContext): void {
+  const checkRateLimit = (c: Context): { key: string; blocked: Response | null } => {
+    const ip = ctx.getClientMeta(c).ipAddress ?? "unknown";
+    const key = `share:${ip}`;
+    const check = ctx.authRateLimiter.check([key]);
+    if (!check.allowed) {
+      applyHeaders(c, SHARE_SECURITY_HEADERS);
+      c.header("Retry-After", String(check.retryAfterSec));
+      return {
+        key,
+        blocked: c.json({ code: "RATE_LIMITED", error: "Too many requests" }, 429),
+      };
+    }
+    return { key, blocked: null };
+  };
+
+  app.get("/api/share/:token", (c) => {
+    applyHeaders(c, SHARE_SECURITY_HEADERS);
+    if (!ctx.artifacts || !ctx.isLanSharingEnabled()) {
+      return c.json({ code: "NOT_FOUND", error: "Share link not found or expired." }, 404);
+    }
+    const { key, blocked } = checkRateLimit(c);
+    if (blocked) return blocked;
+
+    const snapshot = ctx.artifacts.resolveShare(c.req.param("token"));
+    if (!snapshot) {
+      ctx.authRateLimiter.recordFailure([key]);
+      return c.json({ code: "NOT_FOUND", error: "Share link not found or expired." }, 404);
+    }
+    return c.json(snapshot);
+  });
+
+  app.get("/api/share/:token/assets/:filename", (c) => {
+    if (!ctx.artifacts || !ctx.isLanSharingEnabled()) {
+      applyHeaders(c, SHARE_SECURITY_HEADERS);
+      return c.json({ code: "NOT_FOUND", error: "Share asset not found." }, 404);
+    }
+    const { key, blocked } = checkRateLimit(c);
+    if (blocked) return blocked;
+
+    const asset = ctx.artifacts.readSharedAsset(c.req.param("token"), c.req.param("filename"));
+    if (!asset) {
+      ctx.authRateLimiter.recordFailure([key]);
+      applyHeaders(c, SHARE_SECURITY_HEADERS);
+      return c.json({ code: "NOT_FOUND", error: "Share asset not found." }, 404);
+    }
+    return buildAssetResponse(asset, {
+      "Referrer-Policy": "no-referrer",
+      "X-Robots-Tag": "noindex, nofollow",
+      "Cache-Control": "private, no-store",
+    });
+  });
+}
 
 export function registerArtifactRoutes(app: Hono, ctx: GatewayRouteContext): void {
   const requireStore = () => {
@@ -76,15 +160,54 @@ export function registerArtifactRoutes(app: Hono, ctx: GatewayRouteContext): voi
     if (!asset) {
       throw new NangoError("NOT_FOUND", "Artifact asset not found.");
     }
-    return new Response(new Uint8Array(asset.bytes), {
-      status: 200,
-      headers: {
-        "Content-Type": asset.mimeType,
-        "Cache-Control": "private, max-age=31536000, immutable",
-        "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": "default-src 'none'; sandbox",
-      },
+    return buildAssetResponse(asset);
+  });
+
+  app.get("/api/artifacts/:id/shares", (c) => {
+    const store = requireStore();
+    if (!ctx.isLanSharingEnabled()) {
+      return c.json({ enabled: false, items: [] });
+    }
+    return c.json({ enabled: true, items: store.listShares(c.req.param("id")) });
+  });
+
+  app.post("/api/artifacts/:id/shares", async (c) => {
+    const store = requireStore();
+    if (!ctx.isLanSharingEnabled()) {
+      throw new NangoError("POLICY_DENIED", "Sharing is disabled on loopback-only servers.");
+    }
+    const userId = ctx.getRequestUserId(c);
+    const body = (await c.req.json().catch(() => null)) as {
+      version?: unknown;
+      ttlSec?: unknown;
+    } | null;
+    if (
+      !body ||
+      typeof body.version !== "number" ||
+      !Number.isInteger(body.version) ||
+      body.version < 1 ||
+      !isAllowedArtifactShareTtl(body.ttlSec)
+    ) {
+      throw new NangoError("INVALID_STATE", "Valid version and ttlSec are required.");
+    }
+    const { share, token } = store.createShare({
+      artifactId: c.req.param("id"),
+      version: body.version,
+      ttlSec: body.ttlSec,
+      userId,
     });
+    const path = `/s/${encodeURIComponent(token)}`;
+    const url = ctx.buildShareUrl(c, path);
+    return c.json({ share, token, path, url }, 201);
+  });
+
+  app.delete("/api/shares/:shareId", (c) => {
+    const store = requireStore();
+    const revoked = store.revokeShare(c.req.param("shareId"));
+    if (!revoked) {
+      throw new NangoError("NOT_FOUND", "Share link not found.");
+    }
+    return c.json({ ok: true });
   });
 
   app.delete("/api/artifacts/:id", (c) => {

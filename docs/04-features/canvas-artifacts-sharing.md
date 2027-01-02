@@ -1,7 +1,7 @@
 # Canvas, A2UI v1.0, MCP Apps & Artifacts
 
-> **Scope**: Session-scoped **Canvas** panel (replacing V1's Outcomes), chat-vs-Canvas placement rules, one shared renderer registry for Canvas and Artifacts, the official A2UI v1.0 React renderer with a Nango custom catalog (`Chart` = ECharts, `PlotlyChart` = Plotly), sandboxed HTML and **MCP Apps** hosting, file-first snapshot **Artifacts** with a SQLite index, and later read-only export/sharing.  
-> **Status**: Phase 1–6 (Canvas, Artifacts, Slides, MCP Apps) implemented — `CanvasItem` / `CanvasBlock` / `canvas.upsert` / `OutcomeRenderer` / `ArtifactStorage` / A2UI v1.0 / Slides reducer (`packages/shared/src/canvas.ts`, `a2ui.ts`, `artifacts.ts`, `slides.ts`), kernel `canvas.upsert` + `BlobStore` hydration & rebuildable `artifact` / `artifact_version` index tables (`packages/kernel`), sandbox output capture & promotion (`packages/domains/sandbox`, `SandboxOutputRegistry`), MCP Apps extension negotiation & visibility (`packages/domains/mcp-hub`, per-server `interactiveUi`), static-only `SandboxOriginServer` + `/api/mcp/apps/*`, `CanvasToolProvider` (`render_markdown`, `render_code`, `render_html`, `edit_html`, `render_table`, `render_image`, `render_chart`, `render_slides`, `edit_slides`, `render_report`, agent-gated `render_a2ui`) + `ask(kind: "form")` + `LocalArtifactStore` + `/api/artifacts/*`, and `CanvasPanel` / `BlockList` / `RendererRegistry` / `ArtifactsView` (`SlidesView`, `McpAppView`, `A2uiView`, `EChartsView`, `PlotlyView`, `DataTable`, `ImageBlock`, `CodeView`). Planned — Pin to Canvas for Markdown tables/Mermaid, AI-assisted artifact editing, offline HTML export, Codeflow card, and Canvas Phase 2 `action → agent`.  
+> **Scope**: Session-scoped **Canvas** panel (replacing V1's Outcomes), chat-vs-Canvas placement rules, one shared renderer registry for Canvas and Artifacts, the official A2UI v1.0 React renderer with a Nango custom catalog (`Chart` = ECharts, `PlotlyChart` = Plotly), sandboxed HTML and **MCP Apps** hosting, file-first snapshot **Artifacts** with a SQLite index, and LAN read-only online sharing (`/s/<token>`).  
+> **Status**: Phase 1–6 (Canvas, Artifacts, Slides, MCP Apps, LAN Sharing) implemented — `CanvasItem` / `CanvasBlock` / `canvas.upsert` / `OutcomeRenderer` / `ArtifactStorage` / A2UI v1.0 / Slides reducer (`packages/shared/src/canvas.ts`, `a2ui.ts`, `artifacts.ts`, `slides.ts`), kernel `canvas.upsert` + `BlobStore` hydration & rebuildable `artifact` / `artifact_version` + `artifact_share` tables (`packages/kernel`), sandbox output capture & promotion (`packages/domains/sandbox`, `SandboxOutputRegistry`), MCP Apps extension negotiation & visibility (`packages/domains/mcp-hub`, per-server `interactiveUi`), static-only `SandboxOriginServer` + `/api/mcp/apps/*`, `CanvasToolProvider` (`render_markdown`, `render_code`, `render_html`, `edit_html`, `render_table`, `render_image`, `render_chart`, `render_slides`, `edit_slides`, `render_report`, agent-gated `render_a2ui`) + `ask(kind: "form")` + `LocalArtifactStore` + `/api/artifacts/*` + `/api/share/*`, and `CanvasPanel` / `BlockList` / `RendererRegistry` / `ArtifactsView` / `ShareArtifactDialog` / `SharedArtifactView` (`/s/:token`) (`SlidesView`, `McpAppView`, `A2uiView`, `EChartsView`, `PlotlyView`, `DataTable`, `ImageBlock`, `CodeView`). Planned — AI-assisted artifact editing, Codeflow card, and Canvas Phase 2 `action → agent`.  
 > **Related Specs**: [Data Sources & Codeflow](./datasources-and-codeflow.md) · [Shared State & Co-Editing](./shared-state-coediting.md) · [MCP Hub](../03-protocols/mcp-hub.md) · [Local Tools & Sandbox](./local-tools-ssh-sandbox.md)
 
 ---
@@ -17,7 +17,7 @@
 | A2UI renderer | Official **`@a2ui/react`** + `@a2ui/web_core` (A2UI **v1.0** stable spec; renderer package pinned to exact `0.x` version) + Nango custom catalog. No self-owned protocol renderer, no CopilotKit. |
 | A2UI catalog | No admin group-selection UI: two built-in profiles over the 22-component set (18 official v1.0 basic + 4 Nango custom). Canvas `render_a2ui` mounts the 13 display/data components by default (interactive inputs added in Phase 2); chat `ask(kind: "form")` mounts layout/text + the 6 input controls. |
 | Charts | **ECharts** (`Chart`) for business charts, topology, and geo maps; **Plotly** (`PlotlyChart`) for scientific/ML charts produced in the sandbox. Both are A2UI custom components. |
-| Engine sharing | Canvas, the Artifact viewer, chat preview cards, and exports use **one `BlockList` + renderer registry** and one `{ blocks }` payload format. |
+| Engine sharing | Canvas, the Artifact viewer, chat preview cards, and shared pages use **one `BlockList` + renderer registry** and one `{ blocks }` payload format. |
 | Placement | Only explicit `render_*` calls create Canvas items (MCP Apps excepted); raw tool outputs stay in chat tool cards. Mermaid and follow-ups stay in chat (see §3). |
 | Tools | `render_*` creates, replaces, or appends blocks (optional `itemId`); `edit_html` / `edit_slides` patch large text incrementally (see §4). |
 | Sandbox output | One contract for Pyodide and OpenSandbox: typed output refs (`image`, `plotly`, `table`) shown via `render_*`; Pyodide is a fixed standard kit incl. vendored `plotly`/`seaborn` (see §6.3–6.4). |
@@ -63,7 +63,7 @@ Principle: Markdown written by the model stays in chat; raw tool outputs (includ
 | Images | Canvas via `render_image` for deliverables; screenshots and other intermediate images stay in the tool card (click to enlarge). | |
 | MCP App tool results | Canvas | Protocol-driven exception; chat shows the reference card. |
 
-**Pin to Canvas** for Markdown tables and Mermaid is deferred (it needs a user-originated session event and Mermaid is not wired yet); S1 has no chat-to-Canvas action.
+There is no **Pin to Canvas** or other chat-to-Canvas action; Markdown tables and Mermaid diagrams stay in chat.
 
 ---
 
@@ -137,10 +137,10 @@ Core lightweight tools (`render_chart`, `render_table`, `render_image`, `render_
 
 ## 5. Unified Renderer Registry
 
-One registry in `packages/ui` implements `OutcomeRenderer` per `CanvasBlockKind` and is rendered via a shared `BlockList` across Canvas cards, maximized view, the Artifact viewer, chat preview thumbnails, and offline export.
+One registry in `packages/ui` implements `OutcomeRenderer` per `CanvasBlockKind` and is rendered via a shared `BlockList` across Canvas cards, maximized view, the Artifact viewer, chat preview thumbnails, and shared read-only pages.
 
 - **Surfaces**: `card` (compact), `maximized`, `viewer`, `thumbnail`.
-- **Modes**: `live` (active session; updates stream in) and `snapshot` (saved Artifacts, history, exports; agent-bound actions disabled, local controls such as tabs/sort/copy/slide navigation still work).
+- **Modes**: `live` (active session; updates stream in) and `snapshot` (saved Artifacts, history, shared links; agent-bound actions disabled, local controls such as tabs/sort/copy/slide navigation still work).
 - **Lazy loading**: ECharts, Plotly, and the A2UI renderer load on first use.
 
 ### 5.1 A2UI v1.0
@@ -269,12 +269,26 @@ The two backends share the output contract above but are deliberately **not** id
 
 ---
 
-## 9. Export & Sharing (Later)
+## 9. Online LAN Read-Only Sharing
 
-All sharing is a self-contained read-only snapshot; viewers never reach `/api/*`, LLMs, or data sources.
-1. **Offline HTML export**: snapshot payload + minimal viewer into `~/Nango/space/exports/<slug>.html`.
-2. **`lan-http`**: unguessable `/s/<token>` route serving only the static bundle, with expiry, optional passphrase, and revoke.
-3. **`s3-link`**: upload the bundle to S3-compatible storage with expiry and revoke.
+Nango supports **online LAN read-only sharing only** — offline HTML export, S3 link publishing (`s3-link`), and share passphrases are not supported.
+
+- **Loopback gate**: If the runtime is bound solely to loopback (`127.0.0.1` / `::1`), sharing is **disabled directly** (no share UI entry, no banner/prompt, and share creation endpoints reject requests). Sharing is active only when the server is reachable over the LAN (e.g., bound to `0.0.0.0` or a LAN interface, or configured with `server.publicBaseUrl`).
+- **Capability URL (`lan-http`)**:
+  - Generates an unguessable CSPRNG token (≥ 192 bits, base64url) served at `http://<lan-host>:<port>/s/<token>`.
+  - No login and no password required for LAN viewers; opening `/s/<token>` skips auth and WebSocket setup and renders a minimal read-only `SharedArtifactView` using the shared `BlockList` (`surface="viewer"`, `mode="snapshot"`).
+- **Mandatory expiry & version pinning**:
+  - Every share link requires a bounded TTL (preset options: `1h`, `24h`, `7d` default, `30d`; no permanent links) and supports immediate manual revocation.
+  - Each link is pinned to a specific `(artifact_id, version)` snapshot so later versions never silently alter an already-shared link. Deleting an Artifact cascades revocation/cleanup of its shares.
+- **Storage (`nango.db`)**:
+  - Runtime table `artifact_share` (`id`, `token_hash`, `artifact_id`, `version`, `created_by`, `created_at`, `expires_at`, `revoked_at`, `view_count`, `last_viewed_at`).
+  - Only `SHA-256(token)` is persisted (plaintext token is returned once on creation and never logged).
+- **Routes & security boundaries**:
+  - Authenticated management routes: `POST /api/artifacts/:id/shares`, `GET /api/artifacts/:id/shares`, `DELETE /api/shares/:shareId`.
+  - Unauthenticated read-only routes (rate-limited, never reading/writing `nango_session` cookies): `GET /api/share/:token` and `GET /api/share/:token/assets/:filename` (strictly scoped to the pinned Artifact's assets).
+  - Expired, revoked, and nonexistent tokens all return `404` with a neutral invalid/expired page.
+  - Response DTO strips internal metadata (`sessionId`, `userId`, `provenance`, workspace paths).
+  - Security headers on share page & responses: `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex, nofollow`, `Cache-Control: private, no-store`, strict CSP with `frame-ancestors 'none'`. HTML blocks stay inside opaque-origin `sandbox="allow-scripts"` iframes and MCP Apps run in snapshot mode with `tools/call` disabled.
 
 ---
 
@@ -282,9 +296,9 @@ All sharing is a self-contained read-only snapshot; viewers never reach `/api/*`
 
 1. **S1 — Canvas**: panel (grid, maximize with `‹ n/N ›` header carousel arrows, keyboard navigation), `CanvasItem` (`blocks: CanvasBlock[]`) persisted via `canvas.upsert` + kernel `BlobStore` (8 KB threshold), `BlockList` + renderer registry, `@a2ui/react` + `@a2ui/web_core` (v1.0 display & form profiles + 4 Nango custom components `Chart`, `PlotlyChart`, `DataTable`, `KpiCard` + server-side arg normalizer & rejected diagnostics), `html` (`srcdoc` + `sandbox="allow-scripts"` opaque origin) / `image` / `table` / `markdown` / `card_list` renderers, `render_a2ui` / `render_chart` / `render_table` / `render_image` / `render_html` / `render_code` / `render_report` / `edit_html` with `itemId` replace/append semantics, shared code view, sandbox output contract (`emit_chart` / `emit_image` / `emit_table` + figure auto-capture) and vendored `plotly`/`seaborn` wheels, `DataTable` (self-owned, no table library), chat reference cards, Mermaid in chat, placement prompt rules, agent `a2ui` toggle, A2UI forms via `ask(kind: "form")`.
 2. **S2 — Artifacts**: save/re-save, file bundles + index tables, folders, viewer, versions, delete.
-3. **S3**: slides, Pin to Canvas for Markdown tables and Mermaid, AI-assisted artifact edits, offline HTML export, dedicated sandbox origin + MCP Apps host + `interactiveUi`.
+3. **S3**: slides, AI-assisted artifact edits, dedicated sandbox origin + MCP Apps host + `interactiveUi`, LAN read-only online sharing (`/s/<token>`).
 4. **With Codeflow (roadmap 3.4)**: `codeflow` item kind and card, sharing the A2UI renderer, code view, and Artifact save path.
-5. **Later**: Canvas `action` → agent (phase 2), `lan-http` / `s3-link` sharing.
+5. **Later**: Canvas `action` → agent (phase 2).
 
 ### Verification Gate
 - **Hydration**: reload and a second client show identical Canvas items and revisions; an in-place update re-renders one card.

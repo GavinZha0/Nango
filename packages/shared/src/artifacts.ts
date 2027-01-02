@@ -77,3 +77,57 @@ export interface SaveArtifactResponse {
   version: number;
   created: boolean;
 }
+
+export const ARTIFACT_SHARE_TTL_OPTIONS = [
+  { label: "1 hour", seconds: 3_600 },
+  { label: "24 hours", seconds: 86_400 },
+  { label: "7 days", seconds: 604_800 },
+  { label: "30 days", seconds: 2_592_000 },
+] as const;
+
+export type ArtifactShareTtlSec = (typeof ARTIFACT_SHARE_TTL_OPTIONS)[number]["seconds"];
+
+export const DEFAULT_ARTIFACT_SHARE_TTL_SEC: ArtifactShareTtlSec = 604_800;
+
+const ALLOWED_SHARE_TTLS = new Set<number>(ARTIFACT_SHARE_TTL_OPTIONS.map((o) => o.seconds));
+
+export function isAllowedArtifactShareTtl(value: unknown): value is ArtifactShareTtlSec {
+  return typeof value === "number" && ALLOWED_SHARE_TTLS.has(value);
+}
+
+export interface ArtifactShareDto {
+  id: string;
+  artifactId: string;
+  version: number;
+  tokenPrefix: string;
+  createdBy: string;
+  createdAt: string;
+  expiresAt: string;
+  viewCount: number;
+  lastViewedAt: string | null;
+}
+
+export interface CreateArtifactShareRequest {
+  version: number;
+  ttlSec: ArtifactShareTtlSec;
+}
+
+export interface CreateArtifactShareResponse {
+  share: ArtifactShareDto;
+  token: string;
+  path: string;
+  url: string;
+}
+
+export interface ListArtifactSharesResponse {
+  enabled: boolean;
+  items: ArtifactShareDto[];
+}
+
+export interface SharedArtifactDto {
+  title: string;
+  version: number;
+  createdAt: string;
+  expiresAt: string;
+  blocks: CanvasBlock[];
+}

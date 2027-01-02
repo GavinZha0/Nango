@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { ArtifactDetailDto, ArtifactSummaryDto } from "@nango/shared";
+import type { ArtifactDetailDto, ArtifactShareDto, ArtifactSummaryDto } from "@nango/shared";
 import {
   ChevronDown,
   ChevronRight,
@@ -8,6 +8,7 @@ import {
   FolderOpen,
   RefreshCw,
   Search,
+  Share2,
   Trash2,
 } from "lucide-react";
 import { api } from "../../lib/api";
@@ -15,6 +16,7 @@ import { useWorkbenchStore } from "../../store/workbench";
 import { BlockList } from "../canvas/BlockList";
 import { CanvasKindIcon } from "../canvas/CanvasCard";
 import { DeleteConfirmDialog } from "../DeleteConfirmDialog";
+import { ShareArtifactDialog } from "./ShareArtifactDialog";
 
 export function ArtifactsView() {
   const { selectedId, selectItem } = useWorkbenchStore();
@@ -27,6 +29,9 @@ export function ArtifactsView() {
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<ArtifactSummaryDto | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [sharingEnabled, setSharingEnabled] = useState(false);
+  const [shares, setShares] = useState<ArtifactShareDto[]>([]);
+  const [shareOpen, setShareOpen] = useState(false);
 
   const loadList = useCallback(async () => {
     setLoadingList(true);
@@ -71,6 +76,26 @@ export function ArtifactsView() {
       active = false;
     };
   }, [selectedId, selectedVersion]);
+
+  useEffect(() => {
+    if (!selectedId) return;
+    let active = true;
+    void api
+      .listArtifactShares(selectedId)
+      .then((res) => {
+        if (!active) return;
+        setSharingEnabled(res.enabled);
+        setShares(res.items);
+      })
+      .catch(() => {
+        if (!active) return;
+        setSharingEnabled(false);
+        setShares([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedId]);
 
   const activeDetail = selectedId && detail?.manifest.id === selectedId ? detail : null;
 
@@ -273,6 +298,19 @@ export function ArtifactsView() {
                     ))}
                 </select>
 
+                {sharingEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => setShareOpen(true)}
+                    title="Share"
+                    aria-label="Share artifact"
+                    className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2 text-xs text-muted-foreground transition hover:bg-accent hover:text-foreground"
+                  >
+                    <Share2 className="h-3.5 w-3.5" />
+                    <span>Share</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => {
@@ -301,6 +339,17 @@ export function ArtifactsView() {
           </>
         )}
       </section>
+
+      {shareOpen && activeDetail && (
+        <ShareArtifactDialog
+          artifactId={activeDetail.manifest.id}
+          title={activeDetail.snapshot.title}
+          version={activeDetail.snapshot.version}
+          shares={shares}
+          onClose={() => setShareOpen(false)}
+          onSharesChanged={setShares}
+        />
+      )}
 
       <DeleteConfirmDialog
         open={deleteTarget !== null}

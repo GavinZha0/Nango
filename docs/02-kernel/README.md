@@ -142,7 +142,7 @@ All higher-level features plug into contracts exported by `@nango/shared` **with
 | 5 | `DeliveryChannel` | `kernel.registerDeliveryChannel(ch)` | `desktop` (done: the gateway pushes outbox rows over WS to the owning user and tracks `read_at` via `/api/notifications`); `slack`, `teams`, `email`, `webhook` (planned) |
 | 6 | `OutcomeRenderer` | `packages/ui` renderer registry | A2UI v1.0 (`@a2ui/react` + ECharts/Plotly custom components), HTML/MCP Apps sandbox iframe, image, table, slides, Diff/Terminal |
 | 7 | `UIAutomationDriver` | Unified test runner driver registry | Playwright library worker pool (default), Midscene, Stagehand |
-| 8 | `ArtifactStorage` & `SharePublisher` | Artifact persistence & sharing service | `local-fs` + `lan-http` (P3), `s3`/MinIO + `s3-link` (P4) |
+| 8 | `ArtifactStorage` & `SharePublisher` | Artifact persistence & LAN read-only sharing | `local-fs` + `lan-http` (P3), `s3`/MinIO storage (P4) |
 
 ### 5.2 Minimal Integration Examples
 

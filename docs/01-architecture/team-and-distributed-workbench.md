@@ -137,4 +137,4 @@ Nango intentionally does **not** hardcode a `deploymentMode: "local" | "team"` f
 2. **P3 (Built Natively Multi-User-Safe)**:
    - Canvas private vs shared `Artifact` (`created_by`) + reliable intranet `/s/<token>`, Testing driver-lock queue + `triggered_by`, and team IM channels (Slack / Teams / Email).
 3. **P4 (On-Demand Enhancements)**:
-   - ACP coding agents (local workbench), `S3CompatibleArtifactStore` + `s3-link` external share, `sqlite-vec` + `FTS5` hybrid search, Agent Teams (`research_review` / `debate`), and optional Tauri v2 shell swap.
+   - ACP coding agents (local workbench), `S3CompatibleArtifactStore`, `sqlite-vec` + `FTS5` hybrid search, Agent Teams (`research_review` / `debate`), and optional Tauri v2 shell swap.

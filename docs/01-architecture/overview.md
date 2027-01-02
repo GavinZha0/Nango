@@ -30,6 +30,6 @@ packages/shared         CanonicalEvent, WS protocol, record contracts, config de
 5. `DeliveryChannel` — `OutboxDispatcher` channel registry only; planned: `desktop`, `slack`, `teams`, `email`, `webhook`
 6. `OutcomeRenderer` (planned) — one registry shared by Canvas and Artifacts: A2UI v1.0 (`@a2ui/react` + ECharts/Plotly), HTML/MCP Apps sandbox iframe, image, table, slides, Diff/Terminal
 7. `UIAutomationDriver` (planned) — Playwright library worker pool (default), Midscene, Stagehand
-8. `ArtifactStorage` & `SharePublisher` (planned) — `local-fs`, `s3`/MinIO, `lan-http`, `s3-link`
+8. `ArtifactStorage` (`local-fs`, optional `s3`/MinIO) & `SharePublisher` (`lan-http`, planned)
 
 `OutcomeRenderer` (#6) and `ArtifactStorage` (#8, `local-fs`) are defined in `packages/shared/src/extensions.ts` and implemented for Canvas & Artifacts; `UIAutomationDriver` (#7) and `SharePublisher` (#8) remain planned.

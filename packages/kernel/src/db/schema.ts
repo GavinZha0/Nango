@@ -281,6 +281,27 @@ CREATE TABLE IF NOT EXISTS artifact_version (
 );
 `,
   },
+  {
+    version: 7,
+    sql: `
+-- No FK CASCADE on artifact(id) so rebuildable artifact index reconciliation preserves active shares.
+CREATE TABLE IF NOT EXISTS artifact_share (
+  id TEXT PRIMARY KEY,
+  token_hash TEXT NOT NULL UNIQUE,
+  token_prefix TEXT NOT NULL,
+  artifact_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  revoked_at TEXT,
+  view_count INTEGER NOT NULL DEFAULT 0,
+  last_viewed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_artifact_share_artifact
+  ON artifact_share(artifact_id, created_at DESC);
+`,
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;
