@@ -1,11 +1,11 @@
 import type { ComponentType } from "react";
 import {
-  Archive,
   BicepsFlexed,
   BookOpen,
   Bot,
   CalendarClock,
   Database,
+  Fan,
   KeyRound,
   ListTodo,
   ScrollText,
@@ -22,7 +22,7 @@ import { McpIcon } from "./icons/McpIcon";
 type NavIcon = ComponentType<{ className?: string }>;
 
 const TOP_ITEMS: Array<{ id: NavSection; label: string; icon: NavIcon }> = [
-  { id: "artifacts", label: "Artifacts", icon: Archive },
+  { id: "artifacts", label: "Artifacts", icon: Fan },
   { id: "tasks", label: "Tasks & Approvals", icon: ListTodo },
   { id: "schedules", label: "Schedules", icon: CalendarClock },
   { id: "agents", label: "Agents", icon: Bot },

@@ -11,7 +11,7 @@ interface HeaderProps {
 }
 
 export function Header({ connected, displayName, pendingApprovals, onLogout }: HeaderProps) {
-  const { theme, toggleTheme, toggleRight, navigate } = useWorkbenchStore();
+  const { theme, rightOpen, toggleTheme, toggleRight, navigate } = useWorkbenchStore();
   const initial = displayName?.[0]?.toUpperCase() ?? "U";
   const [showDisconnected, setShowDisconnected] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -82,19 +82,24 @@ export function Header({ connected, displayName, pendingApprovals, onLogout }: H
         <NotificationBell />
         <button
           type="button"
-          onClick={toggleRight}
-          title="Chat panel"
-          className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-        >
-          <BotMessageSquare className="h-4 w-4" />
-        </button>
-        <button
-          type="button"
           onClick={toggleTheme}
           title="Theme"
           className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
         >
           {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+        </button>
+        <button
+          type="button"
+          onClick={toggleRight}
+          title="Chat panel"
+          aria-pressed={rightOpen}
+          className={`rounded-md p-1.5 transition ${
+            rightOpen
+              ? "bg-amber-100 text-amber-700 hover:bg-amber-200/80 dark:bg-amber-400/20 dark:text-amber-300 dark:hover:bg-amber-400/30"
+              : "text-muted-foreground hover:bg-accent hover:text-foreground"
+          }`}
+        >
+          <BotMessageSquare className="h-4 w-4" />
         </button>
         <div ref={userMenuRef} className="relative ml-1">
           <button

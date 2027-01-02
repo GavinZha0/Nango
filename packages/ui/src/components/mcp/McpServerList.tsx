@@ -1,7 +1,17 @@
 // Grouped two-line MCP server list for LeftPanel with inline actions & dialogs.
 import { useEffect, useMemo, useState } from "react";
 import { alphabeticCompare, type McpServerConfig, type ToolGroupConfig } from "@nango/shared";
-import { ChevronDown, ChevronRight, Layers, Pencil, Power, RefreshCw, Trash2 } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Folder,
+  FolderOpen,
+  Layers,
+  Pencil,
+  Power,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
 import { api } from "../../lib/api";
 import { useWorkbenchStore } from "../../store/workbench";
 import { DeleteConfirmDialog } from "../DeleteConfirmDialog";
@@ -38,7 +48,7 @@ export function McpServerList({
   const refreshMcpHealth = useWorkbenchStore((s) => s.refreshMcpHealth);
   const setMcpServerHealth = useWorkbenchStore((s) => s.setMcpServerHealth);
   const [view, setView] = useState<"servers" | "groups">("servers");
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
   const [discoveringId, setDiscoveringId] = useState<string | null>(null);
   const [editingServer, setEditingServer] = useState<McpServerConfig | null>(null);
   const [editingGroup, setEditingGroup] = useState<ToolGroupConfig | null>(null);
@@ -219,31 +229,37 @@ export function McpServerList({
       ) : (
         <div className="space-y-2">
           {grouped.map(([groupName, items]) => {
-            const isCollapsed = collapsed.has(groupName);
+            const isExpanded = expandedGroups.has(groupName);
             return (
               <div key={groupName}>
                 <button
                   type="button"
+                  aria-expanded={isExpanded}
                   onClick={() =>
-                    setCollapsed((prev) => {
+                    setExpandedGroups((prev) => {
                       const next = new Set(prev);
                       if (next.has(groupName)) next.delete(groupName);
                       else next.add(groupName);
                       return next;
                     })
                   }
-                  className="flex w-full items-center gap-1 px-1.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground"
+                  className="flex w-full items-center gap-1.5 px-1.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground"
                 >
-                  {isCollapsed ? (
-                    <ChevronRight className="h-3 w-3" />
+                  {isExpanded ? (
+                    <ChevronDown className="h-3 w-3 shrink-0" />
                   ) : (
-                    <ChevronDown className="h-3 w-3" />
+                    <ChevronRight className="h-3 w-3 shrink-0" />
+                  )}
+                  {isExpanded ? (
+                    <FolderOpen className="h-3.5 w-3.5 shrink-0 text-lime-600 dark:text-lime-500" />
+                  ) : (
+                    <Folder className="h-3.5 w-3.5 shrink-0 text-lime-600 dark:text-lime-500" />
                   )}
                   <span className="truncate">{groupName}</span>
                   <span className="ml-auto font-mono text-[10px]">{items.length}</span>
                 </button>
 
-                {!isCollapsed && (
+                {isExpanded && (
                   <div className="mt-0.5 space-y-1">
                     {items.map((m) => {
                       const h = healthMap[m.id];

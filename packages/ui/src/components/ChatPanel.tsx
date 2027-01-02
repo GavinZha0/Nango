@@ -11,11 +11,11 @@ import type {
 import {
   AlertCircle,
   ArrowLeft,
+  Blocks,
   Check,
   ChevronDown,
   Copy,
   History,
-  LayoutGrid,
   Loader2,
   Plus,
   RotateCcw,
@@ -448,7 +448,7 @@ export function ChatPanel({
                   : "text-muted-foreground hover:bg-accent hover:text-foreground"
               }`}
             >
-              <LayoutGrid className="h-3.5 w-3.5" />
+              <Blocks className="h-3.5 w-3.5" />
               <span className="font-mono text-[10px] tabular-nums">{canvasCount}</span>
             </button>
           )}

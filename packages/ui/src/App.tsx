@@ -17,7 +17,7 @@ const LEFT_DEFAULT_PX = 320;
 const LEFT_MAX_PX = 540;
 const CENTER_MIN_PX = 400;
 const RIGHT_MIN_PX = 480;
-const RIGHT_DEFAULT_PX = 520;
+const RIGHT_DEFAULT_PX = 720;
 const RAIL_PX = 48;
 
 export function App() {

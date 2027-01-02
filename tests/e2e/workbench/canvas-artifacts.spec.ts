@@ -68,9 +68,17 @@ test.describe("canvas and artifacts lifecycle", () => {
     await resaveBtn.click();
     await expect(page.getByRole("button", { name: "Saved" })).toBeVisible();
 
-    // 5. Open saved Artifact, switch to v1, and delete via DeleteConfirmDialog
+    // 5. Open saved Artifact, toggle folder collapse, switch to v1, and delete via DeleteConfirmDialog
     await page.getByRole("button", { name: "Saved" }).click();
     await expect(page).toHaveURL(/\/artifacts\//);
+    const artifactsSidebar = page.locator("main aside");
+    const folderBtn = artifactsSidebar.getByRole("button", { name: new RegExp(folder) });
+    const artifactBtn = artifactsSidebar.getByRole("button", { name: new RegExp(title) });
+    await expect(artifactBtn).not.toBeVisible();
+    await folderBtn.click();
+    await expect(artifactBtn).toBeVisible();
+    await folderBtn.click();
+    await expect(artifactBtn).not.toBeVisible();
     await expect(
       page.getByText("SELECT region, count(*) FROM orders GROUP BY region;"),
     ).toBeVisible();

@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ArtifactDetailDto, ArtifactSummaryDto } from "@nango/shared";
-import { Archive, Folder, RefreshCw, Search, Trash2 } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Fan,
+  Folder,
+  FolderOpen,
+  RefreshCw,
+  Search,
+  Trash2,
+} from "lucide-react";
 import { api } from "../../lib/api";
 import { useWorkbenchStore } from "../../store/workbench";
 import { BlockList } from "../canvas/BlockList";
@@ -11,6 +20,7 @@ export function ArtifactsView() {
   const { selectedId, selectItem } = useWorkbenchStore();
   const [items, setItems] = useState<ArtifactSummaryDto[]>([]);
   const [search, setSearch] = useState("");
+  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => new Set());
   const [loadingList, setLoadingList] = useState(true);
   const [detail, setDetail] = useState<ArtifactDetailDto | null>(null);
   const [selectedVersion, setSelectedVersion] = useState<number | undefined>(undefined);
@@ -106,7 +116,7 @@ export function ArtifactsView() {
       <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-background">
         <div className="flex h-11 items-center justify-between border-b border-border px-3">
           <div className="flex items-center gap-2">
-            <Archive className="h-4 w-4 text-muted-foreground" />
+            <Fan className="h-4 w-4 text-muted-foreground" />
             <h2 className="text-xs font-semibold text-foreground">Artifacts</h2>
             <span className="rounded-full bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
               {items.length}
@@ -143,45 +153,74 @@ export function ArtifactsView() {
               No saved artifacts yet.
             </div>
           ) : (
-            <div className="space-y-3">
-              {grouped.map(([folder, folderItems]) => (
-                <div key={folder} className="space-y-1">
-                  <div className="flex items-center gap-1.5 px-1.5 text-[11px] font-medium text-muted-foreground">
-                    <Folder className="h-3 w-3" />
-                    <span className="truncate">{folder}</span>
+            <div className="space-y-2">
+              {grouped.map(([folder, folderItems]) => {
+                const isExpanded = Boolean(search.trim()) || expandedFolders.has(folder);
+                return (
+                  <div key={folder} className="space-y-0.5">
+                    <button
+                      type="button"
+                      aria-expanded={isExpanded}
+                      onClick={() =>
+                        setExpandedFolders((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(folder)) next.delete(folder);
+                          else next.add(folder);
+                          return next;
+                        })
+                      }
+                      className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[11px] font-medium text-muted-foreground transition hover:bg-accent/50 hover:text-foreground"
+                    >
+                      {isExpanded ? (
+                        <ChevronDown className="h-3 w-3 shrink-0" />
+                      ) : (
+                        <ChevronRight className="h-3 w-3 shrink-0" />
+                      )}
+                      {isExpanded ? (
+                        <FolderOpen className="h-3.5 w-3.5 shrink-0 text-lime-600 dark:text-lime-500" />
+                      ) : (
+                        <Folder className="h-3.5 w-3.5 shrink-0 text-lime-600 dark:text-lime-500" />
+                      )}
+                      <span className="min-w-0 flex-1 truncate">{folder}</span>
+                      <span className="shrink-0 font-mono text-[10px]">{folderItems.length}</span>
+                    </button>
+                    {isExpanded && (
+                      <div className="space-y-0.5 pl-3">
+                        {folderItems.map((it) => {
+                          const active = selectedId === it.id;
+                          return (
+                            <button
+                              key={it.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedVersion(undefined);
+                                setLoadingDetail(true);
+                                selectItem(it.id);
+                              }}
+                              className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition ${
+                                active
+                                  ? "bg-accent font-medium text-foreground"
+                                  : "text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+                              }`}
+                            >
+                              <CanvasKindIcon
+                                kinds={it.kind === "report" ? ["markdown", "code"] : [it.kind]}
+                                className="h-3.5 w-3.5 shrink-0"
+                              />
+                              <span className="min-w-0 flex-1 truncate">{it.title}</span>
+                              {it.latestVersion > 1 && (
+                                <span className="shrink-0 rounded bg-muted px-1 font-mono text-[10px]">
+                                  v{it.latestVersion}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
-                  {folderItems.map((it) => {
-                    const active = selectedId === it.id;
-                    return (
-                      <button
-                        key={it.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedVersion(undefined);
-                          setLoadingDetail(true);
-                          selectItem(it.id);
-                        }}
-                        className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition ${
-                          active
-                            ? "bg-accent font-medium text-foreground"
-                            : "text-muted-foreground hover:bg-accent/50 hover:text-foreground"
-                        }`}
-                      >
-                        <CanvasKindIcon
-                          kinds={it.kind === "report" ? ["markdown", "code"] : [it.kind]}
-                          className="h-3.5 w-3.5 shrink-0"
-                        />
-                        <span className="min-w-0 flex-1 truncate">{it.title}</span>
-                        {it.latestVersion > 1 && (
-                          <span className="shrink-0 rounded bg-muted px-1 font-mono text-[10px]">
-                            v{it.latestVersion}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -190,7 +229,7 @@ export function ArtifactsView() {
       <section className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {!selectedId ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
-            <Archive className="h-6 w-6 text-muted-foreground" />
+            <Fan className="h-6 w-6 text-muted-foreground" />
             <p className="text-xs text-muted-foreground">
               Select an artifact from the left to inspect its saved snapshot.
             </p>
