@@ -17,8 +17,8 @@ All files converge under one parent directory (`~/Nango/` by default, or e.g. `/
 ## Runtime Storage (`~/Nango/data/`)
 | Data Category | Engine | Location / Policy |
 |---|---|---|
-| Kernel state, chat & tool ledger | `node:sqlite` (WAL, `allowExtension: true`) | `nango.db` (7 core tables + `mcp_tool_history`, `schedule_state`, FTS5 `session_message_fts`; single v1 `PRAGMA user_version` baseline schema; `session.user_id` defaults to `'local'`) |
+| Kernel state, chat & tool ledger | `node:sqlite` (WAL, `allowExtension: true`) | `nango.db` (7 core tables + `mcp_tool_history`, `schedule_state`, `artifact`, `artifact_version`, `artifact_share`, FTS5 `session_message_fts`; `PRAGMA user_version` migrations; `session.user_id` defaults to `'local'`) |
 | Large tool outputs & binary payloads | `BlobStore` (SHA-256 content-addressed) | `blobs/<YYYY-MM>/<sha256>` (auto-externalized > 8 KB) |
-| OLAP datasets (DAG channel P3) | Embedded DuckDB 2.0 + Parquet | `cache/datasource/slots/<userId>/<dataset>/` (atomic swap) |
+| OLAP datasets & Codeflow generations | Embedded DuckDB 2.0 + Parquet | `cache/datasource/slots/<userId>/<dataset>/` (atomic swap) and `cache/datasource/gen/<runId>/<stepId>/` (immutable generations) |
 | Full-text / future vector search | `FTS5` today; `sqlite-vec` (or DuckDB `vss`) planned | Re-buildable derived index only |
 | Secrets | AES-256-GCM `CredentialVault` | `credentials.enc` + `.master.key` (`0600`; OS Keychain master key planned); never in SQLite, logs, or LLM context |

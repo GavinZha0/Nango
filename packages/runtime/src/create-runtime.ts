@@ -1,13 +1,6 @@
 // Shared composition root for the Nango Runtime Daemon (dev-server, desktop sidecar, and tests).
 import { join } from "node:path";
-import {
-  CodeflowExecutor,
-  LocalCodeflowStore,
-  assembleCodeflowOutput,
-  executeCodeflowScript,
-  parseCodeflowSource,
-  resolveCodeflowInputs,
-} from "@nango/domain-codeflow";
+import { CodeflowExecutor, LocalCodeflowStore, runCodeflowPipeline } from "@nango/domain-codeflow";
 import { DataSourceToolProvider, ParquetSlotCache } from "@nango/domain-datasource";
 import { ExternalAgentHub } from "@nango/domain-executors";
 import { LocalFsToolProvider } from "@nango/domain-local-fs";
@@ -637,14 +630,12 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
     artifacts: artifactStore,
     codeflows: codeflowStore,
     runCodeflowDirect: async ({ userId, code, title, inputs, signal }) => {
-      const parsed = await parseCodeflowSource(code);
-      const resolvedInputs = resolveCodeflowInputs(parsed.meta, inputs);
-      const runId = createId("cfrun");
-      const execOut = await executeCodeflowScript(
+      const { result } = await runCodeflowPipeline({
         code,
-        resolvedInputs,
-        {
-          runId,
+        titleOverride: title,
+        inputs,
+        bridges: {
+          runId: createId("cfrun"),
           userId,
           dataSources: workspace.getSnapshot().dataSources,
           resolveSharedCredential: (ref) => resolveDataSourceAuth(vault, ref),
@@ -653,25 +644,9 @@ export function createRuntime(opts: CreateRuntimeOptions = {}): NangoRuntime {
           getSandboxAdapter,
           callReadOnlyMcp: callReadOnlyMcpForCodeflow,
         },
-        { signal },
-      );
-      const { blocks, summary } = await assembleCodeflowOutput({
-        results: execOut.results,
-        view: parsed.view,
-        steps: execOut.steps,
-        durationMs: execOut.durationMs,
-        userId,
-        parquetCache,
+        runtime: { signal },
       });
-      return {
-        runId,
-        title: title ?? parsed.meta.title,
-        inputs: resolvedInputs,
-        blocks,
-        steps: execOut.steps,
-        summary,
-        durationMs: execOut.durationMs,
-      };
+      return result;
     },
     sshPool,
     parquetCache,

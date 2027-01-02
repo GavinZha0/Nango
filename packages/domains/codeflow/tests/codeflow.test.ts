@@ -145,6 +145,7 @@ describe("Codeflow Slice 1: SQL params, complete data pipeline, isolation, and e
     const code = `
 export const meta = {
   title: "Full Data Revenue Flow",
+  description: "Revenue summary for {region} with Python {pandas}",
   inputs: {
     minAmount: { type: "number", label: "Min Amount", default: 0 },
   },
@@ -158,7 +159,11 @@ export async function run(inputs, nango) {
 
   const py = await nango.python({
     datasets: { orders },
-    code: "print('analyze full dataset')",
+    code: \`
+import pandas as pd
+import plotly.express as px
+print('analyze full dataset')
+\`,
   });
 
   const notes = py.values.flaggedIds.length

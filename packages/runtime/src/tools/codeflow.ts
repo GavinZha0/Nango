@@ -1,10 +1,9 @@
 // Agent authoring ToolProvider for Codeflow drafts (list, get, create, patch, validate, run).
 import {
-  assembleCodeflowOutput,
   computeCodeHash,
-  executeCodeflowScript,
   parseCodeflowSource,
   resolveCodeflowInputs,
+  runCodeflowPipeline,
   type CodeflowMcpCallResult,
   type LocalCodeflowStore,
 } from "@nango/domain-codeflow";
@@ -450,16 +449,15 @@ export class CodeflowToolProvider implements ToolProvider {
         return toolError("INVALID_ARGUMENT", "Provide either `draftId` or `slug`.");
       }
 
-      const parsed = await parseCodeflowSource(basePayload.code);
-      const inputs = resolveCodeflowInputs(parsed.meta, p.data.inputs ?? basePayload.inputs);
       const userId = ctx.userId ?? DEFAULT_USER_ID;
       const runId = createId("cfrun");
 
       try {
-        const execOut = await executeCodeflowScript(
-          basePayload.code,
-          inputs,
-          {
+        const { meta, result } = await runCodeflowPipeline({
+          code: basePayload.code,
+          titleOverride: basePayload.title,
+          inputs: p.data.inputs ?? basePayload.inputs,
+          bridges: {
             runId,
             userId,
             dataSources: this.opts.getDataSources(),
@@ -469,37 +467,27 @@ export class CodeflowToolProvider implements ToolProvider {
             getSandboxAdapter: this.opts.getSandboxAdapter,
             callReadOnlyMcp: this.opts.callReadOnlyMcp,
           },
-          { signal: ctx.signal },
-        );
-
-        const { blocks, summary } = await assembleCodeflowOutput({
-          results: execOut.results,
-          view: parsed.view,
-          steps: execOut.steps,
-          durationMs: execOut.durationMs,
-          userId,
-          parquetCache: this.opts.parquetCache,
+          runtime: { signal: ctx.signal },
         });
 
         const nextPayload: CodeflowBlockPayload = {
           ...basePayload,
-          meta: parsed.meta,
-          inputs,
+          meta,
+          inputs: result.inputs,
           status: "completed",
-          blocks,
-          steps: execOut.steps,
+          blocks: result.blocks,
+          steps: result.steps,
           error: undefined,
           lastRunId: runId,
         };
         const nextRev = baseRevision + 1;
         this.emitDraftUpsert(ctx, draftId, nextRev, nextPayload);
-        return toolOk({ draftId, revision: nextRev, runId, summary });
+        return toolOk({ draftId, revision: nextRev, runId, summary: result.summary });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         const failPayload: CodeflowBlockPayload = {
           ...basePayload,
-          meta: parsed.meta,
-          inputs,
+          inputs: p.data.inputs ?? basePayload.inputs,
           status: "failed",
           error: msg,
           lastRunId: runId,

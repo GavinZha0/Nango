@@ -2,7 +2,7 @@
 
 > **状态**：架构基线与演进路线 **v2.0**（2026-12-22，升级为“本地优先个人桌面 + 同权小团队共享 Linux Server 分布式工作台”，细粒度活契约已下沉至 `docs/01-architecture/`–`docs/04-features/`）
 > **定位**：V2 总纲与演进路线图；若与细粒度活文档有出入，以对应专项活文档与 `docs/adr/` 为准
-> **实现快照（2026-12-31）**：本总纲混合了目标、设计与路线图。当前代码已落地 `packages/{shared,kernel,runtime,ui}` 与 `packages/domains/{datasource,executors,local-fs,mcp-hub,sandbox,ssh}`；**尚无 `apps/desktop` Electron 壳**，Codeflow / 测试平台 / Canvas & Artifacts / Voice 仍为规划；多用户团队 MVP 部分完成（`users[]`、按 `userId` 隔离、WS Ticket 已落地，登录限流 / Server Switcher / Git 同步未开始）。各阶段实际进度见下文路线图表“状态”列。
+> **实现快照（2027-01）**：本总纲混合了目标、设计与路线图。当前代码已落地 `packages/{shared,kernel,runtime,ui}` 与 `packages/domains/{codeflow,datasource,executors,local-fs,mcp-hub,sandbox,ssh}`，包含 Canvas & Artifacts（A2UI v1.0、ECharts/Plotly、Slides、MCP Apps、局域网只读分享 `/s/<token>`）、Codeflow（QuickJS WASM 编排、版本历史、独立页面与定时调度）、多用户隔离与登录限流、应用内通知中心；**尚无 `apps/desktop` Electron 壳**，统一测试平台 / Voice / Trace 详情页 / Server Switcher / Git 同步 / IM 通道仍为规划。各阶段实际进度见下文路线图表“状态”列。
 > **核心专项文档**：[`team-and-distributed-workbench.md`](./team-and-distributed-workbench.md) · [`security-and-guardrails.md`](./security-and-guardrails.md) · [`credentials-and-auth.md`](./credentials-and-auth.md) · [`../adr/0005-equal-rights-team-and-git-sync.md`](../adr/0005-equal-rights-team-and-git-sync.md)
 
 ---
@@ -518,12 +518,12 @@ export interface Executor {
 
 ```ts
 export interface OrchestrationStrategy {
-  readonly id: "react" | "plan_execute" | "supervisor" | "workflow" | string;
+  readonly id: "react" | "plan_execute" | "supervisor" | "codeflow" | string;
   execute(ctx: RunContext, signal: AbortSignal): Promise<StrategyResult>; // ctx 携带 task 与 primitives
 }
 ```
 
-当前 `runtime/src/harness/strategies.ts` 已实现 `react`、`supervisor`、`plan_execute`（DAG 分波调度，无自动 Re-plan）；`router` 已删除（由 Supervisor 覆盖），`workflow` 为规划项（随 Codeflow 引擎落地改名为 `codeflow`）。
+当前 `runtime/src/harness/strategies.ts` 已实现 `react`、`supervisor`、`plan_execute`（DAG 分波调度，无自动 Re-plan）；`router` 已删除（由 Supervisor 覆盖）；`codeflow` 策略已随 `@nango/domain-codeflow` 落地并路由至 `CodeflowExecutor`。
 
 未来如需新增“多 Agent 辩论”“投票审查”“流水线迭代优化”等模式，只需组合 `primitives` 注册新策略。
 
@@ -650,8 +650,8 @@ export interface SharePublisher {
 |---|---|---|---|---|
 | **P1：新骨架 + 微内核 + Shared State + 桌面壳** | 3–4 周 | 单向依赖 Monorepo；完整 7 表微内核（含 `session.user_id` v2 迁移、`LaneScheduler` `maxConcurrentRunsPerUser`、`(userId, sessionId)` WS 定向路由）与 7 原语；四层安全网关（含配置驱动 `host.shell.enabled` `run_cmd` 开关）；Keychain 与 `SecretRedactor`；`useNangoChat` + WebMCP 风格 `ClientToolRegistry` + `context.update`；P1.4 收口 Electron 薄壳 | P0 统一验收场景、安全加固与“AI 共编表单 + 关窗托盘续跑”端到端通过 | **部分完成**：Monorepo、7 表微内核 + `session.user_id`、`LaneScheduler` 按用户并发、`(userId, sessionId)` WS 路由、7 原语、安全网关、加密 Vault + `SecretRedactor`、`useNangoChat` + `client_tool` 共编（`propose_page_edit` / `discard_page_edit`）已落地；`deploymentMode` 已被配置驱动护栏取代（无模式分叉）；Electron 壳、OS Keychain 未开始 |
 | **P2：编排深化 + 最新 MCP/A2A 协议** | 2–3 周 | `PromptComposer` 与全部编排策略；Cron/Heartbeat、任务看板与 Trace；**MCP 2026-07-28**（Tasks / Apps / Skills over MCP）；**`AuthResolver` 一次性做对 `ownerUserId` 两档凭证 + 远端 HTTPS OAuth 回调 + 逻辑名 `credentialRef`**；统一 `Executor`（A2A v1.0+ / AG-UI / REST / CLI）；**Memory 直接按 `users/<userId>/USER.md` + 共享 `MEMORY.md`** + 压缩水位线（v3） | Supervisor 可混编内置 Agent、异步 MCP Task 与外部 A2A/REST/CLI Agent 完成跨阶段并行任务 | **部分完成**：`react` / `supervisor` / `plan_execute` 策略、Cron 定时任务（`schedules.yaml`）、任务看板、MCP Tasks + Skills over MCP、`AuthResolver`（`ownerUserId`、OAuth 2.1 PKCE）、A2A / AG-UI / REST / CLI 执行器、`USER.md` + `MEMORY.md` 记忆、按 token 预算的两层压缩（非 LLM 摘要）、`PromptComposer`（稳定 system 前缀 + 回合上下文）、Supervisor 同步/后台/并行委派与 DAG `plan_execute` 已落地；Heartbeat、Trace 详情、MCP Apps、LLM 压缩摘要、Leader-led Team 执行为规划 |
-| **P2.5：小团队同权共享服务端 MVP（提前交付）** | ~1 周 | `auth.json` 扩为 `users[]`（首账号管增删/禁用）+ `/api/auth/login` 限流；WS 首帧鉴权/短 Ticket + 受控 CORS；配置驱动宿主机锁 + 非首账号禁 `unlock`；**UI Server Switcher（Local ↔ Team，切服清缓存 + 环境徽章 + 隐藏本地 `workingDir`）**；Git `pull --ff-only` / 状态 / 同步流程 + 共享资产保存乐观锁；轻量 **Webhook 通知通道** | 5–20 人团队部署单进程 Linux Server 上线共用，通过 Git 共享并迭代 Agents/Skills/MCP | **部分完成**：`auth.json` v2 `users[]`（最小 `admin` / `member`：用户管理、共享凭据、服务端配置）、按真实 `userId` 隔离 HTTP / WS、一次性短期 WS Ticket 已落地；登录限流、Server Switcher、Git 同步流程与 Webhook 通道未开始 |
-| **P3：团队级数据工程、Canvas 与统一测试平台** | 4–5 周 | DataSource（**`slots/<userId>/<dataset>/` 隔离** + DuckDB/Parquet，RV-1）+ **Codeflow**（`*.codeflow.js` + QuickJS WASM + A2UI 视图 + 异步 Refresh + 显式 Save Snapshot）+ Sandbox（推荐 Linux Server `container` 隔离，RV-2）+ SSH + Skills/KB；**Canvas / A2UI v1.0（官方渲染器 + ECharts/Plotly 自定义组件）/ MCP Apps** + 共享快照 Artifacts（`created_by`）+ 稳定内网只读分享 `/s/<token>`；**统一三层测试引擎**（QuickJS + 无工具 Judge + `UIAutomationDriver` worker 池 + 团队共享 `triggered_by` 报告）；**团队 IM 通知通道**（Slack / Teams / 邮件）+ Voice | 团队共享 Server 上可安全并发跑报表、画布、分享与回归测试，零跨用户覆盖 | **部分完成**：DataSource（DuckDB + Parquet `slots/<userId>/`）、Sandbox（Pyodide WASM + OpenSandbox，`sandbox.mode`）、SSH、Skills / KB 已落地；Codeflow、Canvas / A2UI / MCP Apps、Artifacts 与分享、统一测试平台、IM 通道、Voice 为规划；剩余工作已拆为有序子阶段 3.0–3.9，见 §6.3 |
+| **P2.5：小团队同权共享服务端 MVP（提前交付）** | ~1 周 | `auth.json` 扩为 `users[]`（首账号管增删/禁用）+ `/api/auth/login` 限流；WS 首帧鉴权/短 Ticket + 受控 CORS；配置驱动宿主机锁 + 非首账号禁 `unlock`；**UI Server Switcher（Local ↔ Team，切服清缓存 + 环境徽章 + 隐藏本地 `workingDir`）**；Git `pull --ff-only` / 状态 / 同步流程 + 共享资产保存乐观锁；轻量 **Webhook 通知通道** | 5–20 人团队部署单进程 Linux Server 上线共用，通过 Git 共享并迭代 Agents/Skills/MCP | **部分完成**：`auth.json` v2 `users[]`（最小 `admin` / `member`：用户管理、共享凭据、服务端配置）、登录与凭据解锁限流（`AuthRateLimiter`）、按真实 `userId` 隔离 HTTP / WS、一次性短期 WS Ticket 已落地；Server Switcher、Git 同步流程与 Webhook 通道未开始 |
+| **P3：团队级数据工程、Canvas 与统一测试平台** | 4–5 周 | DataSource（**`slots/<userId>/<dataset>/` 隔离** + DuckDB/Parquet，RV-1）+ **Codeflow**（`*.codeflow.js` + QuickJS WASM + A2UI 视图 + 异步 Refresh + 显式 Save Snapshot）+ Sandbox（推荐 Linux Server `container` 隔离，RV-2）+ SSH + Skills/KB；**Canvas / A2UI v1.0（官方渲染器 + ECharts/Plotly 自定义组件）/ MCP Apps** + 共享快照 Artifacts（`created_by`）+ 稳定内网只读分享 `/s/<token>`；**统一三层测试引擎**（QuickJS + 无工具 Judge + `UIAutomationDriver` worker 池 + 团队共享 `triggered_by` 报告）；**团队 IM 通知通道**（Slack / Teams / 邮件）+ Voice | 团队共享 Server 上可安全并发跑报表、画布、分享与回归测试，零跨用户覆盖 | **部分完成**：DataSource（DuckDB + Parquet `slots/<userId>/` 与 `gen/<runId>/<stepId>/`）、Sandbox（Pyodide WASM + OpenSandbox，`sandbox.mode`）、SSH、Skills / KB、Canvas / A2UI v1.0 / Slides / MCP Apps / Artifacts 与局域网只读分享 `/s/<token>`、Codeflow 引擎与独立页面均已落地；统一测试平台、IM 通道、Voice 为规划；剩余工作见 §6.3 |
 | **P4：高阶生态与外网云增强（按需）** | 按需 | ACP（`workingDir`/`gitWorktree`，服务本地个人工作台）；更多 `UIAutomationDriver`（Chrome DevTools MCP / Stagehand）；`sqlite-vec` + `FTS5` 混合向量检索；**`S3CompatibleArtifactStore`（S3 / MinIO / R2 / OSS）**；Agent Teams（`research_review` / `debate`）；File Watcher / Webhook / Git CI 触发器；按实际内存痛点评估 Tauri v2 换壳 | 云归档备份、个人编码 Agent 与外部事件自动化闭环 | **规划中**：仅已有 `allowExtension: true` 预留与 FTS5 trigram 会话检索（`session_message_fts`）；`teams/*.yaml` 可加载但 Agent Teams 尚未执行 |
 
 
@@ -671,14 +671,14 @@ export interface SharePublisher {
 
 | # | 事项 | 依赖 | 验收要点 | 详细标准 |
 |---|---|---|---|---|
-| 3.0 | **收尾加固**：`historyEventIds` 对齐、proactive 事件注入端到端测试、CI 固定 Node 26、登录限流、Outbox 应用内通知通道、Supervisor 目录列出本地 Agent、Trace 详情页 | — | 门禁在 Node 26 CI 通过；agent 只能在 `read_inbox` 数据中看到事件；后台任务完成有应用内通知 | — |
-| 3.1 | **Canvas S1**：面板、渲染器注册表、`@a2ui/react` + 自定义组件（`Chart` / `PlotlyChart` / `DataTable` / `KpiCard` / `Markdown`）、`render_*` / `edit_html`、沙箱统一输出契约 + `plotly` / `seaborn` wheel、A2UI 表单 `ask(kind: "form")` | 3.0 | 见功能文档 S1 验收 | [canvas-artifacts-sharing.md](../04-features/canvas-artifacts-sharing.md) |
-| 3.2 | **Artifacts（Canvas S2）**：快照保存/再保存、文件包 + 索引表、分组、查看器、版本、删除 | 3.1 | 快照内容、来源与元数据独立于聊天和可变分析槽位；查看器与 Canvas 共用渲染器 | 同上 |
+| 3.0 | **收尾加固**（除 Trace 详情页外均已落地）：`historyEventIds` 对齐、proactive 事件注入端到端测试、CI 固定 Node 26、登录限流、Outbox 应用内通知通道、Supervisor 目录列出本地 Agent；待补：Trace 详情页 | — | 门禁在 Node 26 CI 通过；agent 只能在 `read_inbox` 数据中看到事件；后台任务完成有应用内通知 | — |
+| 3.1 | **Canvas S1（已完成）**：面板、渲染器注册表、`@a2ui/react` + 自定义组件（`Chart` / `PlotlyChart` / `DataTable` / `KpiCard` / `Markdown`）、`render_*` / `edit_html`、沙箱统一输出契约 + `plotly` / `seaborn` wheel、A2UI 表单 `ask(kind: "form")` | 3.0 | 见功能文档 S1 验收 | [canvas-artifacts-sharing.md](../04-features/canvas-artifacts-sharing.md) |
+| 3.2 | **Artifacts（Canvas S2，已完成）**：快照保存/再保存、文件包 + 索引表、分组、查看器、版本、删除 | 3.1 | 快照内容、来源与元数据独立于聊天和可变分析槽位；查看器与 Canvas 共用渲染器 | 同上 |
 | 3.3 | **统一测试引擎 + MCP Verification**：首个非 LLM 任务执行器（验证“Task 不一定需要 Agent”）；Testbed、suite YAML、整数编号用例与 `blocked` 传播、Suite 有界并行、`test_run` / `test_case_result`、`code` 断言 + `llm` `check` 判决与 0–1 打分、MCP 调试转用例 | 3.0 | 套件 = 一个 task；执行状态与判定分离；调用全部经 `ToolInvoker`；中断后恢复结果一致 | [testing-platform.md](../04-features/testing-platform.md) |
-| 3.4 | **Codeflow**（先做数据分析场景）：Agent 编写草稿并自我修复（JS 编排 + Python 计算 + 带类型结果 + 自动排版或 A2UI 模板 + 重跑型筛选栏 + 步骤列表），Canvas `codeflow` 卡片，Save to Codeflows 发布，独立页面（与 Artifacts 共用外壳），`data-analyst` 参考模板，版本历史（保留 10 版），`workflow` → `codeflow` 改名；后续：步骤结果缓存、对话用 Code Mode 探索工具 | 3.1、3.2 | 零 LLM 调用确定性重跑；草稿迭代无审批且不写共享目录；截断数据绑定失败关闭；新运行取消旧运行；保存为 Artifact 快照 | [datasources-and-codeflow.md](../04-features/datasources-and-codeflow.md) |
+| 3.4 | **Codeflow（已完成，数据分析场景）**：Agent 编写草稿并自我修复（JS 编排 + Python 计算 + 带类型结果 + 自动排版或 A2UI 模板 + 重跑型筛选栏 + 步骤列表），Canvas `codeflow` 卡片，Save to Codeflows 发布，独立页面（与 Artifacts 共用外壳），`data-analyst` 参考模板，版本历史（保留 10 版），`workflow` → `codeflow` 改名与定时调度；后续：交互式运行切异步流式步骤、本地筛选、步骤结果缓存、对话用 Code Mode 探索工具 | 3.1、3.2 | 零 LLM 调用确定性重跑；草稿迭代无审批且不写共享目录；中间数据 100% 完整且 UI 表格投影 300 行；新运行取消旧运行；保存为 Artifact 快照 | [datasources-and-codeflow.md](../04-features/datasources-and-codeflow.md) |
 | 3.5 | **Agent Eval**：经 `kernel.submitTask` 驱动任意 Agent（真实工具）；单轮与脚本化多轮、轨迹断言、指标模板、决策模型后端、`repeat: k`、数据驱动用例、聊天转 Eval 用例；之后为模拟用户、实验对比、人工复核，最后红队测试 | 3.3 | Judge 无工具；LLM 与决策模型共用有界问题 | [testing-platform.md](../04-features/testing-platform.md) |
 | 3.6 | **Web Auto**：Playwright 库 worker 池回放已保存的脚本；Chatbot 通用浏览器工具组（封装 `playwright-cli`），用于在对话中根据意图/自然语言步骤编写用例脚本（人工保存） | 3.3 | 每用例独立 BrowserContext；执行阶段无 Agent 参与 | 同上 |
-| 3.7 | **Canvas S3**：幻灯片（`render_slides` / `edit_slides`）、MCP Apps 宿主 + `interactiveUi`、局域网免密限时只读分享 `/s/<token>` | 3.2 | 见功能文档 S3 | [canvas-artifacts-sharing.md](../04-features/canvas-artifacts-sharing.md) |
+| 3.7 | **Canvas S3（已完成）**：幻灯片（`render_slides` / `edit_slides`）、MCP Apps 宿主 + `interactiveUi`、局域网免密限时只读分享 `/s/<token>`（不含离线导出与 S3 外链） | 3.2 | 见功能文档 S3 | [canvas-artifacts-sharing.md](../04-features/canvas-artifacts-sharing.md) |
 | 3.8 | **Leader-led Team（O-4a）**（从原第 2 位后移：Supervisor 委派已覆盖主要多 Agent 场景） | 3.0 | 一个成员失败 + 一个成员提问 + 重启：Leader 报告如实列出失败；Nango 仍是唯一对话入口 | [agents-orchestration-teams.md](../04-features/agents-orchestration-teams.md) |
 | 3.9 | 质量项：重试语义（条件更新、清理旧等待与回执、记录重试原因）；第二层压缩改为小模型摘要；优雅停机时只读调用重新排队 | — | 各附回归测试 | — |
 

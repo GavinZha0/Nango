@@ -1,6 +1,6 @@
 # Data Sources, DuckDB/Parquet Cache & Codeflow
 
-> **Scope**: Multi-source database adapters (`postgres`, `mysql`, `mariadb`, `sqlite`; planned `vertica`), embedded DuckDB 2.0 + immutable Parquet generation caching (`packages/domains/datasource`), and **Codeflow**: deterministic, parameterized data-analysis flows authored by an agent as code, orchestrated in a QuickJS WASM sandbox through host primitives (`nango.sql`, `nango.python`, `nango.mcp`), rendered as one A2UI view, with step lineage, async cancellable refresh, and explicit snapshots (planned `packages/domains/codeflow`).  
+> **Scope**: Multi-source database adapters (`postgres`, `mysql`, `mariadb`, `sqlite`; planned `vertica`), embedded DuckDB 2.0 + immutable Parquet generation caching (`packages/domains/datasource`), and **Codeflow**: deterministic, parameterized data-analysis flows authored by an agent as code, orchestrated in a QuickJS WASM sandbox through host primitives (`nango.sql`, `nango.python`, `nango.mcp`), rendered as one A2UI view, with step lineage, async cancellable refresh, and explicit snapshots (`packages/domains/codeflow`).  
 > **Status**: Implemented — `datasources.yaml`, native drivers (`pg`, `mysql2`, `node:sqlite`) with `:param` bindings, SQL AST guards, embedded DuckDB 2.0 → Parquet per-user slot cache & immutable Codeflow generations (`gen/<runId>/<stepId>/`), `TableData` contract, full `packages/domains/codeflow` engine & UI (QuickJS WASM deferred-promise orchestrator, `nango.{sql,python,mcp}`, step recorder, auto-layout & A2UI template assembler, `CodeflowExecutor` with single-flight cancellation & scheduled `targetType: codeflow` execution, `LocalCodeflowStore` with 10-version `.history/` and `codeflows/` write protection, `CodeflowToolProvider` + `nango.d.ts` prompt block, `/api/codeflows/*` routes, Canvas `CodeflowView` card & `PublishCodeflowDialog`, dedicated `CodeflowsView` page with version restore / Edit with AI / Save Artifact, `ScheduleEditor` codeflow target, `DATA_ANALYST_AGENT_TEMPLATE`), tools `describe_data_source` / `extract_dataset_by_sql` / `run_skill_sql_on_db`, DataSource UI. Planned — Vertica, local browser filters (`scope: "local"`), step graph view, step result caching, and exploration Code Mode tool.  
 > **Related Specs**: [Semantic Layer (Proposed)](./semantic-layer.md) · [Local Tools, SSH & Sandbox](./local-tools-ssh-sandbox.md) · [Credentials & Auth](../01-architecture/credentials-and-auth.md) · [Safety Guardrails](../01-architecture/security-and-guardrails.md)
 
@@ -66,7 +66,7 @@ In V2:
 ### 2.3 Two-Tier Parquet Cache Layout & GC (Resolves V1 RV-4)
 - **Chat Exploration Slots (`~/Nango/data/cache/datasource/slots/<userId>/<datasetName>/part-001.parquet`)**:
   - Per-user variable/slot semantics: prevents two teammates on a shared Linux server from overwriting each other's identically named exploration tables (e.g. `orders`). Re-extracting under the same `(userId, datasetName)` with a new `queryHash` atomically swaps via `tmp → rename` (`replacedPrior: true`); identical `queryHash` within the TTL (default 3600s) is an instant cache hit unless `forceRefresh`.
-- **Immutable Codeflow Generations (Planned, `~/Nango/data/cache/datasource/gen/<runId>/<stepId>/`)**:
+- **Immutable Codeflow Generations (`~/Nango/data/cache/datasource/gen/<runId>/<stepId>/`)**:
   - Every codeflow run writes to an immutable generation directory so concurrent refreshes or in-flight sandbox readers can never observe overwritten files. Codeflow files and Artifacts are equal-rights shared team assets.
 - **Bounded Disk Lifecycle (Planned)**: Boot-time sweep removes orphaned `.tmp-*` and stale generations; lazy TTL GC keeps disk usage bounded without a heavy background daemon.
 
@@ -78,7 +78,7 @@ Mounted only for data sources bound to the agent (`dataSources: [...]`), whose s
 
 ---
 
-## 3. Unified Data Contract: `TableData` vs. `PreviewData` (Planned)
+## 3. Unified Data Contract: `TableData` vs. `PreviewData`
 
 Underlying services produce authoritative `TableData` and project bounded views for each consumer:
 
@@ -114,9 +114,9 @@ export type TableData =
 
 ---
 
-## 4. Codeflow (`packages/domains/codeflow`, Planned)
+## 4. Codeflow (`packages/domains/codeflow`)
 
-> Not implemented yet: no codeflow package, executor, tools, or UI exist. The kernel already routes `strategy: "workflow"` tasks (and schedules with `targetType: workflow`) to a `workflow` executor that is not registered, so such tasks fail with `No executor registered`; these identifiers are renamed to `codeflow` when the engine lands (pre-release, no alias). The QuickJS engine (`runQuickJsScript` in `packages/domains/sandbox/src/quickjs.ts`) is available for reuse.
+> Implemented in `packages/domains/codeflow`, `packages/runtime` (`CodeflowToolProvider`, `/api/codeflows/*`, `ScheduleTrigger` `targetType: "codeflow"`), and `packages/ui` (`CodeflowView`, `PublishCodeflowDialog`, `CodeflowsView`). Deferred enhancements are tracked in §6.
 
 ### 4.1 What a Codeflow Is (and Is Not)
 
@@ -277,6 +277,10 @@ Pure helpers (no I/O, no step record): `nango.echarts(option)` marks an ECharts 
 
 - **Sandbox backend**: if Python code imports packages outside the Pyodide standard kit while `sandbox.mode` is Pyodide, `validate_codeflow` warns from a static import scan and the run fails with a structured error naming the package.
 - **Credentials**: a codeflow is a shared asset and may run unattended, so `validate_codeflow` rejects data sources or MCP servers that resolve only through personal credentials. Anyone allowed to run the codeflow sees what the shared credential can read; this matches the equal-rights small-team model.
+- **QuickJS async bridging & lexical safety (implementation contracts)**:
+  - **Deferred-Promise bridge**: Async host primitives (`nango.sql`, `nango.python`, `nango.mcp`) cross the QuickJS WASM boundary via Deferred Promises (`vm.newPromise()`) driven by a host `runtime.executePendingJobs()` loop (not Emscripten Asyncify), with a CPU interrupt handler, 64 MB memory ceiling, and `AbortSignal` propagation.
+  - **Lexical-aware source transform & version stamping**: `transformCodeflowSource` and `stampCodeflowVersion` use a JS lexical scanner that skips single/double-quoted strings, template literals (including nested `${...}`), and `//` / `/* */` comments. Top-level `import` is rejected and top-level `export` is stripped only outside strings/comments, so embedded Python `import pandas as pd` inside template literals and `{}` inside `meta.description` are handled safely.
+  - **Single shared execution pipeline**: `runCodeflowPipeline` (`packages/domains/codeflow/src/pipeline.ts`) is the sole `parse → resolveInputs → execute → assemble` entry point shared by `CodeflowExecutor`, `CodeflowToolProvider` (`run_codeflow`), and `POST /api/codeflows/run`.
 - **Result assembly**: All intermediate Codeflow data (`nango.sql`, `nango.python`, Parquet generations) is **100% complete and never truncated** (Codeflow runs with zero LLM calls, so there is no token budget on intermediate data). Only the final UI `DataTable` display projection slices the first **300 rows** while preserving `totalRows`, `truncated`, and the full `datasetRef` for full CSV export. The `view` is validated against the A2UI catalog in `validate_codeflow` and again before rendering.
 
 ### 4.6 Filters
@@ -330,10 +334,11 @@ Nango ships a `data-analyst` **reference template**, not a ready-made production
 
 ---
 
-## 5. Async Runs, Cancellation & Explicit Snapshot Semantics (Planned, Resolves RV-7 & RV-8)
+## 5. Async Runs, Cancellation & Explicit Snapshot Semantics (Resolves RV-7 & RV-8)
 
-- **Async kernel task**: every run (from `run_codeflow`, the Codeflow page, a Canvas card, or a schedule) submits a kernel `task` (`executorKind: "codeflow"`), immediately returns `runId`, and streams step progress over WebSocket.
-- **Single-flight cancellation**: a new run of the same codeflow (or draft) by the same user cancels the previous one, propagating `AbortSignal` to QuickJS, active SQL queries, and sandbox processes.
+- **Kernel executor & HTTP execution paths**:
+  - **Scheduled & background runs (`CodeflowExecutor`)**: submit a kernel `task` (`strategy: "codeflow"`, `executorKind: "codeflow"`), persist the `CodeflowRunResult` in `BlobStore`, and enforce single-flight cancellation per `(userId, slug)` by propagating `AbortSignal` to QuickJS, active SQL queries, and sandbox processes.
+  - **Interactive UI runs (`POST /api/codeflows/run`)**: execute directly via `runCodeflowPipeline` and return `CodeflowRunResult` over HTTP (respecting request abort). When running a session draft (`sessionId` + `itemId`), the gateway also appends and broadcasts a new `canvas.upsert` revision so page reloads and "Save result as Artifact" always reflect the latest manual run. For published codeflows, the gateway keeps a bounded server-side LRU cache (100 entries, keyed by `runId` + `userId`) used by `POST /api/codeflows/:group/:slug/save-artifact` — client-posted blocks are never trusted. Switching interactive UI runs to async `CodeflowExecutor` tasks for streaming step progress and remote cancel is a planned enhancement (§6).
 - **Crash semantics**: all steps are read-only, so an interrupted run is simply re-run; no step-level persistence.
 - **Short-lived persisted `RunResult`**: the results object, view model, and step list are stored in `BlobStore` with lightweight SQLite metadata and a TTL, surviving browser refresh and short restarts.
 - **Explicit Save**: a run only updates the preview. Only an explicit **Save result as Artifact** persists the previewed result (view + results + inputs, plus a copy of the code for reference) as a new Artifact version, without re-executing.
@@ -345,25 +350,26 @@ Nango ships a `data-analyst` **reference template**, not a ready-made production
 ## 6. Implementation & Verification Checklist (P3)
 
 1. **`packages/domains/datasource/`** (implemented except where noted):
-   - `datasources.yaml` loader, SQL AST guards (`node-sql-parser`), native adapters (`pg`, `mysql2`, `node:sqlite`; planned `vertica-nodejs`), embedded DuckDB 2.0 Parquet writer, per-user slot cache with TTL (planned: immutable generations, boot sweep / GC), and `extract_dataset_by_sql` tool.
-2. **`packages/domains/codeflow/`** (planned):
-   - QuickJS async host bridge (`quickjs-emscripten`), `nango.{sql, python, mcp}` bindings and pure helpers, `nango.d.ts` prompt declaration, version history, results assembly (auto layout + template validation), step recorder, static parser, `CodeflowExecutor` (implementing `Executor`), drafts as Canvas `codeflow` items, publish API, the `codeflow` tool group and prompt block, and the `workflow` → `codeflow` rename of strategy, executor kind, and schedule target.
-3. **UI integration (`packages/ui`)** (planned; only the DataSource list/editor exists today):
-   - Canvas `codeflow` card (Result / Code / Steps, filter bar, Save to Codeflows).
-   - Codeflow page on the layout shell shared with Artifacts (group tree, viewer, Run/Cancel, Save result as Artifact, Edit with AI panel).
-4. **Workspace**: `data-analyst` reference agent template.
+   - `datasources.yaml` loader, named `:param` SQL compiler, SQL AST guards (`node-sql-parser`), native adapters (`pg`, `mysql2`, `node:sqlite`; planned `vertica-nodejs`), embedded DuckDB 2.0 Parquet writer, per-user slot cache with TTL & immutable Codeflow generations (`gen/<runId>/<stepId>/`; planned: boot sweep / GC), and `extract_dataset_by_sql` tool.
+2. **`packages/domains/codeflow/` & Runtime** (implemented):
+   - QuickJS deferred-promise host bridge (`quickjs-emscripten`), lexical-aware source transform & version stamping, `nango.{sql, python, mcp}` bindings and pure helpers, shared `runCodeflowPipeline`, `nango.d.ts` prompt declaration, `LocalCodeflowStore` with 10-version `.history/` and `codeflows/` write protection, results assembly (auto layout + template validation), step recorder, static parser, `CodeflowExecutor` (single-flight cancellation + scheduled `targetType: "codeflow"`), drafts as Canvas `codeflow` items, `/api/codeflows/*` routes, and the `codeflow` tool group.
+3. **UI integration (`packages/ui`)** (implemented):
+   - DataSource list/editor, Canvas `codeflow` card (`CodeflowView` Result / Code / Steps + filter bar + `PublishCodeflowDialog`), dedicated `CodeflowsView` page (group tree, viewer, Run, Save result as Artifact, version history & restore, Edit with AI), and `ScheduleEditor` codeflow target.
+4. **Workspace** (implemented): `DATA_ANALYST_AGENT_TEMPLATE` (`data-analyst` reference agent template).
 5. **Later**:
+   - Async `CodeflowExecutor` mode for interactive `/api/codeflows/run` (streaming step progress + remote cancel).
    - Local filters (`scope: "local"`, `filterBy`).
    - Read-only step graph.
    - **Step result caching**: re-runs after a filter change reuse unchanged step results, keyed by `(source, sql, params)` for SQL and by an input hash for Python, with a short TTL (similar to Hex/Marimo recomputing only affected cells).
    - **Exploration Code Mode tool**: an agent tool that runs ad-hoc JS against the same QuickJS bridges during chat (several queries in one step, only the needed result returned to the model). A working exploration script can be promoted to a codeflow draft without rewriting.
+   - Boot-time sweep / TTL GC for stale Parquet `gen/` directories.
    - `nango.tool` for read-only tools, write steps, schedule post-run actions.
 
 ### Verification Gate
-- **SQL Dialect & Pushdown test**: SQL AST blocks write statements and denied tables; parameterized `nango.sql` executes cleanly against Postgres/MySQL and writes immutable Parquet generation.
-- **QuickJS Isolation test**: codeflow script cannot access `fs`, `fetch`, `process`, or credentials; memory/infinite-loop scripts terminate cleanly with structured errors.
+- **SQL Dialect & Pushdown test**: SQL AST blocks write statements and denied tables; parameterized `nango.sql` executes cleanly against Postgres/MySQL/SQLite and writes immutable Parquet generations.
+- **QuickJS Isolation & Lexical test**: codeflow script cannot access `fs`, `fetch`, `process`, or credentials; memory/infinite-loop scripts terminate cleanly with structured errors; embedded Python `import` inside template literals and `{}` inside `meta` strings parse and version-stamp cleanly.
 - **Codeflow glue & steps test**: a codeflow with parallel `nango.sql` → JS transform → `nango.python` (table + Plotly chart) → conditional follow-up `nango.sql` → results executes deterministically with **zero LLM calls**, records an accurate step list with edges, and renders both with a template view and with auto layout.
 - **Draft & publish test**: create → run (error) → patch → run (success) on a draft needs no approval and writes nothing under `codeflows/`; Save to Codeflows writes the file; generic file tools cannot write `codeflows/`; editing via `fromSlug` warns on a changed base.
-- **Completeness & Snapshot test**: binding truncated `PreviewData` or a >300-row `DataTable` fails closed; a concurrent run cancels the prior run; runs never mutate saved Artifacts until an explicit Save.
+- **Completeness & Snapshot test**: all intermediate data (`nango.sql`, `nango.python`, Parquet generations) is 100% complete and never truncated; only the final UI `DataTable` projection slices the first 300 rows while preserving `totalRows`, `truncated`, and full `datasetRef` for full CSV export; a concurrent `CodeflowExecutor` run cancels the prior run; runs never mutate saved Artifacts until an explicit Save.
 - **Version test**: first publish writes version 1; each save increments it and archives the previous file; only the 10 most recent previous versions remain; Restore creates a new version; a draft-supplied `version` is ignored.
 - **Credentials test**: a codeflow referencing a personal-credential data source fails validation; a scheduled run of a published codeflow uses shared credentials and notifies on completion.

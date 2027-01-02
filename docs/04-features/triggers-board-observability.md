@@ -29,14 +29,14 @@ flowchart LR
 
 ### 2.1 File-First Schedule Config (`~/Nango/space/config/schedules.yaml`)
 
-Schedules target built-in/external agents (`workflow` / `test_suite` targets are accepted by the schema but rejected with `INVALID_STATE` when fired, since no executor exists; there is no `team` schedule target yet; `workflow` is renamed to `codeflow` when the Codeflow engine lands) using a strictly **cron-free interval model** (`startAt`, optional `intervalValue` + `intervalUnit`, optional `endAt`, and IANA `timezone`):
+Schedules target built-in/external agents or published codeflows (`test_suite` targets are accepted by the schema but rejected with `INVALID_STATE` when fired until the test executor lands; there is no `team` schedule target yet) using a strictly **cron-free interval model** (`startAt`, optional `intervalValue` + `intervalUnit`, optional `endAt`, and IANA `timezone`):
 
 ```yaml
 schedules:
   - id: daily-sales-digest
     name: "Daily Sales & Anomaly Digest"
     enabled: true
-    targetType: agent                     # agent | workflow | test_suite
+    targetType: agent                     # agent | codeflow | test_suite
     targetId: supervisor
     goal: "Generate the daily sales anomaly summary."
     startAt: "2026-01-31T09:00:00.000Z"
@@ -106,10 +106,8 @@ Because `run_event` records every step checkpoint (`text.message`, `tool.call`, 
 ## 6. Implementation & Verification Checklist (P2 / P4)
 
 1. **P2 (Schedules, Heartbeat, Board & Trace)**:
-   - Done: `schedule_state` table (migration v7 in [packages/kernel/src/db/schema.ts](../../packages/kernel/src/db/schema.ts)). Planned: `outbox.read_at` migration.
-   - Done: `ScheduleTrigger` (UTC + anchor stepping + month-end clamping + DST probing) in `packages/runtime/src/triggers/`. Planned: `HeartbeatTrigger`.
-   - Add `userId`-scoped `GET /api/notifications`, `POST /api/notifications/:id/read`, `GET /api/traces/:taskId` (enforcing `assertTaskOwner`), and server-side `get_trace_details` tool in `RuntimeGateway`.
-   - Upgrade Task Board UI with inline HITL resolve cards, plan progress, subtask tree, and `/trace/:taskId` waterfall view.
+   - Done: `schedule_state` table & `outbox.read_at` in [packages/kernel/src/db/schema.ts](../../packages/kernel/src/db/schema.ts), `ScheduleTrigger` (UTC + anchor stepping + month-end clamping + DST probing, supporting `agent` and `codeflow` targets) in `packages/runtime/src/triggers/`, `userId`-scoped `GET /api/notifications` + `POST /api/notifications/:id/read` + `POST /api/notifications/read-all` and Header Notification Bell, and Task Board UI with inline HITL resolve cards, plan progress, and subtask tree.
+   - Planned: `HeartbeatTrigger`, `GET /api/traces/:taskId` (enforcing `assertTaskOwner`), server-side `get_trace_details` tool, and `/trace/:taskId` waterfall view.
 2. **P2.5 / P3 (Team Notifications)**:
    - Ship lightweight `WebhookDeliveryChannel` in **P2.5** and Slack / Teams / Email `DeliveryChannel`s in **P3**.
 3. **P4 (Extended Triggers & External Tracing)**:

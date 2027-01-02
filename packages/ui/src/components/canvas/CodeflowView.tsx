@@ -59,16 +59,25 @@ export function CodeflowView({
   const [tab, setTab] = useState<TabId>(payload.blocks?.length ? "result" : "code");
   const [inputs, setInputs] = useState<Record<string, unknown>>(() => ({ ...payload.inputs }));
   const [running, setRunning] = useState(false);
-  const [runError, setRunError] = useState<string | null>(payload.error ?? null);
-  const [liveBlocks, setLiveBlocks] = useState<CanvasBlock[] | undefined>(payload.blocks);
-  const [liveSteps, setLiveSteps] = useState<CodeflowStep[]>(payload.steps ?? []);
+  const [manualRun, setManualRun] = useState<{
+    forRevision: number;
+    blocks: CanvasBlock[];
+    steps: CodeflowStep[];
+  } | null>(null);
+  const [manualError, setManualError] = useState<{ forRevision: number; message: string } | null>(
+    null,
+  );
   const [publishOpen, setPublishOpen] = useState(false);
   const [published, setPublished] = useState<CodeflowSummaryDto | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  const activeBlocks = liveBlocks ?? payload.blocks;
-  const activeSteps = liveSteps.length > 0 ? liveSteps : (payload.steps ?? []);
-  const activeError = runError ?? payload.error ?? null;
+  const hasCurrentManual = manualRun !== null && manualRun.forRevision === revision;
+  const activeBlocks = hasCurrentManual ? manualRun.blocks : payload.blocks;
+  const activeSteps = hasCurrentManual ? manualRun.steps : (payload.steps ?? []);
+  const activeError =
+    manualError && manualError.forRevision === revision
+      ? manualError.message
+      : (payload.error ?? null);
   const inputSpecs = Object.entries(payload.meta?.inputs ?? {});
   const isLive = mode === "live";
 
@@ -79,19 +88,22 @@ export function CodeflowView({
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     setRunning(true);
-    setRunError(null);
+    setManualError(null);
+    const runRev = revision;
     try {
       const reqBody = publishedRef
         ? { group: publishedRef.group, slug: publishedRef.slug, inputs }
         : { sessionId: sessionId!, itemId: itemId ?? payload.draftId, revision, inputs };
       const res = await api.runCodeflow(reqBody, ctrl.signal);
-      setLiveBlocks(res.blocks);
-      setLiveSteps(res.steps);
+      setManualRun({ forRevision: runRev, blocks: res.blocks, steps: res.steps });
       setTab("result");
       onRunComplete?.(res);
     } catch (err) {
       if (!ctrl.signal.aborted) {
-        setRunError(err instanceof Error ? err.message : "Codeflow run failed.");
+        setManualError({
+          forRevision: runRev,
+          message: err instanceof Error ? err.message : "Codeflow run failed.",
+        });
       }
     } finally {
       setRunning(false);
@@ -121,6 +133,37 @@ export function CodeflowView({
             </option>
           ))}
         </select>
+      );
+    }
+    if (spec.type === "multiEnum") {
+      const selected = Array.isArray(val)
+        ? val.map(String)
+        : Array.isArray(spec.default)
+          ? spec.default.map(String)
+          : [];
+      return (
+        <div className="flex flex-wrap gap-1">
+          {(spec.options ?? []).map((opt) => {
+            const checked = selected.includes(opt);
+            return (
+              <button
+                key={opt}
+                type="button"
+                onClick={() => {
+                  const next = checked ? selected.filter((x) => x !== opt) : [...selected, opt];
+                  setInputs((prev) => ({ ...prev, [key]: next }));
+                }}
+                className={`h-7 rounded-md border px-2 text-xs transition ${
+                  checked
+                    ? "border-primary bg-primary/15 font-medium text-primary"
+                    : "border-input bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
+                }`}
+              >
+                {opt}
+              </button>
+            );
+          })}
+        </div>
       );
     }
     if (spec.type === "dateRange") {

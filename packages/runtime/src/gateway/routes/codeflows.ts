@@ -1,11 +1,14 @@
 import {
   NangoError,
+  type CanvasBlock,
+  type CanvasUpsertPayload,
   type CodeflowBlockPayload,
   type CodeflowRunResult,
   type PublishCodeflowRequest,
   type RunCodeflowRequest,
 } from "@nango/shared";
 import type { Hono } from "hono";
+import { summarizeBlocks } from "../../tools/canvas/helpers.js";
 import type { GatewayRouteContext } from "../server.js";
 
 const MAX_CACHED_RUNS = 100;
@@ -83,6 +86,14 @@ export function registerCodeflowRoutes(app: Hono, ctx: GatewayRouteContext): voi
 
     let code: string | null = null;
     let title: string | undefined;
+    let draftCtx: {
+      sessionId: string;
+      itemId: string;
+      revision: number;
+      draft: CodeflowBlockPayload;
+      provenance: { sessionId: string; taskId: string; runId: string };
+    } | null = null;
+
     if (body.sessionId && body.itemId) {
       ctx.kernel.store.assertSessionOwner(body.sessionId, userId);
       const item = ctx.kernel.store.history.getSessionCanvasItem(
@@ -94,6 +105,13 @@ export function registerCodeflowRoutes(app: Hono, ctx: GatewayRouteContext): voi
         const draft = item.blocks[0].payload as CodeflowBlockPayload;
         code = draft.code;
         title = draft.title;
+        draftCtx = {
+          sessionId: body.sessionId,
+          itemId: body.itemId,
+          revision: item.revision,
+          draft,
+          provenance: item.provenance,
+        };
       }
     } else if (body.group && body.slug) {
       const detail = await store.get(body.group, body.slug);
@@ -118,6 +136,54 @@ export function registerCodeflowRoutes(app: Hono, ctx: GatewayRouteContext): voi
       if (oldest) recentRuns.delete(oldest);
     }
     recentRuns.set(result.runId, { userId, result });
+
+    // Persist manual draft re-runs into canvas.upsert so reload and Save-as-Artifact use the latest result.
+    if (draftCtx) {
+      const nextPayload: CodeflowBlockPayload = {
+        ...draftCtx.draft,
+        inputs: result.inputs,
+        status: "completed",
+        blocks: result.blocks,
+        steps: result.steps,
+        error: undefined,
+        lastRunId: result.runId,
+      };
+      const blocks: CanvasBlock[] = [
+        { blockId: "codeflow", kind: "codeflow", payload: nextPayload },
+      ];
+      const ext = ctx.kernel.blobs.maybeExternalize(blocks, "application/json");
+      const nextRev = draftCtx.revision + 1;
+      const upsertPayload: CanvasUpsertPayload = {
+        itemId: draftCtx.itemId,
+        title: nextPayload.title,
+        revision: nextRev,
+        blockKinds: ["codeflow"],
+        ...(ext.blobRef ? { blobRef: ext.blobRef } : { blocks }),
+        summary: summarizeBlocks(blocks),
+        provenance: draftCtx.provenance,
+      };
+      const runRecord = ctx.kernel.store.getRun(draftCtx.provenance.runId);
+      if (runRecord) {
+        const ev = ctx.kernel.store.appendRunEvent(
+          runRecord.id,
+          runRecord.stepCursor,
+          "canvas.upsert",
+          upsertPayload,
+        );
+        ctx.kernel.emit("event", {
+          type: "canvas.upsert",
+          runId: runRecord.id,
+          taskId: draftCtx.provenance.taskId,
+          sessionId: draftCtx.sessionId,
+          userId,
+          stepNo: ev.stepNo,
+          seq: ev.seq,
+          timestamp: ev.createdAt,
+          payload: upsertPayload,
+        });
+      }
+    }
+
     return c.json(result);
   });
 

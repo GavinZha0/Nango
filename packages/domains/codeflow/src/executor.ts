@@ -5,7 +5,6 @@ import type { BlobStore } from "@nango/kernel";
 import {
   NangoError,
   type CanonicalEvent,
-  type CodeflowRunResult,
   type CodeflowTaskInput,
   type DataSourceConfig,
   type Executor,
@@ -13,9 +12,8 @@ import {
   type RunContext,
   type RunOutcome,
 } from "@nango/shared";
-import { assembleCodeflowOutput } from "./assembler.js";
-import { parseCodeflowSource, resolveCodeflowInputs } from "./parser.js";
-import { executeCodeflowScript, type CodeflowMcpCallResult } from "./runtime.js";
+import { runCodeflowPipeline } from "./pipeline.js";
+import type { CodeflowMcpCallResult } from "./runtime.js";
 
 export interface CodeflowExecutorOptions {
   getDataSources: () => ReadonlyMap<string, DataSourceConfig>;
@@ -107,13 +105,11 @@ export class CodeflowExecutor implements Executor {
     this.activeByRunId.set(ctx.run.id, localCtrl);
 
     try {
-      const parsed = await parseCodeflowSource(code);
-      const resolvedInputs = resolveCodeflowInputs(parsed.meta, rawInput.inputs);
-
-      const execOut = await executeCodeflowScript(
+      const { result: runResult } = await runCodeflowPipeline({
         code,
-        resolvedInputs,
-        {
+        titleOverride: title,
+        inputs: rawInput.inputs,
+        bridges: {
           runId: ctx.run.id,
           userId: ctx.userId,
           dataSources: this.opts.getDataSources(),
@@ -123,30 +119,12 @@ export class CodeflowExecutor implements Executor {
           getSandboxAdapter: this.opts.getSandboxAdapter,
           callReadOnlyMcp: this.opts.callReadOnlyMcp,
         },
-        {
+        runtime: {
           timeoutMs: this.opts.timeoutMs,
           signal: localCtrl.signal,
         },
-      );
-
-      const { blocks, summary } = await assembleCodeflowOutput({
-        results: execOut.results,
-        view: parsed.view,
-        steps: execOut.steps,
-        durationMs: execOut.durationMs,
-        userId: ctx.userId,
-        parquetCache: this.opts.parquetCache,
       });
 
-      const runResult: CodeflowRunResult = {
-        runId: ctx.run.id,
-        title: title ?? parsed.meta.title,
-        inputs: resolvedInputs,
-        blocks,
-        steps: execOut.steps,
-        summary,
-        durationMs: execOut.durationMs,
-      };
       const { blobRef: resultBlob } = this.opts.blobs.maybeExternalize(
         Buffer.from(JSON.stringify(runResult), "utf8"),
         "application/json",
@@ -154,7 +132,7 @@ export class CodeflowExecutor implements Executor {
 
       return {
         status: "completed",
-        summary: JSON.stringify({ resultBlobPath: resultBlob!.path, summary }),
+        summary: JSON.stringify({ resultBlobPath: resultBlob!.path, summary: runResult.summary }),
       };
     } catch (err) {
       if (localCtrl.signal.aborted || (err instanceof NangoError && err.code === "ABORTED")) {

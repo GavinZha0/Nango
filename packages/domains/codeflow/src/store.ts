@@ -9,7 +9,7 @@ import {
   type CodeflowSummaryDto,
   type CodeflowVersionDto,
 } from "@nango/shared";
-import { parseCodeflowSource } from "./parser.js";
+import { findExportedMetaObjectBounds, parseCodeflowSource } from "./parser.js";
 
 const DEFAULT_GROUP = "general";
 const FILE_EXT = ".codeflow.js";
@@ -36,26 +36,16 @@ export function computeCodeHash(code: string): string {
   return createHash("sha256").update(code, "utf8").digest("hex");
 }
 
-// Inject or replace daemon-managed `version: N` inside `export const meta = { ... }`.
+// Inject or replace daemon-managed `version: N` inside `export const meta = { ... }` safely.
 export function stampCodeflowVersion(code: string, version: number): string {
-  const metaMatch = /(export\s+const\s+meta\s*=\s*\{)/.exec(code);
-  if (!metaMatch) return code;
-  const startIdx = metaMatch.index + metaMatch[0].length;
-  // Find matching closing brace of `meta` object literal (shallow depth scan).
-  let depth = 1;
-  let endIdx = startIdx;
-  while (endIdx < code.length && depth > 0) {
-    const ch = code[endIdx]!;
-    if (ch === "{") depth++;
-    else if (ch === "}") depth--;
-    endIdx++;
-  }
-  const metaBody = code.slice(startIdx, endIdx - 1);
+  const bounds = findExportedMetaObjectBounds(code);
+  if (!bounds) return code;
+  const metaBody = code.slice(bounds.openBraceIdx + 1, bounds.closeBraceIdx);
   const versionRe = /(\bversion\s*:\s*)\d+/;
   const updatedBody = versionRe.test(metaBody)
     ? metaBody.replace(versionRe, `$1${version}`)
     : `\n  version: ${version},${metaBody}`;
-  return `${code.slice(0, startIdx)}${updatedBody}${code.slice(endIdx - 1)}`;
+  return `${code.slice(0, bounds.openBraceIdx + 1)}${updatedBody}${code.slice(bounds.closeBraceIdx)}`;
 }
 
 export class LocalCodeflowStore {

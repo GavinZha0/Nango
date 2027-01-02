@@ -12,10 +12,10 @@ Server-centric personal and equal-rights small-team distributed AI engineering w
 ```text
 apps/desktop (planned)  Electron shell: tray, OS notifications, Keychain, daemon lifecycle
 packages/ui             React 19 + Vite + Zustand + WS client (Server Switcher planned, P2.5)
-packages/domains/*      mcp-hub, executors, datasource, sandbox, ssh, local-fs
-                        (planned: codeflow, testing, artifacts)
+packages/domains/*      mcp-hub, executors, datasource, sandbox, ssh, local-fs, codeflow
+                        (planned: testing)
 packages/runtime        AI SDK v7 loop, steering, compaction, strategies, gateway, credentials,
-                        guardrails, workspace, skills, kb, memory, triggers
+                        guardrails, workspace, skills, kb, memory, triggers, artifacts
 packages/kernel         Zero-dep micro-kernel: 7 core tables (+ mcp_tool_history, schedule_state,
                         FTS5 session_message_fts), recovery, lanes, inbox/outbox, 7 primitives
 packages/shared         CanonicalEvent, WS protocol, record contracts, config defaults,
@@ -23,13 +23,13 @@ packages/shared         CanonicalEvent, WS protocol, record contracts, config de
 ```
 
 ## Eight First-Class Extension Points (`@nango/shared`)
-1. `Executor` — `builtin`, `a2a`, `agui`, `rest`, `cli` (planned: `acp`, `codeflow`)
+1. `Executor` — `builtin`, `a2a`, `agui`, `rest`, `cli`, `codeflow` (planned: `acp`)
 2. `OrchestrationStrategy` — `react`, `supervisor` and `plan_execute` (DAG waves, no auto re-plan), custom
-3. `ToolProvider` — MCP Hub (incl. OpenAPI), Skills, KB, Memory, Schedules, DataSource, SSH, Sandbox, Local FS
+3. `ToolProvider` — MCP Hub (incl. OpenAPI), Skills, KB, Memory, Schedules, DataSource, Codeflow, Canvas, SSH, Sandbox, Local FS
 4. `Trigger` — `ScheduleTrigger` (implemented); planned: `heartbeat`, `file_watch`, `webhook`, `git_ci`
-5. `DeliveryChannel` — `OutboxDispatcher` channel registry only; planned: `desktop`, `slack`, `teams`, `email`, `webhook`
-6. `OutcomeRenderer` (planned) — one registry shared by Canvas and Artifacts: A2UI v1.0 (`@a2ui/react` + ECharts/Plotly), HTML/MCP Apps sandbox iframe, image, table, slides, Diff/Terminal
+5. `DeliveryChannel` — `desktop` (in-app WS + `/api/notifications`); planned: native desktop, `slack`, `teams`, `email`, `webhook`
+6. `OutcomeRenderer` — one registry shared by Canvas, Artifacts, and Codeflow: A2UI v1.0 (`@a2ui/react` + ECharts/Plotly), HTML/MCP Apps sandbox iframe, image, table, code, markdown, slides, codeflow
 7. `UIAutomationDriver` (planned) — Playwright library worker pool (default), Midscene, Stagehand
-8. `ArtifactStorage` (`local-fs`, optional `s3`/MinIO) & `SharePublisher` (`lan-http`, planned)
+8. `ArtifactStorage` (`local-fs`, optional `s3`/MinIO planned) & `SharePublisher` (`lan-http`, online LAN read-only `/s/<token>`)
 
-`OutcomeRenderer` (#6) and `ArtifactStorage` (#8, `local-fs`) are defined in `packages/shared/src/extensions.ts` and implemented for Canvas & Artifacts; `UIAutomationDriver` (#7) and `SharePublisher` (#8) remain planned.
+`OutcomeRenderer` (#6), `ArtifactStorage` (#8, `local-fs`), and `SharePublisher` (#8, `lan-http`) are implemented for Canvas, Artifacts, and Codeflow; `UIAutomationDriver` (#7) and S3 artifact storage remain planned.
